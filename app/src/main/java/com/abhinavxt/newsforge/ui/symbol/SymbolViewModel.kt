@@ -59,6 +59,8 @@ import com.abhinavxt.newsforge.data.tag.SymbolDirectory
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 data class SymbolUiState(
     val symbol: String = "",
@@ -163,8 +165,16 @@ class SymbolViewModel(
     private val symbol: String,
     private val flags: kotlinx.coroutines.flow.Flow<com.abhinavxt.newsforge.core.market.TradeFlags> =
         flowOf(com.abhinavxt.newsforge.core.market.TradeFlags()),
+    private val snapshots: kotlinx.coroutines.flow.Flow<Map<String, com.abhinavxt.newsforge.core.quote.SymbolSnapshot>> =
+        flowOf(emptyMap()),
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
+
+    /** The exchange quote page's read on this stock: book, delivery so far, band, P/E. */
+    val snapshotState: StateFlow<com.abhinavxt.newsforge.core.quote.SymbolSnapshot?> =
+        snapshots.map { it[symbol.trim().uppercase()] }
+            .distinctUntilChanged()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private val range = MutableStateFlow(ChartRange.Default)
 
@@ -354,9 +364,9 @@ class SymbolViewModel(
     val plannerState: StateFlow<PlannerLevels> = combine(
         candleRepository.series(symbol, com.abhinavxt.newsforge.core.quote.CandleInterval.DAY),
         combine(deskRepository.latestQuote(symbol), quoteRepository.quotes()) { desk, exchange -> desk ?: exchange[symbol] },
-        flags,
+        combine(flags, snapshots) { f, s -> f to s[symbol.trim().uppercase()] },
         repository.upcomingEvents(),
-    ) { daily, quote, tradeFlags, events ->
+    ) { daily, quote, (tradeFlags, snapshot), events ->
         val now = clock()
         val session = com.abhinavxt.newsforge.core.scan.SymbolSignalsBuilder.completedSession(daily, now)
         val atr = com.abhinavxt.newsforge.core.ta.Studies.atr(daily).lastOrNull { it != null }
@@ -371,7 +381,8 @@ class SymbolViewModel(
             deliveryPercent = tradeFlags.delivery[symbol],
             warnings = com.abhinavxt.newsforge.core.market.BuyerWarnings.of(
                 symbol, tradeFlags, events + com.abhinavxt.newsforge.core.calendar.MarketDates.upcoming(now), now,
-            ),
+            ) + com.abhinavxt.newsforge.core.market.BuyerWarnings.circuit(snapshot),
+            deliveryToday = snapshot?.deliveryPercent,
         )
     }
         .flowOn(Dispatchers.Default)
@@ -465,6 +476,19 @@ class SymbolViewModel(
         // next poll, which may be a minute away, so the request has to go out before the
         // reader has decided they want it.
         requestHistory(ChartRange.Default)
+        // The exchange's full quote while the screen is open: VWAP, book and delivery
+        // without the desk. Every half minute in the session, once otherwise.
+        viewModelScope.launch {
+            while (true) {
+                runCatching { quoteRepository.refreshLive(listOf(symbol), max = 1, minGapMillis = LIVE_SCREEN_GAP_MS) }
+                if (com.abhinavxt.newsforge.core.rank.MarketClock.phase(clock()) !=
+                    com.abhinavxt.newsforge.core.rank.MarketPhase.OPEN
+                ) {
+                    break
+                }
+                kotlinx.coroutines.delay(LIVE_SCREEN_GAP_MS)
+            }
+        }
     }
 
     /**
@@ -667,6 +691,8 @@ class SymbolViewModel(
          * Keyed by symbol at the call site, so navigating from one company to another
          * builds a new view model rather than silently reusing the first one's flows.
          */
+        const val LIVE_SCREEN_GAP_MS = 30_000L
+
         fun factory(
             repository: NewsRepository,
             deskRepository: DeskRepository,
@@ -679,6 +705,8 @@ class SymbolViewModel(
             symbol: String,
             flags: kotlinx.coroutines.flow.Flow<com.abhinavxt.newsforge.core.market.TradeFlags> =
                 flowOf(com.abhinavxt.newsforge.core.market.TradeFlags()),
+            snapshots: kotlinx.coroutines.flow.Flow<Map<String, com.abhinavxt.newsforge.core.quote.SymbolSnapshot>> =
+                flowOf(emptyMap()),
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer<SymbolViewModel> {
                 SymbolViewModel(
@@ -692,6 +720,7 @@ class SymbolViewModel(
                     directory = directory,
                     symbol = symbol,
                     flags = flags,
+                    snapshots = snapshots,
                 )
             }
         }

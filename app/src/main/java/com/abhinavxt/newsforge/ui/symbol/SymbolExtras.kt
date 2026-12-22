@@ -344,7 +344,7 @@ private fun AddPriceAlertDialog(
                 } else {
                     Text(
                         "Fires once, on the first poll the price is on that side of the session's VWAP. " +
-                            "Needs a desk quote; the exchange feed carries no VWAP.",
+                            "Uses the desk's VWAP, or the exchange's while the market watch runs.",
                         style = MaterialTheme.typography.bodySmall,
                         color = Chalk500,
                     )

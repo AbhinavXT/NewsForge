@@ -1,0 +1,175 @@
+package com.abhinavxt.newsforge.data
+
+import android.util.Log
+import com.abhinavxt.newsforge.core.feed.FeedParser
+import com.abhinavxt.newsforge.core.research.CompanyMatch
+import com.abhinavxt.newsforge.core.research.Fundamentals
+import com.abhinavxt.newsforge.core.research.ScreenerParser
+import com.abhinavxt.newsforge.data.net.FeedFetcher
+import com.abhinavxt.newsforge.data.net.FetchResult
+import com.abhinavxt.newsforge.data.tag.SymbolDirectory
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
+import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
+
+/** A story found on the open web about one company. */
+data class WebStory(
+    val title: String,
+    val source: String?,
+    val link: String,
+    val publishedAtMillis: Long?,
+)
+
+/**
+ * Research gathered from public web pages: Screener.in for fundamentals, Google News for
+ * the latest coverage.
+ *
+ * Polite by construction. Company pages are cached on disk for [PAGE_MAX_AGE_MS] (the
+ * numbers change quarterly), and requests to Screener go one at a time at least
+ * [SCREENER_GAP_MS] apart, so ranking a whole index is a slow trickle, not a burst.
+ * Failures are quiet: a missing source drops its section from the report.
+ */
+class ResearchRepository(
+    private val fetcher: FeedFetcher,
+    private val directory: SymbolDirectory,
+    private val cacheDir: File,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+
+    private val parsed = ConcurrentHashMap<String, Fundamentals>()
+    private val news = ConcurrentHashMap<String, Pair<Long, List<WebStory>>>()
+    private val screenerLock = Mutex()
+
+    @Volatile
+    private var lastScreenerAt = 0L
+
+    /** Fundamentals already held, without touching the network. */
+    fun cachedFundamentals(symbol: String): Fundamentals? {
+        val key = symbol.trim().uppercase()
+        parsed[key]?.let { return it }
+        val file = pageFile(key)
+        if (!file.exists() || clock() - file.lastModified() > PAGE_MAX_AGE_MS) return null
+        return runCatching { ScreenerParser.parse(key, readPage(file), file.lastModified()) }.getOrNull()
+            ?.also { parsed[key] = it }
+    }
+
+    /**
+     * Fundamentals for [symbol]: from cache when fresh, else Screener's consolidated page,
+     * else its standalone one (companies without subsidiaries file only that).
+     */
+    suspend fun fundamentals(symbol: String, force: Boolean = false): Fundamentals? = withContext(Dispatchers.IO) {
+        val key = symbol.trim().uppercase()
+        if (!force) cachedFundamentals(key)?.let { return@withContext it }
+        for (consolidated in listOf(true, false)) {
+            val html = screener(ScreenerParser.companyUrl(key, consolidated)) ?: continue
+            val result = runCatching { ScreenerParser.parse(key, html, clock()) }.getOrNull() ?: continue
+            // A consolidated page with no quarterly numbers means there are no consolidated
+            // accounts; the standalone page has them.
+            if (consolidated && result.quarters.all { it.netProfit == null }) continue
+            runCatching { writePage(pageFile(key), html) }
+            parsed[key] = result
+            return@withContext result
+        }
+        // Stale beats nothing when the site will not answer.
+        parsed[key] ?: pageFile(key).takeIf { it.exists() }?.let { file ->
+            runCatching { ScreenerParser.parse(key, readPage(file), file.lastModified()) }.getOrNull()
+        }
+    }
+
+    /**
+     * Companies matching [query]: the bundled NSE list first (instant, offline), then
+     * Screener's search for names the list does not know.
+     */
+    suspend fun search(query: String): List<CompanyMatch> {
+        val text = query.trim()
+        if (text.length < 2) return emptyList()
+        val local = runCatching { directory.search(text, limit = 8) }.getOrDefault(emptyList())
+            .map { CompanyMatch(it.name, it.symbol) }
+        val remote = withContext(Dispatchers.IO) {
+            screener(ScreenerParser.searchUrl(text), accept = "application/json")
+                ?.let(ScreenerParser::parseSearch).orEmpty()
+        }
+        return (local + remote).distinctBy { it.symbol }.take(12)
+    }
+
+    /** The last fortnight's coverage of a company on Google News, newest first. */
+    suspend fun webNews(symbol: String, name: String?): List<WebStory> = withContext(Dispatchers.IO) {
+        val key = symbol.trim().uppercase()
+        news[key]?.let { (at, stories) -> if (clock() - at < NEWS_MAX_AGE_MS) return@withContext stories }
+        val company = name?.let(::shortName)?.takeIf { it.isNotBlank() }
+        val query = if (company != null) "\"$company\" OR \"$key\" share" else "\"$key\" NSE share"
+        val url = "https://news.google.com/rss/search?q=" +
+            URLEncoder.encode("$query when:14d", "UTF-8") + "&hl=en-IN&gl=IN&ceid=IN:en"
+        val result = try {
+            fetcher.fetch(url = url, validators = null)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "news search for $key failed", e)
+            null
+        }
+        val stories = (result as? FetchResult.Success)?.let { success ->
+            runCatching { FeedParser.parse(success.bytes).items }.getOrDefault(emptyList()).map { item ->
+                WebStory(
+                    title = FeedParser.stripPublisherSuffix(item.title, item.sourceName),
+                    source = item.sourceName,
+                    link = item.link,
+                    publishedAtMillis = item.publishedAtMillis,
+                )
+            }
+        }.orEmpty()
+            .distinctBy { it.title.lowercase() }
+            .sortedByDescending { it.publishedAtMillis ?: 0L }
+            .take(MAX_STORIES)
+        if (stories.isNotEmpty()) news[key] = clock() to stories
+        stories
+    }
+
+    /** One Screener request at a time, spaced out; the body as text, or null. */
+    private suspend fun screener(url: String, accept: String = "text/html"): String? = screenerLock.withLock {
+        val wait = lastScreenerAt + SCREENER_GAP_MS - clock()
+        if (wait > 0) delay(wait)
+        lastScreenerAt = clock()
+        val result = try {
+            fetcher.fetch(url = url, validators = null, accept = accept)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "screener fetch failed: $url", e)
+            return@withLock null
+        }
+        (result as? FetchResult.Success)?.bytes?.decodeToString()
+    }
+
+    private fun pageFile(symbol: String): File = File(File(cacheDir, "screener"), "$symbol.html.gz")
+
+    private fun readPage(file: File): String =
+        GZIPInputStream(file.inputStream()).use { it.readBytes().decodeToString() }
+
+    private fun writePage(file: File, html: String) {
+        file.parentFile?.mkdirs()
+        val tmp = File(file.parentFile, file.name + ".tmp")
+        GZIPOutputStream(tmp.outputStream()).use { it.write(html.toByteArray()) }
+        tmp.renameTo(file)
+    }
+
+    companion object {
+        private const val TAG = "ResearchRepository"
+        const val PAGE_MAX_AGE_MS = 24L * 60 * 60 * 1000
+        const val NEWS_MAX_AGE_MS = 20L * 60 * 1000
+        const val SCREENER_GAP_MS = 1_500L
+        const val MAX_STORIES = 15
+
+        /** "State Bank of India Ltd." → "State Bank of India", which is how papers write it. */
+        internal fun shortName(name: String): String =
+            name.replace(Regex("""(?i)\b(ltd|limited|ltd\.)\.?\s*$"""), "").trim().trimEnd('.', ',')
+    }
+}

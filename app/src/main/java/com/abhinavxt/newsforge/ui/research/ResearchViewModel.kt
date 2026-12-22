@@ -1,0 +1,224 @@
+@file:OptIn(kotlinx.coroutines.FlowPreview::class)
+
+package com.abhinavxt.newsforge.ui.research
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.abhinavxt.newsforge.core.desk.DeskPayload
+import com.abhinavxt.newsforge.core.quote.NseSymbolQuotes
+import com.abhinavxt.newsforge.core.quote.SymbolSnapshot
+import com.abhinavxt.newsforge.core.research.CompanyMatch
+import com.abhinavxt.newsforge.core.research.Fundamentals
+import com.abhinavxt.newsforge.core.research.Horizon
+import com.abhinavxt.newsforge.core.research.ScoreInputs
+import com.abhinavxt.newsforge.core.research.StockScore
+import com.abhinavxt.newsforge.core.research.StockScorer
+import com.abhinavxt.newsforge.core.research.Technicals
+import com.abhinavxt.newsforge.core.scan.ScanEngine
+import com.abhinavxt.newsforge.core.scan.ScanHit
+import com.abhinavxt.newsforge.core.scan.ScanRule
+import com.abhinavxt.newsforge.data.CandleRepository
+import com.abhinavxt.newsforge.data.MarketDataRepository
+import com.abhinavxt.newsforge.data.NewsRepository
+import com.abhinavxt.newsforge.data.QuoteRepository
+import com.abhinavxt.newsforge.data.ResearchRepository
+import com.abhinavxt.newsforge.data.WebStory
+import com.abhinavxt.newsforge.data.model.ScoredArticle
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/** One company's report, filled in section by section as each source answers. */
+data class StockReport(
+    val symbol: String,
+    val name: String? = null,
+    val loading: Boolean = true,
+    val snapshot: SymbolSnapshot? = null,
+    val quote: DeskPayload? = null,
+    val technicals: Technicals? = null,
+    val fundamentals: Fundamentals? = null,
+    /** True once Screener was asked and gave nothing. */
+    val fundamentalsMissing: Boolean = false,
+    val scores: Map<Horizon, StockScore> = emptyMap(),
+    val hits: List<ScanHit> = emptyList(),
+    val webNews: List<WebStory> = emptyList(),
+    val appStories: List<ScoredArticle> = emptyList(),
+    val updatedAtMillis: Long? = null,
+)
+
+data class ResearchUiState(
+    val query: String = "",
+    val matches: List<CompanyMatch> = emptyList(),
+    val searching: Boolean = false,
+    val report: StockReport? = null,
+    val followed: Set<String> = emptySet(),
+)
+
+/**
+ * Search a company, then gather everything public about it into one report: the
+ * exchange's live quote, technicals from a year of daily bars, Screener's fundamentals,
+ * the web's news and the app's own stories, and a rule-based score for each horizon.
+ */
+class ResearchViewModel(
+    initialSymbol: String?,
+    private val research: ResearchRepository,
+    private val market: MarketDataRepository,
+    private val candles: CandleRepository,
+    private val quotes: QuoteRepository,
+    private val news: NewsRepository,
+    private val clock: () -> Long = System::currentTimeMillis,
+) : ViewModel() {
+
+    private val query = MutableStateFlow("")
+    private val report = MutableStateFlow<StockReport?>(null)
+    private val searching = MutableStateFlow(false)
+    private var loadJob: Job? = null
+
+    private val matches = query
+        .map { it.trim() }
+        .distinctUntilChanged()
+        .debounce(SEARCH_DEBOUNCE_MS)
+        .mapLatest { text ->
+            if (text.length < 2) return@mapLatest emptyList()
+            searching.value = true
+            try {
+                research.search(text)
+            } finally {
+                searching.value = false
+            }
+        }
+
+    val uiState: StateFlow<ResearchUiState> = combine(
+        query,
+        matches,
+        searching,
+        report,
+        news.watchlist().map { it.toSet() },
+    ) { q, m, s, r, f -> ResearchUiState(q, if (q.isBlank()) emptyList() else m, s, r, f) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ResearchUiState())
+
+    init {
+        initialSymbol?.takeIf { it.isNotBlank() }?.let { open(it) }
+    }
+
+    fun setQuery(text: String) {
+        query.value = text
+    }
+
+    fun open(symbol: String, name: String? = null, force: Boolean = false) {
+        val key = symbol.trim().uppercase()
+        if (key.isEmpty()) return
+        query.value = ""
+        loadJob?.cancel()
+        report.value = StockReport(key, name = name)
+        loadJob = viewModelScope.launch { load(key, force) }
+    }
+
+    fun refresh() {
+        report.value?.let { open(it.symbol, it.name, force = true) }
+    }
+
+    fun close() {
+        loadJob?.cancel()
+        report.value = null
+    }
+
+    fun toggleFollow() {
+        val symbol = report.value?.symbol ?: return
+        viewModelScope.launch { news.toggleWatchlist(symbol) }
+    }
+
+    private suspend fun load(symbol: String, force: Boolean) = coroutineScope {
+        fun patch(change: (StockReport) -> StockReport) = report.update { current ->
+            if (current?.symbol == symbol) change(current) else current
+        }
+
+        val snapshotJob = async { guard { market.symbolQuote(symbol) } }
+        val barsJob = async { guard { candles.dailyBars(symbol) }.orEmpty() }
+        val fundamentalsJob = async { guard { research.fundamentals(symbol, force) } }
+        val storiesJob = async { guard { news.storiesForSymbol(symbol).first().take(MAX_APP_STORIES) }.orEmpty() }
+
+        val snapshot = snapshotJob.await()
+        val bars = barsJob.await()
+        val quote = snapshot?.let { snap ->
+            NseSymbolQuotes.toPayload(snap, guard { candles.averageDailyVolume(symbol) }, clock())
+        } ?: quotes.quotes().value[symbol]
+        val technicals = Technicals.from(bars, live = snapshot?.ltp ?: quote?.ltp)
+        val hits = if (bars.isEmpty()) {
+            emptyList()
+        } else {
+            ScanEngine.run(symbol, bars, ScanRule.BUILT_IN, newerThanMillis = clock() - FRESH_BAR_MS)
+        }
+        patch { it.copy(snapshot = snapshot, quote = quote, technicals = technicals, hits = hits) }
+        rescore(symbol)
+
+        val fundamentals = fundamentalsJob.await()
+        patch {
+            it.copy(
+                fundamentals = fundamentals,
+                fundamentalsMissing = fundamentals == null,
+                name = fundamentals?.name ?: it.name,
+            )
+        }
+        rescore(symbol)
+        val appStories = storiesJob.await()
+        patch { it.copy(appStories = appStories) }
+
+        val stories = guard { research.webNews(symbol, report.value?.name) }.orEmpty()
+        patch { it.copy(webNews = stories, loading = false, updatedAtMillis = clock()) }
+    }
+
+    private fun rescore(symbol: String) = report.update { current ->
+        if (current?.symbol != symbol) return@update current
+        val inputs = ScoreInputs(
+            symbol = symbol,
+            technicals = current.technicals,
+            snapshot = current.snapshot,
+            quote = current.quote,
+            fundamentals = current.fundamentals,
+            scanHits = current.hits,
+        )
+        current.copy(scores = StockScorer.all(inputs))
+    }
+
+    private suspend fun <T> guard(block: suspend () -> T?): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
+    }
+
+    companion object {
+        private const val SEARCH_DEBOUNCE_MS = 300L
+        private const val MAX_APP_STORIES = 6
+        private const val FRESH_BAR_MS = 5L * 24 * 60 * 60 * 1000
+
+        fun factory(
+            symbol: String?,
+            research: ResearchRepository,
+            market: MarketDataRepository,
+            candles: CandleRepository,
+            quotes: QuoteRepository,
+            news: NewsRepository,
+        ): ViewModelProvider.Factory = viewModelFactory {
+            initializer { ResearchViewModel(symbol, research, market, candles, quotes, news) }
+        }
+    }
+}

@@ -12,6 +12,7 @@ import com.abhinavxt.newsforge.data.db.CandleEntity
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -54,8 +55,26 @@ class CandleRepository(
      * Kite's adjusted bars stay the ones stored wherever the desk is in use.
      */
     private val fallback: (suspend (symbol: String, bars: Int) -> List<Candle>?)? = null,
+    /**
+     * Today's intraday bars from the exchange's price line, for readers without the desk.
+     *
+     * Tried when publishing fails, and when the desk has sent no intraday bars for
+     * [DESK_SILENT_MS] — configured but switched off. The bars carry no volume, so they
+     * never replace a desk bar that has some.
+     */
+    private val intradayFallback: (suspend (symbol: String, minutes: Int) -> List<Candle>?)? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
+
+    /** When the desk last delivered intraday bars; zero when it never has. */
+    @Volatile
+    private var deskIntradayAt = 0L
+
+    /** Per symbol and size, when the exchange's line was last fetched. */
+    private val intradayAskedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** Whether the bars in hand are the desk's or the exchange's stand-ins. */
+    val deskSilent: Boolean get() = clock() - deskIntradayAt > DESK_SILENT_MS
 
     /**
      * The stored bars for one company and size, oldest first.
@@ -85,7 +104,49 @@ class CandleRepository(
      * desk re-sends it each time it is asked. Every arrival of it is a better reading of
      * the same interval.
      */
-    suspend fun store(batches: List<CandleBatch>) = withContext(ioDispatcher) {
+    /**
+     * Daily bars for one company now, fetching from [fallback] first when the phone holds
+     * too few or they have gone stale. For research and ranking, which need an answer in
+     * this call rather than a chart that fills in when the desk replies.
+     */
+    suspend fun dailyBars(symbol: String, wanted: Int = 250): List<Candle> {
+        val key = symbol.trim().uppercase()
+        val held = series(key, CandleInterval.DAY).first()
+        val stale = held.isEmpty() || clock() - held.last().openTimeMillis > HISTORY_STALE_MS
+        if (held.size >= wanted * 3 / 4 && !stale) return held
+        // The desk first, as everywhere else: Kite's adjusted bars are the better ones.
+        // Its answer arrives on the bridge, so give it a few seconds before asking NSE.
+        if (request(key, CandleInterval.DAY)) {
+            repeat(DESK_WAIT_STEPS) {
+                kotlinx.coroutines.delay(DESK_WAIT_STEP_MS)
+                val now = series(key, CandleInterval.DAY).first()
+                if (now.size >= wanted * 3 / 4 && clock() - now.last().openTimeMillis <= HISTORY_STALE_MS) return now
+            }
+            withContext(ioDispatcher) { fetchFallback(key, defaultBars(CandleInterval.DAY)) }
+        }
+        return series(key, CandleInterval.DAY).first().ifEmpty { held }
+    }
+
+    /**
+     * The mean volume of the last [sessions] completed daily bars, or null without enough.
+     * The yardstick for an exchange quote's relative volume.
+     */
+    suspend fun averageDailyVolume(symbol: String, sessions: Int = 20): Double? {
+        val bars = series(symbol.trim().uppercase(), CandleInterval.DAY).first()
+        val dayStart = java.time.Instant.ofEpochMilli(clock()).atZone(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE)
+            .toLocalDate().atStartOfDay(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE).toInstant().toEpochMilli()
+        val done = bars.filter { it.openTimeMillis < dayStart && it.volume > 0 }.takeLast(sessions)
+        if (done.size < MIN_VOLUME_SESSIONS) return null
+        return done.map { it.volume }.average()
+    }
+
+    /** Bars from the desk. Notes that the desk is answering for intraday sizes. */
+    suspend fun store(batches: List<CandleBatch>) {
+        if (batches.any { it.interval.isIntraday && it.candles.isNotEmpty() }) deskIntradayAt = clock()
+        storeBars(batches)
+    }
+
+    private suspend fun storeBars(batches: List<CandleBatch>) = withContext(ioDispatcher) {
         if (batches.isEmpty()) return@withContext
         for (batch in batches) {
             dao.upsertAll(
@@ -139,7 +200,38 @@ class CandleRepository(
             Log.w(TAG, "candle request for $wanted: $failure")
             if (interval == CandleInterval.DAY) fetchFallback(wanted, bars)
         }
+        if (interval.isIntraday && (failure != null || deskSilent)) fetchIntradayFallback(wanted, interval)
         failure == null
+    }
+
+    /**
+     * Today's bars from [intradayFallback], stored where no desk bar with volume already is.
+     * At most once a minute per symbol and size: the line only gains a point a minute.
+     */
+    private suspend fun fetchIntradayFallback(symbol: String, interval: CandleInterval) {
+        val source = intradayFallback ?: return
+        val minutes = when (interval) {
+            CandleInterval.FIVE_MINUTE -> 5
+            CandleInterval.MINUTE -> 1
+            CandleInterval.DAY -> return
+        }
+        val key = "$symbol/${interval.wireName}"
+        val now = clock()
+        if (now - (intradayAskedAt[key] ?: 0L) < INTRADAY_ASK_GAP_MS) return
+        intradayAskedAt[key] = now
+        val fetched = try {
+            source(symbol, minutes)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "exchange intraday for $symbol failed", e)
+            null
+        }
+        if (fetched.isNullOrEmpty()) return
+        val since = fetched.first().openTimeMillis
+        val withVolume = dao.openTimesWithVolume(symbol, interval.wireName, since).toHashSet()
+        val kept = fetched.filter { it.openTimeMillis !in withVolume }
+        if (kept.isNotEmpty()) storeBars(listOf(CandleBatch(symbol, interval, kept)))
     }
 
     /** Pulls a year of daily bars from [fallback] and stores them; quiet on failure. */
@@ -153,7 +245,7 @@ class CandleRepository(
             Log.w(TAG, "fallback history for $symbol failed", e)
             null
         }
-        if (!fetched.isNullOrEmpty()) store(listOf(CandleBatch(symbol, CandleInterval.DAY, fetched)))
+        if (!fetched.isNullOrEmpty()) storeBars(listOf(CandleBatch(symbol, CandleInterval.DAY, fetched)))
     }
 
     /**
@@ -239,6 +331,16 @@ class CandleRepository(
 
         const val DAILY_KEEP_MS = 2L * 365 * 24 * 60 * 60 * 1000
         const val INTRADAY_KEEP_MS = 3L * 24 * 60 * 60 * 1000
+
+        /** A desk that has sent no intraday bars for this long is treated as off. */
+        const val DESK_SILENT_MS = 30L * 60 * 1000
+        const val INTRADAY_ASK_GAP_MS = 60_000L
+        const val MIN_VOLUME_SESSIONS = 5
+
+        /** Daily bars this old (a long weekend plus a holiday) need topping up. */
+        const val HISTORY_STALE_MS = 4L * 24 * 60 * 60 * 1000
+        private const val DESK_WAIT_STEPS = 4
+        private const val DESK_WAIT_STEP_MS = 750L
 
         const val DAILY_STALE_MS = 12L * 60 * 60 * 1000
         const val INTRADAY_STALE_MS = 5L * 60 * 1000

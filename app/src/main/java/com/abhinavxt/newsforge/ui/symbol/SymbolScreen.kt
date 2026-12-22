@@ -111,6 +111,7 @@ fun SymbolScreen(
     onRearmPriceAlert: (Long) -> Unit = {},
     signals: com.abhinavxt.newsforge.core.scan.SymbolSignals = com.abhinavxt.newsforge.core.scan.SymbolSignals(),
     planner: PlannerLevels = PlannerLevels(),
+    exchangeLive: com.abhinavxt.newsforge.core.quote.SymbolSnapshot? = null,
     riskRupees: Double = 0.0,
     maxCapital: Double = 0.0,
     onLogTrade: ((com.abhinavxt.newsforge.core.plan.TradePlan, String) -> Unit)? = null,
@@ -193,6 +194,9 @@ fun SymbolScreen(
                         SignalsCard(signals, Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp))
                     }
                 }
+            }
+            if (exchangeLive != null) {
+                item(key = "exchange-live") { ExchangeLiveCard(exchangeLive) }
             }
             if (onLogTrade != null && riskRupees > 0) {
                 item(key = "planner") {

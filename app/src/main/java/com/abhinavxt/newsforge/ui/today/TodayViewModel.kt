@@ -43,6 +43,18 @@ import kotlinx.coroutines.launch
 /** A pre-open gapper with the story behind it, if any arrived since the last close. */
 data class Gapper(val row: PreOpenRow, val headline: String?, val followed: Boolean)
 
+/** A followed stock as the exchange sees it right now. */
+data class LiveRow(
+    val symbol: String,
+    val last: Double,
+    val changePercent: Double?,
+    val aboveVwap: Boolean?,
+    val relativeVolume: Double?,
+    /** Share of the resting book on the buy side, 0–1. */
+    val buyShare: Double?,
+    val deliveryToday: Double?,
+)
+
 /** A followed stock's last-session delivery, with that session's move. */
 data class DeliveryRow(val symbol: String, val deliveryPercent: Double, val changePercent: Double?)
 
@@ -56,6 +68,8 @@ data class TodayUiState(
     val plans: List<GamePlanCard> = emptyList(),
     val blockDeals: List<BlockDeal> = emptyList(),
     val delivery: List<DeliveryRow> = emptyList(),
+    val live: List<LiveRow> = emptyList(),
+    val cue: com.abhinavxt.newsforge.core.quote.OvernightCue? = null,
     val deliveryDate: String? = null,
     val settings: TradingSettings = TradingSettings(),
     val openTrades: Int = 0,
@@ -101,13 +115,16 @@ class TodayViewModel(
     }.flowOn(Dispatchers.Default)
 
     private val marketPart = combine(
-        quotes.breadth(), quotes.movers(), market.moodInputs(), market.blockDeals(),
-    ) { breadth, movers, mood, deals ->
+        quotes.breadth(), quotes.movers(), market.moodInputs(), market.blockDeals(), market.overnightCue(),
+    ) { breadth, movers, mood, deals, cue ->
+        // Before the open the index's change is yesterday's; Gift Nifty is today's cue.
+        val preOpen = MarketClock.phase(clock()) == com.abhinavxt.newsforge.core.rank.MarketPhase.PRE_OPEN
         val reading = MarketMoods.read(
             MarketMoods.Inputs(
-                advances = breadth?.advances,
-                declines = breadth?.declines,
-                niftyChangePercent = movers?.indexChangePercent ?: breadth?.medianChangePercent,
+                advances = breadth?.advances?.takeUnless { preOpen },
+                declines = breadth?.declines?.takeUnless { preOpen },
+                niftyChangePercent = (movers?.indexChangePercent ?: breadth?.medianChangePercent)?.takeUnless { preOpen },
+                giftNiftyChangePercent = cue?.giftNiftyChangePercent,
                 vix = mood?.vix,
                 vixChangePercent = mood?.vixChange,
                 fiiNetCrore = mood?.flows?.let(com.abhinavxt.newsforge.core.market.InstitutionalFlows::fiiNet),
@@ -119,7 +136,24 @@ class TodayViewModel(
             vix = mood?.vix,
             movers = movers,
             blockDeals = deals,
+            cue = cue,
         )
+    }
+
+    private val livePart = combine(followed, quotes.quotes(), market.snapshots()) { f, book, snaps ->
+        f.mapNotNull { symbol ->
+            val quote = book[symbol] ?: return@mapNotNull null
+            val last = quote.ltp ?: return@mapNotNull null
+            LiveRow(
+                symbol = symbol,
+                last = last,
+                changePercent = quote.changePercent,
+                aboveVwap = quote.aboveVwap,
+                relativeVolume = quote.relativeVolume,
+                buyShare = snaps[symbol]?.buyShare,
+                deliveryToday = snaps[symbol]?.deliveryPercent,
+            )
+        }.sortedByDescending { it.relativeVolume ?: 0.0 }
     }
 
     private val preOpenPart = combine(market.preOpenSnapshot(), stories, followed) { snapshot, storyList, f ->
@@ -147,7 +181,7 @@ class TodayViewModel(
     }
 
     val uiState: StateFlow<TodayUiState> = combine(
-        marketPart, preOpenPart, plans, deliveryPart,
+        combine(marketPart, livePart) { base, live -> base.copy(live = live) }, preOpenPart, plans, deliveryPart,
         combine(trading.settings, trading.journal, refreshing) { s, j, r -> Triple(s, j, r) },
     ) { base, (snapshot, gappers), planList, (deliveryRows, flags: TradeFlags), (settings, journal, busy) ->
         base.copy(
@@ -176,9 +210,11 @@ class TodayViewModel(
         viewModelScope.launch {
             try {
                 runCatching { market.refreshPreOpen() }
+                runCatching { market.refreshCue(force) }
                 runCatching { market.refreshMood(force) }
                 runCatching { market.refreshBlockDeals() }
                 runCatching { quotes.refresh(news.pricedSymbols()) }
+                runCatching { quotes.refreshLive(news.watchlistSymbols().keys, minGapMillis = if (force) 30_000L else 120_000L) }
                 runCatching { market.refreshFlags(force) }
                 runCatching { candles.warm(news.watchlistSymbols().keys.toList(), max = WARM_ON_OPEN) }
             } finally {

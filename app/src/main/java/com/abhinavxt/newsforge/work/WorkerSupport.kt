@@ -246,7 +246,26 @@ internal suspend fun syncQuotes(container: AppContainer) {
             container.priceAlertRepository.armed().map { it.symbol }
     } ?: return
     tolerate(TAG_QUOTES, "exchange quotes") { container.quoteRepository.refresh(wanted) }
+    tolerate(TAG_QUOTES, "live quotes") { syncLiveQuotes(container) }
     tolerate(TAG_QUOTES, "price alerts") { checkPriceAlerts(container) }
+}
+
+/**
+ * Full quotes — VWAP, relative volume — from the exchange for names the desk is not
+ * covering, during the session.
+ *
+ * Alert names first, since a VWAP or volume alert cannot fire on the index list's quote,
+ * then followed names. Skips anything with a live desk quote: the desk's is better and
+ * the exchange's request would be spent for nothing.
+ */
+internal suspend fun syncLiveQuotes(container: AppContainer) {
+    val now = System.currentTimeMillis()
+    if (com.abhinavxt.newsforge.core.rank.MarketClock.phase(now) != com.abhinavxt.newsforge.core.rank.MarketPhase.OPEN) return
+    val desk = container.deskRepository.latestQuotes().first().keys
+    val alerting = container.priceAlertRepository.armed().map { it.symbol }
+    val followed = container.repository.watchlistSymbols().keys
+    val wanted = (alerting + followed).map { it.uppercase() }.distinct().filter { it !in desk }
+    container.quoteRepository.refreshLive(wanted)
 }
 
 /**
@@ -500,7 +519,9 @@ internal suspend fun postLiveSetups(container: AppContainer) {
             val hit = com.abhinavxt.newsforge.core.scan.Intraday.rangeBreak(symbol, today, now) ?: continue
             val key = com.abhinavxt.newsforge.core.scan.Intraday.rangeAlertKey(day, symbol, hit.up)
             if (key in notified) continue
-            val volume = hit.volumeMultiple?.let { String.format(java.util.Locale.US, " on %.1f× volume", it) }.orEmpty()
+            // Exchange bars carry no volume, so there was nothing to confirm with; say so.
+            val volume = hit.volumeMultiple?.let { String.format(java.util.Locale.US, " on %.1f× volume", it) }
+                ?: " (exchange bars: no volume check)"
             val title = "$symbol ${if (hit.up) "broke above" else "broke below"} its opening range"
             val detail = String.format(
                 java.util.Locale.US, "5-min close ₹%,.2f %s the first 15 minutes' %s of ₹%,.2f%s.",

@@ -143,4 +143,64 @@ object NseJson {
     } catch (e: JSONException) {
         emptyList()
     }
+
+    /**
+     * The first object of the array under [arrayKey], its nested sections merged into one
+     * flat map: the quote page answers `{"equityResponse":[{"metaData":{…},"tradeInfo":{…}}]}`.
+     * Top-level scalars of that object are kept too. On a key in two sections the first
+     * section's value wins.
+     */
+    fun flattenFirst(bytes: ByteArray, arrayKey: String): Map<String, String?> = try {
+        val root = JSONObject(bytes.toString(Charsets.UTF_8).trim())
+        val first = root.optJSONArray(arrayKey)?.optJSONObject(0) ?: return emptyMap()
+        val out = HashMap<String, String?>()
+        for (key in first.keys()) {
+            when (val value = first.opt(key)) {
+                is JSONObject -> for (inner in value.keys()) {
+                    val v = value.opt(inner)
+                    if (v !is JSONObject && v !is JSONArray && !out.containsKey(inner)) {
+                        out[inner] = if (value.isNull(inner)) null else v.toString()
+                    }
+                }
+                is JSONArray -> Unit
+                else -> out.putIfAbsent(key, if (first.isNull(key)) null else value.toString())
+            }
+        }
+        out
+    } catch (e: JSONException) {
+        emptyMap()
+    }
+
+    /** `{"grapthData":[[millis, price, phase, …], …]}` — NSE's spelling — as points. */
+    fun graphPoints(bytes: ByteArray): List<com.abhinavxt.newsforge.core.quote.NseIntradayBars.Point> = try {
+        val root = JSONObject(bytes.toString(Charsets.UTF_8).trim())
+        val array = root.optJSONArray("grapthData") ?: root.optJSONArray("graphData") ?: JSONArray()
+        (0 until array.length()).mapNotNull { i ->
+            val point = array.optJSONArray(i) ?: return@mapNotNull null
+            val at = point.optLong(0, -1L).takeIf { it > 0 } ?: return@mapNotNull null
+            val price = point.optDouble(1, Double.NaN).takeIf { it.isFinite() } ?: return@mapNotNull null
+            com.abhinavxt.newsforge.core.quote.NseIntradayBars.Point(at, price, point.optString(2, "").ifEmpty { null })
+        }
+    } catch (e: JSONException) {
+        emptyList()
+    }
+
+    /** Gift Nifty's last price and change, and USD/INR, from the home page's cue call. */
+    fun overnightCue(bytes: ByteArray): com.abhinavxt.newsforge.core.quote.OvernightCue? = try {
+        val data = JSONObject(bytes.toString(Charsets.UTF_8).trim()).optJSONObject("data")
+        val gift = data?.optJSONObject("giftNifty")
+        val usd = data?.optJSONObject("usdInr")
+        if (gift == null && usd == null) {
+            null
+        } else {
+            com.abhinavxt.newsforge.core.quote.OvernightCue(
+                giftNifty = gift?.optDouble("lastprice", Double.NaN)?.takeIf { it.isFinite() && it > 0 },
+                giftNiftyChangePercent = gift?.optDouble("perchange", Double.NaN)?.takeIf { it.isFinite() },
+                usdInr = usd?.optString("ltp")?.toDoubleOrNull(),
+                stampedAt = gift?.optString("timestmp")?.takeIf { it.isNotBlank() },
+            )
+        }
+    } catch (e: JSONException) {
+        null
+    }
 }

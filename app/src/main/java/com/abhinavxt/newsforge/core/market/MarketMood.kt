@@ -34,6 +34,11 @@ object MarketMoods {
         val vixChangePercent: Double?,
         /** Net FII/FPI cash-market flow, ₹ crore, last reported day. */
         val fiiNetCrore: Double?,
+        /**
+         * Gift Nifty's move, read in place of the index before the open, when the index's
+         * own change is still yesterday's.
+         */
+        val giftNiftyChangePercent: Double? = null,
     )
 
     fun read(inputs: Inputs): MoodReading? {
@@ -56,6 +61,13 @@ object MarketMoods {
                 else -> 0
             }
             reasons += "Index ${"%+.2f".format(Locale.US, change)}%" to point
+        } ?: inputs.giftNiftyChangePercent?.let { change ->
+            val point = when {
+                change >= 0.3 -> 1
+                change <= -0.3 -> -1
+                else -> 0
+            }
+            reasons += "Gift Nifty ${"%+.2f".format(Locale.US, change)}%" to point
         }
         inputs.vix?.let { vix ->
             val rising = (inputs.vixChangePercent ?: 0.0) >= 5.0

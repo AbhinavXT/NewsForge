@@ -58,7 +58,69 @@ class QuoteRepository(
      * say so without standing up the whole lexicon.
      */
     private val sectorOf: (String) -> Sector? = SeedSymbols.SECTORS::sectorOf,
+    /**
+     * One stock's full quote from the exchange's quote page — VWAP, relative volume — for
+     * readers without the desk. Null in tests and wherever only the index list is wanted.
+     */
+    private val symbolSource: (suspend (String) -> DeskPayload?)? = null,
 ) {
+
+    /** Quote-page quotes, overlaid on the index list's thinner ones; see [refreshLive]. */
+    private val live = java.util.concurrent.ConcurrentHashMap<String, DeskPayload>()
+
+    /** When each symbol's quote-page quote was last asked for. */
+    private val liveAskedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /**
+     * Fetches the full quote for up to [max] of [symbols], each at most every [minGapMillis].
+     *
+     * The index list says where a stock trades; this says where it trades against VWAP
+     * and how busy it is, which every intraday read in the app wants and which otherwise
+     * only the desk supplied. One request per stock, so it is spent on what the reader
+     * follows or is looking at, not on the whole index.
+     */
+    suspend fun refreshLive(
+        symbols: Collection<String>,
+        max: Int = LIVE_PER_PASS,
+        minGapMillis: Long = LIVE_GAP_MS,
+    ) {
+        val source = symbolSource ?: return
+        val now = clock()
+        val due = symbols.map { it.trim().uppercase() }.distinct()
+            .filter { now - (liveAskedAt[it] ?: 0L) >= minGapMillis }
+            .take(max)
+        if (due.isEmpty()) return
+        withContext(ioDispatcher) {
+            for (symbol in due) {
+                liveAskedAt[symbol] = now
+                val quote = try {
+                    source(symbol)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "live quote for $symbol failed", e)
+                    null
+                } ?: continue
+                live[symbol] = quote
+            }
+            state.value = overlay(state.value)
+        }
+    }
+
+    /** The index list's quotes with any fresher quote-page quote laid over them. */
+    private fun overlay(base: Map<String, DeskPayload>): Map<String, DeskPayload> {
+        val now = clock()
+        live.entries.removeAll { now - (it.value.timestampMillis ?: 0L) > LIVE_KEEP_MS }
+        if (live.isEmpty()) return base
+        val out = HashMap(base)
+        for ((symbol, quote) in live) {
+            val held = out[symbol]
+            if (held == null || (quote.timestampMillis ?: 0L) >= (held.timestampMillis ?: 0L) - LIVE_TOLERANCE_MS) {
+                out[symbol] = quote
+            }
+        }
+        return out
+    }
 
     private val state = MutableStateFlow<Map<String, DeskPayload>>(emptyMap())
     private val breadthState = MutableStateFlow<MarketBreadth?>(null)
@@ -159,7 +221,7 @@ class QuoteRepository(
                 // Replaced rather than merged. A symbol that has dropped out of the index
                 // or out of the news should stop having a price, not keep the last one it
                 // had — which would go on ageing invisibly behind a fresh-looking map.
-                state.value = quotes.associateBy { it.symbol }
+                state.value = overlay(quotes.associateBy { it.symbol })
                 // Left alone on a response too short to measure, rather than blanked: a
                 // momentary bad response should not make the market context flicker away
                 // and back on a screen somebody is reading.
@@ -184,5 +246,11 @@ class QuoteRepository(
          * returns the same numbers and spends the request anyway.
          */
         const val MIN_GAP_MS = 60_000L
+        const val LIVE_PER_PASS = 12
+        const val LIVE_GAP_MS = 2L * 60 * 1000
+        /** A quote-page quote older than this gives way to the index list's. */
+        const val LIVE_KEEP_MS = 15L * 60 * 1000
+        /** The two calls are stamped a few seconds apart; the richer one wins a near tie. */
+        const val LIVE_TOLERANCE_MS = 90_000L
     }
 }

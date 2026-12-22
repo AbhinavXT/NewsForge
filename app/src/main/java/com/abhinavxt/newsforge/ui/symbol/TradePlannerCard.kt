@@ -47,6 +47,8 @@ data class PlannerLevels(
     val blockBottom: Double? = null,
     val atr: Double? = null,
     val deliveryPercent: Double? = null,
+    /** Today's delivery so far, from the exchange's quote page. */
+    val deliveryToday: Double? = null,
     val warnings: List<BuyerWarning> = emptyList(),
 )
 
@@ -89,9 +91,12 @@ fun TradePlannerCard(
     NfCard(modifier = modifier.padding(horizontal = ScreenGutter, vertical = 6.dp), contentPadding = PaddingValues(14.dp)) {
         Eyebrow("Trade planner · risk ₹%,.0f".format(Locale.US, riskRupees))
         if (levels.warnings.isNotEmpty()) WarningPills(levels.warnings, Modifier.padding(top = 8.dp))
-        levels.deliveryPercent?.let {
+        listOfNotNull(
+            levels.deliveryToday?.let { "Today %.0f%% delivered so far".format(Locale.US, it) },
+            levels.deliveryPercent?.let { "last session %.0f%%".format(Locale.US, it) },
+        ).takeIf { it.isNotEmpty() }?.joinToString(" · ")?.replaceFirstChar { it.uppercase() }?.let {
             Text(
-                "Last session %.0f%% delivered".format(Locale.US, it),
+                it,
                 style = MaterialTheme.typography.labelSmall,
                 color = Chalk500,
                 modifier = Modifier.padding(top = 6.dp),

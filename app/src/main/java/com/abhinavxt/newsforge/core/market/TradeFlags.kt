@@ -101,6 +101,33 @@ object TradeFlagParser {
 
 object BuyerWarnings {
 
+    /** Within this many per cent of a circuit limit, a stock can freeze with you in it. */
+    const val NEAR_CIRCUIT_PERCENT = 2.0
+
+    /** A warning when the live price is close to its upper or lower circuit. */
+    fun circuit(snapshot: com.abhinavxt.newsforge.core.quote.SymbolSnapshot?): List<BuyerWarning> {
+        snapshot ?: return emptyList()
+        val up = snapshot.toUpperCircuitPercent
+        val down = snapshot.toLowerCircuitPercent
+        return when {
+            up != null && up <= NEAR_CIRCUIT_PERCENT -> listOf(
+                BuyerWarning(
+                    "Near upper circuit",
+                    String.format(java.util.Locale.US, "%.1f %% below its limit of ₹%,.2f: buyers can get stuck at the top.", up, snapshot.bandHigh),
+                    WarningLevel.DANGER,
+                )
+            )
+            down != null && down <= NEAR_CIRCUIT_PERCENT -> listOf(
+                BuyerWarning(
+                    "Near lower circuit",
+                    String.format(java.util.Locale.US, "%.1f %% above its limit of ₹%,.2f: it can freeze with no buyers.", down, snapshot.bandLow),
+                    WarningLevel.DANGER,
+                )
+            )
+            else -> emptyList()
+        }
+    }
+
     /** Results this close are a coin toss held overnight, whatever the chart says. */
     const val EVENT_DAYS = 2L
     private const val DAY_MS = 24L * 60 * 60 * 1000

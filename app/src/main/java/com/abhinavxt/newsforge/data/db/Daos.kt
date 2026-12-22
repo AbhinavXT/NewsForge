@@ -651,6 +651,13 @@ interface CandleDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(candles: List<CandleEntity>)
 
+    /** Open times of bars that carry volume: the desk's, which an exchange bar must not replace. */
+    @Query(
+        "SELECT openTimeMillis FROM candle WHERE symbol = :symbol AND interval = :interval " +
+            "AND openTimeMillis >= :since AND volume > 0"
+    )
+    suspend fun openTimesWithVolume(symbol: String, interval: String, since: Long): List<Long>
+
     @Query("SELECT MAX(openTimeMillis) FROM candle WHERE symbol = :symbol AND interval = :interval")
     suspend fun newestOpenTime(symbol: String, interval: String): Long?
 

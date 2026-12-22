@@ -32,6 +32,12 @@ sealed interface Detail {
     /** Trades logged from the planner, and how each setup has paid. */
     data object Journal : Detail
 
+    /** One company's public-data report; an empty symbol opens on the search box. */
+    data class Research(val symbol: String = "") : Detail
+
+    /** A universe of stocks ranked on a rule-based score. */
+    data object Rankings : Detail
+
     /** An article opened in the in-app reader. */
     data class Reader(val url: String) : Detail
 

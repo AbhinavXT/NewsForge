@@ -151,6 +151,7 @@ fun NewsForgeRoot(
     marketDataRepository: com.abhinavxt.newsforge.data.MarketDataRepository,
     scanPreferences: com.abhinavxt.newsforge.data.ScanPreferences,
     tradingPreferences: com.abhinavxt.newsforge.data.TradingPreferences,
+    researchRepository: com.abhinavxt.newsforge.data.ResearchRepository,
     openSymbol: String? = null,
     onSymbolConsumed: () -> Unit = {},
     openDesk: Boolean = false,
@@ -326,8 +327,10 @@ fun NewsForgeRoot(
                                 directory = symbolDirectory,
                                 symbol = detail.symbol,
                                 flags = marketDataRepository.tradeFlags(),
+                                snapshots = marketDataRepository.snapshots(),
                             ),
                         )
+                        val exchangeLive by symbolViewModel.snapshotState.collectAsStateWithLifecycle()
                         val plannerLevels by symbolViewModel.plannerState.collectAsStateWithLifecycle()
                         val tradingSettings by tradingPreferences.settings.collectAsStateWithLifecycle()
                         LaunchedEffect(Unit) { runCatching { marketDataRepository.refreshFlags() } }
@@ -363,6 +366,7 @@ fun NewsForgeRoot(
                             onRearmPriceAlert = symbolViewModel::rearmPriceAlert,
                             signals = symbolSignals,
                             planner = plannerLevels,
+                            exchangeLive = exchangeLive,
                             riskRupees = tradingSettings.riskRupees,
                             maxCapital = tradingSettings.maxCapital,
                             onLogTrade = { plan, setup ->
@@ -542,6 +546,58 @@ fun NewsForgeRoot(
                         )
                     }
 
+                    is Detail.Research -> {
+                        val researchViewModel: com.abhinavxt.newsforge.ui.research.ResearchViewModel = viewModel(
+                            key = "research-${detail.symbol}",
+                            factory = com.abhinavxt.newsforge.ui.research.ResearchViewModel.factory(
+                                symbol = detail.symbol,
+                                research = researchRepository,
+                                market = marketDataRepository,
+                                candles = candleRepository,
+                                quotes = quoteRepository,
+                                news = repository,
+                            ),
+                        )
+                        val research by researchViewModel.uiState.collectAsStateWithLifecycle()
+                        com.abhinavxt.newsforge.ui.research.ResearchScreen(
+                            state = research,
+                            onQueryChange = researchViewModel::setQuery,
+                            onOpenCompany = { symbol, name -> researchViewModel.open(symbol, name) },
+                            onCloseReport = researchViewModel::close,
+                            onRefresh = researchViewModel::refresh,
+                            onToggleFollow = researchViewModel::toggleFollow,
+                            onOpenSymbol = pushSymbol,
+                            // Google News links are redirects the reader cannot follow.
+                            onOpenLink = { link ->
+                                if (link.contains("news.google.com")) Links.open(context, link) else openLink(link)
+                            },
+                            onOpenRankings = { nav = Nav.push(nav, Detail.Rankings) },
+                            onBack = { Nav.pop(nav)?.let { nav = it } },
+                        )
+                    }
+
+                    is Detail.Rankings -> {
+                        val rankingViewModel: com.abhinavxt.newsforge.ui.research.RankingViewModel = viewModel(
+                            factory = com.abhinavxt.newsforge.ui.research.RankingViewModel.factory(
+                                research = researchRepository,
+                                market = marketDataRepository,
+                                candles = candleRepository,
+                                quotes = quoteRepository,
+                                news = repository,
+                            ),
+                        )
+                        val ranking by rankingViewModel.uiState.collectAsStateWithLifecycle()
+                        com.abhinavxt.newsforge.ui.research.RankingScreen(
+                            state = ranking,
+                            onSetUniverse = rankingViewModel::setUniverse,
+                            onSetHorizon = rankingViewModel::setHorizon,
+                            onRerun = rankingViewModel::run,
+                            onOpenResearch = { symbol -> nav = Nav.push(nav, Detail.Research(symbol)) },
+                            onOpenSearch = { nav = Nav.push(nav, Detail.Research()) },
+                            onBack = { Nav.pop(nav)?.let { nav = it } },
+                        )
+                    }
+
                     is Detail.Journal -> {
                         val journal by tradingPreferences.journal.collectAsStateWithLifecycle()
                         val exchangeQuotes by quoteRepository.quotes().collectAsStateWithLifecycle()
@@ -586,6 +642,8 @@ fun NewsForgeRoot(
                             onOpenBoard = { nav = Nav.push(nav, Detail.Board) },
                             onOpenScans = { nav = Nav.push(nav, Detail.Scans) },
                             onOpenToday = { nav = Nav.push(nav, Detail.Today) },
+                            onOpenResearch = { nav = Nav.push(nav, Detail.Research()) },
+                            onOpenRankings = { nav = Nav.push(nav, Detail.Rankings) },
                             onToggleWatchlist = feedViewModel::toggleWatchlistOnly,
                             onSelectSymbol = feedViewModel::setSymbol,
                             onToggleSymbol = feedViewModel::toggleWatchlist,
@@ -931,6 +989,8 @@ private val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, Str
                         is Detail.Scans -> add("${tab.name}:SCANS:")
                         is Detail.Today -> add("${tab.name}:TODAY:")
                         is Detail.Journal -> add("${tab.name}:JOURNAL:")
+                        is Detail.Research -> add("${tab.name}:RESEARCH:${detail.symbol}")
+                        is Detail.Rankings -> add("${tab.name}:RANKINGS:")
                         // The URL's own colons are safe: the split below stops at three parts.
                         is Detail.Reader -> add("${tab.name}:READER:${detail.url}")
                         is Detail.CatchUp -> add("${tab.name}:CATCHUP:")
@@ -956,6 +1016,8 @@ private val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, Str
                 "SCANS" -> Detail.Scans
                 "TODAY" -> Detail.Today
                 "JOURNAL" -> Detail.Journal
+                "RESEARCH" -> Detail.Research(parts[2])
+                "RANKINGS" -> Detail.Rankings
                 "READER" -> Detail.Reader(parts[2])
                 "CATCHUP" -> Detail.CatchUp
                 else -> continue

@@ -1,0 +1,206 @@
+package com.abhinavxt.newsforge.core.research
+
+import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
+
+/** One quarter's headline numbers, in ₹ crore. */
+data class Quarter(
+    val period: String,
+    /** "Sales" for most companies, "Revenue" for banks. */
+    val sales: Double?,
+    val netProfit: Double?,
+)
+
+/**
+ * A company's fundamentals as Screener.in publishes them on its public company page.
+ *
+ * Every field is optional: banks have no sales line, new listings have no ten-year growth,
+ * and a page that changes its layout should cost a field, not the whole report.
+ */
+data class Fundamentals(
+    val symbol: String,
+    val name: String?,
+    val about: String?,
+    val broadIndustry: String?,
+    val industry: String?,
+    val marketCapCrore: Double?,
+    val price: Double?,
+    val yearHigh: Double?,
+    val yearLow: Double?,
+    val pe: Double?,
+    val bookValue: Double?,
+    val dividendYield: Double?,
+    val roce: Double?,
+    val roe: Double?,
+    /** Compounded growth tables, keyed by period label ("10 Years", "5 Years", "3 Years", "TTM"). */
+    val salesGrowth: Map<String, Double> = emptyMap(),
+    val profitGrowth: Map<String, Double> = emptyMap(),
+    val priceCagr: Map<String, Double> = emptyMap(),
+    val roeHistory: Map<String, Double> = emptyMap(),
+    /** Latest quarter's holdings, in per cent. */
+    val promoterHolding: Double?,
+    /** Points the promoters' stake moved over the last four quarters on the page. */
+    val promoterChange: Double?,
+    val fiiHolding: Double?,
+    val diiHolding: Double?,
+    /** Oldest first, at most [ScreenerParser.QUARTERS] of them. */
+    val quarters: List<Quarter> = emptyList(),
+    val pros: List<String> = emptyList(),
+    val cons: List<String> = emptyList(),
+    val fetchedAtMillis: Long,
+) {
+    /** Price to book, from the page's own price and book value. */
+    val priceToBook: Double?
+        get() = if (price != null && bookValue != null && bookValue > 0) price / bookValue else null
+
+    /** Latest quarter's net profit against the same quarter a year earlier, in per cent. */
+    val profitYoY: Double? get() = yoy { it.netProfit }
+
+    val salesYoY: Double? get() = yoy { it.sales }
+
+    private fun yoy(pick: (Quarter) -> Double?): Double? {
+        if (quarters.size < 5) return null
+        val now = pick(quarters.last()) ?: return null
+        val then = pick(quarters[quarters.size - 5]) ?: return null
+        if (then <= 0) return null
+        return (now - then) / then * 100.0
+    }
+
+    fun growth3y(table: Map<String, Double>): Double? = table["3 Years"]
+}
+
+/** A match from Screener's company search. */
+data class CompanyMatch(val name: String, val symbol: String)
+
+/**
+ * Reads Screener.in's company page.
+ *
+ * The page is server-rendered HTML with stable ids per section (`#top-ratios`, `#quarters`,
+ * `#shareholding`) and a few classed blocks (`.pros`, `.cons`, `.ranges-table`). Lookups go
+ * by those, and by a row's own label, never by position on the page.
+ */
+object ScreenerParser {
+
+    const val QUARTERS = 8
+
+    fun companyUrl(symbol: String, consolidated: Boolean = true): String =
+        "https://www.screener.in/company/${symbol.trim().uppercase()}/" + if (consolidated) "consolidated/" else ""
+
+    fun searchUrl(query: String): String =
+        "https://www.screener.in/api/company/search/?q=" + java.net.URLEncoder.encode(query.trim(), "UTF-8")
+
+    fun parse(symbol: String, html: String, nowMillis: Long): Fundamentals? {
+        val doc = Jsoup.parse(html, "https://www.screener.in/")
+        val ratios = topRatios(doc)
+        // A page without the ratio list is not a company page (a 404 or a login wall).
+        if (ratios.isEmpty()) return null
+        val highLow = doc.select("#top-ratios li").firstOrNull { label(it) == "High / Low" }
+            ?.select(".number")?.map { number(it.text()) }
+        val holdings = shareholding(doc)
+        return Fundamentals(
+            symbol = symbol.trim().uppercase(),
+            name = doc.selectFirst("h1")?.text()?.trim()?.takeIf { it.isNotEmpty() },
+            about = doc.selectFirst(".company-profile .about")?.let { about ->
+                about.select("sup").remove()
+                about.text().trim().takeIf { it.isNotEmpty() }
+            },
+            broadIndustry = doc.selectFirst("a[title=Broad Industry]")?.text()?.trim(),
+            industry = doc.selectFirst("a[title=Industry]")?.text()?.trim(),
+            marketCapCrore = ratios["Market Cap"],
+            price = ratios["Current Price"],
+            yearHigh = highLow?.getOrNull(0),
+            yearLow = highLow?.getOrNull(1),
+            pe = ratios["Stock P/E"],
+            bookValue = ratios["Book Value"],
+            dividendYield = ratios["Dividend Yield"],
+            roce = ratios["ROCE"],
+            roe = ratios["ROE"],
+            salesGrowth = ranges(doc, "Compounded Sales Growth"),
+            profitGrowth = ranges(doc, "Compounded Profit Growth"),
+            priceCagr = ranges(doc, "Stock Price CAGR"),
+            roeHistory = ranges(doc, "Return on Equity"),
+            promoterHolding = holdings["Promoters"]?.lastOrNull(),
+            promoterChange = holdings["Promoters"]?.let { row ->
+                if (row.size >= 5) row.last() - row[row.size - 5] else null
+            },
+            fiiHolding = holdings["FIIs"]?.lastOrNull(),
+            diiHolding = holdings["DIIs"]?.lastOrNull(),
+            quarters = quarters(doc),
+            pros = doc.select(".pros li").map { it.text().trim() }.filter { it.isNotEmpty() },
+            cons = doc.select(".cons li").map { it.text().trim() }.filter { it.isNotEmpty() },
+            fetchedAtMillis = nowMillis,
+        )
+    }
+
+    /** Screener's search answer: `[{"name": …, "url": "/company/TCS/consolidated/"}]`. */
+    fun parseSearch(json: String): List<CompanyMatch> {
+        val array = runCatching { org.json.JSONArray(json) }.getOrNull() ?: return emptyList()
+        return (0 until array.length()).mapNotNull { i ->
+            val item = array.optJSONObject(i) ?: return@mapNotNull null
+            val name = item.optString("name").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val symbol = symbolFromUrl(item.optString("url")) ?: return@mapNotNull null
+            CompanyMatch(name, symbol)
+        }
+    }
+
+    /**
+     * The ticker in a company link. A BSE-only company is filed under its numeric code,
+     * which no NSE call understands, so those are dropped.
+     */
+    internal fun symbolFromUrl(url: String): String? {
+        val parts = url.trim('/').split('/')
+        if (parts.size < 2 || parts[0] != "company") return null
+        return parts[1].uppercase().takeIf { it.isNotEmpty() && !it.all(Char::isDigit) }
+    }
+
+    private fun topRatios(doc: Document): Map<String, Double> =
+        doc.select("#top-ratios li").mapNotNull { li ->
+            val value = li.selectFirst(".number")?.text()?.let(::number) ?: return@mapNotNull null
+            label(li) to value
+        }.toMap()
+
+    private fun label(li: Element): String = li.selectFirst(".name")?.text()?.trim().orEmpty()
+
+    private fun ranges(doc: Document, title: String): Map<String, Double> {
+        val table = doc.select("table.ranges-table").firstOrNull { it.selectFirst("th")?.text()?.trim() == title }
+            ?: return emptyMap()
+        return table.select("tr").mapNotNull { tr ->
+            val cells = tr.select("td")
+            if (cells.size < 2) return@mapNotNull null
+            val value = number(cells[1].text()) ?: return@mapNotNull null
+            cells[0].text().trim().removeSuffix(":") to value
+        }.toMap()
+    }
+
+    /** Each holder class's row of quarterly percentages, oldest first. */
+    private fun shareholding(doc: Document): Map<String, List<Double>> {
+        val table = doc.selectFirst("#shareholding table") ?: return emptyMap()
+        return rows(table).mapValues { (_, cells) -> cells.mapNotNull { it } }
+    }
+
+    private fun quarters(doc: Document): List<Quarter> {
+        val table = doc.selectFirst("#quarters table") ?: return emptyList()
+        val periods = table.select("thead th").drop(1).map { it.text().trim() }
+        val rows = rows(table)
+        val sales = rows["Sales"] ?: rows["Revenue"]
+        val profit = rows["Net Profit"]
+        return periods.indices.map { i ->
+            Quarter(periods[i], sales?.getOrNull(i), profit?.getOrNull(i))
+        }.takeLast(QUARTERS)
+    }
+
+    /** A table's body rows by their label, with the label's "+" expander stripped. */
+    private fun rows(table: Element): Map<String, List<Double?>> =
+        table.select("tbody tr").mapNotNull { tr ->
+            val cells = tr.select("td")
+            if (cells.isEmpty()) return@mapNotNull null
+            val name = cells[0].text().replace('\u00a0', ' ').removeSuffix("+").trim()
+            name to cells.drop(1).map { number(it.text()) }
+        }.toMap()
+
+    /** "10,02,646", "1.60", "+27%", "-2,273" → a number; anything else → null. */
+    internal fun number(raw: String): Double? =
+        raw.replace(",", "").replace("%", "").replace("₹", "").replace('\u00a0', ' ').trim()
+            .removePrefix("+").toDoubleOrNull()
+}

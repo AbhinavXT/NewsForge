@@ -90,6 +90,8 @@ class AppContainer(context: Context) {
             publish = { line -> deskRepository.send(line) },
             // The exchange's own history, only when the desk cannot be asked at all.
             fallback = { symbol, bars -> marketDataRepository.history(symbol, bars) },
+            // And today's bars from the exchange's price line when the desk is silent.
+            intradayFallback = { symbol, minutes -> marketDataRepository.intraday(symbol, minutes) },
         )
     }
 
@@ -105,6 +107,11 @@ class AppContainer(context: Context) {
     }
 
     val symbolDirectory: SymbolDirectory by lazy { SymbolDirectory(appContext) }
+
+    /** Screener.in fundamentals and Google News, for the research report and rankings. */
+    val researchRepository: com.abhinavxt.newsforge.data.ResearchRepository by lazy {
+        com.abhinavxt.newsforge.data.ResearchRepository(fetcher, symbolDirectory, appContext.cacheDir)
+    }
 
     val readerRepository: ReaderRepository by lazy {
         ReaderRepository(fetcher, database.readerDao())
@@ -122,7 +129,21 @@ class AppContainer(context: Context) {
     fun lexicon(): SymbolLexicon = SymbolLexiconProvider.lexicon(appContext)
 
     val quoteRepository: QuoteRepository by lazy {
-        QuoteRepository(fetcher, history = priceHistoryRepository, volume = volumeHistoryRepository)
+        QuoteRepository(
+            fetcher,
+            history = priceHistoryRepository,
+            volume = volumeHistoryRepository,
+            // The exchange's quote page: VWAP and relative volume without the desk.
+            symbolSource = { symbol ->
+                marketDataRepository.symbolQuote(symbol)?.let { snapshot ->
+                    com.abhinavxt.newsforge.core.quote.NseSymbolQuotes.toPayload(
+                        snapshot,
+                        candleRepository.averageDailyVolume(symbol),
+                        System.currentTimeMillis(),
+                    )
+                }
+            },
+        )
     }
 
     val deskRepository: DeskRepository by lazy {

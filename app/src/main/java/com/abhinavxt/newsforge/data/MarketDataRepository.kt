@@ -119,6 +119,44 @@ class MarketDataRepository(
     fun moodInputs(): kotlinx.coroutines.flow.StateFlow<MoodInputsPart?> = moodState
     fun blockDeals(): kotlinx.coroutines.flow.StateFlow<List<BlockDeal>> = blockState
 
+    private val cueState = kotlinx.coroutines.flow.MutableStateFlow<com.abhinavxt.newsforge.core.quote.OvernightCue?>(null)
+    private val snapshotState =
+        kotlinx.coroutines.flow.MutableStateFlow<Map<String, com.abhinavxt.newsforge.core.quote.SymbolSnapshot>>(emptyMap())
+
+    fun overnightCue(): kotlinx.coroutines.flow.StateFlow<com.abhinavxt.newsforge.core.quote.OvernightCue?> = cueState
+
+    /** The latest quote-page snapshot per symbol: VWAP, book, delivery, band. */
+    fun snapshots(): kotlinx.coroutines.flow.StateFlow<Map<String, com.abhinavxt.newsforge.core.quote.SymbolSnapshot>> =
+        snapshotState
+
+    /** One stock's live quote from NSE's quote page, kept in [snapshots]. */
+    suspend fun symbolQuote(symbol: String): com.abhinavxt.newsforge.core.quote.SymbolSnapshot? = withContext(Dispatchers.IO) {
+        val bytes = get(com.abhinavxt.newsforge.core.quote.NseSymbolQuotes.url(symbol)) ?: return@withContext null
+        val snapshot = com.abhinavxt.newsforge.core.quote.NseSymbolQuotes.parse(NseJson.flattenFirst(bytes, "equityResponse"))
+            ?: return@withContext null
+        snapshotState.value = snapshotState.value + (snapshot.symbol to snapshot)
+        snapshot
+    }
+
+    /** Today's bars of [minutes] from NSE's price line; empty when it has none. */
+    suspend fun intraday(symbol: String, minutes: Int): List<Candle> = withContext(Dispatchers.IO) {
+        val bytes = get(com.abhinavxt.newsforge.core.quote.NseIntradayBars.url(symbol)) ?: return@withContext emptyList()
+        com.abhinavxt.newsforge.core.quote.NseIntradayBars.bars(NseJson.graphPoints(bytes), minutes)
+    }
+
+    /** Gift Nifty and USD/INR, at most every [MOOD_GAP_MS]. */
+    suspend fun refreshCue(force: Boolean = false) = withContext(Dispatchers.IO) {
+        if (!force && cueState.value != null && clock() - cueAt < MOOD_GAP_MS) return@withContext
+        val bytes = get("$NSE_API/NextApi/apiClient?functionName=getGiftNifty") ?: return@withContext
+        NseJson.overnightCue(bytes)?.let {
+            cueState.value = it
+            cueAt = clock()
+        }
+    }
+
+    @Volatile
+    private var cueAt = 0L
+
     /** The F&O pre-open auction; kept as the last good snapshot when NSE has nothing. */
     suspend fun refreshPreOpen(category: String = PreOpens.DEFAULT_CATEGORY): PreOpenSnapshot? = withContext(Dispatchers.IO) {
         val bytes = get(PreOpens.url(category)) ?: return@withContext preOpenState.value

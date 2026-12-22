@@ -86,6 +86,7 @@ class MainActivity : ComponentActivity() {
                         marketDataRepository = container.marketDataRepository,
                         scanPreferences = container.scanPreferences,
                         tradingPreferences = container.tradingPreferences,
+                        researchRepository = container.researchRepository,
                         openSymbol = pendingSymbol.value,
                         onSymbolConsumed = { pendingSymbol.value = null },
                         openDesk = pendingDesk.value,

@@ -174,6 +174,15 @@ fun TodayScreen(
                 }
             }
 
+            // Your list, live.
+            if (state.live.isNotEmpty()) {
+                item(key = "live-title") { SectionTitle("Your list now", count = state.live.size) }
+                item(key = "live-note") {
+                    Note("Busiest first. VWAP side, volume against normal and the order book, from the exchange.")
+                }
+                items(state.live.take(15), key = { "live-${it.symbol}" }) { row -> LiveLine(row) { onOpenSymbol(row.symbol) } }
+            }
+
             // Game plan.
             item(key = "plan-title") { SectionTitle("Game plan", count = state.plans.size) }
             if (state.plans.isEmpty()) {
@@ -255,7 +264,7 @@ fun TodayScreen(
                     SwitchRow("Pre-open gap alert", state.settings.preOpenAlert, onSetPreOpenAlert)
                     SwitchRow("Opening-range breakouts", state.settings.rangeBreakAlerts, onSetRangeBreakAlerts)
                     SwitchRow("Live scan alerts", state.settings.liveScanAlerts, onSetLiveScanAlerts)
-                    Note("Live alerts cover followed stocks while the market watch runs. Range breaks need the desk's 5-minute bars.")
+                    Note("Live alerts cover followed stocks while the market watch runs. Without the desk, range breaks use the exchange's price line and skip the volume check.")
                 }
             }
         }
@@ -318,6 +327,23 @@ private fun MoodCard(state: TodayUiState) {
                     modifier = Modifier.padding(end = 8.dp),
                 )
                 Text(reason, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        state.cue?.let { cue ->
+            val parts = listOfNotNull(
+                cue.giftNifty?.let { g ->
+                    "Gift Nifty %,.0f".format(Locale.US, g) +
+                        (cue.giftNiftyChangePercent?.let { " (%+.2f%%)".format(Locale.US, it) }.orEmpty())
+                },
+                cue.usdInr?.let { "USD/INR %.2f".format(Locale.US, it) },
+            )
+            if (parts.isNotEmpty()) {
+                Text(
+                    parts.joinToString(" · ") + (cue.stampedAt?.let { " · $it" }.orEmpty()),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Chalk500,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
             }
         }
         val dii = state.flows.firstOrNull { it.category.contains("DII", ignoreCase = true) }
@@ -473,6 +499,38 @@ private fun SymbolLine(
         Text(symbol, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
         middle?.let { Text(it, style = NumStyle, color = middleColor, modifier = Modifier.padding(end = 10.dp)) }
         change?.let { Delta(it) }
+    }
+}
+
+@Composable
+private fun LiveLine(row: LiveRow, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = ScreenGutter, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(row.symbol, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Text(
+                listOfNotNull(
+                    row.aboveVwap?.let { if (it) "▲ above VWAP" else "▼ below VWAP" },
+                    row.relativeVolume?.let { "%.1f× vol".format(Locale.US, it) },
+                    row.buyShare?.let { "book %d%% buy".format(Locale.US, (it * 100).toInt()) },
+                    row.deliveryToday?.let { "%.0f%% deliv.".format(Locale.US, it) },
+                ).joinToString(" · ").ifEmpty { "Index quote only" },
+                style = MaterialTheme.typography.labelSmall,
+                color = when (row.aboveVwap) {
+                    true -> QuoteUp
+                    false -> QuoteDown
+                    null -> Chalk500
+                },
+            )
+        }
+        Text("%,.2f".format(Locale.US, row.last), style = NumStyle, modifier = Modifier.padding(end = 10.dp))
+        row.changePercent?.let { Delta(it) }
     }
 }
 
