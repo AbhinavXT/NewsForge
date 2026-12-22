@@ -1,0 +1,297 @@
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, kotlinx.coroutines.FlowPreview::class)
+
+package com.abhinavxt.newsforge.ui.scan
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.abhinavxt.newsforge.core.quote.OptionChainSummary
+import com.abhinavxt.newsforge.core.scan.Backtest
+import com.abhinavxt.newsforge.core.scan.MarketMovers
+import com.abhinavxt.newsforge.core.scan.NewsMover
+import com.abhinavxt.newsforge.core.scan.NewsMovers
+import com.abhinavxt.newsforge.core.scan.Scan
+import com.abhinavxt.newsforge.core.scan.ScanEngine
+import com.abhinavxt.newsforge.core.scan.ScanHit
+import com.abhinavxt.newsforge.core.scan.ScanRule
+import com.abhinavxt.newsforge.data.CandleRepository
+import com.abhinavxt.newsforge.data.DeskRepository
+import com.abhinavxt.newsforge.data.MarketDataRepository
+import com.abhinavxt.newsforge.data.NewsRepository
+import com.abhinavxt.newsforge.data.QuoteRepository
+import com.abhinavxt.newsforge.data.ScanPreferences
+import com.abhinavxt.newsforge.data.ScanSettings
+import com.abhinavxt.newsforge.data.ScanUniverse
+import com.abhinavxt.newsforge.data.VolumeHistoryRepository
+import com.abhinavxt.newsforge.data.ticks
+import com.abhinavxt.newsforge.ui.board.BoardHeadline
+import com.abhinavxt.newsforge.ui.board.BoardViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+/** What the scans found across the universe, and how much of it could be scanned. */
+data class ScanResults(
+    val universe: Int = 0,
+    /** Names with enough daily history on the phone to be judged at all. */
+    val withHistory: Int = 0,
+    /** Every rule's hits on the newest bar, keyed by rule id. */
+    val hits: Map<String, List<ScanHit>> = emptyMap(),
+    val loaded: Boolean = false,
+)
+
+data class ScansUiState(
+    val settings: ScanSettings = ScanSettings(),
+    val rules: List<ScanRule> = ScanRule.BUILT_IN,
+    val selectedId: String = ScanRule.PRESETS.first().id,
+    val results: ScanResults = ScanResults(),
+    val backtest: Backtest? = null,
+    val movers: MarketMovers? = null,
+    val newsMovers: List<NewsMover> = emptyList(),
+    val headlines: Map<String, BoardHeadline> = emptyMap(),
+    val followed: Set<String> = emptySet(),
+    val options: OptionChainSummary? = null,
+    val optionsSymbol: String = OPTION_SYMBOLS.first(),
+    val optionsLoading: Boolean = false,
+    val optionsFailed: Boolean = false,
+    val nowMillis: Long = System.currentTimeMillis(),
+    val liveRecords: List<com.abhinavxt.newsforge.core.scan.LiveRecord> = emptyList(),
+) {
+    val selected: ScanRule? get() = rules.firstOrNull { it.id == selectedId }
+    val selectedHits: List<ScanHit> get() = results.hits[selectedId].orEmpty()
+
+    companion object {
+        val OPTION_SYMBOLS = listOf("NIFTY", "BANKNIFTY", "FINNIFTY")
+    }
+}
+
+/**
+ * The Scans screen: PKScreener's screeners run on the phone, beside the exchange's view
+ * of the whole market and the stories behind the names.
+ *
+ * Joins the stores at the point of display, as the board does; nothing here writes to
+ * the article store.
+ */
+class ScansViewModel(
+    private val news: NewsRepository,
+    private val desk: DeskRepository,
+    private val quotes: QuoteRepository,
+    private val volumes: VolumeHistoryRepository,
+    private val candles: CandleRepository,
+    private val market: MarketDataRepository,
+    private val preferences: ScanPreferences,
+    private val tracked: kotlinx.coroutines.flow.Flow<List<com.abhinavxt.newsforge.core.scan.TrackedSignal>> =
+        kotlinx.coroutines.flow.flowOf(emptyList()),
+    private val clock: () -> Long = System::currentTimeMillis,
+) : ViewModel() {
+
+    private val selected = MutableStateFlow(ScanRule.PRESETS.first().id)
+    private val options = MutableStateFlow<OptionChainSummary?>(null)
+    private val optionsSymbol = MutableStateFlow(ScansUiState.OPTION_SYMBOLS.first())
+    private val optionsLoading = MutableStateFlow(false)
+    private val optionsFailed = MutableStateFlow(false)
+
+    private val followed = news.watchlist().map { it.toSet() }.distinctUntilChanged()
+
+    /** Followed names plus the chosen index, the membership fetched (and cached) on change. */
+    private val universe = combine(preferences.settings.map { it.universe }.distinctUntilChanged(), followed) { u, f -> u to f }
+        .mapLatest { (u, f) -> f + (u.index?.let { runCatching { market.members(it) }.getOrDefault(emptyList()) }.orEmpty()) }
+        .distinctUntilChanged()
+
+    private val series = universe.flatMapLatest { symbols ->
+        candles.dailySeries(symbols).map { symbols to it }
+    }
+        .debounce(300)
+
+    private val rules = preferences.settings.map { it.custom + ScanRule.BUILT_IN }.distinctUntilChanged()
+
+    private val results = combine(series, rules) { (symbols, bars), all ->
+        val now = clock()
+        val hits = bars.flatMap { (symbol, own) ->
+            ScanEngine.run(symbol, own, all, newerThanMillis = now - FRESH_BAR_MS)
+        }.groupBy { it.rule.id }
+            .mapValues { (_, list) -> list.sortedWith(compareBy<ScanHit>({ it.streak }, { -(it.changePercent ?: 0.0) })) }
+        ScanResults(
+            universe = symbols.size,
+            withHistory = bars.count { it.value.size >= MIN_HISTORY },
+            hits = hits,
+            loaded = true,
+        )
+    }.flowOn(Dispatchers.Default)
+
+    /** The selected rule's track record over everything held — recomputed only when either changes. */
+    private val backtest = combine(series.map { it.second }, rules, selected) { bars, all, id ->
+        Triple(bars, all.firstOrNull { it.id == id }, id)
+    }
+        .mapLatest { (bars, rule, _) -> rule?.let { ScanEngine.backtest(it, bars) } }
+        .flowOn(Dispatchers.Default)
+
+    private val newsMovers = combine(
+        news.stories(),
+        quotes.quotes(),
+        desk.latestQuotes(),
+        volumes.relativeVolumes(),
+    ) { stories, exchange, deskQuotes, relative ->
+        val book = exchange + deskQuotes
+        val ratios = HashMap<String, Double>(relative)
+        for ((symbol, quote) in book) quote.relativeVolume?.let { ratios[symbol] = it }
+        NewsMovers.select(
+            stories = stories.map {
+                NewsMovers.Story(
+                    clusterId = it.article.clusterId,
+                    title = it.article.title,
+                    category = it.article.category,
+                    publishedAt = it.article.publishedAt,
+                    symbols = it.article.symbols,
+                )
+            },
+            relativeVolumes = ratios,
+            changes = book.mapValues { it.value.changePercent },
+            nowMillis = clock(),
+        )
+    }.flowOn(Dispatchers.Default)
+
+    private val headlines = results
+        .map { r -> r.hits.values.flatten().map { it.symbol }.distinct().sorted() }
+        .distinctUntilChanged()
+        .flatMapLatest { symbols ->
+            if (symbols.isEmpty()) kotlinx.coroutines.flow.flowOf(emptyList()) else news.stories(symbols)
+        }
+        .map { BoardViewModel.newestPerSymbol(it) }
+
+    /** How the signals the app actually announced went, rule by rule. */
+    private val liveRecords = tracked.flatMapLatest { signals ->
+        val symbols = signals.map { it.symbol }.toSet()
+        if (symbols.isEmpty()) {
+            kotlinx.coroutines.flow.flowOf(emptyMap())
+        } else {
+            candles.dailySeries(symbols)
+        }.map { bars -> com.abhinavxt.newsforge.core.scan.SignalTracker.records(signals, bars) }
+    }.flowOn(Dispatchers.Default)
+
+    val uiState: StateFlow<ScansUiState> = combine(
+        combine(preferences.settings, rules, selected, results, backtest) { s, r, id, res, bt ->
+            ScansUiState(settings = s, rules = r, selectedId = id, results = res, backtest = bt)
+        }.combine(liveRecords) { base, live -> base.copy(liveRecords = live) },
+        combine(quotes.movers(), newsMovers, headlines, followed) { m, n, h, f -> listOf(m, n, h, f) },
+        combine(options, optionsSymbol, optionsLoading, optionsFailed) { o, sym, loading, failed ->
+            listOf(o, sym, loading, failed)
+        },
+        ticks(CLOCK_TICK_MS, clock),
+    ) { base, market, chain, now ->
+        @Suppress("UNCHECKED_CAST")
+        base.copy(
+            movers = market[0] as MarketMovers?,
+            newsMovers = market[1] as List<NewsMover>,
+            headlines = market[2] as Map<String, BoardHeadline>,
+            followed = market[3] as Set<String>,
+            options = chain[0] as OptionChainSummary?,
+            optionsSymbol = chain[1] as String,
+            optionsLoading = chain[2] as Boolean,
+            optionsFailed = chain[3] as Boolean,
+            nowMillis = now,
+        )
+    }
+        .catch { emit(ScansUiState()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ScansUiState())
+
+    init {
+        // Ask for history for names that have none yet, so a newly chosen index starts
+        // filling in while the screen is open rather than only on the next sync.
+        viewModelScope.launch {
+            universe.collect { symbols ->
+                runCatching { candles.warm(symbols.toList(), max = WARM_ON_OPEN) }
+            }
+        }
+        // The market lists come from the quote fetch; make sure one has happened.
+        viewModelScope.launch {
+            runCatching { quotes.refresh(news.pricedSymbols()) }
+        }
+    }
+
+    fun select(id: String) {
+        selected.value = id
+    }
+
+    fun setUniverse(universe: ScanUniverse) = preferences.setUniverse(universe)
+
+    fun setMorningDigest(enabled: Boolean) = preferences.setMorningDigest(enabled)
+
+    fun setCloseDigest(enabled: Boolean) = preferences.setCloseDigest(enabled)
+
+    /** Saves a reader's pipe and selects it. Blank names or no steps are ignored. */
+    fun addPipe(name: String, steps: List<Scan>) {
+        val clean = name.trim()
+        if (clean.isEmpty() || steps.isEmpty()) return
+        val rule = ScanRule(preferences.nextCustomId(), clean.take(40), steps.distinct(), custom = true)
+        preferences.addCustom(rule)
+        selected.value = rule.id
+    }
+
+    fun removePipe(id: String) {
+        preferences.removeCustom(id)
+        if (selected.value == id) selected.value = ScanRule.PRESETS.first().id
+    }
+
+    fun loadOptions(symbol: String = optionsSymbol.value) {
+        if (optionsLoading.value && symbol == optionsSymbol.value) return
+        optionsSymbol.value = symbol
+        if (options.value?.symbol != symbol) options.value = null
+        optionsLoading.value = true
+        optionsFailed.value = false
+        viewModelScope.launch {
+            try {
+                val chain = market.optionChain(symbol)
+                if (optionsSymbol.value == symbol) {
+                    options.value = chain
+                    optionsFailed.value = chain == null
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                optionsFailed.value = true
+            } finally {
+                optionsLoading.value = false
+            }
+        }
+    }
+
+    companion object {
+        private const val CLOCK_TICK_MS = 60_000L
+        private const val WARM_ON_OPEN = 8
+
+        /** Same cut-off the digests use, for the same reason. */
+        private const val FRESH_BAR_MS = 5L * 24 * 60 * 60 * 1000
+
+        /** Bars needed before most scans can judge a name; below this it is "filling in". */
+        const val MIN_HISTORY = 60
+
+        fun factory(
+            news: NewsRepository,
+            desk: DeskRepository,
+            quotes: QuoteRepository,
+            volumes: VolumeHistoryRepository,
+            candles: CandleRepository,
+            market: MarketDataRepository,
+            preferences: ScanPreferences,
+            tracked: kotlinx.coroutines.flow.Flow<List<com.abhinavxt.newsforge.core.scan.TrackedSignal>>,
+        ): ViewModelProvider.Factory = viewModelFactory {
+            initializer { ScansViewModel(news, desk, quotes, volumes, candles, market, preferences, tracked) }
+        }
+    }
+}
+

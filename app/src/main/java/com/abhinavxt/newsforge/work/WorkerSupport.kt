@@ -54,10 +54,77 @@ internal suspend fun syncDesk(container: AppContainer) {
     // Last, and only after a sync that worked. The replies land on a later poll, so this
     // is asking the desk to have the answer ready rather than waiting for one — there is
     // nothing to collect here and nothing downstream depends on it.
-    tolerate(TAG_DESK, "candle warm-up") {
-        container.candleRepository.warm(container.repository.watchlistSymbols().keys.toList())
+    val followed = tolerate(TAG_DESK, "watchlist") { container.repository.watchlistSymbols().keys.toList() }
+        ?: return
+    tolerate(TAG_DESK, "candle warm-up") { container.candleRepository.warm(followed) }
+    // The scan universe's other names after the followed ones, a few per sync, so an
+    // index fills in over a morning without crowding out the names actually followed.
+    tolerate(TAG_DESK, "universe warm-up") {
+        val extra = scanUniverse(container) - followed.toSet()
+        if (extra.isNotEmpty()) container.candleRepository.warm(extra.toList(), max = UNIVERSE_WARM_PER_SYNC)
     }
 }
+
+private const val UNIVERSE_WARM_PER_SYNC = 6
+
+/** Every name the scans cover: the watchlist, plus the chosen index's constituents. */
+internal suspend fun scanUniverse(container: AppContainer): Set<String> {
+    val followed = container.repository.watchlistSymbols().keys
+    val index = container.scanPreferences.current().universe.index ?: return followed
+    return followed + container.marketDataRepository.members(index)
+}
+
+/**
+ * Sends the morning and closing scan digests, each once per weekday after its hour.
+ *
+ * Reports on the digest rules — the ready-made pipes unless the reader picked others —
+ * plus any pipes the reader built. Marked as sent even when nothing fired, for the
+ * reason the world digest is: "nothing today" is an answer, and asking again every
+ * fifteen minutes would only send whatever crept in late.
+ */
+internal suspend fun postScanDigests(container: AppContainer) {
+    val preferences = container.scanPreferences
+    val settings = preferences.current()
+    val now = System.currentTimeMillis()
+    for (kind in com.abhinavxt.newsforge.core.scan.ScanDigest.Kind.entries) {
+        val enabled = when (kind) {
+            com.abhinavxt.newsforge.core.scan.ScanDigest.Kind.MORNING -> settings.morningDigest
+            com.abhinavxt.newsforge.core.scan.ScanDigest.Kind.CLOSE -> settings.closeDigest
+        }
+        if (!enabled) continue
+        val morning = kind == com.abhinavxt.newsforge.core.scan.ScanDigest.Kind.MORNING
+        val last = if (morning) preferences.lastMorningDay else preferences.lastCloseDay
+        if (!com.abhinavxt.newsforge.core.scan.ScanDigest.isDue(kind, now, last)) continue
+
+        val rules = digestRules(settings)
+        val series = container.candleRepository.dailySeries(scanUniverse(container)).first()
+        val hits = series.flatMap { (symbol, candles) ->
+            com.abhinavxt.newsforge.core.scan.ScanEngine.run(
+                symbol, candles, rules, newerThanMillis = now - FRESH_BAR_MS,
+            )
+        }
+        if (!morning) trackDigestHits(container, hits, now)
+        val lines = com.abhinavxt.newsforge.core.scan.ScanDigest.lines(hits)
+        val day = com.abhinavxt.newsforge.core.scan.ScanDigest.dayOf(now)
+        if (lines.isEmpty() || container.notifier.postScanDigest(kind.title, lines, morning)) {
+            if (morning) preferences.lastMorningDay = day else preferences.lastCloseDay = day
+        }
+    }
+}
+
+/** The rules a digest reports: the reader's choice, else the presets, plus their own pipes. */
+internal fun digestRules(settings: com.abhinavxt.newsforge.data.ScanSettings): List<com.abhinavxt.newsforge.core.scan.ScanRule> {
+    val all = settings.custom + com.abhinavxt.newsforge.core.scan.ScanRule.BUILT_IN
+    val chosen = if (settings.digestRules.isEmpty()) {
+        com.abhinavxt.newsforge.core.scan.ScanRule.PRESETS
+    } else {
+        all.filter { it.id in settings.digestRules }
+    }
+    return (settings.custom + chosen).distinctBy { it.id }
+}
+
+/** A bar older than this is a series that stopped updating, not today's signal. */
+internal const val FRESH_BAR_MS: Long = 5L * 24 * 60 * 60 * 1000
 
 /**
  * Applies one desk poll's exposure snapshot and screens, and announces its urgent signals.
@@ -374,3 +441,122 @@ internal suspend fun postWorldDigest(container: AppContainer) {
         preferences.lastDigestDay = WorldDigest.dayOf(now, zone)
     }
 }
+
+/**
+ * The pre-open read and its one notification: the followed names gapping hardest.
+ *
+ * Fetched from 09:08, when the auction has matched, until the bell; the notification goes
+ * once a day and only for followed names, since the whole-market list lives in Today.
+ */
+internal suspend fun checkPreOpen(container: AppContainer) {
+    val now = System.currentTimeMillis()
+    val time = java.time.Instant.ofEpochMilli(now).atZone(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE)
+    val minutes = time.hour * 60 + time.minute
+    if (time.dayOfWeek.value > 5 || minutes < 9 * 60 + 8 || minutes > 9 * 60 + 30) return
+    val snapshot = container.marketDataRepository.refreshPreOpen() ?: return
+    val trading = container.tradingPreferences
+    val day = time.toLocalDate().toEpochDay()
+    if (!trading.current().preOpenAlert || trading.lastPreOpenDay == day) return
+    val followed = container.repository.watchlistSymbols().keys
+    val lines = snapshot.gappers(minPercent = 1.0, max = 200)
+        .filter { it.symbol in followed }
+        .take(6)
+        .map { String.format(java.util.Locale.US, "%s %+.1f%% · ₹%,.2f", it.symbol, it.gapPercent, it.price) }
+    if (lines.isEmpty() || container.notifier.postScanDigest("Pre-open gaps in your list", lines, morning = true)) {
+        trading.lastPreOpenDay = day
+    }
+}
+
+/**
+ * During the session: opening-range breaks on followed names, and scans they just entered.
+ *
+ * Both once per symbol and day (per rule, for scans), through the notified table, and at
+ * most [MAX_LIVE_ALERTS] a pass so a broad rally cannot bury the phone. Scans run at most
+ * every [LIVE_SCAN_GAP_MS]: daily rules on a live bar do not change minute to minute.
+ * Every hit announced is also paper-tracked, which is what the Scans screen's live record
+ * is built from.
+ */
+internal suspend fun postLiveSetups(container: AppContainer) {
+    val now = System.currentTimeMillis()
+    if (com.abhinavxt.newsforge.core.rank.MarketClock.phase(now) != com.abhinavxt.newsforge.core.rank.MarketPhase.OPEN) return
+    val trading = container.tradingPreferences
+    val settings = trading.current()
+    val followed = container.repository.watchlistSymbols().keys
+    if (followed.isEmpty()) return
+    val day = java.time.Instant.ofEpochMilli(now).atZone(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE).toLocalDate()
+    val since = day.atStartOfDay(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE).toInstant().toEpochMilli()
+    val notified = container.repository.alreadyNotified(since)
+    var budget = MAX_LIVE_ALERTS
+    val sent = ArrayList<String>()
+
+    // Once per five-minute bar, not per one-minute tick: each check asks the desk for bars.
+    if (settings.rangeBreakAlerts && now - lastRangeCheckAt >= RANGE_CHECK_GAP_MS) {
+        lastRangeCheckAt = now
+        for (symbol in followed.take(LIVE_SYMBOLS)) {
+            if (budget == 0) break
+            container.candleRepository.request(symbol, com.abhinavxt.newsforge.core.quote.CandleInterval.FIVE_MINUTE)
+            val bars = container.candleRepository.series(symbol, com.abhinavxt.newsforge.core.quote.CandleInterval.FIVE_MINUTE).first()
+            val today = com.abhinavxt.newsforge.core.scan.Intraday.session(bars, day)
+            val hit = com.abhinavxt.newsforge.core.scan.Intraday.rangeBreak(symbol, today, now) ?: continue
+            val key = com.abhinavxt.newsforge.core.scan.Intraday.rangeAlertKey(day, symbol, hit.up)
+            if (key in notified) continue
+            val volume = hit.volumeMultiple?.let { String.format(java.util.Locale.US, " on %.1f× volume", it) }.orEmpty()
+            val title = "$symbol ${if (hit.up) "broke above" else "broke below"} its opening range"
+            val detail = String.format(
+                java.util.Locale.US, "5-min close ₹%,.2f %s the first 15 minutes' %s of ₹%,.2f%s.",
+                hit.price, if (hit.up) "over" else "under", if (hit.up) "high" else "low", hit.level, volume,
+            )
+            if (container.notifier.postSetup(key, symbol, title, detail)) {
+                sent += key
+                budget--
+            }
+        }
+    }
+
+    if (settings.liveScanAlerts && now - trading.lastLiveScanAt >= LIVE_SCAN_GAP_MS) {
+        trading.lastLiveScanAt = now
+        val rules = digestRules(container.scanPreferences.current())
+        val quotes = container.quoteRepository.quotes().value + container.deskRepository.latestQuotes().first()
+        val series = container.candleRepository.dailySeries(followed).first()
+        val tracked = ArrayList<com.abhinavxt.newsforge.core.scan.TrackedSignal>()
+        for ((symbol, daily) in series) {
+            val live = com.abhinavxt.newsforge.core.scan.Intraday.withLiveBar(daily, quotes[symbol], now)
+            if (live === daily) continue
+            val hits = com.abhinavxt.newsforge.core.scan.ScanEngine.run(symbol, live, rules, newerThanMillis = since)
+                .filter { it.streak == 1 }
+            for (hit in hits) {
+                tracked += com.abhinavxt.newsforge.core.scan.SignalTracker.fromHit(hit, day)
+                val key = com.abhinavxt.newsforge.core.scan.Intraday.scanAlertKey(day, symbol, hit.rule.id)
+                if (budget == 0 || key in notified) continue
+                val detail = "${hit.rule.description} — at ₹${String.format(java.util.Locale.US, "%,.2f", hit.close)}" +
+                    (hit.changePercent?.let { String.format(java.util.Locale.US, ", %+.1f%% today", it) }.orEmpty())
+                if (container.notifier.postSetup(key, symbol, "$symbol: ${hit.rule.name}", detail)) {
+                    sent += key
+                    budget--
+                }
+            }
+        }
+        trading.track(tracked)
+    }
+    if (sent.isNotEmpty()) container.repository.markNotified(sent)
+}
+
+/** Records the close's scan hits on the whole universe, for the live record. */
+internal fun trackDigestHits(container: AppContainer, hits: List<com.abhinavxt.newsforge.core.scan.ScanHit>, nowMillis: Long) {
+    val day = java.time.Instant.ofEpochMilli(nowMillis).atZone(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE).toLocalDate()
+    container.tradingPreferences.track(
+        hits.filter { it.fresh }.map { hit ->
+            val barDay = java.time.Instant.ofEpochMilli(hit.barMillis)
+                .atZone(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE).toLocalDate()
+            com.abhinavxt.newsforge.core.scan.SignalTracker.fromHit(hit, if (barDay.isAfter(day)) day else barDay)
+        }
+    )
+}
+
+internal const val MAX_LIVE_ALERTS = 3
+internal const val LIVE_SYMBOLS = 25
+internal const val LIVE_SCAN_GAP_MS = 10L * 60 * 1000
+internal const val RANGE_CHECK_GAP_MS = 5L * 60 * 1000
+
+@Volatile
+private var lastRangeCheckAt = 0L

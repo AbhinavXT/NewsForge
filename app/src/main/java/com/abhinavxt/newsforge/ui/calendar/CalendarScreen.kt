@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import com.abhinavxt.newsforge.core.calendar.CalendarSection
 import com.abhinavxt.newsforge.core.calendar.EventType
 import com.abhinavxt.newsforge.core.calendar.UpcomingEvent
+import com.abhinavxt.newsforge.core.calendar.MarketDates
 import com.abhinavxt.newsforge.core.notify.WatchTier
 import com.abhinavxt.newsforge.ui.theme.CatDeal
 import com.abhinavxt.newsforge.ui.theme.CatNeutral
@@ -111,7 +112,10 @@ fun CalendarScreen(
                                 event = event,
                                 tier = state.tiers[event.symbol],
                                 nowMillis = state.nowMillis,
-                                onClick = { onSelectSymbol(event.symbol) },
+                                // A market-wide date has no company page to open.
+                                onClick = if (event.symbol == MarketDates.MARKET) null else {
+                                    { onSelectSymbol(event.symbol) }
+                                },
                             )
                         }
                     }
@@ -138,7 +142,7 @@ private fun EventRow(
     event: UpcomingEvent,
     tier: WatchTier?,
     nowMillis: Long,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
 ) {
     val date = Instant.ofEpochMilli(event.dateMillis).atZone(MarketClock.ZONE)
     NfCard(
@@ -229,4 +233,6 @@ private val EventType.accent
         EventType.DIVIDEND -> CatPolicy
         EventType.CORPORATE_ACTION -> CatDeal
         EventType.BOARD_MEETING -> CatNeutral
+        EventType.EXPIRY -> CatResults
+        EventType.ECONOMY -> CatPolicy
     }

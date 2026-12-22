@@ -89,6 +89,83 @@ class Notifier(private val context: Context) {
                 description = "Stories about what you follow, and the evening world digest"
             }
         )
+        manager.createNotificationChannel(
+            NotificationChannel(
+                CHANNEL_SCANS,
+                "Scan digests",
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply {
+                description = "Set-ups before the open and scan results after the close"
+            }
+        )
+        manager.createNotificationChannel(
+            NotificationChannel(
+                CHANNEL_SETUPS,
+                "Live set-ups",
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply {
+                description = "Opening-range breaks and scans a followed stock just entered"
+            }
+        )
+    }
+
+    /**
+     * A live set-up on a followed name: an opening-range break or a scan it just entered.
+     *
+     * Its own channel at high importance, apart from the digests: these are the ones worth
+     * a sound, and a reader who wants only the summaries can silence them separately.
+     */
+    fun postSetup(key: String, symbol: String, title: String, detail: String): Boolean {
+        if (!canPost()) return false
+        ensureChannels()
+        val id = key.hashCode()
+        val notification = NotificationCompat.Builder(context, CHANNEL_SETUPS)
+            .setSmallIcon(R.drawable.ic_stat_newsforge)
+            .setContentTitle(title)
+            .setContentText(detail)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(detail))
+            .setContentIntent(symbolIntent(symbol, key))
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+            .setGroup(GROUP_SETUPS)
+            .build()
+        return try {
+            NotificationManagerCompat.from(context).notify(id, notification)
+            true
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Set-up alert refused", e)
+            false
+        }
+    }
+
+    /**
+     * One scan digest: a line per symbol, in the shade's inbox style.
+     *
+     * Silent, like the world digest: a list to read over coffee, not a signal to act on.
+     */
+    fun postScanDigest(title: String, lines: List<String>, morning: Boolean): Boolean {
+        if (lines.isEmpty() || !canPost()) return false
+        ensureChannels()
+        val style = NotificationCompat.InboxStyle().setBigContentTitle(title)
+        for (line in lines) style.addLine(line)
+        val id = if (morning) SCAN_MORNING_ID else SCAN_CLOSE_ID
+        val notification = NotificationCompat.Builder(context, CHANNEL_SCANS)
+            .setSmallIcon(R.drawable.ic_stat_newsforge)
+            .setContentTitle(title)
+            .setContentText(lines.first())
+            .setStyle(style)
+            .setContentIntent(feedIntent("scan-digest#$id"))
+            .setAutoCancel(true)
+            .setSilent(true)
+            .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+            .build()
+        return try {
+            NotificationManagerCompat.from(context).notify(id, notification)
+            true
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Scan digest refused", e)
+            false
+        }
     }
 
     /**
@@ -801,6 +878,11 @@ class Notifier(private val context: Context) {
         const val CHANNEL_PRICE = "alerts_price"
         private const val DIGEST_ID = 4301
         private const val WORLD_DIGEST_ID = 4302
+        private const val SCAN_MORNING_ID = 4303
+        private const val SCAN_CLOSE_ID = 4304
+        const val CHANNEL_SCANS = "scan_digests"
+        const val CHANNEL_SETUPS = "live_setups"
+        private const val GROUP_SETUPS = "newsforge_setups"
         const val CHANNEL_WORLD = "world_news"
         private const val GROUP_WORLD = "newsforge_world"
         private const val GROUP_PRICE = "newsforge_price"

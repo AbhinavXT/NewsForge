@@ -46,6 +46,14 @@ class CandleRepository(
      */
     private val publish: suspend (String) -> String?,
     private val clock: () -> Long = System::currentTimeMillis,
+    /**
+     * Daily bars from somewhere other than the desk, for when the desk cannot be asked.
+     *
+     * Wired to the exchange's history endpoint. Tried only when publishing fails — no
+     * bridge configured, or the bridge refusing — never when the desk is merely slow, so
+     * Kite's adjusted bars stay the ones stored wherever the desk is in use.
+     */
+    private val fallback: (suspend (symbol: String, bars: Int) -> List<Candle>?)? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
 
@@ -127,8 +135,41 @@ class CandleRepository(
             held >= bars / 2
         if (fresh) return@withContext false
         val failure = publish(Candles.request(wanted, interval, bars))
-        if (failure != null) Log.w(TAG, "candle request for $wanted: $failure")
+        if (failure != null) {
+            Log.w(TAG, "candle request for $wanted: $failure")
+            if (interval == CandleInterval.DAY) fetchFallback(wanted, bars)
+        }
         failure == null
+    }
+
+    /** Pulls a year of daily bars from [fallback] and stores them; quiet on failure. */
+    private suspend fun fetchFallback(symbol: String, bars: Int) {
+        val source = fallback ?: return
+        val fetched = try {
+            source(symbol, bars)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "fallback history for $symbol failed", e)
+            null
+        }
+        if (!fetched.isNullOrEmpty()) store(listOf(CandleBatch(symbol, CandleInterval.DAY, fetched)))
+    }
+
+    /**
+     * Daily bars for many symbols together, keyed by symbol.
+     *
+     * The scans' read: one query for the whole universe rather than a flow per name.
+     */
+    fun dailySeries(symbols: Collection<String>): Flow<Map<String, List<Candle>>> {
+        val wanted = symbols.map { it.trim().uppercase() }.filter { it.isNotEmpty() }.distinct().sorted()
+        if (wanted.isEmpty()) return kotlinx.coroutines.flow.flowOf(emptyMap())
+        return ticks(WINDOW_TICK_MS, clock)
+            .flatMapLatest { now ->
+                dao.observeMany(wanted, CandleInterval.DAY.wireName, now - keepMillis(CandleInterval.DAY))
+            }
+            .map { rows -> rows.groupBy({ it.symbol }, { it.toDomain() }) }
+            .flowOn(Dispatchers.Default)
     }
 
     /**

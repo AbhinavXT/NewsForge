@@ -11,7 +11,21 @@ enum class PriceAlertKind(val label: String) {
 
     /** The day's move, either way, in per cent. */
     MOVE("Moves by"),
+
+    /** Trading above the session's VWAP; the threshold is unused. */
+    ABOVE_VWAP("Goes above VWAP"),
+    BELOW_VWAP("Goes below VWAP"),
+
+    /** Moved this many per cent from today's open, either way. */
+    FROM_OPEN("Moves from the open by"),
+
+    /** Volume at this multiple of the stock's normal for the time of day. */
+    VOLUME("Volume reaches"),
     ;
+
+    /** Kinds whose threshold is a price, as opposed to a percentage, multiple or nothing. */
+    val isPrice: Boolean get() = this == ABOVE || this == BELOW
+    val needsThreshold: Boolean get() = this != ABOVE_VWAP && this != BELOW_VWAP
 
     companion object {
         fun parse(name: String): PriceAlertKind? = entries.firstOrNull { it.name == name }
@@ -63,24 +77,45 @@ object PriceAlerts {
             PriceAlertKind.ABOVE -> price >= rule.threshold
             PriceAlertKind.BELOW -> price <= rule.threshold
             PriceAlertKind.MOVE -> change != null && abs(change) >= rule.threshold
+            PriceAlertKind.ABOVE_VWAP -> quote.vwap?.let { price > it } == true
+            PriceAlertKind.BELOW_VWAP -> quote.vwap?.let { price < it } == true
+            PriceAlertKind.FROM_OPEN -> fromOpen(quote)?.let { abs(it) >= rule.threshold } == true
+            PriceAlertKind.VOLUME -> quote.relativeVolume?.let { it >= rule.threshold } == true
         }
         if (fired) PriceAlertHit(rule, price, change) else null
+    }
+
+    private fun moveHeadline(hit: PriceAlertHit): String {
+        val direction = if ((hit.changePercent ?: 0.0) >= 0) "up" else "down"
+        return "${hit.rule.symbol} is $direction ${percent(abs(hit.changePercent ?: 0.0))} today"
+    }
+
+    private fun multiple(value: Double): String = String.format(Locale.US, "%.1f×", value)
+
+    private fun fromOpen(quote: DeskPayload): Double? {
+        val open = quote.dayOpen?.takeIf { it > 0 } ?: return null
+        val last = quote.ltp ?: return null
+        return (last - open) / open * 100.0
     }
 
     /** "Rises above ₹4,500" — what the rule is waiting for. */
     fun describe(kind: PriceAlertKind, threshold: Double): String = when (kind) {
         PriceAlertKind.ABOVE, PriceAlertKind.BELOW -> "${kind.label} ${rupees(threshold)}"
         PriceAlertKind.MOVE -> "${kind.label} ${percent(threshold)} in a day"
+        PriceAlertKind.ABOVE_VWAP, PriceAlertKind.BELOW_VWAP -> kind.label
+        PriceAlertKind.FROM_OPEN -> "${kind.label} ${percent(threshold)}"
+        PriceAlertKind.VOLUME -> "${kind.label} ${multiple(threshold)} normal"
     }
 
     /** The notification's title: what happened, symbol first. */
     fun headline(hit: PriceAlertHit): String = when (hit.rule.kind) {
         PriceAlertKind.ABOVE -> "${hit.rule.symbol} is above ${rupees(hit.rule.threshold)}"
         PriceAlertKind.BELOW -> "${hit.rule.symbol} is below ${rupees(hit.rule.threshold)}"
-        PriceAlertKind.MOVE -> {
-            val direction = if ((hit.changePercent ?: 0.0) >= 0) "up" else "down"
-            "${hit.rule.symbol} is $direction ${percent(abs(hit.changePercent ?: 0.0))} today"
-        }
+        PriceAlertKind.MOVE -> moveHeadline(hit)
+        PriceAlertKind.ABOVE_VWAP -> "${hit.rule.symbol} is above VWAP"
+        PriceAlertKind.BELOW_VWAP -> "${hit.rule.symbol} is below VWAP"
+        PriceAlertKind.FROM_OPEN -> "${hit.rule.symbol} has moved ${percent(hit.rule.threshold)}+ from the open"
+        PriceAlertKind.VOLUME -> "${hit.rule.symbol} volume is ${multiple(hit.rule.threshold)} normal"
     }
 
     /** The line under it: the price now, and the day's move when known. */

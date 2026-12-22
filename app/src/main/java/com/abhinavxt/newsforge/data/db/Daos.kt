@@ -635,6 +635,18 @@ interface CandleDao {
         limit: Int = CANDLE_LIMIT,
     ): Flow<List<CandleEntity>>
 
+    /**
+     * One interval for many symbols at once, grouped by symbol and oldest first within it.
+     *
+     * For the scans, which read fifty or a hundred names together; a flow per name would
+     * be a hundred queries re-run on every candle write.
+     */
+    @Query(
+        "SELECT * FROM candle WHERE interval = :interval AND symbol IN (:symbols) " +
+            "AND openTimeMillis >= :since ORDER BY symbol, openTimeMillis"
+    )
+    fun observeMany(symbols: List<String>, interval: String, since: Long): Flow<List<CandleEntity>>
+
     /** REPLACE: the bar still forming arrives again each time it is re-read. */
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(candles: List<CandleEntity>)

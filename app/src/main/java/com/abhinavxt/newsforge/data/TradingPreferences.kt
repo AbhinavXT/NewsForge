@@ -1,0 +1,104 @@
+package com.abhinavxt.newsforge.data
+
+import android.content.Context
+import com.abhinavxt.newsforge.core.plan.Journal
+import com.abhinavxt.newsforge.core.plan.JournalEntry
+import com.abhinavxt.newsforge.core.scan.SignalTracker
+import com.abhinavxt.newsforge.core.scan.TrackedSignal
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+data class TradingSettings(
+    /** What one trade may lose, ₹. */
+    val riskRupees: Double = 2000.0,
+    /** Capital one trade may use, ₹; 0 for no cap. */
+    val maxCapital: Double = 0.0,
+    val liveScanAlerts: Boolean = true,
+    val rangeBreakAlerts: Boolean = true,
+    val preOpenAlert: Boolean = true,
+)
+
+/**
+ * The trader's own numbers and records: risk per trade, alert switches, the journal and
+ * the paper-tracked signals. SharedPreferences, behind flows, like the other settings.
+ */
+class TradingPreferences(context: Context) {
+
+    private val prefs = context.applicationContext.getSharedPreferences("trading", Context.MODE_PRIVATE)
+
+    private val settingsState = MutableStateFlow(readSettings())
+    private val journalState = MutableStateFlow(Journal.decode(prefs.getString(KEY_JOURNAL, null)))
+    private val trackedState = MutableStateFlow(SignalTracker.decode(prefs.getString(KEY_TRACKED, null)))
+
+    val settings: StateFlow<TradingSettings> = settingsState.asStateFlow()
+    val journal: StateFlow<List<JournalEntry>> = journalState.asStateFlow()
+    val tracked: StateFlow<List<TrackedSignal>> = trackedState.asStateFlow()
+
+    fun current(): TradingSettings = settingsState.value
+
+    fun update(change: (TradingSettings) -> TradingSettings) {
+        val next = change(settingsState.value)
+        settingsState.value = next
+        prefs.edit()
+            .putFloat(KEY_RISK, next.riskRupees.toFloat())
+            .putFloat(KEY_CAPITAL, next.maxCapital.toFloat())
+            .putBoolean(KEY_LIVE, next.liveScanAlerts)
+            .putBoolean(KEY_ORB, next.rangeBreakAlerts)
+            .putBoolean(KEY_PREOPEN, next.preOpenAlert)
+            .apply()
+    }
+
+    @Synchronized
+    fun addTrade(entry: JournalEntry) = saveJournal(journalState.value + entry)
+
+    @Synchronized
+    fun closeTrade(id: Long, exit: Double, atMillis: Long) = saveJournal(
+        journalState.value.map { if (it.id == id) it.copy(exit = exit, closedAtMillis = atMillis) else it }
+    )
+
+    @Synchronized
+    fun deleteTrade(id: Long) = saveJournal(journalState.value.filterNot { it.id == id })
+
+    @Synchronized
+    fun track(signals: List<TrackedSignal>) {
+        if (signals.isEmpty()) return
+        val next = SignalTracker.record(trackedState.value, signals)
+        trackedState.value = next
+        prefs.edit().putString(KEY_TRACKED, SignalTracker.encode(next)).apply()
+    }
+
+    var lastPreOpenDay: Long
+        get() = prefs.getLong(KEY_PREOPEN_DAY, -1L)
+        set(value) = prefs.edit().putLong(KEY_PREOPEN_DAY, value).apply()
+
+    var lastLiveScanAt: Long
+        get() = prefs.getLong(KEY_LIVE_AT, 0L)
+        set(value) = prefs.edit().putLong(KEY_LIVE_AT, value).apply()
+
+    private fun saveJournal(entries: List<JournalEntry>) {
+        val kept = entries.takeLast(Journal.MAX_ENTRIES)
+        journalState.value = kept
+        prefs.edit().putString(KEY_JOURNAL, Journal.encode(kept)).apply()
+    }
+
+    private fun readSettings() = TradingSettings(
+        riskRupees = prefs.getFloat(KEY_RISK, 2000f).toDouble(),
+        maxCapital = prefs.getFloat(KEY_CAPITAL, 0f).toDouble(),
+        liveScanAlerts = prefs.getBoolean(KEY_LIVE, true),
+        rangeBreakAlerts = prefs.getBoolean(KEY_ORB, true),
+        preOpenAlert = prefs.getBoolean(KEY_PREOPEN, true),
+    )
+
+    private companion object {
+        const val KEY_RISK = "risk"
+        const val KEY_CAPITAL = "max_capital"
+        const val KEY_LIVE = "live_scan_alerts"
+        const val KEY_ORB = "orb_alerts"
+        const val KEY_PREOPEN = "preopen_alert"
+        const val KEY_JOURNAL = "journal"
+        const val KEY_TRACKED = "tracked"
+        const val KEY_PREOPEN_DAY = "last_preopen_day"
+        const val KEY_LIVE_AT = "last_live_scan_at"
+    }
+}

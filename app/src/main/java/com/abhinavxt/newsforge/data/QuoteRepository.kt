@@ -7,6 +7,8 @@ import com.abhinavxt.newsforge.core.quote.MarketBreadth
 import com.abhinavxt.newsforge.core.quote.MarketBreadths
 import com.abhinavxt.newsforge.core.quote.SectorBreadth
 import com.abhinavxt.newsforge.core.quote.SectorBreadths
+import com.abhinavxt.newsforge.core.scan.MarketMovers
+import com.abhinavxt.newsforge.core.scan.MarketMoversBuilder
 import com.abhinavxt.newsforge.core.tag.Sector
 import com.abhinavxt.newsforge.core.tag.SeedSymbols
 import com.abhinavxt.newsforge.data.net.FeedFetcher
@@ -61,6 +63,15 @@ class QuoteRepository(
     private val state = MutableStateFlow<Map<String, DeskPayload>>(emptyMap())
     private val breadthState = MutableStateFlow<MarketBreadth?>(null)
     private val sectorState = MutableStateFlow<Map<Sector, SectorBreadth>>(emptyMap())
+    private val moversState = MutableStateFlow<MarketMovers?>(null)
+
+    /**
+     * The whole index's gainers, losers and new 52-week extremes, from the same rows.
+     *
+     * Free for the reason [breadth] is: the rows are already parsed when the narrowing to
+     * tagged names throws the rest away.
+     */
+    fun movers(): StateFlow<MarketMovers?> = moversState.asStateFlow()
 
     /** Latest exchange quotes, by symbol. Empty until the first successful fetch. */
     fun quotes(): StateFlow<Map<String, DeskPayload>> = state.asStateFlow()
@@ -153,6 +164,7 @@ class QuoteRepository(
                 // momentary bad response should not make the market context flicker away
                 // and back on a screen somebody is reading.
                 marketBreadth?.let { breadthState.value = it }
+                MarketMoversBuilder.fromRows(rows, index, clock())?.let { moversState.value = it }
                 // Same reasoning: an empty result means this response could not say,
                 // not that every sector went quiet.
                 if (sectorBreadth.isNotEmpty()) sectorState.value = sectorBreadth

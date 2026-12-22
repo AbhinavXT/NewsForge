@@ -28,6 +28,8 @@ data class EventAlert(
             EventType.DIVIDEND -> if (daysAway == 0L) "goes ex-dividend" else "ex-dividend"
             EventType.BOARD_MEETING -> "board meeting"
             EventType.CORPORATE_ACTION -> "corporate action"
+            EventType.EXPIRY -> "F&O expiry"
+            EventType.ECONOMY -> "economic release"
         }
         return "${event.symbol} — $what $whenText"
     }

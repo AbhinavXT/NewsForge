@@ -7,6 +7,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.abhinavxt.newsforge.core.calendar.CalendarGrouping
 import com.abhinavxt.newsforge.core.calendar.CalendarSection
+import com.abhinavxt.newsforge.core.calendar.MarketDates
 import com.abhinavxt.newsforge.core.feed.FeedKind
 import com.abhinavxt.newsforge.core.notify.WatchTier
 import com.abhinavxt.newsforge.data.NewsRepository
@@ -39,8 +40,11 @@ class CalendarViewModel(
         repository.watchlistTiers(),
         followedOnly,
         repository.configuredFeeds(),
-    ) { events, tiers, mine, feeds ->
+    ) { stored, tiers, mine, feeds ->
         val now = clock()
+        // Market-wide dates are worked out rather than stored, so they need no feed and
+        // cannot go stale in the table.
+        val events = stored + MarketDates.upcoming(now)
         CalendarUiState(
             sections = CalendarGrouping.group(events, now, tiers.keys, mine),
             tiers = tiers,

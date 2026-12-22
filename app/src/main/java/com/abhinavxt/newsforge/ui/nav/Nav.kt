@@ -23,6 +23,15 @@ sealed interface Detail {
     /** The desk's F&O order-block board. Carries nothing: there is one board. */
     data object Board : Detail
 
+    /** The on-phone screeners, market movers and index options. */
+    data object Scans : Detail
+
+    /** The trading day: mood, pre-open gaps, game plan, leaders, delivery, block deals. */
+    data object Today : Detail
+
+    /** Trades logged from the planner, and how each setup has paid. */
+    data object Journal : Detail
+
     /** An article opened in the in-app reader. */
     data class Reader(val url: String) : Detail
 

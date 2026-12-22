@@ -123,6 +123,8 @@ class MarketWatchWorker(
             // alert is worth most, and the watch used to store the session's news without
             // ever ringing for any of it.
             tolerate(TAG, "alerts") { postStoryAlerts(container) }
+            tolerate(TAG, "pre-open") { checkPreOpen(container) }
+            tolerate(TAG, "set-ups") { postLiveSetups(container) }
 
             report?.let {
                 setForeground(

@@ -113,6 +113,8 @@ fun FeedScreen(
     onSelectGroup: (CategoryGroup?) -> Unit,
     onOpenSectors: () -> Unit,
     onOpenBoard: () -> Unit,
+    onOpenScans: () -> Unit,
+    onOpenToday: () -> Unit = {},
     onToggleWatchlist: () -> Unit,
     onSetMode: (FeedMode) -> Unit,
     onRefresh: () -> Unit,
@@ -176,6 +178,16 @@ fun FeedScreen(
                         icon = R.drawable.ic_board,
                         contentDescription = "Order-block board",
                         onClick = onOpenBoard,
+                    )
+                    IconCircleButton(
+                        icon = R.drawable.ic_today,
+                        contentDescription = "Today",
+                        onClick = onOpenToday,
+                    )
+                    IconCircleButton(
+                        icon = R.drawable.ic_scan,
+                        contentDescription = "Scans",
+                        onClick = onOpenScans,
                     )
                     IconCircleButton(
                         icon = R.drawable.ic_chart,

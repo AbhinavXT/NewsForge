@@ -92,6 +92,7 @@ class SyncWorker(
                 postWorldKeywordAlerts(container, report.worldArrivals, firstSync = lastWorldSync == 0L)
             }
             tolerate(TAG, "world digest") { postWorldDigest(container) }
+            tolerate(TAG, "scan digests") { postScanDigests(container) }
             postEventReminders(container)
             // Last: copies of saved stories for offline reading are the least urgent
             // thing a sync does, and each is a page download.

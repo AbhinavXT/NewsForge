@@ -11,6 +11,8 @@ import com.abhinavxt.newsforge.data.ImportanceRepository
 import com.abhinavxt.newsforge.data.ImportanceStore
 import com.abhinavxt.newsforge.data.NewsRepository
 import com.abhinavxt.newsforge.data.CandleRepository
+import com.abhinavxt.newsforge.data.MarketDataRepository
+import com.abhinavxt.newsforge.data.ScanPreferences
 import com.abhinavxt.newsforge.data.tag.SymbolDirectory
 import com.abhinavxt.newsforge.data.PriceAlertRepository
 import com.abhinavxt.newsforge.data.PriceHistoryRepository
@@ -86,7 +88,20 @@ class AppContainer(context: Context) {
         CandleRepository(
             dao = database.candleDao(),
             publish = { line -> deskRepository.send(line) },
+            // The exchange's own history, only when the desk cannot be asked at all.
+            fallback = { symbol, bars -> marketDataRepository.history(symbol, bars) },
         )
+    }
+
+    val scanPreferences: ScanPreferences by lazy { ScanPreferences(appContext) }
+
+    val tradingPreferences: com.abhinavxt.newsforge.data.TradingPreferences by lazy {
+        com.abhinavxt.newsforge.data.TradingPreferences(appContext)
+    }
+
+    /** Index membership, exchange history and option chains, on the shared NSE session. */
+    val marketDataRepository: MarketDataRepository by lazy {
+        MarketDataRepository(fetcher, scanPreferences)
     }
 
     val symbolDirectory: SymbolDirectory by lazy { SymbolDirectory(appContext) }

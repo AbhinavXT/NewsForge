@@ -161,6 +161,8 @@ class SymbolViewModel(
     private val priceAlertRepository: PriceAlertRepository,
     private val directory: SymbolDirectory,
     private val symbol: String,
+    private val flags: kotlinx.coroutines.flow.Flow<com.abhinavxt.newsforge.core.market.TradeFlags> =
+        flowOf(com.abhinavxt.newsforge.core.market.TradeFlags()),
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
@@ -312,6 +314,69 @@ class SymbolViewModel(
         }
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    /**
+     * The scans this company passes, its pivots and the VWAP since its latest story.
+     *
+     * Its own flow for the reason the chart has one: a fold over a year of bars per rule,
+     * redone only when the bars, the stories or the quote change.
+     */
+    val signalState: StateFlow<com.abhinavxt.newsforge.core.scan.SymbolSignals> = combine(
+        candleRepository.series(symbol, com.abhinavxt.newsforge.core.quote.CandleInterval.DAY),
+        candleRepository.series(symbol, com.abhinavxt.newsforge.core.quote.CandleInterval.FIVE_MINUTE),
+        repository.storiesForSymbol(symbol),
+        combine(deskRepository.latestQuote(symbol), quoteRepository.quotes()) { desk, exchange ->
+            (desk ?: exchange[symbol])?.ltp
+        },
+    ) { daily, intraday, stories, last ->
+        val newest = stories.maxByOrNull { it.article.publishedAt }?.article
+        com.abhinavxt.newsforge.core.scan.SymbolSignalsBuilder.build(
+            symbol = symbol,
+            daily = daily,
+            intraday = intraday,
+            newestStory = newest?.let { it.publishedAt to it.title },
+            lastPrice = last,
+            rules = com.abhinavxt.newsforge.core.scan.ScanRule.BUILT_IN,
+            nowMillis = clock(),
+        )
+    }
+        .flowOn(Dispatchers.Default)
+        .catch { emit(com.abhinavxt.newsforge.core.scan.SymbolSignals()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), com.abhinavxt.newsforge.core.scan.SymbolSignals())
+
+    /**
+     * The levels the trade planner offers as stops, and what the exchange says to beware of.
+     *
+     * From the daily bars (previous session's low, ATR, the active order block) and the
+     * live quote (VWAP, day low); the warnings from the daily restriction files and the
+     * calendar.
+     */
+    val plannerState: StateFlow<PlannerLevels> = combine(
+        candleRepository.series(symbol, com.abhinavxt.newsforge.core.quote.CandleInterval.DAY),
+        combine(deskRepository.latestQuote(symbol), quoteRepository.quotes()) { desk, exchange -> desk ?: exchange[symbol] },
+        flags,
+        repository.upcomingEvents(),
+    ) { daily, quote, tradeFlags, events ->
+        val now = clock()
+        val session = com.abhinavxt.newsforge.core.scan.SymbolSignalsBuilder.completedSession(daily, now)
+        val atr = com.abhinavxt.newsforge.core.ta.Studies.atr(daily).lastOrNull { it != null }
+        val zones = if (daily.size >= 30) runCatching { com.abhinavxt.newsforge.core.ta.OrderBlocks.analyze(daily, quote?.ltp) }.getOrNull() else null
+        PlannerLevels(
+            last = quote?.ltp ?: daily.lastOrNull()?.close,
+            vwap = quote?.vwap,
+            dayLow = quote?.dayLow,
+            previousLow = session?.low,
+            blockBottom = zones?.bullishBlock?.bottom,
+            atr = atr,
+            deliveryPercent = tradeFlags.delivery[symbol],
+            warnings = com.abhinavxt.newsforge.core.market.BuyerWarnings.of(
+                symbol, tradeFlags, events + com.abhinavxt.newsforge.core.calendar.MarketDates.upcoming(now), now,
+            ),
+        )
+    }
+        .flowOn(Dispatchers.Default)
+        .catch { emit(PlannerLevels()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PlannerLevels())
 
     /**
      * The chart, its indicators and the story dates to mark on it.
@@ -612,6 +677,8 @@ class SymbolViewModel(
             priceAlertRepository: PriceAlertRepository,
             directory: SymbolDirectory,
             symbol: String,
+            flags: kotlinx.coroutines.flow.Flow<com.abhinavxt.newsforge.core.market.TradeFlags> =
+                flowOf(com.abhinavxt.newsforge.core.market.TradeFlags()),
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer<SymbolViewModel> {
                 SymbolViewModel(
@@ -624,6 +691,7 @@ class SymbolViewModel(
                     priceAlertRepository = priceAlertRepository,
                     directory = directory,
                     symbol = symbol,
+                    flags = flags,
                 )
             }
         }

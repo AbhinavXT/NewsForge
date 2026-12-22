@@ -109,6 +109,11 @@ fun SymbolScreen(
     onAddPriceAlert: (PriceAlertKind, Double) -> Unit = { _, _ -> },
     onRemovePriceAlert: (Long) -> Unit = {},
     onRearmPriceAlert: (Long) -> Unit = {},
+    signals: com.abhinavxt.newsforge.core.scan.SymbolSignals = com.abhinavxt.newsforge.core.scan.SymbolSignals(),
+    planner: PlannerLevels = PlannerLevels(),
+    riskRupees: Double = 0.0,
+    maxCapital: Double = 0.0,
+    onLogTrade: ((com.abhinavxt.newsforge.core.plan.TradePlan, String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Scaffold(
@@ -185,10 +190,33 @@ fun SymbolScreen(
                                 )
                             },
                         )
+                        SignalsCard(signals, Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp))
                     }
                 }
             }
+            if (onLogTrade != null && riskRupees > 0) {
+                item(key = "planner") {
+                    TradePlannerCard(
+                        symbol = state.symbol,
+                        levels = planner,
+                        riskRupees = riskRupees,
+                        maxCapital = maxCapital,
+                        onLog = onLogTrade,
+                    )
+                }
+            }
             item(key = "price-alerts") {
+                // One tap sets an alert at a level the trader already watches.
+                val presets = buildList {
+                    state.quote?.dayHigh?.let { add("Day high" to it) }
+                    state.quote?.dayLow?.let { add("Day low" to it) }
+                    planner.previousLow?.let { add("Prev. low" to it) }
+                    signals.pivots?.let {
+                        add("R1" to it.r1)
+                        add("S1" to it.s1)
+                    }
+                    planner.blockBottom?.let { add("Demand zone" to it) }
+                }
                 PriceAlertsCard(
                     alerts = priceAlerts,
                     lastPrice = state.quote?.ltp ?: chart.price?.last,
@@ -196,6 +224,7 @@ fun SymbolScreen(
                     onAdd = onAddPriceAlert,
                     onRemove = onRemovePriceAlert,
                     onRearm = onRearmPriceAlert,
+                    presets = presets,
                 )
             }
             item(key = "results") { ResultsHistoryCard(earnings) }
@@ -514,7 +543,7 @@ private fun PriceHeader(price: PriceSummary?, nowMillis: Long) {
         Row(verticalAlignment = Alignment.Bottom) {
             Text(
                 text = "₹${formatPrice(price.last)}",
-                style = MaterialTheme.typography.headlineSmall.copy(fontSize = 30.sp, lineHeight = 34.sp),
+                style = com.abhinavxt.newsforge.ui.theme.PriceStyle.copy(fontSize = 30.sp, lineHeight = 34.sp),
                 fontWeight = FontWeight.Bold,
             )
             Spacer(Modifier.width(10.dp))

@@ -18,6 +18,12 @@ enum class EventType(val label: String) {
 
     /** Bonus, split, buyback, rights — anything with a record date. */
     CORPORATE_ACTION("Corporate action"),
+
+    /** NSE's monthly F&O expiry, from [MarketDates]. Belongs to no company. */
+    EXPIRY("F&O expiry"),
+
+    /** A scheduled economic release, from [MarketDates]. Belongs to no company. */
+    ECONOMY("Economy"),
 }
 
 /**

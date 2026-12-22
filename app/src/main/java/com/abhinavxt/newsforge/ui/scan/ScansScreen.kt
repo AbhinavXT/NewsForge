@@ -1,0 +1,626 @@
+package com.abhinavxt.newsforge.ui.scan
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.abhinavxt.newsforge.R
+import com.abhinavxt.newsforge.core.quote.OptionChainSummary
+import com.abhinavxt.newsforge.core.scan.Backtest
+import com.abhinavxt.newsforge.core.scan.MarketMovers
+import com.abhinavxt.newsforge.core.scan.Mover
+import com.abhinavxt.newsforge.core.scan.NewsMover
+import com.abhinavxt.newsforge.core.scan.Scan
+import com.abhinavxt.newsforge.core.scan.ScanHit
+import com.abhinavxt.newsforge.core.scan.ScanSide
+import com.abhinavxt.newsforge.core.tag.Tone
+import com.abhinavxt.newsforge.data.ScanUniverse
+import com.abhinavxt.newsforge.ui.components.ChipStrip
+import com.abhinavxt.newsforge.ui.components.Delta
+import com.abhinavxt.newsforge.ui.components.Eyebrow
+import com.abhinavxt.newsforge.ui.components.KeyValue
+import com.abhinavxt.newsforge.ui.components.NfCard
+import com.abhinavxt.newsforge.ui.components.NfChip
+import com.abhinavxt.newsforge.ui.components.Pill
+import com.abhinavxt.newsforge.ui.components.ScreenGutter
+import com.abhinavxt.newsforge.ui.components.ScreenHeader
+import com.abhinavxt.newsforge.ui.components.SectionTitle
+import com.abhinavxt.newsforge.ui.components.SegmentedControl
+import com.abhinavxt.newsforge.ui.components.Stat
+import com.abhinavxt.newsforge.ui.components.StatStrip
+import com.abhinavxt.newsforge.ui.components.TonalButton
+import com.abhinavxt.newsforge.ui.theme.CatPolicy
+import com.abhinavxt.newsforge.ui.theme.Chalk500
+import com.abhinavxt.newsforge.ui.theme.NumStyle
+import com.abhinavxt.newsforge.ui.theme.QuoteDown
+import com.abhinavxt.newsforge.ui.theme.QuoteUp
+import com.abhinavxt.newsforge.ui.util.RelativeTime
+import java.util.Locale
+
+/**
+ * Screeners on the phone, the market's day, and the names moving on news.
+ *
+ * Ordered by how wide the question is: the whole index first (what moved), then the news
+ * (why), then the scans over the names you follow (what is setting up), then the index
+ * options (where the money is positioned).
+ */
+@Composable
+fun ScansScreen(
+    state: ScansUiState,
+    onSelectRule: (String) -> Unit,
+    onSetUniverse: (ScanUniverse) -> Unit,
+    onAddPipe: (String, List<Scan>) -> Unit,
+    onRemovePipe: (String) -> Unit,
+    onLoadOptions: (String) -> Unit,
+    onSetMorningDigest: (Boolean) -> Unit,
+    onSetCloseDigest: (Boolean) -> Unit,
+    onOpenSymbol: (String) -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var building by rememberSaveable { mutableStateOf(false) }
+    var moverTab by rememberSaveable { mutableIntStateOf(0) }
+    var toneFilter by rememberSaveable { mutableStateOf<Tone?>(null) }
+    val results = state.results
+
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            ScreenHeader(
+                title = "Scans",
+                subtitle = "${results.withHistory} of ${results.universe} names with history",
+                onBack = onBack,
+            )
+        },
+    ) { padding ->
+        LazyColumn(
+            Modifier.padding(padding).fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 24.dp),
+        ) {
+            state.movers?.let { movers ->
+                item(key = "market-title") { SectionTitle("${movers.index} today", count = movers.constituents) }
+                item(key = "market") {
+                    MarketCard(movers, moverTab, { moverTab = it }, onOpenSymbol)
+                }
+            }
+
+            item(key = "news-title") {
+                SectionTitle("Moving on news", count = state.newsMovers.size)
+            }
+            item(key = "news-filter") {
+                ChipStrip {
+                    NfChip("All", selected = toneFilter == null, onClick = { toneFilter = null })
+                    NfChip("Positive", selected = toneFilter == Tone.POSITIVE, onClick = { toneFilter = Tone.POSITIVE }, accent = QuoteUp)
+                    NfChip("Negative", selected = toneFilter == Tone.NEGATIVE, onClick = { toneFilter = Tone.NEGATIVE }, accent = QuoteDown)
+                }
+            }
+            val news = state.newsMovers.filter { toneFilter == null || it.tone == toneFilter }
+            if (news.isEmpty()) {
+                item(key = "news-empty") {
+                    Note(
+                        "No name in the news is trading at ${"%.1f".format(Locale.US, com.abhinavxt.newsforge.core.scan.NewsMovers.MIN_RATIO)}× " +
+                            "its normal volume right now. Volume baselines need a few sessions of the app running.",
+                    )
+                }
+            }
+            items(news, key = { "news:${it.symbol}" }) { mover ->
+                NewsMoverRow(mover, state.nowMillis) { onOpenSymbol(mover.symbol) }
+            }
+
+            item(key = "scan-title") { SectionTitle("Scans") }
+            item(key = "universe") {
+                ChipStrip {
+                    for (u in ScanUniverse.entries) {
+                        NfChip(u.label, selected = state.settings.universe == u, onClick = { onSetUniverse(u) })
+                    }
+                }
+            }
+            item(key = "rules") {
+                ChipStrip {
+                    NfChip("+ Pipe", selected = false, onClick = { building = true }, accent = MaterialTheme.colorScheme.primary)
+                    for (rule in state.rules) {
+                        val count = results.hits[rule.id]?.size ?: 0
+                        NfChip(
+                            label = rule.name,
+                            selected = rule.id == state.selectedId,
+                            onClick = { onSelectRule(rule.id) },
+                            count = count.takeIf { it > 0 },
+                            accent = sideColor(rule.side),
+                        )
+                    }
+                }
+            }
+            state.selected?.let { rule ->
+                item(key = "rule-detail") {
+                    Column(Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 6.dp)) {
+                        Text(rule.description, style = MaterialTheme.typography.bodySmall, color = Chalk500)
+                        if (rule.custom) {
+                            Text(
+                                "Delete this pipe",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = QuoteDown,
+                                modifier = Modifier
+                                    .padding(top = 6.dp)
+                                    .clickable(role = Role.Button) { onRemovePipe(rule.id) },
+                            )
+                        }
+                    }
+                }
+                item(key = "backtest") { BacktestCard(state.backtest) }
+                state.liveRecords.firstOrNull { it.ruleId == state.selectedId }?.let { live ->
+                    item(key = "live-record") { LiveRecordCard(live) }
+                }
+            }
+            val hits = state.selectedHits
+            if (!results.loaded) {
+                item(key = "hits-loading") { Note("Reading the bars on the phone…") }
+            } else if (hits.isEmpty()) {
+                item(key = "hits-empty") {
+                    Note(
+                        if (results.withHistory == 0) {
+                            "No daily history on the phone yet. Bars arrive from the desk, or from " +
+                                "the exchange when no desk is set up, a few names per sync."
+                        } else {
+                            "Nothing matches on the latest session."
+                        },
+                    )
+                }
+            }
+            items(hits, key = { "hit:${it.symbol}" }) { hit ->
+                HitRow(
+                    hit = hit,
+                    followed = hit.symbol in state.followed,
+                    headline = state.headlines[hit.symbol]?.title,
+                    onClick = { onOpenSymbol(hit.symbol) },
+                )
+            }
+
+            item(key = "options-title") { SectionTitle("Index options") }
+            item(key = "options") {
+                OptionsCard(
+                    symbol = state.optionsSymbol,
+                    chain = state.options,
+                    loading = state.optionsLoading,
+                    failed = state.optionsFailed,
+                    onLoad = onLoadOptions,
+                )
+            }
+
+            item(key = "digest-title") { SectionTitle("Digests") }
+            item(key = "digests") {
+                NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp)) {
+                    SwitchRow("Set-ups before the open (08:30)", state.settings.morningDigest, onSetMorningDigest)
+                    SwitchRow("Results after the close (17:00)", state.settings.closeDigest, onSetCloseDigest)
+                    Text(
+                        "Weekdays, on the ready-made pipes and any you build, for the names above.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Chalk500,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+            }
+        }
+    }
+
+    if (building) {
+        PipeBuilder(
+            onDismiss = { building = false },
+            onSave = { name, steps ->
+                onAddPipe(name, steps)
+                building = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun Note(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall,
+        color = Chalk500,
+        modifier = Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 8.dp),
+    )
+}
+
+private fun sideColor(side: ScanSide): Color? = when (side) {
+    ScanSide.BULL -> QuoteUp
+    ScanSide.BEAR -> QuoteDown
+    ScanSide.NEUTRAL -> null
+}
+
+private fun arrow(side: ScanSide): String = when (side) {
+    ScanSide.BULL -> "▲"
+    ScanSide.BEAR -> "▼"
+    ScanSide.NEUTRAL -> "◆"
+}
+
+@Composable
+private fun MarketCard(
+    movers: MarketMovers,
+    tab: Int,
+    onTab: (Int) -> Unit,
+    onOpenSymbol: (String) -> Unit,
+) {
+    Column(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp)) {
+        StatStrip(
+            listOf(
+                Stat("52w highs", movers.newHighs.size.toString(), color = QuoteUp),
+                Stat("52w lows", movers.newLows.size.toString(), color = QuoteDown),
+                Stat("Up 5 %+", movers.gainers.size.toString(), color = QuoteUp),
+                Stat("Down 5 %+", movers.losers.size.toString(), color = QuoteDown),
+            ),
+        )
+        val tabs = listOf("▲ Highs", "▼ Lows", "Gainers", "Losers", "Near high", "Leaders", "Laggards")
+        ChipStrip(Modifier.padding(vertical = 8.dp)) {
+            tabs.forEachIndexed { index, label -> NfChip(label, selected = tab == index, onClick = { onTab(index) }) }
+        }
+        val list = when (tab) {
+            0 -> movers.newHighs
+            1 -> movers.newLows
+            2 -> movers.gainers
+            3 -> movers.losers
+            4 -> movers.nearHighs
+            5 -> movers.leaders
+            else -> movers.laggards
+        }
+        if (tab >= 5) {
+            Text(
+                movers.indexChangePercent?.let { "Against ${movers.index} at %+.2f%%; points ahead or behind.".format(Locale.US, it) }
+                    ?: "Index move unknown; ranked by the day's move.",
+                style = MaterialTheme.typography.labelSmall,
+                color = Chalk500,
+            )
+        }
+        if (list.isEmpty()) {
+            Text("None today.", style = MaterialTheme.typography.bodySmall, color = Chalk500)
+        }
+        for (mover in list.take(10)) {
+            MoverRow(mover, relative = if (tab >= 5) movers.relative(mover) else null) { onOpenSymbol(mover.symbol) }
+        }
+    }
+}
+
+@Composable
+private fun MoverRow(mover: Mover, relative: Double? = null, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            mover.symbol,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.weight(1f),
+        )
+        Text("%,.2f".format(Locale.US, mover.last), style = NumStyle, modifier = Modifier.padding(end = 10.dp))
+        relative?.let {
+            Text(
+                "%+.1f pts".format(Locale.US, it),
+                style = NumStyle,
+                color = if (it >= 0) QuoteUp else QuoteDown,
+                modifier = Modifier.padding(end = 10.dp),
+            )
+        }
+        Delta(mover.changePercent)
+    }
+}
+
+@Composable
+private fun NewsMoverRow(mover: NewsMover, nowMillis: Long, onClick: () -> Unit) {
+    NfCard(
+        modifier = Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp),
+        onClick = onClick,
+        contentPadding = PaddingValues(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(mover.symbol, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Pill("Vol ${"%.1f".format(Locale.US, mover.relativeVolume)}×", CatPolicy, monospace = true)
+            val (label, color) = when (mover.tone) {
+                Tone.POSITIVE -> "▲ Positive" to QuoteUp
+                Tone.NEGATIVE -> "▼ Negative" to QuoteDown
+                Tone.NEUTRAL -> "Neutral" to Chalk500
+            }
+            Pill(label, color)
+            Box(Modifier.weight(1f))
+            mover.changePercent?.let { Delta(it) }
+        }
+        Text(
+            mover.headline,
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+        Text(
+            RelativeTime.ago(mover.publishedAt, nowMillis),
+            style = MaterialTheme.typography.labelSmall,
+            color = Chalk500,
+            modifier = Modifier.padding(top = 2.dp),
+        )
+    }
+}
+
+/**
+ * The selected rule's paper record: the hits the app announced, priced from the moment it
+ * announced them. Next to the backtest so the two can disagree in plain sight.
+ */
+@Composable
+private fun LiveRecordCard(record: com.abhinavxt.newsforge.core.scan.LiveRecord) {
+    NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp), contentPadding = PaddingValues(14.dp)) {
+        Eyebrow("Live record · ${record.signals} signals announced")
+        val stats = com.abhinavxt.newsforge.core.scan.SignalTracker.HORIZONS.mapNotNull { h ->
+            record.byHorizon[h]?.let { (average, right) ->
+                Stat(
+                    label = if (h == 0) "Same close" else "+$h d",
+                    value = "%+.1f%%".format(Locale.US, average),
+                    caption = "%.0f%% right".format(Locale.US, right * 100),
+                    color = if (average >= 0) QuoteUp else QuoteDown,
+                )
+            }
+        }
+        if (stats.isEmpty()) {
+            Text(
+                "No closes since these signals yet.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Chalk500,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+        } else {
+            StatStrip(stats, Modifier.padding(top = 8.dp))
+        }
+    }
+}
+
+@Composable
+private fun BacktestCard(backtest: Backtest?) {
+    NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp), contentPadding = PaddingValues(14.dp)) {
+        Eyebrow("Track record on the bars held")
+        if (backtest == null || backtest.signals == 0) {
+            Text(
+                "No past signals in the history on the phone yet.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Chalk500,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+            return@NfCard
+        }
+        Text(
+            "${backtest.signals} signals across ${backtest.symbols} names. " +
+                "\"Right\" means it moved the scan's way (${arrow(backtest.rule.side)}).",
+            style = MaterialTheme.typography.bodySmall,
+            color = Chalk500,
+            modifier = Modifier.padding(top = 6.dp, bottom = 6.dp),
+        )
+        for (stat in backtest.stats) {
+            Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "${stat.horizon} d".padStart(4),
+                    style = NumStyle,
+                    color = Chalk500,
+                    modifier = Modifier.weight(0.8f),
+                )
+                Delta(stat.averagePercent, modifier = Modifier.weight(1f))
+                Text(
+                    "med ${"%+.1f".format(Locale.US, stat.medianPercent)}%",
+                    style = NumStyle,
+                    color = Chalk500,
+                    modifier = Modifier.weight(1.2f),
+                )
+                Text(
+                    "${(stat.hitRate * 100).toInt()}% right",
+                    style = NumStyle,
+                    modifier = Modifier.weight(1.2f),
+                )
+            }
+        }
+        Text(
+            "Close to close, before costs. Past signals on a few names say little about the next one.",
+            style = MaterialTheme.typography.labelSmall,
+            color = Chalk500,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+    }
+}
+
+@Composable
+private fun HitRow(hit: ScanHit, followed: Boolean, headline: String?, onClick: () -> Unit) {
+    NfCard(
+        modifier = Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp),
+        onClick = onClick,
+        contentPadding = PaddingValues(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                hit.symbol,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = if (followed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            )
+            Pill(
+                if (hit.fresh) "New today" else "Day ${hit.streak}",
+                if (hit.fresh) MaterialTheme.colorScheme.primary else Chalk500,
+            )
+            Box(Modifier.weight(1f))
+            Text("%,.2f".format(Locale.US, hit.close), style = NumStyle)
+            hit.changePercent?.let { Delta(it) }
+        }
+        headline?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.bodySmall,
+                color = Chalk500,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun OptionsCard(
+    symbol: String,
+    chain: OptionChainSummary?,
+    loading: Boolean,
+    failed: Boolean,
+    onLoad: (String) -> Unit,
+) {
+    NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp), contentPadding = PaddingValues(14.dp)) {
+        ChipStrip {
+            for (s in ScansUiState.OPTION_SYMBOLS) NfChip(s, selected = s == symbol, onClick = { onLoad(s) })
+        }
+        when {
+            loading -> Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                Text("  Reading the chain from NSE…", style = MaterialTheme.typography.bodySmall, color = Chalk500)
+            }
+            chain != null -> Column(Modifier.padding(top = 8.dp)) {
+                Eyebrow("Expiry ${chain.expiry}")
+                chain.underlying?.let { KeyValue("Underlying", "%,.2f".format(Locale.US, it)) }
+                chain.putCallRatio?.let { pcr ->
+                    KeyValue(
+                        "Put/call ratio (OI)",
+                        "%.2f".format(Locale.US, pcr) + when {
+                            pcr >= 1.2 -> " · put-heavy"
+                            pcr <= 0.8 -> " · call-heavy"
+                            else -> ""
+                        },
+                    )
+                }
+                chain.maxPain?.let { KeyValue("Max pain", "%,.0f".format(Locale.US, it)) }
+                if (chain.callWalls.isNotEmpty()) {
+                    KeyValue("Call OI walls", chain.callWalls.joinToString { "%,.0f".format(Locale.US, it.strike) }, valueColor = QuoteDown)
+                }
+                if (chain.putWalls.isNotEmpty()) {
+                    KeyValue("Put OI walls", chain.putWalls.joinToString { "%,.0f".format(Locale.US, it.strike) }, valueColor = QuoteUp)
+                }
+                TonalButton("Refresh", onClick = { onLoad(symbol) }, modifier = Modifier.padding(top = 8.dp))
+            }
+            else -> Column(Modifier.padding(top = 8.dp)) {
+                Text(
+                    if (failed) {
+                        "NSE did not return a chain. It refuses some networks and phones; try again later."
+                    } else {
+                        "Put/call ratio, max pain and the biggest open-interest strikes for the nearest expiry."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Chalk500,
+                )
+                TonalButton("Load $symbol chain", onClick = { onLoad(symbol) }, modifier = Modifier.padding(top = 8.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+/**
+ * Builds a pipe: pick scans in order, each one narrowing the last.
+ *
+ * The order of ticking is the order of the pipe, and is shown as a number beside each
+ * step, since on one bar the steps commute but the name the reader gives it usually reads
+ * in that order.
+ */
+@Composable
+private fun PipeBuilder(onDismiss: () -> Unit, onSave: (String, List<Scan>) -> Unit) {
+    var name by remember { mutableStateOf("") }
+    val steps = remember { mutableStateListOf<Scan>() }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("New pipe") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it.take(40) },
+                    label = { Text("Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    "Tick scans in order. A name must pass every one.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Chalk500,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
+                Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                    for (scan in Scan.entries) {
+                        val position = steps.indexOf(scan)
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable(role = Role.Checkbox) {
+                                    if (position >= 0) steps.remove(scan) else steps.add(scan)
+                                },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(checked = position >= 0, onCheckedChange = null)
+                            Text(
+                                (if (position >= 0) "${position + 1}. " else "") + scan.label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(start = 8.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onSave(name.ifBlank { steps.joinToString(" + ") { it.label } }, steps.toList()) },
+                enabled = steps.isNotEmpty(),
+            ) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}

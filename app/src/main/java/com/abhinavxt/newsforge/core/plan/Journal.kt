@@ -1,0 +1,99 @@
+package com.abhinavxt.newsforge.core.plan
+
+import java.util.Locale
+
+/** One trade, from the plan it was entered on to how it ended. */
+data class JournalEntry(
+    val id: Long,
+    val symbol: String,
+    /** The scan, pipe or setup name that triggered it; free text. */
+    val setup: String,
+    val long: Boolean,
+    val entry: Double,
+    val stop: Double,
+    val quantity: Int,
+    val openedAtMillis: Long,
+    val exit: Double? = null,
+    val closedAtMillis: Long? = null,
+    val note: String = "",
+) {
+    val open: Boolean get() = exit == null
+
+    private val riskPerShare: Double get() = kotlin.math.abs(entry - stop)
+
+    /** Profit per share in the trade's direction. */
+    fun pointsAt(price: Double): Double = if (long) price - entry else entry - price
+
+    /** The result in R: one R is what the stop would have cost. */
+    val rMultiple: Double?
+        get() {
+            val out = exit ?: return null
+            if (riskPerShare < 1e-9) return null
+            return pointsAt(out) / riskPerShare
+        }
+
+    val profitRupees: Double? get() = exit?.let { pointsAt(it) * quantity }
+}
+
+/** How one setup has done across the closed trades logged with it. */
+data class SetupStats(
+    val setup: String,
+    val trades: Int,
+    val winRate: Double,
+    val averageR: Double,
+    val totalRupees: Double,
+)
+
+/**
+ * A trade journal small enough to keep in preferences: one line per trade.
+ *
+ * Its point is the per-setup table. After a month it says which of the reader's scans
+ * actually pay them, in R and in rupees, which no backtest on someone else's fills can.
+ */
+object Journal {
+
+    const val MAX_ENTRIES = 500
+
+    fun stats(entries: List<JournalEntry>): List<SetupStats> =
+        entries.filter { !it.open && it.rMultiple != null }
+            .groupBy { it.setup.ifBlank { "Untagged" } }
+            .map { (setup, trades) ->
+                val rs = trades.mapNotNull { it.rMultiple }
+                SetupStats(
+                    setup = setup,
+                    trades = trades.size,
+                    winRate = rs.count { it > 0 }.toDouble() / rs.size,
+                    averageR = rs.average(),
+                    totalRupees = trades.sumOf { it.profitRupees ?: 0.0 },
+                )
+            }
+            .sortedByDescending { it.trades }
+
+    fun encode(entries: List<JournalEntry>): String =
+        entries.takeLast(MAX_ENTRIES).joinToString("\n") { e ->
+            listOf(
+                e.id, clean(e.symbol), clean(e.setup), if (e.long) "L" else "S", e.entry, e.stop, e.quantity,
+                e.openedAtMillis, e.exit ?: "", e.closedAtMillis ?: "", clean(e.note),
+            ).joinToString("|")
+        }
+
+    fun decode(raw: String?): List<JournalEntry> = raw.orEmpty().lineSequence().mapNotNull { line ->
+        val f = line.split('|')
+        if (f.size < 11) return@mapNotNull null
+        JournalEntry(
+            id = f[0].toLongOrNull() ?: return@mapNotNull null,
+            symbol = f[1].uppercase(Locale.US),
+            setup = f[2],
+            long = f[3] != "S",
+            entry = f[4].toDoubleOrNull() ?: return@mapNotNull null,
+            stop = f[5].toDoubleOrNull() ?: return@mapNotNull null,
+            quantity = f[6].toIntOrNull() ?: return@mapNotNull null,
+            openedAtMillis = f[7].toLongOrNull() ?: 0L,
+            exit = f[8].toDoubleOrNull(),
+            closedAtMillis = f[9].toLongOrNull(),
+            note = f[10],
+        )
+    }.toList()
+
+    private fun clean(text: String): String = text.replace('|', '/').replace('\n', ' ').trim()
+}

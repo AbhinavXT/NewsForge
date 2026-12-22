@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.unit.dp
 import com.abhinavxt.newsforge.R
 import com.abhinavxt.newsforge.core.quote.PriceAlertKind
@@ -200,6 +201,8 @@ fun PriceAlertsCard(
     onAdd: (PriceAlertKind, Double) -> Unit,
     onRemove: (Long) -> Unit,
     onRearm: (Long) -> Unit,
+    /** Named levels offered as one-tap thresholds: day high, previous low, R1… */
+    presets: List<Pair<String, Double>> = emptyList(),
 ) {
     var adding by rememberSaveable { mutableStateOf(false) }
     NfCard(
@@ -263,6 +266,7 @@ fun PriceAlertsCard(
     if (adding) {
         AddPriceAlertDialog(
             lastPrice = lastPrice,
+            presets = presets,
             onAdd = { kind, value ->
                 adding = false
                 onAdd(kind, value)
@@ -275,41 +279,95 @@ fun PriceAlertsCard(
 @Composable
 private fun AddPriceAlertDialog(
     lastPrice: Double?,
+    presets: List<Pair<String, Double>>,
     onAdd: (PriceAlertKind, Double) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var kind by rememberSaveable { mutableStateOf(PriceAlertKind.ABOVE) }
-    // Starts at the price for a level and at a round three per cent for a move, so the
-    // common case is nudging a number rather than typing one from scratch.
+    // Starts at the price for a level and at a round figure for the rest, so the common
+    // case is nudging a number rather than typing one from scratch.
     fun defaultFor(selected: PriceAlertKind): String = when (selected) {
         PriceAlertKind.MOVE -> "3"
+        PriceAlertKind.FROM_OPEN -> "2"
+        PriceAlertKind.VOLUME -> "3"
+        PriceAlertKind.ABOVE_VWAP, PriceAlertKind.BELOW_VWAP -> ""
         else -> lastPrice?.let { String.format(Locale.US, "%.2f", it) }.orEmpty()
     }
     var text by rememberSaveable { mutableStateOf(defaultFor(PriceAlertKind.ABOVE)) }
-    val value = text.trim().replace(",", "").toDoubleOrNull()?.takeIf { it > 0 }
+    val value = if (kind.needsThreshold) {
+        text.trim().replace(",", "").toDoubleOrNull()?.takeIf { it > 0 }
+    } else {
+        0.0
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("New price alert") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                SegmentedControl(
-                    options = listOf("Above", "Below", "Moves"),
-                    selectedIndex = kind.ordinal,
-                    onSelect = { index ->
-                        kind = PriceAlertKind.entries[index]
-                        text = defaultFor(kind)
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it },
-                    singleLine = true,
-                    label = { Text(if (kind == PriceAlertKind.MOVE) "Per cent, either way" else "Price, ₹") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.fillMaxWidth(),
-                )
+            Column(
+                Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    for (option in PriceAlertKind.entries) {
+                        NfChip(
+                            label = option.label,
+                            selected = kind == option,
+                            onClick = {
+                                kind = option
+                                text = defaultFor(option)
+                            },
+                        )
+                    }
+                }
+                if (kind.needsThreshold) {
+                    OutlinedTextField(
+                        value = text,
+                        onValueChange = { text = it },
+                        singleLine = true,
+                        label = {
+                            Text(
+                                when (kind) {
+                                    PriceAlertKind.MOVE -> "Per cent on the day, either way"
+                                    PriceAlertKind.FROM_OPEN -> "Per cent from the open, either way"
+                                    PriceAlertKind.VOLUME -> "Multiple of normal volume"
+                                    else -> "Price, ₹"
+                                }
+                            )
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    Text(
+                        "Fires once, on the first poll the price is on that side of the session's VWAP. " +
+                            "Needs a desk quote; the exchange feed carries no VWAP.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Chalk500,
+                    )
+                }
+                if (kind.isPrice && presets.isNotEmpty()) {
+                    Text("Levels", style = MaterialTheme.typography.labelSmall, color = Chalk500)
+                    androidx.compose.foundation.layout.FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        for ((label, level) in presets) {
+                            NfChip(
+                                label = "$label ${PriceAlerts.rupees(level)}",
+                                selected = false,
+                                onClick = {
+                                    // A level above the price is one to rise through.
+                                    kind = if (lastPrice == null || level >= lastPrice) PriceAlertKind.ABOVE else PriceAlertKind.BELOW
+                                    text = String.format(Locale.US, "%.2f", level)
+                                },
+                            )
+                        }
+                    }
+                }
                 lastPrice?.let {
                     Text(
                         text = "Last price ${PriceAlerts.rupees(it)}",

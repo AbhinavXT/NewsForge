@@ -1,0 +1,175 @@
+package com.abhinavxt.newsforge.ui.symbol
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.abhinavxt.newsforge.core.market.BuyerWarning
+import com.abhinavxt.newsforge.core.plan.PlanInputs
+import com.abhinavxt.newsforge.core.plan.StopBasis
+import com.abhinavxt.newsforge.core.plan.TradePlan
+import com.abhinavxt.newsforge.core.plan.TradePlans
+import com.abhinavxt.newsforge.ui.components.Eyebrow
+import com.abhinavxt.newsforge.ui.components.NfCard
+import com.abhinavxt.newsforge.ui.components.NfChip
+import com.abhinavxt.newsforge.ui.components.ScreenGutter
+import com.abhinavxt.newsforge.ui.components.Stat
+import com.abhinavxt.newsforge.ui.components.StatStrip
+import com.abhinavxt.newsforge.ui.theme.Chalk500
+import com.abhinavxt.newsforge.ui.theme.QuoteDown
+import com.abhinavxt.newsforge.ui.theme.QuoteUp
+import com.abhinavxt.newsforge.ui.today.WarningPills
+import java.util.Locale
+
+/** The levels the planner can put a stop at, from the quote and the daily bars. */
+data class PlannerLevels(
+    val last: Double? = null,
+    val vwap: Double? = null,
+    val dayLow: Double? = null,
+    val previousLow: Double? = null,
+    val blockBottom: Double? = null,
+    val atr: Double? = null,
+    val deliveryPercent: Double? = null,
+    val warnings: List<BuyerWarning> = emptyList(),
+)
+
+/**
+ * Size a long from where it would be wrong: entry, stop, the rupees at risk, and out come
+ * the quantity and the 1R–3R targets. "Log" puts it in the journal under a setup name.
+ */
+@Composable
+fun TradePlannerCard(
+    symbol: String,
+    levels: PlannerLevels,
+    riskRupees: Double,
+    maxCapital: Double,
+    onLog: (plan: TradePlan, setup: String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var entryText by rememberSaveable(symbol) { mutableStateOf("") }
+    var stopText by rememberSaveable(symbol) { mutableStateOf("") }
+    var setup by rememberSaveable(symbol) { mutableStateOf("") }
+    var basis by rememberSaveable(symbol) { mutableStateOf(StopBasis.DAY_LOW) }
+    var logged by rememberSaveable(symbol) { mutableStateOf(false) }
+
+    // Fill the entry from the first price that arrives, once; after that it is the reader's.
+    LaunchedEffect(symbol, levels.last) {
+        if (entryText.isEmpty()) levels.last?.let { entryText = "%.2f".format(Locale.US, it) }
+    }
+    val entry = entryText.toDoubleOrNull()
+    fun stopFrom(selected: StopBasis): Double? = entry?.let {
+        TradePlans.stopFor(selected, it, levels.vwap, levels.dayLow, levels.previousLow, levels.blockBottom, levels.atr)
+    }
+    LaunchedEffect(entry, basis) {
+        if (basis != StopBasis.CUSTOM) stopFrom(basis)?.let { stopText = "%.2f".format(Locale.US, it) }
+    }
+    val plan = entry?.let { e ->
+        stopText.toDoubleOrNull()?.let { s ->
+            TradePlans.plan(PlanInputs(e, s, riskRupees, maxCapital.takeIf { it > 0 }, levels.atr))
+        }
+    }
+
+    NfCard(modifier = modifier.padding(horizontal = ScreenGutter, vertical = 6.dp), contentPadding = PaddingValues(14.dp)) {
+        Eyebrow("Trade planner · risk ₹%,.0f".format(Locale.US, riskRupees))
+        if (levels.warnings.isNotEmpty()) WarningPills(levels.warnings, Modifier.padding(top = 8.dp))
+        levels.deliveryPercent?.let {
+            Text(
+                "Last session %.0f%% delivered".format(Locale.US, it),
+                style = MaterialTheme.typography.labelSmall,
+                color = Chalk500,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = entryText,
+                onValueChange = { entryText = it },
+                label = { Text("Entry") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.weight(1f),
+            )
+            OutlinedTextField(
+                value = stopText,
+                onValueChange = {
+                    stopText = it
+                    basis = StopBasis.CUSTOM
+                },
+                label = { Text("Stop") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.weight(1f),
+            )
+        }
+        FlowRow(
+            Modifier.padding(top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            for (option in StopBasis.entries) {
+                if (option != StopBasis.CUSTOM && stopFrom(option) == null) continue
+                NfChip(option.label, selected = basis == option, onClick = { basis = option })
+            }
+        }
+        if (plan == null) {
+            Text(
+                "Enter a price and a stop below it.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Chalk500,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        } else {
+            StatStrip(
+                listOf(
+                    Stat("Quantity", plan.quantity.toString(), caption = "₹%,.0f".format(Locale.US, plan.capital)),
+                    Stat("At risk", "₹%,.0f".format(Locale.US, plan.riskRupees), caption = "%.2f/sh".format(Locale.US, plan.riskPerShare)),
+                    Stat("1R", "%,.2f".format(Locale.US, plan.targets[0]), color = QuoteUp),
+                    Stat("2R", "%,.2f".format(Locale.US, plan.targets[1]), color = QuoteUp),
+                ),
+                Modifier.padding(top = 10.dp),
+            )
+            Text(
+                "3R %,.2f%s".format(Locale.US, plan.targets[2], if (!plan.long) " · stop above entry: this is a short" else ""),
+                style = MaterialTheme.typography.labelSmall,
+                color = Chalk500,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+            for (warning in plan.warnings) {
+                Text(warning, style = MaterialTheme.typography.bodySmall, color = QuoteDown, modifier = Modifier.padding(top = 4.dp))
+            }
+            Column(Modifier.padding(top = 8.dp)) {
+                OutlinedTextField(
+                    value = setup,
+                    onValueChange = { setup = it },
+                    label = { Text("Setup (e.g. ORB, VCP)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                TextButton(
+                    onClick = {
+                        onLog(plan, setup.trim())
+                        logged = true
+                    },
+                    enabled = plan.quantity > 0,
+                ) { Text(if (logged) "Logged — log again" else "Log this trade") }
+            }
+        }
+    }
+}

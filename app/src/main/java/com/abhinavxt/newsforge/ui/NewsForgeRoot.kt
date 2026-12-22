@@ -148,6 +148,9 @@ fun NewsForgeRoot(
     readerDeps: ReaderDeps,
     priceAlertRepository: PriceAlertRepository,
     savedArticles: SavedArticles,
+    marketDataRepository: com.abhinavxt.newsforge.data.MarketDataRepository,
+    scanPreferences: com.abhinavxt.newsforge.data.ScanPreferences,
+    tradingPreferences: com.abhinavxt.newsforge.data.TradingPreferences,
     openSymbol: String? = null,
     onSymbolConsumed: () -> Unit = {},
     openDesk: Boolean = false,
@@ -322,8 +325,12 @@ fun NewsForgeRoot(
                                 priceAlertRepository = priceAlertRepository,
                                 directory = symbolDirectory,
                                 symbol = detail.symbol,
+                                flags = marketDataRepository.tradeFlags(),
                             ),
                         )
+                        val plannerLevels by symbolViewModel.plannerState.collectAsStateWithLifecycle()
+                        val tradingSettings by tradingPreferences.settings.collectAsStateWithLifecycle()
+                        LaunchedEffect(Unit) { runCatching { marketDataRepository.refreshFlags() } }
                         val earnings by symbolViewModel.earnings.collectAsStateWithLifecycle()
                         val priceAlerts by symbolViewModel.priceAlerts.collectAsStateWithLifecycle()
                         val compareMatches by
@@ -332,6 +339,8 @@ fun NewsForgeRoot(
                         val symbolChart by symbolViewModel.chartState.collectAsStateWithLifecycle()
                         val symbolStudies by
                             symbolViewModel.studyState.collectAsStateWithLifecycle()
+                        val symbolSignals by
+                            symbolViewModel.signalState.collectAsStateWithLifecycle()
                         SymbolScreen(
                             state = symbolState,
                             chart = symbolChart,
@@ -352,6 +361,25 @@ fun NewsForgeRoot(
                             onAddPriceAlert = symbolViewModel::addPriceAlert,
                             onRemovePriceAlert = symbolViewModel::removePriceAlert,
                             onRearmPriceAlert = symbolViewModel::rearmPriceAlert,
+                            signals = symbolSignals,
+                            planner = plannerLevels,
+                            riskRupees = tradingSettings.riskRupees,
+                            maxCapital = tradingSettings.maxCapital,
+                            onLogTrade = { plan, setup ->
+                                val now = System.currentTimeMillis()
+                                tradingPreferences.addTrade(
+                                    com.abhinavxt.newsforge.core.plan.JournalEntry(
+                                        id = now,
+                                        symbol = detail.symbol,
+                                        setup = setup,
+                                        long = plan.long,
+                                        entry = plan.entry,
+                                        stop = plan.stop,
+                                        quantity = plan.quantity,
+                                        openedAtMillis = now,
+                                    )
+                                )
+                            },
                         )
                     }
 
@@ -461,6 +489,74 @@ fun NewsForgeRoot(
                         )
                     }
 
+                    is Detail.Scans -> {
+                        val scansViewModel: com.abhinavxt.newsforge.ui.scan.ScansViewModel = viewModel(
+                            factory = com.abhinavxt.newsforge.ui.scan.ScansViewModel.factory(
+                                news = repository,
+                                desk = deskRepository,
+                                quotes = quoteRepository,
+                                volumes = volumeHistoryRepository,
+                                candles = candleRepository,
+                                market = marketDataRepository,
+                                preferences = scanPreferences,
+                                tracked = tradingPreferences.tracked,
+                            ),
+                        )
+                        val scans by scansViewModel.uiState.collectAsStateWithLifecycle()
+                        com.abhinavxt.newsforge.ui.scan.ScansScreen(
+                            state = scans,
+                            onSelectRule = scansViewModel::select,
+                            onSetUniverse = scansViewModel::setUniverse,
+                            onAddPipe = scansViewModel::addPipe,
+                            onRemovePipe = scansViewModel::removePipe,
+                            onLoadOptions = scansViewModel::loadOptions,
+                            onSetMorningDigest = scansViewModel::setMorningDigest,
+                            onSetCloseDigest = scansViewModel::setCloseDigest,
+                            onOpenSymbol = pushSymbol,
+                            onBack = { Nav.pop(nav)?.let { nav = it } },
+                        )
+                    }
+
+                    is Detail.Today -> {
+                        val todayViewModel: com.abhinavxt.newsforge.ui.today.TodayViewModel = viewModel(
+                            factory = com.abhinavxt.newsforge.ui.today.TodayViewModel.factory(
+                                news = repository,
+                                quotes = quoteRepository,
+                                candles = candleRepository,
+                                market = marketDataRepository,
+                                trading = tradingPreferences,
+                            ),
+                        )
+                        val today by todayViewModel.uiState.collectAsStateWithLifecycle()
+                        com.abhinavxt.newsforge.ui.today.TodayScreen(
+                            state = today,
+                            onRefresh = { todayViewModel.refresh() },
+                            onOpenSymbol = pushSymbol,
+                            onOpenJournal = { nav = Nav.push(nav, Detail.Journal) },
+                            onSetRisk = todayViewModel::setRisk,
+                            onSetMaxCapital = todayViewModel::setMaxCapital,
+                            onSetLiveScanAlerts = todayViewModel::setLiveScanAlerts,
+                            onSetRangeBreakAlerts = todayViewModel::setRangeBreakAlerts,
+                            onSetPreOpenAlert = todayViewModel::setPreOpenAlert,
+                            onBack = { Nav.pop(nav)?.let { nav = it } },
+                        )
+                    }
+
+                    is Detail.Journal -> {
+                        val journal by tradingPreferences.journal.collectAsStateWithLifecycle()
+                        val exchangeQuotes by quoteRepository.quotes().collectAsStateWithLifecycle()
+                        val deskQuotes by deskRepository.latestQuotes().collectAsStateWithLifecycle(emptyMap())
+                        com.abhinavxt.newsforge.ui.today.JournalScreen(
+                            entries = journal,
+                            stats = com.abhinavxt.newsforge.core.plan.Journal.stats(journal),
+                            quotes = exchangeQuotes + deskQuotes,
+                            onClose = { id, price -> tradingPreferences.closeTrade(id, price, System.currentTimeMillis()) },
+                            onDelete = tradingPreferences::deleteTrade,
+                            onOpenSymbol = pushSymbol,
+                            onBack = { Nav.pop(nav)?.let { nav = it } },
+                        )
+                    }
+
                     null -> when (screen.tab) {
                         Tab.NEWS -> FeedScreen(
                             state = state,
@@ -488,6 +584,8 @@ fun NewsForgeRoot(
                             onSelectGroup = feedViewModel::selectGroup,
                             onOpenSectors = { nav = Nav.push(nav, Detail.Sectors) },
                             onOpenBoard = { nav = Nav.push(nav, Detail.Board) },
+                            onOpenScans = { nav = Nav.push(nav, Detail.Scans) },
+                            onOpenToday = { nav = Nav.push(nav, Detail.Today) },
                             onToggleWatchlist = feedViewModel::toggleWatchlistOnly,
                             onSelectSymbol = feedViewModel::setSymbol,
                             onToggleSymbol = feedViewModel::toggleWatchlist,
@@ -830,6 +928,9 @@ private val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, Str
                         is Detail.Symbol -> add("${tab.name}:SYMBOL:${detail.symbol}")
                         is Detail.Sectors -> add("${tab.name}:SECTORS:")
                         is Detail.Board -> add("${tab.name}:BOARD:")
+                        is Detail.Scans -> add("${tab.name}:SCANS:")
+                        is Detail.Today -> add("${tab.name}:TODAY:")
+                        is Detail.Journal -> add("${tab.name}:JOURNAL:")
                         // The URL's own colons are safe: the split below stops at three parts.
                         is Detail.Reader -> add("${tab.name}:READER:${detail.url}")
                         is Detail.CatchUp -> add("${tab.name}:CATCHUP:")
@@ -852,6 +953,9 @@ private val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, Str
                 "SYMBOL" -> Detail.Symbol(parts[2])
                 "SECTORS" -> Detail.Sectors
                 "BOARD" -> Detail.Board
+                "SCANS" -> Detail.Scans
+                "TODAY" -> Detail.Today
+                "JOURNAL" -> Detail.Journal
                 "READER" -> Detail.Reader(parts[2])
                 "CATCHUP" -> Detail.CatchUp
                 else -> continue
