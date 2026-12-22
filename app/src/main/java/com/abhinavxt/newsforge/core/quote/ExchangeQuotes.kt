@@ -38,9 +38,16 @@ object ExchangeQuotes {
      */
     const val DEFAULT_INDEX: String = "NIFTY 500"
 
+    /**
+     * NSE's market-watch call for an index's constituents.
+     *
+     * It replaced `api/equity-stockIndices` in late 2026, which now redirects to a
+     * not-found page. The rows kept their field names; only the envelope moved, one
+     * `data` deeper, which [com.abhinavxt.newsforge.data.net.NseJson] unwraps.
+     */
     fun urlFor(index: String = DEFAULT_INDEX): String =
-        "https://www.nseindia.com/api/equity-stockIndices?index=" +
-            index.trim().replace(" ", "%20")
+        "https://www.nseindia.com/api/NextApi/apiClient/marketWatchApi?functionName=getIndicesData&symbol=" +
+            java.net.URLEncoder.encode(index.trim(), "UTF-8").replace("+", "%20")
 
     /**
      * @param wanted symbols worth keeping. The response covers the whole index; only the
@@ -92,13 +99,19 @@ object ExchangeQuotes {
      */
     private fun timestampOf(raw: String?, zone: ZoneId): Long? {
         val text = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        return runCatching {
-            LocalDateTime.parse(text, STAMP).atZone(zone).toInstant().toEpochMilli()
-        }.getOrNull()
+        for (format in STAMPS) {
+            runCatching {
+                return LocalDateTime.parse(text, format).atZone(zone).toInstant().toEpochMilli()
+            }
+        }
+        return null
     }
 
-    private val STAMP: DateTimeFormatter =
-        DateTimeFormatter.ofPattern("dd-MMM-yyyy HH:mm:ss", Locale.US)
+    /** The old `17-Sep-2026 15:29:59`, and the market-watch call's `2026-12-21 16:00:29`. */
+    private val STAMPS: List<DateTimeFormatter> = listOf(
+        DateTimeFormatter.ofPattern("dd-MMM-yyyy HH:mm:ss", Locale.US),
+        DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.US),
+    )
 
     /** NSE sends numbers with thousands separators often enough to matter. */
     private fun number(raw: String?): Double? =

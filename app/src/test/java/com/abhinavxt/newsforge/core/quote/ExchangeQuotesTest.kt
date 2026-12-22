@@ -196,6 +196,21 @@ class ExchangeQuotesTest {
     @Test
     fun theUrlEncodesTheIndexName() {
         // A raw space here is a 400 from NSE, which reads as a block rather than a typo.
-        assertTrue(ExchangeQuotes.urlFor("NIFTY 500").endsWith("index=NIFTY%20500"))
+        val url = ExchangeQuotes.urlFor("NIFTY 500")
+        // The market-watch call that replaced equity-stockIndices in late 2026.
+        assertTrue(url.contains("/api/NextApi/apiClient/marketWatchApi?functionName=getIndicesData"))
+        assertTrue(url.endsWith("symbol=NIFTY%20500"))
+    }
+
+    /** The market-watch call stamps rows ISO-style, `2026-09-17 15:29:59`. */
+    @Test
+    fun readsTheMarketWatchTimestamp() {
+        val quote = ExchangeQuotes.fromRows(
+            rows = listOf(row("symbol" to "BEL", "lastPrice" to "412.35", "lastUpdateTime" to "2026-09-17 15:29:59")),
+            wanted = setOf("BEL"),
+            fetchedAtMillis = fetchedAt,
+            zone = ist,
+        ).single()
+        assertEquals(at("2026-09-17T15:29:59"), quote.timestampMillis)
     }
 }
