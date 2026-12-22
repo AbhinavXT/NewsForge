@@ -147,7 +147,7 @@ private fun MarketCard(market: MarketBreadth) {
                 Eyebrow("Market · ${market.index}")
                 Text(
                     text = market.formattedMedian(),
-                    style = MaterialTheme.typography.headlineSmall.copy(fontSize = 30.sp, lineHeight = 34.sp),
+                    style = com.abhinavxt.newsforge.ui.theme.PriceStyle.copy(fontSize = 30.sp, lineHeight = 34.sp),
                     fontWeight = FontWeight.Bold,
                     color = tone,
                     modifier = Modifier.padding(top = 4.dp),

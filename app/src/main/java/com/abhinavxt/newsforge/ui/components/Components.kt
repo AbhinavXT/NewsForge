@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -319,11 +320,13 @@ fun Pill(
     dot: Boolean = false,
 ) {
     Row(
+        // A minimum, not a fixed height: at the largest font sizes a fixed 22 dp clipped
+        // the label's descenders.
         modifier
-            .height(22.dp)
+            .heightIn(min = 22.dp)
             .clip(RoundedCornerShape(11.dp))
             .background(color.copy(alpha = if (ThemeState.isLight) 0.10f else 0.13f))
-            .padding(horizontal = 8.dp),
+            .padding(horizontal = 8.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
@@ -357,11 +360,17 @@ fun HaloDot(color: Color, modifier: Modifier = Modifier, size: Dp = 7.dp) {
     }
 }
 
-/** Colour for a signed move. Exactly zero is flat, not a small gain. */
-fun moveColor(value: Double): Color = when {
-    value > 0.0 -> QuoteUp
-    value < 0.0 -> QuoteDown
-    else -> Chalk500
+/**
+ * Colour for a signed move, judged after rounding to [decimals] the way [formatMove]
+ * shows it: -0.001 prints "0.00%", and must not be painted as a fall.
+ */
+fun moveColor(value: Double, decimals: Int = 2): Color {
+    val shown = String.format(Locale.US, "%.${decimals}f", kotlin.math.abs(value))
+    return when {
+        shown.all { it == '0' || it == '.' } -> Chalk500
+        value > 0.0 -> QuoteUp
+        else -> QuoteDown
+    }
 }
 
 /** "▲ 2.84%" / "▼ 2.47%" / "0.00%": direction in the glyph, so colour is never alone. */
@@ -408,7 +417,7 @@ fun Delta(
         text = formatMove(percent, suffix, decimals),
         style = style,
         fontWeight = FontWeight.SemiBold,
-        color = moveColor(percent),
+        color = moveColor(percent, decimals),
         maxLines = 1,
         modifier = modifier,
     )
@@ -946,12 +955,14 @@ fun PrimaryButton(
     val onAccent = MaterialTheme.colorScheme.onPrimary
     Row(
         modifier
-            .height(44.dp)
+            // 48 dp is the minimum touch target, and the Button role is what TalkBack
+            // announces; a bare clickable Row had neither.
+            .heightIn(min = 48.dp)
             .alpha(if (enabled) 1f else 0.55f)
             .clip(ControlShape)
             .background(Brush.linearGradient(listOf(Accent, AccentViolet)))
             .border(1.dp, Color.White.copy(alpha = 0.14f), ControlShape)
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(enabled = enabled, role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
             .padding(horizontal = 18.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
@@ -976,12 +987,12 @@ fun TonalButton(
 ) {
     Row(
         modifier
-            .height(44.dp)
+            .heightIn(min = 48.dp)
             .alpha(if (enabled) 1f else 0.55f)
             .clip(ControlShape)
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .border(1.dp, Hairline, ControlShape)
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(enabled = enabled, role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,

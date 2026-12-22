@@ -106,7 +106,7 @@ fun QuotePanel(
         Row(verticalAlignment = Alignment.Bottom) {
             Text(
                 text = payload.ltp?.let { "₹" + format(it) } ?: "—",
-                style = MaterialTheme.typography.headlineSmall,
+                style = com.abhinavxt.newsforge.ui.theme.PriceStyle,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             change?.let {
@@ -120,7 +120,16 @@ fun QuotePanel(
         // level names are kept in their natural order: PDH before PDL, not alphabetical.
         val cells = buildList {
             payload.vwap?.let { vwap ->
-                add(Triple("VWAP", format(vwap), payload.aboveVwap?.let { if (it) QuoteUp else QuoteDown }))
+                val side = payload.aboveVwap?.let { if (it) "▲ " else "▼ " }.orEmpty()
+                add(Triple(
+                    when (payload.aboveVwap) {
+                        true -> "Above VWAP"
+                        false -> "Below VWAP"
+                        null -> "VWAP"
+                    },
+                    side + format(vwap),
+                    payload.aboveVwap?.let { if (it) QuoteUp else QuoteDown },
+                ))
             }
             payload.relativeVolume?.let { add(Triple("Rel vol", String.format(Locale.US, "%.1fx", it), null)) }
             payload.confluenceScore?.let { score ->

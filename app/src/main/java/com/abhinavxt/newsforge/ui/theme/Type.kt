@@ -50,13 +50,14 @@ val Typography = Typography(
         lineHeight = 30.sp,
         letterSpacing = (-0.6).sp,
     ),
-    // Prices on the symbol screen and the quote panel's last traded price.
+    // Sans, not the price face: Material uses this slot for every AlertDialog title,
+    // and a monospaced "New price alert" reads as a bug. Prices use [PriceStyle].
     headlineSmall = TextStyle(
-        fontFamily = Mono,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 24.sp,
+        fontFamily = Sans,
+        fontWeight = FontWeight.Bold,
+        fontSize = 22.sp,
         lineHeight = 28.sp,
-        letterSpacing = (-0.9).sp,
+        letterSpacing = (-0.5).sp,
     ),
     titleLarge = TextStyle(
         fontFamily = Sans,
@@ -81,9 +82,11 @@ val Typography = Typography(
     ),
     // Story headlines. Three of these stack in one card, so the line height decides how
     // many cards fit on screen.
+    // Normal weight here: Material also uses this slot for text-field input and long
+    // body copy. The story card sets its own weight, so headlines keep their SemiBold.
     bodyLarge = TextStyle(
         fontFamily = Sans,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Normal,
         fontSize = 15.5.sp,
         lineHeight = 20.sp,
         letterSpacing = (-0.2).sp,
@@ -137,6 +140,15 @@ val EyebrowStyle = TextStyle(
     fontSize = 10.5.sp,
     lineHeight = 13.sp,
     letterSpacing = 1.3.sp,
+)
+
+/** A headline price: the symbol screen's and the quote panel's last traded price. */
+val PriceStyle = TextStyle(
+    fontFamily = Mono,
+    fontWeight = FontWeight.SemiBold,
+    fontSize = 24.sp,
+    lineHeight = 28.sp,
+    letterSpacing = (-0.9).sp,
 )
 
 /** A figure: a price, a change, a count. */
