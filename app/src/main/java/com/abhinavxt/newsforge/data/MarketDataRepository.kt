@@ -61,7 +61,11 @@ class MarketDataRepository(
      * @param bars how many the caller wants. A top-up of a few sessions is one window; a
      *   backfill is a year, four windows.
      */
-    suspend fun history(symbol: String, bars: Int = 300): List<Candle>? = withContext(Dispatchers.IO) {
+    suspend fun history(symbol: String, bars: Int = 300): List<Candle>? =
+        rawHistory(symbol, bars)?.let { com.abhinavxt.newsforge.core.quote.CorporateActions.adjust(it) }?.takeIf { it.isNotEmpty() }
+
+    /** NSE's daily bars as traded, before splits and bonuses are adjusted out. */
+    suspend fun rawHistory(symbol: String, bars: Int = 300): List<Candle>? = withContext(Dispatchers.IO) {
         val today = Instant.ofEpochMilli(clock()).atZone(MarketClock.ZONE).toLocalDate()
         // Windows on the current route, newest first; one that fails ends the walk, since
         // the next one back would fail the same way. The old route is the last resort.
@@ -83,7 +87,7 @@ class MarketDataRepository(
                 runCatching { NseJson.rows(bytes) }.getOrNull()?.let { rows += it }
             }
         }
-        com.abhinavxt.newsforge.core.quote.CorporateActions.adjust(NseHistory.parse(rows)).takeIf { it.isNotEmpty() }
+        NseHistory.parse(rows).takeIf { it.isNotEmpty() }
     }
 
     /**
@@ -212,6 +216,14 @@ class MarketDataRepository(
         val snapshot = PreOpens.parse(rows, NseJson.meta(bytes), clock())
         if (snapshot.rows.isNotEmpty()) preOpenState.value = snapshot
         preOpenState.value
+    }
+
+    /** An index's daily closes from NSE's index chart, as (millis, close); [flag] is 1Y, 5Y or 10Y. */
+    suspend fun indexYear(index: String, flag: String = "1Y"): List<Pair<Long, Double>> = withContext(Dispatchers.IO) {
+        val url = "$NSE_API/NextApi/apiClient/marketWatchApi?functionName=getIndexChart&identifier=" +
+            java.net.URLEncoder.encode(index, "UTF-8").replace("+", "%20") + "&flag=$flag"
+        val bytes = get(url) ?: return@withContext emptyList()
+        NseJson.graphPoints(bytes).map { it.wallMillis to it.price }
     }
 
     /** VIX and FII/DII flows, at most every [MOOD_GAP_MS]. */

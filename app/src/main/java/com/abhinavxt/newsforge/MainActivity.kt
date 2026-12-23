@@ -94,6 +94,7 @@ class MainActivity : ComponentActivity() {
                         strengthRepository = container.strengthRepository,
                         backtestRepository = container.backtestRepository,
                         holdingsRepository = container.holdingsRepository,
+                        app = container,
                         openSymbol = pendingSymbol.value,
                         onSymbolConsumed = { pendingSymbol.value = null },
                         openDesk = pendingDesk.value,

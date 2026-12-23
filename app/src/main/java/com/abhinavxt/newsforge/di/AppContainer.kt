@@ -153,6 +153,31 @@ class AppContainer(context: Context) {
 
     val readerPreferences: ReaderPreferences by lazy { ReaderPreferences(appContext) }
 
+    /** Ask NewsForge: the reader's API key and model choice, and the call to Claude. */
+    val assistantRepository: com.abhinavxt.newsforge.data.AssistantRepository by lazy {
+        com.abhinavxt.newsforge.data.AssistantRepository(appContext)
+    }
+
+    /** FII/DII flows kept day by day, and sector rotation. */
+    val flowsRepository: com.abhinavxt.newsforge.data.FlowsRepository by lazy {
+        com.abhinavxt.newsforge.data.FlowsRepository(appContext, marketDataRepository)
+    }
+
+    /** The paper-trading book. */
+    val paperRepository: com.abhinavxt.newsforge.data.PaperRepository by lazy {
+        com.abhinavxt.newsforge.data.PaperRepository(appContext)
+    }
+
+    /** Trades imported from a broker's tradebook, for returns and tax. */
+    val portfolioRepository: com.abhinavxt.newsforge.data.PortfolioRepository by lazy {
+        com.abhinavxt.newsforge.data.PortfolioRepository(appContext)
+    }
+
+    /** Alerts on RSI, MACD, averages and any typed formula. */
+    val indicatorAlertRepository: com.abhinavxt.newsforge.data.IndicatorAlertRepository by lazy {
+        com.abhinavxt.newsforge.data.IndicatorAlertRepository(appContext)
+    }
+
     val priceAlertRepository: PriceAlertRepository by lazy {
         PriceAlertRepository(database.priceAlertDao())
     }

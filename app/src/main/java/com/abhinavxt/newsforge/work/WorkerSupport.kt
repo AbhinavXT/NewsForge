@@ -243,11 +243,55 @@ internal suspend fun syncQuotes(container: AppContainer) {
         // Price-alert names too, which may be in no story at all: an alert on a quiet
         // company is still an alert, and the exchange response is filtered to `wanted`.
         container.repository.pricedSymbols() +
-            container.priceAlertRepository.armed().map { it.symbol }
+            container.priceAlertRepository.armed().map { it.symbol } +
+            container.indicatorAlertRepository.armedSymbols() +
+            container.paperRepository.openSymbols()
     } ?: return
     tolerate(TAG_QUOTES, "exchange quotes") { container.quoteRepository.refresh(wanted) }
     tolerate(TAG_QUOTES, "live quotes") { syncLiveQuotes(container) }
     tolerate(TAG_QUOTES, "price alerts") { checkPriceAlerts(container) }
+    tolerate(TAG_QUOTES, "indicator alerts") { checkIndicatorAlerts(container) }
+    tolerate(TAG_QUOTES, "paper trades") { checkPaperTrades(container) }
+}
+
+/** Closes paper trades whose stop or target has traded, and says so. */
+internal suspend fun checkPaperTrades(container: AppContainer) {
+    val repo = container.paperRepository
+    val open = repo.book.value.second.filter { it.open }
+    if (open.isEmpty()) return
+    val quotes = container.quoteRepository.quotes().value + container.deskRepository.latestQuotes().first()
+    val exits = com.abhinavxt.newsforge.core.plan.PaperBook.exits(open, quotes, System.currentTimeMillis())
+    for (t in repo.applyExits(exits)) {
+        val pnl = t.realised ?: 0.0
+        container.notifier.postSetup(
+            key = "paper#${t.id}",
+            symbol = t.symbol,
+            title = "Paper: ${t.symbol} ${t.exitReason?.lowercase() ?: "exit"} at ${com.abhinavxt.newsforge.core.quote.PriceAlerts.rupees(t.exit ?: 0.0)}",
+            detail = "${if (t.long) "Long" else "Short"} ${t.quantity} from ${com.abhinavxt.newsforge.core.quote.PriceAlerts.rupees(t.entry)} · " +
+                "${com.abhinavxt.newsforge.core.plan.PaperBook.rupees(pnl)}" + (t.rMultiple?.let { String.format(java.util.Locale.US, " (%+.1fR)", it) } ?: ""),
+        )
+    }
+}
+
+/**
+ * Indicator alerts against daily bars with the live price folded in as today's bar.
+ *
+ * Each fires when its formula turns true, so a level that holds all afternoon rings once.
+ * The store is updated before posting, and merged by id, so a check racing the screen
+ * cannot resurrect a deleted alert.
+ */
+internal suspend fun checkIndicatorAlerts(container: AppContainer) {
+    val repo = container.indicatorAlertRepository
+    val alerts = repo.alerts.value.filter { it.armed }
+    if (alerts.isEmpty()) return
+    val quotes = container.quoteRepository.quotes().value +
+        container.deskRepository.latestQuotes().first()
+    val bars = alerts.map { it.symbol }.distinct().associateWith { symbol ->
+        tolerate(TAG_QUOTES, "bars for $symbol") { container.candleRepository.dailyBars(symbol, 300) }.orEmpty()
+    }
+    val (next, hits) = com.abhinavxt.newsforge.core.scan.IndicatorAlerts.check(alerts, bars, quotes, System.currentTimeMillis())
+    repo.applyCheck(next)
+    container.notifier.postIndicatorAlerts(hits)
 }
 
 /**
@@ -261,7 +305,8 @@ internal suspend fun syncQuotes(container: AppContainer) {
 internal suspend fun syncLiveQuotes(container: AppContainer) {
     val now = System.currentTimeMillis()
     if (com.abhinavxt.newsforge.core.rank.MarketClock.phase(now) != com.abhinavxt.newsforge.core.rank.MarketPhase.OPEN) return
-    val alerting = container.priceAlertRepository.armed().map { it.symbol }
+    val alerting = container.priceAlertRepository.armed().map { it.symbol } +
+        container.indicatorAlertRepository.armedSymbols() + container.paperRepository.openSymbols()
     val followed = container.repository.watchlistSymbols().keys
     // Ask the desk's API first: one request, Kite's real-time prices, filed with the
     // desk's own pushes so every screen and every price alert sees them. Whatever it
@@ -294,8 +339,15 @@ internal suspend fun checkPriceAlerts(container: AppContainer) {
     if (rules.isEmpty()) return
     val quotes = container.quoteRepository.quotes().value +
         container.deskRepository.latestQuotes().first()
-    val hits = PriceAlerts.check(rules, quotes, System.currentTimeMillis())
+    val now = System.currentTimeMillis()
+    val hits = PriceAlerts.check(rules, quotes, now)
         .filter { alerts.markTriggered(it.rule.id, it.price) }
+        .map { hit ->
+            // RSI, MACD and the averages beside the price, so the buzz says what kind of move it is.
+            val bars = tolerate(TAG_QUOTES, "alert context") { container.candleRepository.dailyBars(hit.rule.symbol, 300) }.orEmpty()
+            val live = com.abhinavxt.newsforge.core.scan.IndicatorAlerts.withLive(bars, quotes[hit.rule.symbol], now)
+            hit.copy(context = com.abhinavxt.newsforge.core.scan.IndicatorAlerts.context(live).ifEmpty { null })
+        }
     container.notifier.postPriceAlerts(hits)
 }
 

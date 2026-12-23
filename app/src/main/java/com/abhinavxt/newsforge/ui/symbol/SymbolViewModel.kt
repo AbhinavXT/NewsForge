@@ -150,7 +150,7 @@ data class SymbolChartState(
 /**
  * The comparison line and the two figures it is read by.
  *
- * @param line one value per candle on screen, rebased to start with this company.
+ * @param line the other company's closes, one per bar of the chart's whole history, unscaled.
  */
 data class CompareLine(
     val symbol: String,
@@ -414,13 +414,16 @@ class SymbolViewModel(
                 if (other == null) {
                     base
                 } else {
-                    val line = Comparison.rebased(base.candles, bars)
+                    // Over the whole history the chart draws, unscaled: the chart anchors it
+                    // to the first bar on screen, so it stays in view while scrolling.
+                    val history = base.history.ifEmpty { base.candles }
+                    val line = Comparison.aligned(history, bars)
                     base.copy(
                         compare = CompareLine(
                             symbol = other,
                             line = line,
                             ownPercent = Comparison.changePercent(base.candles),
-                            otherPercent = Comparison.lineChangePercent(line),
+                            otherPercent = Comparison.lineChangePercent(line.takeLast(base.candles.size)),
                         ),
                     )
                 }

@@ -16,16 +16,27 @@ data class ScanRule(
     val steps: List<Scan>,
     /** Built by the reader rather than shipped; only these can be deleted. */
     val custom: Boolean = false,
+    /** Typed conditions, all of which must hold as well as every step. */
+    val formula: List<Formula.Condition> = emptyList(),
+    /** Which way a typed formula leans, since conditions alone cannot say. */
+    val bias: ScanSide = ScanSide.NEUTRAL,
 ) {
     val isPipe: Boolean get() = steps.size > 1
 
     /** The first step with an opinion decides; all-neutral reads as neutral. */
-    val side: ScanSide get() = steps.firstOrNull { it.side != ScanSide.NEUTRAL }?.side ?: ScanSide.NEUTRAL
+    val side: ScanSide get() = steps.firstOrNull { it.side != ScanSide.NEUTRAL }?.side ?: bias
 
-    val minBars: Int get() = steps.maxOfOrNull { it.minBars } ?: 1
+    val minBars: Int get() = maxOf(steps.maxOfOrNull { it.minBars } ?: 1, Formula.minBars(formula))
+
+    val isEmpty: Boolean get() = steps.isEmpty() && formula.isEmpty()
 
     val description: String
-        get() = if (isPipe) steps.joinToString(" → ") { it.label } else steps.firstOrNull()?.blurb.orEmpty()
+        get() {
+            val pipe = if (isPipe) steps.joinToString(" → ") { it.label } else steps.firstOrNull()?.blurb.orEmpty()
+            if (formula.isEmpty()) return pipe
+            val typed = Formula.format(formula)
+            return if (steps.isEmpty()) typed else "$pipe → $typed"
+        }
 
     companion object {
         const val CUSTOM_PREFIX = "custom:"
@@ -97,9 +108,9 @@ object ScanEngine {
 
     /** Whether every step of [rule] held on bar [i]. */
     fun fires(rule: ScanRule, input: ScanInput, i: Int): Boolean {
-        if (rule.steps.isEmpty() || i < 0 || i >= input.size) return false
+        if (rule.isEmpty || i < 0 || i >= input.size) return false
         if (i < rule.minBars - 1) return false
-        return rule.steps.all { it.at(input, i) }
+        return rule.steps.all { it.at(input, i) } && Formula.holds(rule.formula, input, i)
     }
 
     /** Sessions in a row, ending at bar [end], that [rule] has fired. */
@@ -210,24 +221,29 @@ object ScanEngine {
     }
 
     /**
-     * A reader's pipes, stored as `id|name|STEP,STEP` lines.
+     * A reader's pipes, stored as `id|name|STEP,STEP|formula|BIAS` lines.
      *
      * Plain text so a backup can carry it without a schema. Unknown step names are dropped
-     * and a pipe left with none is dropped with them: a scan renamed in a later build
-     * should cost that step, not the reader's whole list.
+     * and a pipe left with nothing is dropped with them: a scan renamed in a later build
+     * should cost that step, not the reader's whole list. Older lines have three fields.
      */
     fun decodeCustom(raw: String?): List<ScanRule> =
         raw.orEmpty().lineSequence().mapNotNull { line ->
             val parts = line.split('|')
-            if (parts.size != 3) return@mapNotNull null
+            if (parts.size < 3) return@mapNotNull null
             val id = parts[0].trim().takeIf { it.startsWith(ScanRule.CUSTOM_PREFIX) } ?: return@mapNotNull null
             val name = parts[1].trim().takeIf { it.isNotEmpty() } ?: return@mapNotNull null
             val steps = parts[2].split(',').mapNotNull { Scan.parse(it.trim()) }.distinct()
-            if (steps.isEmpty()) null else ScanRule(id, name, steps, custom = true)
+            val formula = parts.getOrNull(3)?.takeIf { it.isNotBlank() }
+                ?.let { (Formula.parse(it) as? Formula.Parsed.Ok)?.conditions }.orEmpty()
+            val bias = ScanSide.entries.firstOrNull { it.name == parts.getOrNull(4)?.trim() } ?: ScanSide.NEUTRAL
+            val rule = ScanRule(id, name, steps, custom = true, formula = formula, bias = bias)
+            if (rule.isEmpty) null else rule
         }.toList()
 
     fun encodeCustom(rules: List<ScanRule>): String =
         rules.filter { it.custom }.joinToString("\n") { rule ->
-            "${rule.id}|${rule.name.replace('|', '/').replace('\n', ' ').trim()}|${rule.steps.joinToString(",") { it.name }}"
+            "${rule.id}|${rule.name.replace('|', '/').replace('\n', ' ').trim()}|${rule.steps.joinToString(",") { it.name }}" +
+                "|${Formula.format(rule.formula)}|${rule.bias.name}"
         }
 }

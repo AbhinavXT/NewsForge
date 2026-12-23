@@ -44,6 +44,8 @@ data class PriceAlertHit(
     val rule: PriceAlertRule,
     val price: Double,
     val changePercent: Double?,
+    /** Indicators at the time, such as "RSI 62.4 · MACD above signal"; null when unknown. */
+    val context: String? = null,
 )
 
 /**
@@ -129,6 +131,7 @@ object PriceAlerts {
         }
         append(" · you asked for: ")
         append(describe(hit.rule.kind, hit.rule.threshold).lowercase(Locale.US))
+        hit.context?.let { append("\n").append(it) }
     }
 
     fun rupees(value: Double): String =

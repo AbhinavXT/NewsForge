@@ -61,6 +61,14 @@ class ResearchRepository(
             ?.also { parsed[key] = it }
     }
 
+    /** Market value and a year's sales from cached pages only; no network. */
+    suspend fun companySizes(symbols: Collection<String>): Map<String, com.abhinavxt.newsforge.core.research.CompanySize> =
+        withContext(Dispatchers.IO) {
+            symbols.associateWith { cachedFundamentals(it)?.let(com.abhinavxt.newsforge.core.research.CompanySize::of) }
+                .filterValues { it != null }
+                .mapValues { it.value!! }
+        }
+
     /**
      * Fundamentals for [symbol]: from cache when fresh, else Screener's consolidated page,
      * else its standalone one (companies without subsidiaries file only that).

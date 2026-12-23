@@ -2,6 +2,7 @@
 
 package com.abhinavxt.newsforge.ui
 
+import kotlinx.coroutines.flow.combine
 import com.abhinavxt.newsforge.ui.today.deskBriefItems
 import com.abhinavxt.newsforge.ui.symbol.tickerForgeItems
 import androidx.compose.runtime.getValue
@@ -163,6 +164,8 @@ fun NewsForgeRoot(
     strengthRepository: com.abhinavxt.newsforge.data.StrengthRepository,
     backtestRepository: com.abhinavxt.newsforge.data.BacktestRepository,
     holdingsRepository: com.abhinavxt.newsforge.data.HoldingsRepository,
+    /** The whole graph, for screens added after the parameters above. */
+    app: com.abhinavxt.newsforge.di.AppContainer,
     openSymbol: String? = null,
     onSymbolConsumed: () -> Unit = {},
     openDesk: Boolean = false,
@@ -199,6 +202,18 @@ fun NewsForgeRoot(
             )
         )
     val state by feedViewModel.uiState.collectAsStateWithLifecycle()
+    // Filing amounts sized against the company, from cached fundamentals only.
+    var filingImpacts by remember { mutableStateOf<Map<String, com.abhinavxt.newsforge.core.research.FilingImpact>>(emptyMap()) }
+    val sizedStories = (state as? FeedUiState.Ready)?.stories.orEmpty()
+        .filter { it.article.category in com.abhinavxt.newsforge.core.research.FilingImpact.SIZED && it.article.symbols.size == 1 }
+    LaunchedEffect(sizedStories.map { it.article.clusterId }) {
+        val sizes = runCatching { researchRepository.companySizes(sizedStories.map { it.article.symbols.first() }.toSet()) }
+            .getOrDefault(emptyMap())
+        filingImpacts = sizedStories.mapNotNull { s ->
+            com.abhinavxt.newsforge.core.research.FilingImpact.of(s.article.title, s.article.category, sizes[s.article.symbols.first()])
+                ?.let { s.article.clusterId to it }
+        }.toMap()
+    }
     // Held here rather than inside the World tab, because catch-up and listening reach
     // world stories from outside it. Activity-scoped either way, so this is the same
     // instance the tab would have made.
@@ -371,6 +386,14 @@ fun NewsForgeRoot(
                             ),
                         )
                         val dossierState by dossierViewModel.state.collectAsStateWithLifecycle()
+                        val indicatorViewModel: com.abhinavxt.newsforge.ui.symbol.IndicatorAlertsViewModel = viewModel(
+                            key = "indicators-${detail.symbol}",
+                            factory = com.abhinavxt.newsforge.ui.symbol.IndicatorAlertsViewModel.factory(
+                                app.indicatorAlertRepository, candleRepository, detail.symbol,
+                                combine(deskRepository.latestQuote(detail.symbol), quoteRepository.quotes()) { d, e -> d ?: e[detail.symbol] },
+                            ),
+                        )
+                        val indicatorState by indicatorViewModel.state.collectAsStateWithLifecycle()
                         SymbolScreen(
                             state = symbolState,
                             chart = symbolChart,
@@ -419,6 +442,23 @@ fun NewsForgeRoot(
                                 if (tickerForgeApi.isConfigured) dossierViewModel.logTrade(plan, setup)
                             },
                             extraItems = {
+                                item(key = "indicator-alerts") {
+                                    com.abhinavxt.newsforge.ui.symbol.IndicatorAlertsCard(
+                                        state = indicatorState,
+                                        nowMillis = symbolState.nowMillis,
+                                        onAdd = indicatorViewModel::add,
+                                        onRemove = indicatorViewModel::remove,
+                                        onRearm = indicatorViewModel::rearm,
+                                        onSetRepeat = indicatorViewModel::setRepeat,
+                                    )
+                                }
+                                item(key = "seasonality") {
+                                    com.abhinavxt.newsforge.ui.symbol.SeasonalityCard(
+                                        symbol = detail.symbol,
+                                        load = { s -> app.candleRepository.deepDailyBars(s) },
+                                        onPaperTrade = { nav = Nav.push(nav, Detail.Paper(detail.symbol)) },
+                                    )
+                                }
                                 tickerForgeItems(
                                     state = dossierState,
                                     onRefresh = dossierViewModel::refresh,
@@ -720,6 +760,10 @@ fun NewsForgeRoot(
                                     com.abhinavxt.newsforge.ui.tools.Tool.HOLDINGS -> Detail.Holdings
                                     com.abhinavxt.newsforge.ui.tools.Tool.LEARN -> Detail.Learn
                                     com.abhinavxt.newsforge.ui.tools.Tool.IPOS -> Detail.Ipos
+                                    com.abhinavxt.newsforge.ui.tools.Tool.ASK -> Detail.Ask
+                                    com.abhinavxt.newsforge.ui.tools.Tool.PORTFOLIO -> Detail.Portfolio
+                                    com.abhinavxt.newsforge.ui.tools.Tool.FLOWS -> Detail.Flows
+                                    com.abhinavxt.newsforge.ui.tools.Tool.PAPER -> Detail.Paper()
                                 }
                                 nav = Nav.push(nav, next)
                             },
@@ -847,6 +891,43 @@ fun NewsForgeRoot(
                         )
                     }
 
+                    is Detail.Ask -> {
+                        val askViewModel: com.abhinavxt.newsforge.ui.ask.AskViewModel = viewModel(
+                            factory = com.abhinavxt.newsforge.ui.ask.AskViewModel.factory(app),
+                        )
+                        val askState by askViewModel.uiState.collectAsStateWithLifecycle()
+                        com.abhinavxt.newsforge.ui.ask.AskScreen(
+                            state = askState,
+                            vm = askViewModel,
+                            onBack = { Nav.pop(nav)?.let { nav = it } },
+                        )
+                    }
+
+                    is Detail.Portfolio -> com.abhinavxt.newsforge.ui.portfolio.PortfolioScreen(
+                        app = app,
+                        onOpenSymbol = { nav = Nav.push(nav, Detail.Symbol(it)) },
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                    )
+
+                    is Detail.Flows -> {
+                        val flowsViewModel: com.abhinavxt.newsforge.ui.flows.FlowsViewModel = viewModel(
+                            factory = com.abhinavxt.newsforge.ui.flows.FlowsViewModel.factory(app.flowsRepository),
+                        )
+                        val flowsState by flowsViewModel.state.collectAsStateWithLifecycle()
+                        com.abhinavxt.newsforge.ui.flows.FlowsScreen(
+                            state = flowsState,
+                            onRefresh = { flowsViewModel.refresh() },
+                            onBack = { Nav.pop(nav)?.let { nav = it } },
+                        )
+                    }
+
+                    is Detail.Paper -> com.abhinavxt.newsforge.ui.paper.PaperScreen(
+                        app = app,
+                        onOpenSymbol = { nav = Nav.push(nav, Detail.Symbol(it)) },
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                        startSymbol = detail.symbol,
+                    )
+
                     is Detail.Holdings -> {
                         val holdingsViewModel: com.abhinavxt.newsforge.ui.research.HoldingsViewModel = viewModel(
                             factory = com.abhinavxt.newsforge.ui.research.HoldingsViewModel.factory(
@@ -916,6 +997,9 @@ fun NewsForgeRoot(
                     null -> when (screen.tab) {
                         Tab.NEWS -> FeedScreen(
                             state = state,
+                            impacts = filingImpacts,
+                            onOpenAsk = { nav = Nav.push(nav, Detail.Ask) },
+                            onOpenPortfolio = { nav = Nav.push(nav, Detail.Portfolio) },
                             symbolMatches = symbolMatches,
                             onOpenStory = openStory,
                             onMarkRead = { scored ->
@@ -1312,6 +1396,10 @@ private val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, Str
                         is Detail.ScoreCheck -> add("${tab.name}:SCORECHECK:")
                         is Detail.Backtest -> add("${tab.name}:BACKTEST:")
                         is Detail.Holdings -> add("${tab.name}:HOLDINGS:")
+                        is Detail.Ask -> add("${tab.name}:ASK:")
+                        is Detail.Portfolio -> add("${tab.name}:PORTFOLIO:")
+                        is Detail.Flows -> add("${tab.name}:FLOWS:")
+                        is Detail.Paper -> add("${tab.name}:PAPER:${detail.symbol.orEmpty()}")
                     }
                 }
             }
@@ -1352,6 +1440,10 @@ private val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, Str
                 "SCORECHECK" -> Detail.ScoreCheck
                 "BACKTEST" -> Detail.Backtest
                 "HOLDINGS" -> Detail.Holdings
+                "ASK" -> Detail.Ask
+                "PORTFOLIO" -> Detail.Portfolio
+                "FLOWS" -> Detail.Flows
+                "PAPER" -> Detail.Paper(parts[2].ifBlank { null })
                 else -> continue
             }
             stacks.getOrPut(owner) { ArrayList() }.add(detail)

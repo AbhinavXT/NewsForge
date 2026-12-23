@@ -1033,3 +1033,61 @@ fun StorySkeleton(modifier: Modifier = Modifier) {
         }
     }
 }
+
+/** One entry in a [ShortcutStrip]: what it opens, named, with its icon and colour. */
+data class Shortcut(
+    val label: String,
+    @DrawableRes val icon: Int,
+    val color: Color,
+    val onClick: () -> Unit,
+    /** A short second line under the label, such as "8 set-ups"; null for none. */
+    val caption: String? = null,
+)
+
+/**
+ * Labelled shortcuts in a strip that scrolls sideways.
+ *
+ * Replaces a header full of bare icons: with seven of them the title had no room left and
+ * none of them said what it opened. Each tile names its screen, so the strip can grow
+ * without crowding anything.
+ */
+@Composable
+fun ShortcutStrip(items: List<Shortcut>, modifier: Modifier = Modifier) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = ScreenGutter, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        for (item in items) {
+            val shape = RoundedCornerShape(14.dp)
+            Row(
+                Modifier
+                    .height(44.dp)
+                    .clip(shape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .border(1.dp, Hairline, shape)
+                    .clickable(onClick = item.onClick)
+                    .padding(start = 6.dp, end = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                IconBadge(item.icon, item.color, size = 32.dp)
+                Column {
+                    Text(
+                        item.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                    )
+                    item.caption?.let {
+                        Text(it, style = MaterialTheme.typography.labelSmall, color = Chalk500, maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+}

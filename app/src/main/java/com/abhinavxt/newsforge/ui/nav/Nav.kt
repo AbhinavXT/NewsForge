@@ -74,6 +74,18 @@ sealed interface Detail {
 
     /** Typed-in and desk-held positions, each with its buy strength. */
     data object Holdings : Detail
+
+    /** Ask NewsForge: Claude over the app's own data. */
+    data object Ask : Detail
+
+    /** The portfolio X-ray: returns against Nifty, concentration, risk and tax. */
+    data object Portfolio : Detail
+
+    /** FII/DII cash flows and sector rotation. */
+    data object Flows : Detail
+
+    /** Paper trades: positions opened from the planner with no money at risk. */
+    data class Paper(val symbol: String? = null) : Detail
 }
 
 /**

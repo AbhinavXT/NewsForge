@@ -130,9 +130,14 @@ fun StudyChart(
     yearHigh: Double? = null,
     yearLow: Double? = null,
     storyTimes: List<Long> = emptyList(),
-    /** A rebased comparison, one value per bar from [overlayStart] on. */
+    /**
+     * Another company's closes, one per bar of [candles], unscaled. Drawn scaled to start
+     * at this chart's close on the first bar on screen, and the price scale widens to fit
+     * it, so a stock that ran away from this one stays in view.
+     */
     compare: List<Double?> = emptyList(),
     compareColor: Color = Color.Unspecified,
+    compareLabel: String? = null,
     /** Order blocks analysed from `candles.drop(overlayStart)`. */
     zones: ZoneAnalysis? = null,
     overlayStart: Int = 0,
@@ -300,6 +305,18 @@ fun StudyChart(
                         hi = max(hi, min(v, capHi)); lo = min(lo, max(v, capLo))
                     }
                 }
+                // The comparison, anchored to the first bar on screen it has a price for.
+                var compareScale = 0.0
+                if (compare.isNotEmpty()) {
+                    for (i in first..last) {
+                        val v = compare.getOrNull(i) ?: continue
+                        if (v > 0 && candles[i].close > 0) { compareScale = candles[i].close / v; break }
+                    }
+                    if (compareScale > 0) for (i in first..last) {
+                        val v = (compare.getOrNull(i) ?: continue) * compareScale
+                        hi = max(hi, v); lo = min(lo, v)
+                    }
+                }
                 if (!hi.isFinite() || !lo.isFinite()) return@Canvas
                 val padV = ((hi - lo) * 0.08).takeIf { it > 0 } ?: (hi * 0.01)
                 // Room under the candles for the volume bars, as terminals leave it.
@@ -341,15 +358,29 @@ fun StudyChart(
                     }
                     drawCandlesIn(candles, first, last, slot, ::xAt, ::py, up, down)
                     for (d in overlays) for (s in d.result.series) drawSeries(s, first, last, slot, ::xAt, ::py, tone(s.tone, d.shift))
-                    if (compare.isNotEmpty()) {
+                    if (compareScale > 0) {
                         val path = Path()
                         var started = false
-                        for (i in max(first, overlayStart)..last) {
-                            val v = compare.getOrNull(i - overlayStart) ?: continue
-                            if (!started) path.moveTo(xAt(i.toFloat()), py(v)) else path.lineTo(xAt(i.toFloat()), py(v))
+                        var endX = 0f
+                        var endY = 0f
+                        for (i in first..last) {
+                            val v = (compare.getOrNull(i) ?: continue) * compareScale
+                            val x = xAt(i.toFloat())
+                            val y = py(v)
+                            if (!started) path.moveTo(x, y) else path.lineTo(x, y)
                             started = true
+                            endX = x
+                            endY = y
                         }
-                        if (started) drawPath(path, compareColor, style = Stroke(2.5f))
+                        if (started) {
+                            drawPath(path, compareColor, style = Stroke(2.5f))
+                            compareLabel?.let { label ->
+                                val text = measurer.measure(label, axisStyle.copy(color = compareColor, fontSize = 10.sp))
+                                val left = (endX - text.size.width - 4f).coerceAtLeast(0f)
+                                val top = (endY - text.size.height - 4f).coerceIn(priceBand.top, priceBand.bottom - text.size.height)
+                                drawText(text, topLeft = Offset(left, top))
+                            }
+                        }
                     }
                     // Last price rule.
                     val lastBar = candles[lastIdx]

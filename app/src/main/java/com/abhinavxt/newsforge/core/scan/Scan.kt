@@ -26,6 +26,12 @@ class ScanInput(val candles: List<Candle>) {
     val sma200: List<Double?> by lazy { Studies.sma(closes, 200) }
     val squeeze: List<Boolean?> by lazy { Studies.squeeze(candles) }
 
+    private val formulaCache = HashMap<Pair<Formula.Series, Int?>, List<Double?>>()
+
+    /** One of [Formula]'s values over the whole history, computed once per input. */
+    fun series(series: Formula.Series, period: Int?): List<Double?> =
+        formulaCache.getOrPut(series to period) { Formula.compute(series, period, this) }
+
     fun close(i: Int): Double = candles[i].close
 
     /** Highest high over bars `from..to`, both inclusive. */

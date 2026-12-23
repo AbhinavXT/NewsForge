@@ -455,6 +455,7 @@ private fun ChartSection(
                 storyTimes = chart.storyTimes,
                 compare = chart.compare?.line.orEmpty(),
                 compareColor = CompareColor,
+                compareLabel = chart.compare?.symbol,
                 zones = zones?.takeIf { showZones },
                 overlayStart = overlayStart,
                 onStudyClick = { if (settings != null) editing = it },

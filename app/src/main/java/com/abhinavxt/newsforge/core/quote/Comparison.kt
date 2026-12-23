@@ -19,18 +19,28 @@ object Comparison {
      */
     fun rebased(main: List<Candle>, other: List<Candle>): List<Double?> {
         if (main.isEmpty() || other.isEmpty()) return main.map { null }
+        val aligned = aligned(main, other)
+        val start = aligned.indexOfFirst { it != null && it > 0.0 }
+        if (start < 0) return main.map { null }
+        val scale = main[start].close / aligned[start]!!
+        return aligned.mapIndexed { index, close -> if (index < start) null else close?.times(scale) }
+    }
+
+    /**
+     * [other]'s own closes, one per bar of [main], unscaled: each [main] bar takes the
+     * latest [other] bar that opened at or before it. The chart scales this itself, to the
+     * first bar on screen, so the two start together wherever the reader has scrolled.
+     */
+    fun aligned(main: List<Candle>, other: List<Candle>): List<Double?> {
+        if (main.isEmpty() || other.isEmpty()) return main.map { null }
         val sorted = other.sortedBy { it.openTimeMillis }
         var cursor = -1
-        val aligned = main.map { bar ->
+        return main.map { bar ->
             while (cursor + 1 < sorted.size && sorted[cursor + 1].openTimeMillis <= bar.openTimeMillis) {
                 cursor++
             }
             if (cursor >= 0) sorted[cursor].close else null
         }
-        val start = aligned.indexOfFirst { it != null && it > 0.0 }
-        if (start < 0) return main.map { null }
-        val scale = main[start].close / aligned[start]!!
-        return aligned.mapIndexed { index, close -> if (index < start) null else close?.times(scale) }
     }
 
     /** First to last close over [candles], in per cent; null with fewer than two. */

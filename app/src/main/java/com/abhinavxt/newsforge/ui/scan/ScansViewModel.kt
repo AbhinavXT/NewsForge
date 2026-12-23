@@ -12,7 +12,9 @@ import com.abhinavxt.newsforge.core.scan.Backtest
 import com.abhinavxt.newsforge.core.scan.MarketMovers
 import com.abhinavxt.newsforge.core.scan.NewsMover
 import com.abhinavxt.newsforge.core.scan.NewsMovers
+import com.abhinavxt.newsforge.core.scan.Formula
 import com.abhinavxt.newsforge.core.scan.Scan
+import com.abhinavxt.newsforge.core.scan.ScanSide
 import com.abhinavxt.newsforge.core.scan.ScanEngine
 import com.abhinavxt.newsforge.core.scan.ScanHit
 import com.abhinavxt.newsforge.core.scan.ScanRule
@@ -233,11 +235,22 @@ class ScansViewModel(
 
     fun setCloseDigest(enabled: Boolean) = preferences.setCloseDigest(enabled)
 
-    /** Saves a reader's pipe and selects it. Blank names or no steps are ignored. */
-    fun addPipe(name: String, steps: List<Scan>) {
+    /**
+     * Saves a reader's scan and selects it: ticked steps, a typed formula, or both.
+     * A blank name, nothing to test, or a formula that does not parse is ignored.
+     */
+    fun addPipe(name: String, steps: List<Scan>, formula: String = "", bias: ScanSide = ScanSide.NEUTRAL) {
+        val conditions = if (formula.isBlank()) {
+            emptyList()
+        } else {
+            (Formula.parse(formula) as? Formula.Parsed.Ok)?.conditions ?: return
+        }
         val clean = name.trim()
-        if (clean.isEmpty() || steps.isEmpty()) return
-        val rule = ScanRule(preferences.nextCustomId(), clean.take(40), steps.distinct(), custom = true)
+        if (clean.isEmpty() || (steps.isEmpty() && conditions.isEmpty())) return
+        val rule = ScanRule(
+            preferences.nextCustomId(), clean.take(40), steps.distinct(),
+            custom = true, formula = conditions, bias = bias,
+        )
         preferences.addCustom(rule)
         selected.value = rule.id
     }

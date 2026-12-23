@@ -19,8 +19,10 @@ sources = list(ROOT.rglob("*.kt"))
 enums = {}
 for f in sources:
     text = f.read_text()
-    for m in re.finditer(r"enum class (\w+)[^{]*\{(.*?)\n\}", text, re.S):
-        name, body = m.group(1), m.group(2)
+    # The closing brace sits at the declaration's own indentation, so an enum nested in
+    # an object does not run on into the next one.
+    for m in re.finditer(r"^([ \t]*)(?:\w+ )*enum class (\w+)[^{]*\{(.*?)\n\1\}", text, re.S | re.M):
+        name, body = m.group(2), m.group(3)
         entries = []
         for line in body.splitlines():
             line = line.strip()
@@ -33,8 +35,10 @@ for f in sources:
 problems = []
 for f in sources:
     text = f.read_text()
-    for m in re.finditer(r"when \((?:this|[\w.]+)\) \{(.*?)\n(\s*)\}", text, re.S):
-        block = m.group(1)
+    # Likewise the when's own closing brace, at the indentation of the line it opens on:
+    # a branch whose body spans lines closes deeper and must not end the block.
+    for m in re.finditer(r"^([ \t]*)[^\n]*?\bwhen \((?:this|[\w.]+)\) \{(.*?)\n\1\}", text, re.S | re.M):
+        block = m.group(2)
         if re.search(r"^\s*else\s*->", block, re.M):
             continue
         # Several enums share entry names (RESULTS lives in three of them), so score

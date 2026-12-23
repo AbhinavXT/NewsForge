@@ -77,6 +77,21 @@
                 android:resource="@xml/market_widget_info" />
         </receiver>
 
+        <!-- The Quick Settings tile: Nifty and breadth. Bound by System UI, hence exported. -->
+        <service
+            android:name=".widget.MarketTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_chart"
+            android:label="Nifty"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.ACTIVE_TILE"
+                android:value="false" />
+        </service>
+
         <!--
             WorkManager hosts foreground workers in its own service, and from API 34 that
             service must declare a type. Merging the attribute in is the documented way to

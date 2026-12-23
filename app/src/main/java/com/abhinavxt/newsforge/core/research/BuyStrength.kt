@@ -605,6 +605,21 @@ object BuyStrengthScorer {
                 if (bull + bear == 0) return@rule 0.0 to "No scan fires"
                 (0.4 * bull - 0.4 * bear) to "Scans: " + i.scanHits.take(3).joinToString { it.rule.name }
             },
+            // The one price effect the backtest found in both universes and both halves:
+            // a big day tends to give a little back over the next sessions.
+            rule("Day's stretch", 0.8) {
+                val bars = i.bars.takeIf { it.size >= 2 } ?: return@rule null
+                val prev = bars[bars.size - 2].close.takeIf { it > 0 } ?: return@rule null
+                val last = i.quote?.ltp ?: t?.last ?: bars.last().close
+                val day = (last - prev) / prev * 100
+                when {
+                    day >= 5 -> -0.6 to "Up %.1f%% today: big days tend to give some back".format(US, day)
+                    day >= 3 -> -0.3 to "Up %.1f%% today: a little stretched".format(US, day)
+                    day <= -5 -> 0.4 to "Down %.1f%% today: big falls tend to bounce a little".format(US, -day)
+                    day <= -3 -> 0.2 to "Down %.1f%% today".format(US, -day)
+                    else -> null
+                }
+            },
         )
     }
 
@@ -804,6 +819,17 @@ object BuyStrengthScorer {
                     gap > 0 -> 1.0 to "%.0f%% above its 200-day average".format(US, gap)
                     gap > -10 -> -0.4 to "%.0f%% below its 200-day average".format(US, -gap)
                     else -> -1.0 to "%.0f%% below its 200-day average".format(US, -gap)
+                }
+            },
+            // Calmer stocks have paid better for their risk than wild ones (the low-volatility effect).
+            rule("Volatility", 0.8) {
+                t?.atrPercent?.let { a ->
+                    when {
+                        a <= 1.8 -> 0.6 to "Calm: a typical day moves %.1f%%".format(US, a)
+                        a <= 3.0 -> 0.0 to "A typical day moves %.1f%%".format(US, a)
+                        a <= 4.5 -> -0.4 to "Volatile: a typical day moves %.1f%%".format(US, a)
+                        else -> -0.8 to "Very volatile: a typical day moves %.1f%%".format(US, a)
+                    }
                 }
             },
             rule("52-week high", 1.0) {

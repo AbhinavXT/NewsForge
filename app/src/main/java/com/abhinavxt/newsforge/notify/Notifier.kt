@@ -120,6 +120,7 @@ class Notifier(private val context: Context) {
         ensureChannels()
         val id = key.hashCode()
         val notification = NotificationCompat.Builder(context, CHANNEL_SETUPS)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setSmallIcon(R.drawable.ic_stat_newsforge)
             .setContentTitle(title)
             .setContentText(detail)
@@ -636,6 +637,7 @@ class Notifier(private val context: Context) {
         for (hit in hits) {
             val id = "price#${hit.rule.id}".hashCode()
             val notification = NotificationCompat.Builder(context, CHANNEL_PRICE)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setSmallIcon(R.drawable.ic_stat_newsforge)
                 .setContentTitle(PriceAlerts.headline(hit))
                 .setContentText(PriceAlerts.detail(hit))
@@ -664,6 +666,37 @@ class Notifier(private val context: Context) {
                 posted += hit
             } catch (e: SecurityException) {
                 Log.w(TAG, "Price alert refused", e)
+                return posted
+            }
+        }
+        return posted
+    }
+
+    /** Indicator alerts that just fired, on the price channel: levels and crosses you set yourself. */
+    fun postIndicatorAlerts(hits: List<com.abhinavxt.newsforge.core.scan.IndicatorAlertHit>): Int {
+        if (hits.isEmpty() || !canPost()) return 0
+        ensureChannels()
+        val manager = NotificationManagerCompat.from(context)
+        var posted = 0
+        for (hit in hits) {
+            val key = "indicator#${hit.alert.id}#${hit.alert.lastFiredMillis ?: 0}"
+            val detail = com.abhinavxt.newsforge.core.scan.IndicatorAlerts.detail(hit)
+            val notification = NotificationCompat.Builder(context, CHANNEL_PRICE)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setSmallIcon(R.drawable.ic_stat_newsforge)
+                .setContentTitle(com.abhinavxt.newsforge.core.scan.IndicatorAlerts.headline(hit))
+                .setContentText(detail.substringBefore('\n'))
+                .setStyle(NotificationCompat.BigTextStyle().bigText(detail))
+                .setContentIntent(symbolIntent(hit.alert.symbol, key))
+                .setAutoCancel(true)
+                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setGroup(GROUP_PRICE)
+                .build()
+            try {
+                manager.notify("indicator#${hit.alert.id}".hashCode(), notification)
+                posted++
+            } catch (e: SecurityException) {
+                Log.w(TAG, "Indicator alert refused", e)
                 return posted
             }
         }

@@ -31,6 +31,10 @@ import com.abhinavxt.newsforge.ui.today.globalCueItems
 
 /** Every market tool that is not a feed, in one list. */
 enum class Tool(val title: String, val blurb: String, @DrawableRes val icon: Int) {
+    ASK("Ask NewsForge", "Ask Claude about your stocks, the market and the news; it reads the app's own data", R.drawable.ic_send),
+    PORTFOLIO("Portfolio X-ray", "Import a tradebook: XIRR against the Nifty, concentration, beta, tax and loss harvesting", R.drawable.ic_bookmark),
+    FLOWS("Money flows", "FII and DII buying streaks, and which sectors are rotating in or out", R.drawable.ic_globe),
+    PAPER("Paper trading", "Open trades with virtual cash; stops and targets close themselves", R.drawable.ic_chart),
     STRENGTH("Buy strength rankings", "Every signal in one score per stock, ranked, with red flags marked", R.drawable.ic_rank),
     HOLDINGS("Holdings", "What you hold, each with its buy strength, the weakest first; alerts when one changes band", R.drawable.ic_bookmark),
     BACKTEST("Backtest the score", "Two years replayed: did high scores beat low ones, which pillars worked, and tuned weights", R.drawable.ic_chart),

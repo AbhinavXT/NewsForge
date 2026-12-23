@@ -86,6 +86,8 @@ dependencies {
     implementation(libs.coil.network.okhttp)
     // The home-screen widget.
     implementation(libs.glance.appwidget)
+    // Ask NewsForge: Claude over the app's own data, with the reader's API key.
+    implementation(libs.anthropic.java)
     testImplementation(libs.junit)
     testImplementation(libs.org.json)
     androidTestImplementation(platform(libs.androidx.compose.bom))

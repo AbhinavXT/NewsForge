@@ -32,6 +32,16 @@ import com.abhinavxt.newsforge.ui.components.NfCard
 import com.abhinavxt.newsforge.ui.components.NfChip
 import com.abhinavxt.newsforge.ui.components.ScreenGutter
 import com.abhinavxt.newsforge.ui.components.ScreenHeader
+import com.abhinavxt.newsforge.ui.components.Shortcut
+import com.abhinavxt.newsforge.ui.components.ShortcutStrip
+import com.abhinavxt.newsforge.ui.theme.Accent
+import com.abhinavxt.newsforge.ui.theme.AccentViolet
+import com.abhinavxt.newsforge.ui.theme.CatDeal
+import com.abhinavxt.newsforge.ui.theme.CatGlobal
+import com.abhinavxt.newsforge.ui.theme.CatOrder
+import com.abhinavxt.newsforge.ui.theme.CatPolicy
+import com.abhinavxt.newsforge.ui.theme.CatResults
+import com.abhinavxt.newsforge.ui.theme.CatViews
 import com.abhinavxt.newsforge.ui.components.SectionTitle
 import com.abhinavxt.newsforge.ui.components.SegmentedControl
 import com.abhinavxt.newsforge.ui.components.StorySkeleton
@@ -119,6 +129,10 @@ fun FeedScreen(
     onOpenRankings: () -> Unit = {},
     onOpenIpos: () -> Unit = {},
     onOpenTools: () -> Unit = {},
+    onOpenAsk: () -> Unit = {},
+    /** Filing amounts against the company's size, by cluster id. */
+    impacts: Map<String, com.abhinavxt.newsforge.core.research.FilingImpact> = emptyMap(),
+    onOpenPortfolio: () -> Unit = {},
     onToggleWatchlist: () -> Unit,
     onSetMode: (FeedMode) -> Unit,
     onRefresh: () -> Unit,
@@ -174,40 +188,6 @@ fun FeedScreen(
                             onClick = { onCatchUp(unread.take(CATCH_UP_MAX).map { it.article.clusterId }) },
                         )
                     }
-                    // Ahead of search, because it answers a question the reader has
-                    // before they know what to search for.
-                    // The board first: it is the market's answer to "which names", and the
-                    // sectors and search narrow from there.
-                    IconCircleButton(
-                        icon = R.drawable.ic_board,
-                        contentDescription = "Order-block board",
-                        onClick = onOpenBoard,
-                    )
-                    IconCircleButton(
-                        icon = R.drawable.ic_today,
-                        contentDescription = "Today",
-                        onClick = onOpenToday,
-                    )
-                    IconCircleButton(
-                        icon = R.drawable.ic_scan,
-                        contentDescription = "Scans",
-                        onClick = onOpenScans,
-                    )
-                    IconCircleButton(
-                        icon = R.drawable.ic_tools,
-                        contentDescription = "Tools: options, heatmap, compare, results, insiders, funds, IPOs",
-                        onClick = onOpenTools,
-                    )
-                    IconCircleButton(
-                        icon = R.drawable.ic_research,
-                        contentDescription = "Research a stock",
-                        onClick = onOpenResearch,
-                    )
-                    IconCircleButton(
-                        icon = R.drawable.ic_chart,
-                        contentDescription = "Sectors",
-                        onClick = onOpenSectors,
-                    )
                     IconCircleButton(
                         icon = if (searching) R.drawable.ic_close else R.drawable.ic_search,
                         contentDescription = if (searching) "Close search" else "Search",
@@ -233,6 +213,20 @@ fun FeedScreen(
         },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
+            // Named shortcuts rather than a header of bare icons: the header keeps its
+            // title, and every screen says what it is before it is tapped.
+            ShortcutStrip(
+                listOf(
+                    Shortcut("Today", R.drawable.ic_today, Accent, onOpenToday),
+                    Shortcut("Ask", R.drawable.ic_send, AccentViolet, onOpenAsk),
+                    Shortcut("Scans", R.drawable.ic_scan, CatOrder, onOpenScans),
+                    Shortcut("Portfolio", R.drawable.ic_bookmark, CatResults, onOpenPortfolio),
+                    Shortcut("Research", R.drawable.ic_research, CatViews, onOpenResearch),
+                    Shortcut("Board", R.drawable.ic_board, CatDeal, onOpenBoard),
+                    Shortcut("Sectors", R.drawable.ic_chart, CatGlobal, onOpenSectors),
+                    Shortcut("Tools", R.drawable.ic_tools, CatPolicy, onOpenTools),
+                ),
+            )
             if (ready != null) {
                 // Mode as a segmented control: the two are views of one feed, not filters
                 // that combine, and two segments say that where a single toggling word
@@ -378,7 +372,11 @@ fun FeedScreen(
                             )
                         }
                     }
-                    val card: @Composable (ScoredArticle) -> Unit = { scored -> row(scored, false) }
+                    val sizedRow: @Composable (ScoredArticle, Boolean) -> Unit = { scored, lead ->
+                        row(scored, lead)
+                        impacts[scored.article.clusterId]?.let { ImpactStrip(it) }
+                    }
+                    val card: @Composable (ScoredArticle) -> Unit = { scored -> sizedRow(scored, false) }
 
                     // The empty state lives inside the list rather than replacing it, so
                     // the pull gesture still works on the screen where it is most wanted:
@@ -458,7 +456,7 @@ fun FeedScreen(
                                 items(
                                     layout.lead,
                                     key = { it.article.clusterId },
-                                ) { row(it, !layout.isFlat) }
+                                ) { sizedRow(it, !layout.isFlat) }
                                 sections(layout.sections, card, expanded) { expanded = it }
                             } else {
                                 items(ready.stories, key = { it.article.clusterId }) { card(it) }
@@ -1039,4 +1037,32 @@ internal fun SearchField(
             .focusRequester(focus)
             .padding(horizontal = ScreenGutter, vertical = 6.dp),
     )
+}
+
+
+/** Under a filing: how big its amount is for this company. */
+@Composable
+private fun ImpactStrip(impact: com.abhinavxt.newsforge.core.research.FilingImpact) {
+    val color = when (impact.tier) {
+        com.abhinavxt.newsforge.core.research.FilingImpact.Tier.MAJOR -> com.abhinavxt.newsforge.ui.theme.QuoteUp
+        com.abhinavxt.newsforge.core.research.FilingImpact.Tier.NOTABLE -> com.abhinavxt.newsforge.ui.theme.CatPolicy
+        com.abhinavxt.newsforge.core.research.FilingImpact.Tier.MINOR -> Chalk500
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = ScreenGutter + 4.dp)
+            .padding(bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Dot(color)
+        Text(
+            "${impact.tier.label} · ${impact.summary}",
+            style = MaterialTheme.typography.labelSmall,
+            color = color,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }

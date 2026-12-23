@@ -1,5 +1,8 @@
 package com.abhinavxt.newsforge.ui.scan
 
+import com.abhinavxt.newsforge.core.scan.Formula
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -84,7 +87,7 @@ fun ScansScreen(
     state: ScansUiState,
     onSelectRule: (String) -> Unit,
     onSetUniverse: (ScanUniverse) -> Unit,
-    onAddPipe: (String, List<Scan>) -> Unit,
+    onAddPipe: (String, List<Scan>, String, ScanSide) -> Unit,
     onRemovePipe: (String) -> Unit,
     onLoadOptions: (String) -> Unit,
     onSetMorningDigest: (Boolean) -> Unit,
@@ -153,7 +156,7 @@ fun ScansScreen(
             }
             item(key = "rules") {
                 ChipStrip {
-                    NfChip("+ Pipe", selected = false, onClick = { building = true }, accent = MaterialTheme.colorScheme.primary)
+                    NfChip("+ Build a scan", selected = false, onClick = { building = true }, accent = MaterialTheme.colorScheme.primary)
                     for (rule in state.rules) {
                         val count = results.hits[rule.id]?.size ?: 0
                         NfChip(
@@ -241,8 +244,8 @@ fun ScansScreen(
     if (building) {
         PipeBuilder(
             onDismiss = { building = false },
-            onSave = { name, steps ->
-                onAddPipe(name, steps)
+            onSave = { name, steps, formula, bias ->
+                onAddPipe(name, steps, formula, bias)
                 building = false
             },
         )
@@ -572,14 +575,24 @@ private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
  * in that order.
  */
 @Composable
-private fun PipeBuilder(onDismiss: () -> Unit, onSave: (String, List<Scan>) -> Unit) {
+private fun PipeBuilder(onDismiss: () -> Unit, onSave: (String, List<Scan>, String, ScanSide) -> Unit) {
     var name by remember { mutableStateOf("") }
+    var mode by remember { mutableIntStateOf(1) }
+    var formula by remember { mutableStateOf("") }
+    var bias by remember { mutableStateOf(ScanSide.BULL) }
+    var showHelp by remember { mutableStateOf(false) }
     val steps = remember { mutableStateListOf<Scan>() }
+    val parsed = remember(formula) { if (formula.isBlank()) null else Formula.parse(formula) }
+    val formulaOk = parsed is Formula.Parsed.Ok
+    val canSave = when (mode) {
+        0 -> steps.isNotEmpty()
+        else -> formulaOk
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("New pipe") },
+        title = { Text("Build a scan") },
         text = {
-            Column {
+            Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState())) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it.take(40) },
@@ -587,13 +600,81 @@ private fun PipeBuilder(onDismiss: () -> Unit, onSave: (String, List<Scan>) -> U
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Text(
-                    "Tick scans in order. A name must pass every one.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Chalk500,
-                    modifier = Modifier.padding(vertical = 8.dp),
+                SegmentedControl(
+                    options = listOf("Pick scans", "Write a formula"),
+                    selectedIndex = mode,
+                    onSelect = { mode = it },
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                 )
-                Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                if (mode == 1) {
+                    OutlinedTextField(
+                        value = formula,
+                        onValueChange = { formula = it.take(400) },
+                        label = { Text("Conditions") },
+                        placeholder = { Text("rsi(14) < 30 and close > sma(200)") },
+                        isError = parsed is Formula.Parsed.Error,
+                        supportingText = {
+                            when (parsed) {
+                                is Formula.Parsed.Error -> Text(parsed.message)
+                                is Formula.Parsed.Ok -> Text(
+                                    "${parsed.conditions.size} condition${if (parsed.conditions.size == 1) "" else "s"}, all must hold",
+                                )
+                                null -> Text("Join conditions with “and”")
+                            }
+                        },
+                        textStyle = NumStyle,
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text("Start from", style = MaterialTheme.typography.labelMedium, color = Chalk500, modifier = Modifier.padding(top = 6.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 6.dp)) {
+                        for ((label, text) in Formula.EXAMPLES) {
+                            NfChip(label, selected = formula == text, onClick = {
+                                formula = text
+                                if (name.isBlank()) name = label
+                            })
+                        }
+                    }
+                    Text("Counts as right when the price then", style = MaterialTheme.typography.labelMedium, color = Chalk500)
+                    ChipStrip(Modifier.padding(vertical = 2.dp)) {
+                        NfChip("Rises", selected = bias == ScanSide.BULL, onClick = { bias = ScanSide.BULL }, accent = QuoteUp)
+                        NfChip("Falls", selected = bias == ScanSide.BEAR, onClick = { bias = ScanSide.BEAR }, accent = QuoteDown)
+                    }
+                    Text(
+                        if (showHelp) "Hide the values" else "Every value you can use",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(vertical = 6.dp).clickable(role = Role.Button) { showHelp = !showHelp },
+                    )
+                    if (showHelp) {
+                        for (series in Formula.Series.entries) {
+                            Row(Modifier.padding(vertical = 2.dp)) {
+                                Text(
+                                    series.word + (series.defaultPeriod?.let { "(n)" } ?: ""),
+                                    style = NumStyle,
+                                    modifier = Modifier.width(96.dp),
+                                )
+                                Text(
+                                    series.help + (series.defaultPeriod?.let { "; n defaults to $it" } ?: ""),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Chalk500,
+                                )
+                            }
+                        }
+                        Text(
+                            "Compare with > < >= <= or “crosses above” / “crosses below”. Scale with a number: close > 1.02 * ema(21).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Chalk500,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                } else {
+                    Text(
+                        "Tick scans in order. A name must pass every one.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Chalk500,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
                     for (scan in Scan.entries) {
                         val position = steps.indexOf(scan)
                         Row(
@@ -617,9 +698,15 @@ private fun PipeBuilder(onDismiss: () -> Unit, onSave: (String, List<Scan>) -> U
         },
         confirmButton = {
             TextButton(
-                onClick = { onSave(name.ifBlank { steps.joinToString(" + ") { it.label } }, steps.toList()) },
-                enabled = steps.isNotEmpty(),
-            ) { Text("Save") }
+                onClick = {
+                    if (mode == 0) {
+                        onSave(name.ifBlank { steps.joinToString(" + ") { it.label } }, steps.toList(), "", ScanSide.NEUTRAL)
+                    } else {
+                        onSave(name.ifBlank { "My scan" }, emptyList(), formula, bias)
+                    }
+                },
+                enabled = canSave,
+            ) { Text("Save and run") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
