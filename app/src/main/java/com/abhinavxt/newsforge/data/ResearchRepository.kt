@@ -106,17 +106,35 @@ class ResearchRepository(
         news[key]?.let { (at, stories) -> if (clock() - at < NEWS_MAX_AGE_MS) return@withContext stories }
         val company = name?.let(::shortName)?.takeIf { it.isNotBlank() }
         val query = if (company != null) "\"$company\" OR \"$key\" share" else "\"$key\" NSE share"
+        val stories = googleNews("$query when:14d")
+        if (stories.isNotEmpty()) news[key] = clock() to stories
+        stories
+    }
+
+    /**
+     * Any Google News search, newest first, cached like [webNews] under the query itself.
+     * The IPO screens use it for the market's IPO coverage and for one issuer's.
+     */
+    suspend fun searchNews(query: String, limit: Int = MAX_STORIES): List<WebStory> = withContext(Dispatchers.IO) {
+        val key = "q:$query"
+        news[key]?.let { (at, stories) -> if (clock() - at < NEWS_MAX_AGE_MS) return@withContext stories.take(limit) }
+        val stories = googleNews(query, limit)
+        if (stories.isNotEmpty()) news[key] = clock() to stories
+        stories
+    }
+
+    private suspend fun googleNews(query: String, limit: Int = MAX_STORIES): List<WebStory> {
         val url = "https://news.google.com/rss/search?q=" +
-            URLEncoder.encode("$query when:14d", "UTF-8") + "&hl=en-IN&gl=IN&ceid=IN:en"
+            URLEncoder.encode(query, "UTF-8") + "&hl=en-IN&gl=IN&ceid=IN:en"
         val result = try {
             fetcher.fetch(url = url, validators = null)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "news search for $key failed", e)
+            Log.w(TAG, "news search failed: $query", e)
             null
         }
-        val stories = (result as? FetchResult.Success)?.let { success ->
+        return (result as? FetchResult.Success)?.let { success ->
             runCatching { FeedParser.parse(success.bytes).items }.getOrDefault(emptyList()).map { item ->
                 WebStory(
                     title = FeedParser.stripPublisherSuffix(item.title, item.sourceName),
@@ -128,9 +146,7 @@ class ResearchRepository(
         }.orEmpty()
             .distinctBy { it.title.lowercase() }
             .sortedByDescending { it.publishedAtMillis ?: 0L }
-            .take(MAX_STORIES)
-        if (stories.isNotEmpty()) news[key] = clock() to stories
-        stories
+            .take(limit)
     }
 
     /** One Screener request at a time, spaced out; the body as text, or null. */

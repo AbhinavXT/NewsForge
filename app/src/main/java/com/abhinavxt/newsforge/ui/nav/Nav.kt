@@ -38,6 +38,12 @@ sealed interface Detail {
     /** A universe of stocks ranked on a rule-based score. */
     data object Rankings : Detail
 
+    /** The IPO board: grey-market premiums, subscription, dates and IPO news. */
+    data object Ipos : Detail
+
+    /** One issue's full record. [name] titles the screen until the record arrives. */
+    data class Ipo(val id: Int, val name: String) : Detail
+
     /** An article opened in the in-app reader. */
     data class Reader(val url: String) : Detail
 
