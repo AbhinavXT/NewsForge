@@ -511,7 +511,19 @@ interface DeskDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAll(messages: List<DeskMessageEntity>): List<Long>
 
-    @Query("SELECT MAX(receivedAt) FROM desk_message")
+    /**
+     * Every message whose body matches [pattern], newest first — a company's desk events,
+     * which arrive a few a day and would be lost among quote batches in [observeRecent].
+     */
+    @Query("SELECT * FROM desk_message WHERE body LIKE :pattern AND receivedAt >= :since ORDER BY receivedAt DESC LIMIT :limit")
+    fun observeMatching(pattern: String, since: Long, limit: Int): Flow<List<DeskMessageEntity>>
+
+    /**
+     * The ntfy poll watermark. Rows the app stored from the desk's HTTP API are left out:
+     * they are stamped with the phone's clock, and counting them would move the watermark
+     * past ntfy messages that have not been polled yet.
+     */
+    @Query("SELECT MAX(receivedAt) FROM desk_message WHERE id NOT LIKE 'api-%'")
     suspend fun latestReceivedAt(): Long?
 
     @Query("UPDATE desk_message SET read = 1 WHERE read = 0")

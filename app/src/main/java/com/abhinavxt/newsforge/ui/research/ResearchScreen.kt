@@ -8,7 +8,9 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -115,7 +117,11 @@ private fun SearchPane(
         Box(Modifier.padding(horizontal = ScreenGutter)) {
             SearchField(state.query, onQueryChange, placeholder = "Search a company or ticker")
         }
-        if (state.searching) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 6.dp))
+        // A fixed slot, so the bar coming and going between keystrokes never shifts the
+        // results under the reader's finger.
+        Box(Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 6.dp).height(4.dp)) {
+            if (state.searching) LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
         if (state.query.isBlank()) {
             EmptyState(
                 icon = R.drawable.ic_research,
@@ -173,7 +179,9 @@ private fun ReportPane(report: StockReport, onOpenSymbol: (String) -> Unit, onOp
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    CircularProgressIndicator(Modifier.width(16.dp), strokeWidth = 2.dp)
+                    Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    }
                     Text("Gathering from NSE, Screener.in and the news…", style = MaterialTheme.typography.bodySmall, color = Chalk500)
                 }
             }

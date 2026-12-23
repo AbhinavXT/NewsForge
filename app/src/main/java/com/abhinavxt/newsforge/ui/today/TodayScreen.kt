@@ -71,6 +71,8 @@ fun TodayScreen(
     onSetRangeBreakAlerts: (Boolean) -> Unit,
     onSetPreOpenAlert: (Boolean) -> Unit,
     onBack: () -> Unit,
+    /** The desk's brief and signals, when TickerForge is connected. */
+    extraItems: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var showAllGappers by rememberSaveable { mutableStateOf(false) }
@@ -101,6 +103,7 @@ fun TodayScreen(
             contentPadding = PaddingValues(bottom = 24.dp),
         ) {
             item(key = "mood") { MoodCard(state) }
+            extraItems()
 
             item(key = "journal") {
                 NfCard(

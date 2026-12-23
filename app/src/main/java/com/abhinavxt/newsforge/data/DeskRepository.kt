@@ -171,6 +171,62 @@ class DeskRepository(
     fun unreadCount(): Flow<Int> = deskDao.observeUnreadCount()
 
     /**
+     * What the desk noticed, newest first: fired alerts, flips, insider trades, delivery
+     * spikes, pre-open gaps. Optionally for one company only.
+     *
+     * By query, like the board: these arrive a few a day among quote batches every few
+     * minutes, so scanning the newest rows would find none of them by mid-morning.
+     */
+    fun signals(
+        symbol: String? = null,
+        sinceMillis: Long = clock() - SIGNAL_WINDOW_MS,
+        limit: Int = 200,
+    ): Flow<List<com.abhinavxt.newsforge.core.desk.DeskSignal>> {
+        val wanted = symbol?.trim()?.uppercase()
+        return deskDao.observeMatching(
+            "%\"kind\":\"${com.abhinavxt.newsforge.core.desk.DeskSignals.KIND}\"%",
+            sinceMillis,
+            limit,
+        )
+            .map { rows ->
+                rows.asSequence()
+                    .flatMap { NtfyJson.parseSignals(it.body, it.id, it.receivedAt).asSequence() }
+                    .filter { wanted == null || it.symbol == wanted }
+                    .distinctBy { it.messageId to it.symbol }
+                    .toList()
+            }
+            .flowOn(computeDispatcher)
+    }
+
+    /**
+     * Files a quote batch the desk's HTTP API returned, as if it had arrived over ntfy.
+     *
+     * One store for live prices whichever way they came, so every screen that already
+     * reads desk quotes — feed, company page, scans — gets the faster source without
+     * knowing it exists. Ids are prefixed `api-` so the ntfy watermark ignores them.
+     */
+    suspend fun storeApiQuotes(body: String) = withContext(ioDispatcher) {
+        if (NtfyJson.parseQuotes(body).isEmpty()) return@withContext
+        val now = clock()
+        deskDao.insertAll(
+            listOf(
+                DeskMessageEntity(
+                    id = "api-$now",
+                    topic = API_TOPIC,
+                    title = "Quotes",
+                    body = body,
+                    priority = 1,
+                    tags = "",
+                    clickUrl = null,
+                    receivedAt = now,
+                    read = true,
+                )
+            )
+        )
+        history?.record(NtfyJson.parseQuotes(body))
+    }
+
+    /**
      * The newest order-block board the desk has sent, however long ago.
      *
      * By query rather than by scanning recent rows the way quotes are found: quotes arrive
@@ -348,6 +404,12 @@ class DeskRepository(
         /** Quotes arrive often; scanning the newest slice is enough to find one. */
         const val QUOTE_SCAN_LIMIT = 60
 
+        /** How far back a company's desk events are shown. */
+        const val SIGNAL_WINDOW_MS = 7L * 24 * 60 * 60 * 1000
+
+        /** The pseudo-topic for rows stored from the desk's HTTP API. */
+        const val API_TOPIC = "tickerforge-api"
+
         /** Your own alerts are worth keeping longer than general news. */
         const val KEEP_MS = 30L * 24 * 60 * 60 * 1000
     }
@@ -362,6 +424,9 @@ private fun DeskMessage.toEntity() = DeskMessageEntity(
     tags = tags.joinToString(","),
     clickUrl = clickUrl,
     receivedAt = receivedAtMillis,
+    // Data for the app is never news to the reader. Stored read, so a quote batch every
+    // few minutes does not keep the Desk tab's badge climbing.
+    read = com.abhinavxt.newsforge.data.net.NtfyJson.isMachinePayload(body),
 )
 
 private fun DeskMessageEntity.toDomain(): DeskMessage = DeskMessage(

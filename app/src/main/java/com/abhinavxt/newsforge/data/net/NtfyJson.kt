@@ -105,6 +105,12 @@ object NtfyJson {
     fun parseCandles(body: String): CandleBatch? =
         flatten(body)?.let { Candles.fromFlat(it) }
 
+    /** The company events a message carries; see [DeskSignals]. */
+    fun parseSignals(body: String, messageId: String, receivedAtMillis: Long): List<com.abhinavxt.newsforge.core.desk.DeskSignal> =
+        flatten(body)?.let {
+            com.abhinavxt.newsforge.core.desk.DeskSignals.fromFlat(it, messageId, receivedAtMillis)
+        }.orEmpty()
+
     /** Reads the desk's order-block board out of a message body; see [Boards]. */
     fun parseBoard(body: String): BoardSnapshot? =
         flatten(body)?.let { Boards.fromFlat(it) }

@@ -5,6 +5,7 @@
 
 package com.abhinavxt.newsforge.ui.settings
 
+import kotlinx.coroutines.launch
 import com.abhinavxt.newsforge.ui.theme.Mono
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TimePicker
@@ -132,6 +133,9 @@ fun SettingsScreen(
     onExportTo: (Uri) -> Unit,
     onImportFrom: (Uri) -> Unit,
     onClearBackupMessage: () -> Unit,
+    /** The desk's HTTP API, when the app has one to configure. */
+    tickerForgeApi: com.abhinavxt.newsforge.data.TickerForgeApi? = null,
+    deskPreferences: com.abhinavxt.newsforge.data.DeskPreferences? = null,
     modifier: Modifier = Modifier,
 ) {
     // Re-read on every resume: the exemption is granted in system settings, and the row
@@ -247,6 +251,12 @@ fun SettingsScreen(
                     onClearTest = onClearDeskTest,
                     onClearRecentCommands = onClearRecentCommands,
                 )
+            }
+
+            if (tickerForgeApi != null && deskPreferences != null) {
+                item(key = "tickerforge-api") {
+                    TickerForgeApiCard(tickerForgeApi, deskPreferences)
+                }
             }
 
             item(key = "data") {
@@ -925,6 +935,113 @@ private fun SettingAction(
         }
         TextButton(onClick = onClick) {
             Text(action, color = if (destructive) CatRegulatory else MaterialTheme.colorScheme.primary)
+        }
+    }
+}
+
+
+/**
+ * The desk's HTTP API: an address and a token, tested before saving.
+ *
+ * Its own section rather than more fields on the bridge card, because it is its own
+ * channel. The bridge is ntfy and carries pushes; this answers the company page's
+ * questions. Each works without the other.
+ */
+@Composable
+private fun TickerForgeApiCard(
+    api: com.abhinavxt.newsforge.data.TickerForgeApi,
+    preferences: com.abhinavxt.newsforge.data.DeskPreferences,
+) {
+    var savedUrl by remember { mutableStateOf(preferences.apiUrl) }
+    var savedToken by remember { mutableStateOf(preferences.apiToken) }
+    var url by rememberSaveable { mutableStateOf(preferences.apiUrl) }
+    var token by rememberSaveable { mutableStateOf(preferences.apiToken) }
+    var showToken by rememberSaveable { mutableStateOf(false) }
+    var result by remember { mutableStateOf<String?>(null) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val configured = savedUrl.isNotBlank() && savedToken.isNotBlank()
+    val dirty = url.trim().trimEnd('/') != savedUrl || token.trim() != savedToken
+
+    SectionTitle(
+        title = "TickerForge API",
+        trailing = {
+            Pill(
+                text = if (configured) "Saved" else "Not set",
+                color = if (configured) QuoteUp else Chalk500,
+                dot = true,
+            )
+        },
+    )
+    GroupCard(Modifier.padding(horizontal = ScreenGutter)) {
+        Column(Modifier.padding(16.dp)) {
+            Text(
+                text = "Lets a company's page ask your Mac directly: valuation, results, " +
+                    "live Kite levels, strategy stance, insider trades and the alerts armed " +
+                    "on the desk, plus the morning brief on Today. Run `python -m app.cli " +
+                    "bridge` with NF_API_TOKEN set, expose it with `tailscale serve`, and " +
+                    "paste the https:// address here.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            SettingsField(
+                value = url,
+                onValueChange = { url = it; result = null },
+                label = "Address",
+                supporting = "e.g. https://mac.tailnet-1234.ts.net",
+                keyboardType = KeyboardType.Uri,
+                monospace = true,
+                modifier = Modifier.padding(top = 12.dp),
+            )
+            SettingsField(
+                value = token,
+                onValueChange = { token = it; result = null },
+                label = "NF_API_TOKEN",
+                monospace = true,
+                visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
+                trailing = if (token.isNotEmpty()) {
+                    { TextButton(onClick = { showToken = !showToken }) { Text(if (showToken) "Hide" else "Show") } }
+                } else {
+                    null
+                },
+            )
+            result?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = when {
+                        it.startsWith("Connected") || it == "Saved" -> CatOrder
+                        it.startsWith("Testing") -> Chalk500
+                        else -> CatRegulatory
+                    },
+                    modifier = Modifier.padding(top = 10.dp),
+                )
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(top = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TonalButton(
+                    text = "Test",
+                    onClick = {
+                        result = "Testing…"
+                        scope.launch { result = api.health(url.trim(), token.trim()) }
+                    },
+                    enabled = url.isNotBlank() && token.isNotBlank(),
+                    modifier = Modifier.weight(1f),
+                )
+                PrimaryButton(
+                    text = if (!dirty && configured) "Saved" else "Save",
+                    onClick = {
+                        preferences.apiUrl = url
+                        preferences.apiToken = token
+                        savedUrl = preferences.apiUrl
+                        savedToken = preferences.apiToken
+                        result = "Saved"
+                    },
+                    enabled = dirty,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 }

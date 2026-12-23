@@ -2,6 +2,8 @@
 
 package com.abhinavxt.newsforge.ui
 
+import com.abhinavxt.newsforge.ui.today.deskBriefItems
+import com.abhinavxt.newsforge.ui.symbol.tickerForgeItems
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.activity.compose.BackHandler
@@ -152,6 +154,7 @@ fun NewsForgeRoot(
     scanPreferences: com.abhinavxt.newsforge.data.ScanPreferences,
     tradingPreferences: com.abhinavxt.newsforge.data.TradingPreferences,
     researchRepository: com.abhinavxt.newsforge.data.ResearchRepository,
+    tickerForgeApi: com.abhinavxt.newsforge.data.TickerForgeApi,
     openSymbol: String? = null,
     onSymbolConsumed: () -> Unit = {},
     openDesk: Boolean = false,
@@ -344,6 +347,13 @@ fun NewsForgeRoot(
                             symbolViewModel.studyState.collectAsStateWithLifecycle()
                         val symbolSignals by
                             symbolViewModel.signalState.collectAsStateWithLifecycle()
+                        val dossierViewModel: com.abhinavxt.newsforge.ui.symbol.DeskDossierViewModel = viewModel(
+                            key = "dossier-${detail.symbol}",
+                            factory = com.abhinavxt.newsforge.ui.symbol.DeskDossierViewModel.factory(
+                                tickerForgeApi, deskRepository, detail.symbol,
+                            ),
+                        )
+                        val dossierState by dossierViewModel.state.collectAsStateWithLifecycle()
                         SymbolScreen(
                             state = symbolState,
                             chart = symbolChart,
@@ -382,6 +392,18 @@ fun NewsForgeRoot(
                                         quantity = plan.quantity,
                                         openedAtMillis = now,
                                     )
+                                )
+                                // And on the desk, where the journal's R, stats and daily
+                                // loss guard live. The local copy stays: it works offline.
+                                if (tickerForgeApi.isConfigured) dossierViewModel.logTrade(plan, setup)
+                            },
+                            extraItems = {
+                                tickerForgeItems(
+                                    state = dossierState,
+                                    onRefresh = dossierViewModel::refresh,
+                                    onAddAlert = { dossierViewModel.addAlert(it) },
+                                    onRemoveAlert = { dossierViewModel.removeAlert(it) },
+                                    onDismissMessage = dossierViewModel::clearMessage,
                                 )
                             },
                         )
@@ -532,9 +554,16 @@ fun NewsForgeRoot(
                             ),
                         )
                         val today by todayViewModel.uiState.collectAsStateWithLifecycle()
+                        val deskBriefViewModel: com.abhinavxt.newsforge.ui.today.DeskBriefViewModel = viewModel(
+                            key = "desk-brief",
+                            factory = com.abhinavxt.newsforge.ui.today.DeskBriefViewModel.factory(
+                                tickerForgeApi, deskRepository,
+                            ),
+                        )
+                        val deskBrief by deskBriefViewModel.state.collectAsStateWithLifecycle()
                         com.abhinavxt.newsforge.ui.today.TodayScreen(
                             state = today,
-                            onRefresh = { todayViewModel.refresh() },
+                            onRefresh = { todayViewModel.refresh(); deskBriefViewModel.refresh() },
                             onOpenSymbol = pushSymbol,
                             onOpenJournal = { nav = Nav.push(nav, Detail.Journal) },
                             onSetRisk = todayViewModel::setRisk,
@@ -543,6 +572,7 @@ fun NewsForgeRoot(
                             onSetRangeBreakAlerts = todayViewModel::setRangeBreakAlerts,
                             onSetPreOpenAlert = todayViewModel::setPreOpenAlert,
                             onBack = { Nav.pop(nav)?.let { nav = it } },
+                            extraItems = { deskBriefItems(deskBrief, pushSymbol) },
                         )
                     }
 
@@ -862,6 +892,8 @@ fun NewsForgeRoot(
                                 onExportTo = feedsViewModel::exportTo,
                                 onImportFrom = feedsViewModel::importFrom,
                                 onClearBackupMessage = feedsViewModel::clearBackupMessage,
+                                tickerForgeApi = tickerForgeApi,
+                                deskPreferences = deskPreferences,
                             )
                         }
                     }

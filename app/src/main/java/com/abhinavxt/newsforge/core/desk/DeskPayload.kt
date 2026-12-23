@@ -156,9 +156,10 @@ object DeskPayloads {
      * as a phantom quote, dashed and permanently stale.
      *
      * Positions and screens never hit this because neither carries a top-level `symbol`;
-     * they fall out at the line below. Candles do, which is what made this necessary.
+     * they fall out at the line below. Candles do, which is what made this necessary, and
+     * so does a single [DeskSignals] event.
      */
-    private val NON_QUOTE_KINDS = setOf(Candles.KIND, Boards.KIND)
+    private val NON_QUOTE_KINDS = setOf(Candles.KIND, Boards.KIND, DeskSignals.KIND)
 
     /**
      * Kinds that exist to be stored, not read.
@@ -169,7 +170,18 @@ object DeskPayloads {
      * glance at a company now produces five of them. Left in the list they bury the
      * signals a person actually subscribed for.
      */
-    val MACHINE_KINDS = setOf(Candles.KIND, Boards.KIND)
+    val MACHINE_KINDS = setOf(
+        Candles.KIND,
+        Boards.KIND,
+        // A batch every few minutes covering the whole watchlist. Its prices reach every
+        // screen through [latestQuotes]; as a line in the log it would be most of the log.
+        DeskPayload.KIND_QUOTE_BATCH,
+        PositionSnapshot.KIND,
+        ScreenResults.KIND,
+        // The desk rings for these in prose already. The structured copy is filed on
+        // the company it concerns, never shown or announced a second time.
+        DeskSignals.KIND,
+    )
 
     /** True when this payload is data for the app rather than a message for the reader. */
     fun isMachine(record: Map<String, String?>): Boolean =

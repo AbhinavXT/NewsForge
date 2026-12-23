@@ -261,9 +261,21 @@ internal suspend fun syncQuotes(container: AppContainer) {
 internal suspend fun syncLiveQuotes(container: AppContainer) {
     val now = System.currentTimeMillis()
     if (com.abhinavxt.newsforge.core.rank.MarketClock.phase(now) != com.abhinavxt.newsforge.core.rank.MarketPhase.OPEN) return
-    val desk = container.deskRepository.latestQuotes().first().keys
     val alerting = container.priceAlertRepository.armed().map { it.symbol }
     val followed = container.repository.watchlistSymbols().keys
+    // Ask the desk's API first: one request, Kite's real-time prices, filed with the
+    // desk's own pushes so every screen and every price alert sees them. Whatever it
+    // cannot price still falls through to the exchange below.
+    val api = container.tickerForgeApi
+    if (api.isConfigured) {
+        val all = (alerting + followed).map { it.uppercase() }.distinct()
+        tolerate(TAG_QUOTES, "desk API quotes") {
+            (api.quotes(all) as? com.abhinavxt.newsforge.data.DeskAnswer.Ok)?.value
+                ?.takeIf { it.isNotBlank() }
+                ?.let { container.deskRepository.storeApiQuotes(it) }
+        }
+    }
+    val desk = container.deskRepository.latestQuotes().first().keys
     val wanted = (alerting + followed).map { it.uppercase() }.distinct().filter { it !in desk }
     container.quoteRepository.refreshLive(wanted)
 }

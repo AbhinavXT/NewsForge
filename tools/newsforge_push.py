@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Push a structured quote from TickerForge to NewsForge over ntfy.
 
+Superseded: TickerForge now ships `app/nfbridge.py`, which sends quote batches,
+positions, screens and alerts on its own (see its GUIDE.md, "NewsForge"). Kept as
+a minimal reference for the single `quote` payload.
+
 Drop this next to `notify.py` and call it wherever you already push an alert. NewsForge
 recognises any message whose JSON body carries `"nf": 1` and renders it as a quote panel
 instead of a line of text; everything else on the topic still shows as prose.

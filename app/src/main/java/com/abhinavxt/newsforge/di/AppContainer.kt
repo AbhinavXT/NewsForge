@@ -146,6 +146,11 @@ class AppContainer(context: Context) {
         )
     }
 
+    /** The desk's HTTP API, for questions; ntfy stays the push channel. */
+    val tickerForgeApi: com.abhinavxt.newsforge.data.TickerForgeApi by lazy {
+        com.abhinavxt.newsforge.data.TickerForgeApi(deskPreferences)
+    }
+
     val deskRepository: DeskRepository by lazy {
         DeskRepository(
             deskDao = database.deskDao(),

@@ -115,6 +115,8 @@ fun SymbolScreen(
     riskRupees: Double = 0.0,
     maxCapital: Double = 0.0,
     onLogTrade: ((com.abhinavxt.newsforge.core.plan.TradePlan, String) -> Unit)? = null,
+    /** Sections another source adds below the alerts — TickerForge's, when connected. */
+    extraItems: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Scaffold(
@@ -231,6 +233,7 @@ fun SymbolScreen(
                     presets = presets,
                 )
             }
+            extraItems()
             item(key = "results") { ResultsHistoryCard(earnings) }
             for (section in state.sections) {
                 item(key = "h-${section.label}") {

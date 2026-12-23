@@ -34,12 +34,31 @@ class DeskPreferences(context: Context) {
     /** The bridge is off until a topic is set; there is nothing to poll without one. */
     val isConfigured: Boolean get() = topic.isNotBlank()
 
+    /**
+     * The desk's HTTP API, e.g. `https://mac.tailnet-1234.ts.net` from `tailscale serve`.
+     *
+     * Separate from the ntfy settings because it is a separate channel: ntfy carries
+     * pushes, this answers questions. Either works without the other.
+     */
+    var apiUrl: String
+        get() = prefs.getString(KEY_API_URL, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_API_URL, value.trim().trimEnd('/')).apply()
+
+    /** The desk's NF_API_TOKEN, sent as a bearer token with every request. */
+    var apiToken: String
+        get() = prefs.getString(KEY_API_TOKEN, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_API_TOKEN, value.trim()).apply()
+
+    val isApiConfigured: Boolean get() = apiUrl.isNotBlank() && apiToken.isNotBlank()
+
     companion object {
         const val DEFAULT_SERVER = "https://ntfy.sh"
         private const val KEY_LAST_BOARD_REQUEST = "last_board_request_at"
         private const val KEY_SERVER = "server"
         private const val KEY_TOPIC = "topic"
         private const val KEY_TOKEN = "token"
+        private const val KEY_API_URL = "api_url"
+        private const val KEY_API_TOKEN = "api_token"
         private const val KEY_COMMANDS = "commands"
         private const val KEY_COMMAND_TOPIC = "commandTopic"
 

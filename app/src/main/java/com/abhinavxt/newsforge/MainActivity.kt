@@ -87,6 +87,7 @@ class MainActivity : ComponentActivity() {
                         scanPreferences = container.scanPreferences,
                         tradingPreferences = container.tradingPreferences,
                         researchRepository = container.researchRepository,
+                        tickerForgeApi = container.tickerForgeApi,
                         openSymbol = pendingSymbol.value,
                         onSymbolConsumed = { pendingSymbol.value = null },
                         openDesk = pendingDesk.value,
