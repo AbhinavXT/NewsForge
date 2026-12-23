@@ -61,8 +61,8 @@ import java.util.Locale
 val CompareColor: Color get() = AccentViolet
 
 /**
- * The compare control under the range chips: a chip to start one, or the two figures
- * being compared and a way to stop.
+ * The compare control, inline in the chart's chip strip: a chip to start one, or the
+ * two figures being compared and a way to stop.
  */
 @Composable
 fun CompareRow(
@@ -74,7 +74,6 @@ fun CompareRow(
 ) {
     var picking by rememberSaveable { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -83,7 +82,6 @@ fun CompareRow(
         } else {
             Legend(symbol, compare.ownPercent, MaterialTheme.colorScheme.onSurface)
             Legend(compare.symbol, compare.otherPercent, CompareColor)
-            Spacer(Modifier.weight(1f))
             IconCircleButton(
                 icon = R.drawable.ic_close,
                 contentDescription = "Stop comparing",

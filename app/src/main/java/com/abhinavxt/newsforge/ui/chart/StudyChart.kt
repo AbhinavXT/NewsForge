@@ -8,6 +8,9 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,7 +40,10 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
@@ -86,6 +92,9 @@ private class Drawn(
 ) {
     val title = def.title(instance.params)
 }
+
+/** A value on the right-hand scale; only the last price is drawn solid, the rest tinted. */
+private data class Tag(val y: Float, val label: String, val color: Color, val solid: Boolean = false)
 
 /** A pane's vertical extent on the canvas, in pixels. */
 private data class Band(val top: Float, val bottom: Float) {
@@ -166,6 +175,7 @@ fun StudyChart(
     val measurer = rememberTextMeasurer()
     val axisStyle = NumStyle.copy(fontSize = 10.sp, color = Chalk500)
     val tagStyle = NumStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold)
+    val tagH = measurer.measure("0", tagStyle).size.height + 4f
     val palette = studyPalette()
     val up = QuoteUp
     val down = QuoteDown
@@ -181,7 +191,7 @@ fun StudyChart(
         else -> palette[(t + shift).mod(palette.size)]
     }
 
-    val rightPad = max(3f, span * 0.12f) + maxOffset
+    val rightPad = max(2f, span * 0.06f) + maxOffset
     val lastIdx = candles.lastIndex
     // The bar under the right edge of the plot, fractional.
     val end = lastIdx + rightPad - back
@@ -195,322 +205,377 @@ fun StudyChart(
 
     val focus = cross?.let { indexAt(it.x) } ?: last.coerceAtLeast(0)
 
-    Box(
-        modifier
-            .fillMaxWidth()
-            .height(with(density) { totalH.toDp() })
-            .pointerInput(candles.size, panes.size) {
-                val slop = viewConfiguration.touchSlop
-                awaitEachGesture {
-                    val down0 = awaitFirstDown(requireUnconsumed = false)
-                    var mode = 0 // 1 pan, 2 crosshair, 3 zoom
-                    var tapped = false
-                    // Until the finger moves, lifts or a second one lands; holding still past
-                    // the long-press timeout is the crosshair.
-                    val decided = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
-                        var settled = false
-                        while (!settled) {
+    val bar = candles[focus]
+    Column(modifier.fillMaxWidth()) {
+        ChartHeader(
+            title = title,
+            bar = bar,
+            prev = candles.getOrNull(focus - 1),
+            studies = listOfNotNull(foot) + overlays,
+            focus = focus,
+            onStudyClick = onStudyClick,
+            tone = { d, t -> tone(t, d.shift) },
+        )
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(with(density) { totalH.toDp() })
+                .pointerInput(candles.size, panes.size) {
+                    val slop = viewConfiguration.touchSlop
+                    awaitEachGesture {
+                        val down0 = awaitFirstDown(requireUnconsumed = false)
+                        var mode = 0 // 1 pan, 2 crosshair, 3 zoom
+                        var tapped = false
+                        // Until the finger moves, lifts or a second one lands; holding still past
+                        // the long-press timeout is the crosshair.
+                        val decided = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                            var settled = false
+                            while (!settled) {
+                                val ev = awaitPointerEvent()
+                                val c = ev.changes.first()
+                                val d = c.position - down0.position
+                                when {
+                                    ev.changes.count { it.pressed } >= 2 -> { mode = 3; settled = true }
+                                    !c.pressed -> { tapped = true; settled = true }
+                                    d.getDistance() > slop -> { mode = if (abs(d.x) > abs(d.y)) 1 else -1; settled = true }
+                                }
+                            }
+                            true
+                        }
+                        if (decided == null) {
+                            mode = 2
+                            cross = down0.position
+                        }
+                        if (tapped) { cross = null; return@awaitEachGesture }
+                        if (mode == -1) return@awaitEachGesture
+                        var lastDist = 0f
+                        while (true) {
                             val ev = awaitPointerEvent()
-                            val c = ev.changes.first()
-                            val d = c.position - down0.position
-                            when {
-                                ev.changes.count { it.pressed } >= 2 -> { mode = 3; settled = true }
-                                !c.pressed -> { tapped = true; settled = true }
-                                d.getDistance() > slop -> { mode = if (abs(d.x) > abs(d.y)) 1 else -1; settled = true }
+                            val pressed = ev.changes.filter { it.pressed }
+                            if (pressed.isEmpty()) break
+                            if (pressed.size >= 2) {
+                                val dist = (pressed[0].position - pressed[1].position).getDistance()
+                                if (lastDist > 0f && dist > 0f) {
+                                    span = (span * lastDist / dist).coerceIn(MIN_BARS.toFloat(), max(MIN_BARS, candles.size + 20).toFloat())
+                                }
+                                lastDist = dist
+                                pressed.forEach { it.consume() }
+                                continue
+                            }
+                            lastDist = 0f
+                            val c = pressed.first()
+                            when (mode) {
+                                1, 3 -> {
+                                    val dx = c.positionChange().x
+                                    val w = (size.width - axisW).coerceAtLeast(1f)
+                                    back = (back + dx / (w / span)).coerceIn(-span * 0.5f, max(0f, lastIdx - MIN_BARS / 2f))
+                                }
+                                2 -> cross = c.position
+                            }
+                            c.consume()
+                        }
+                    }
+                },
+        ) {
+            Canvas(Modifier.fillMaxWidth().height(with(density) { totalH.toDp() })) {
+                widthPx = size.width
+                val plotW = size.width - axisW
+                val priceBand = Band(0f, priceH)
+                val paneBands = panes.indices.map { Band(priceH + it * paneH, priceH + (it + 1) * paneH) }
+                val dateTop = priceH + paneH * panes.size
+
+                // ---- price scale ----
+                var hi = Double.NEGATIVE_INFINITY
+                var lo = Double.POSITIVE_INFINITY
+                for (i in first..last) { hi = max(hi, candles[i].high); lo = min(lo, candles[i].low) }
+                // Overlays may widen the scale, but by at most half the candles' own range
+                // each way: a band still settling from a volatile stretch would otherwise
+                // squash the bars into a strip.
+                val reach = (hi - lo) * 0.5
+                val (capHi, capLo) = (hi + reach) to (lo - reach)
+                for (d in overlays) {
+                    if (d.instance.id in NO_AUTOSCALE) continue
+                    for (s in d.result.series) for (i in first..last) {
+                        val v = s.values.getOrNull(i - s.offset) ?: continue
+                        hi = max(hi, min(v, capHi)); lo = min(lo, max(v, capLo))
+                    }
+                }
+                if (!hi.isFinite() || !lo.isFinite()) return@Canvas
+                val padV = ((hi - lo) * 0.08).takeIf { it > 0 } ?: (hi * 0.01)
+                // Room under the candles for the volume bars, as terminals leave it.
+                val footShare = if (foot != null) 0.2 else 0.0
+                val pTop = hi + padV
+                val pBottom = lo - padV - (hi - lo + 2 * padV) * footShare / (1 - footShare)
+                fun py(v: Double): Float = (priceBand.top + (pTop - v) / (pTop - pBottom) * priceBand.height).toFloat()
+
+                // ---- grids ----
+                val dateTicks = dateTicks(candles, first, last, intraday, slot, 52.dp.toPx(), ::xAt)
+                for (band in listOf(priceBand) + paneBands) {
+                    for ((i, _) in dateTicks) drawLine(grid, Offset(xAt(i.toFloat()), band.top), Offset(xAt(i.toFloat()), band.bottom), 1f)
+                }
+                val priceTicks = niceTicks(pBottom.coerceAtLeast(lo - padV), pTop, 6)
+                for (t in priceTicks) drawLine(grid, Offset(0f, py(t)), Offset(plotW, py(t)), 1f)
+                for (b in paneBands) drawLine(grid.copy(alpha = 1f), Offset(0f, b.top), Offset(size.width, b.top), 1.5f)
+                drawLine(grid, Offset(plotW, 0f), Offset(plotW, dateTop), 1f)
+                drawLine(grid, Offset(0f, dateTop), Offset(size.width, dateTop), 1f)
+
+                clipRect(0f, priceBand.top, plotW, priceBand.bottom) {
+                    // Volume first, under everything.
+                    foot?.let { f ->
+                        val bars = f.result.series.first()
+                        var vmax = 0.0
+                        for (i in first..last) vmax = max(vmax, bars.values[i] ?: 0.0)
+                        if (vmax > 0) {
+                            val footH = priceBand.height * footShare.toFloat()
+                            fun vy(v: Double) = (priceBand.bottom - v / vmax * footH).toFloat()
+                            drawHistogram(bars, first, last, slot, ::xAt, { vy(it) }, vy(0.0)) { t -> tone(t) }
+                            f.result.series.drop(1).forEach { s -> drawSeries(s, first, last, slot, ::xAt, { vy(it) }, tone(s.tone, f.shift)) }
+                        }
+                    }
+                    zones?.let { z ->
+                        drawZones(z, measurer, axisStyle.copy(fontSize = 9.sp), slot, plotW, priceBand.height, pTop, pBottom,
+                            { i -> xAt((i + overlayStart).toFloat()) }, ::py)
+                    }
+                    for (d in overlays) {
+                        d.result.fills.forEach { fill -> drawFill(d.result.series[fill.upper], d.result.series[fill.lower], first, last, ::xAt, ::py, tone(fill.toneAbove, d.shift), tone(fill.toneBelow, d.shift)) }
+                    }
+                    drawCandlesIn(candles, first, last, slot, ::xAt, ::py, up, down)
+                    for (d in overlays) for (s in d.result.series) drawSeries(s, first, last, slot, ::xAt, ::py, tone(s.tone, d.shift))
+                    if (compare.isNotEmpty()) {
+                        val path = Path()
+                        var started = false
+                        for (i in max(first, overlayStart)..last) {
+                            val v = compare.getOrNull(i - overlayStart) ?: continue
+                            if (!started) path.moveTo(xAt(i.toFloat()), py(v)) else path.lineTo(xAt(i.toFloat()), py(v))
+                            started = true
+                        }
+                        if (started) drawPath(path, compareColor, style = Stroke(2.5f))
+                    }
+                    // Last price rule.
+                    val lastBar = candles[lastIdx]
+                    val lastColor = if (lastBar.close >= lastBar.open) up else down
+                    drawLine(lastColor.copy(alpha = 0.6f), Offset(0f, py(lastBar.close)), Offset(plotW, py(lastBar.close)), 1f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(3f, 4f)))
+                    // Story ticks along the foot of the price pane.
+                    if (storyTimes.isNotEmpty()) {
+                        val marked = HashSet<Int>()
+                        for (at in storyTimes) {
+                            val idx = candles.indexOfLast { it.openTimeMillis <= at }
+                            if (idx in first..last) marked += idx
+                        }
+                        for (idx in marked) drawCircle(Accent, 2.5.dp.toPx(), Offset(xAt(idx.toFloat()), priceBand.bottom - 4.dp.toPx()))
+                    }
+                }
+
+                // ---- panes ----
+                panes.forEachIndexed { k, d ->
+                    val band = paneBands[k]
+                    val r = d.result
+                    val (minV, maxV) = r.bounds ?: run {
+                        var a = Double.POSITIVE_INFINITY
+                        var b = Double.NEGATIVE_INFINITY
+                        for (s in r.series) for (i in first..last) {
+                            val v = s.values.getOrNull(i - s.offset) ?: continue
+                            a = min(a, v); b = max(b, v)
+                        }
+                        for (l in r.levels) { a = min(a, l.value); b = max(b, l.value) }
+                        if (!a.isFinite()) (0.0 to 1.0) else {
+                            val pad = ((b - a) * 0.1).takeIf { it > 0 } ?: max(abs(a) * 0.1, 1.0)
+                            (a - pad) to (b + pad)
+                        }
+                    }
+                    val inner = Band(band.top + 18.dp.toPx(), band.bottom - 6.dp.toPx())
+                    fun vy(v: Double): Float = (inner.top + (maxV - v) / (maxV - minV) * inner.height).toFloat()
+                    clipRect(0f, band.top, plotW, band.bottom) {
+                        r.band?.let { (a, b) ->
+                            drawRect(palette[2].copy(alpha = 0.07f), Offset(0f, vy(b)), Size(plotW, vy(a) - vy(b)))
+                        }
+                        for (l in r.levels) {
+                            drawLine(
+                                Chalk500.copy(alpha = if (l.dashed) 0.6f else 0.35f), Offset(0f, vy(l.value)), Offset(plotW, vy(l.value)), 1f,
+                                pathEffect = if (l.dashed) PathEffect.dashPathEffect(floatArrayOf(6f, 6f)) else null,
+                            )
+                        }
+                        r.fills.forEach { fill -> drawFill(r.series[fill.upper], r.series[fill.lower], first, last, ::xAt, { vy(it) }, tone(fill.toneAbove, d.shift), tone(fill.toneBelow, d.shift)) }
+                        for (s in r.series) {
+                            if (s.style == SeriesStyle.HISTOGRAM) {
+                                drawHistogram(s, first, last, slot, ::xAt, { vy(it) }, vy(0.0.coerceIn(minV, maxV))) { t -> tone(t, d.shift) }
+                            } else {
+                                drawSeries(s, first, last, slot, ::xAt, { vy(it) }, tone(s.tone, d.shift))
                             }
                         }
-                        true
                     }
-                    if (decided == null) {
-                        mode = 2
-                        cross = down0.position
+                }
+
+                // ---- value tags, then the axis labels they leave room for ----
+                val tags = ArrayList<Tag>()
+                val lastBar = candles[lastIdx]
+                tags += Tag(py(lastBar.close), formatPrice(lastBar.close), if (lastBar.close >= lastBar.open) up else down, solid = true)
+                for (d in overlays) for (s in d.result.series) {
+                    if (s.quiet) continue
+                    val v = lastDefined(s, last) ?: continue
+                    val y = py(v)
+                    if (y in priceBand.top..priceBand.bottom) tags += Tag(y, formatPrice(v), tone(s.tone, d.shift))
+                }
+                foot?.let { f ->
+                    val v = f.result.series.first().values.getOrNull(last)
+                    if (v != null) tags += Tag(priceBand.bottom - 8.dp.toPx(), formatVolume(v), tone(f.result.series.first().tones?.getOrNull(last) ?: Tone.UP).copy(alpha = 1f))
+                }
+                val taken = drawTags(measurer, tagStyle, tags, plotW, size.width, priceBand)
+                for (t in priceTicks) {
+                    val y = py(t)
+                    if (y in 8f..(priceBand.bottom - 8f) && taken.none { abs(it - y) < tagH } && cross.let { it == null || abs(it.y - y) >= tagH }) axisLabel(measurer, formatPrice(t), axisStyle, plotW, y)
+                }
+                panes.forEachIndexed { k, d ->
+                    val band = paneBands[k]
+                    val r = d.result
+                    val (minV, maxV) = r.bounds ?: run {
+                        var a = Double.POSITIVE_INFINITY; var b = Double.NEGATIVE_INFINITY
+                        for (s in r.series) for (i in first..last) { val v = s.values.getOrNull(i - s.offset) ?: continue; a = min(a, v); b = max(b, v) }
+                        for (l in r.levels) { a = min(a, l.value); b = max(b, l.value) }
+                        if (!a.isFinite()) (0.0 to 1.0) else { val pad = ((b - a) * 0.1).takeIf { it > 0 } ?: max(abs(a) * 0.1, 1.0); (a - pad) to (b + pad) }
                     }
-                    if (tapped) { cross = null; return@awaitEachGesture }
-                    if (mode == -1) return@awaitEachGesture
-                    var lastDist = 0f
-                    while (true) {
-                        val ev = awaitPointerEvent()
-                        val pressed = ev.changes.filter { it.pressed }
-                        if (pressed.isEmpty()) break
-                        if (pressed.size >= 2) {
-                            val dist = (pressed[0].position - pressed[1].position).getDistance()
-                            if (lastDist > 0f && dist > 0f) {
-                                span = (span * lastDist / dist).coerceIn(MIN_BARS.toFloat(), max(MIN_BARS, candles.size + 20).toFloat())
-                            }
-                            lastDist = dist
-                            pressed.forEach { it.consume() }
-                            continue
-                        }
-                        lastDist = 0f
-                        val c = pressed.first()
-                        when (mode) {
-                            1, 3 -> {
-                                val dx = c.positionChange().x
-                                val w = (size.width - axisW).coerceAtLeast(1f)
-                                back = (back + dx / (w / span)).coerceIn(-span * 0.5f, max(0f, lastIdx - MIN_BARS / 2f))
-                            }
-                            2 -> cross = c.position
-                        }
-                        c.consume()
+                    val inner = Band(band.top + 18.dp.toPx(), band.bottom - 6.dp.toPx())
+                    val paneTags = r.series.mapNotNull { s ->
+                        if (s.quiet) return@mapNotNull null
+                        val v = lastDefined(s, last) ?: return@mapNotNull null
+                        val color = if (s.style == SeriesStyle.HISTOGRAM) tone(s.tones?.getOrNull(last) ?: s.tone, d.shift).copy(alpha = 1f) else tone(s.tone, d.shift)
+                        Tag((inner.top + (maxV - v) / (maxV - minV) * inner.height).toFloat(), formatValue(v, r.format), color)
                     }
+                    val paneTaken = drawTags(measurer, tagStyle, paneTags, plotW, size.width, band)
+                    // Axis labels: the levels for bounded studies, else a few round numbers.
+                    val labels = if (r.levels.isNotEmpty()) r.levels.map { it.value } else niceTicks(minV, maxV, 3)
+                    for (v in labels) {
+                        val y = (inner.top + (maxV - v) / (maxV - minV) * inner.height).toFloat()
+                        if (y < inner.top - 2 || y > inner.bottom + 2 || paneTaken.any { abs(it - y) < tagH }) continue
+                        axisLabel(measurer, axisValue(v, r.format), axisStyle, plotW, y)
+                    }
+                }
+
+                // ---- date axis ----
+                for ((i, label) in dateTicks) {
+                    val m = measurer.measure(label, axisStyle)
+                    val x = (xAt(i.toFloat()) - m.size.width / 2f).coerceIn(0f, plotW - m.size.width)
+                    drawText(m, topLeft = Offset(x, dateTop + (dateH - m.size.height) / 2f))
+                }
+
+                // ---- crosshair ----
+                cross?.let { c ->
+                    val x = xAt(focus.toFloat())
+                    val dash = PathEffect.dashPathEffect(floatArrayOf(6f, 5f))
+                    drawLine(text.copy(alpha = 0.5f), Offset(x, 0f), Offset(x, dateTop), 1f, pathEffect = dash)
+                    if (c.y < dateTop) drawLine(text.copy(alpha = 0.5f), Offset(0f, c.y), Offset(plotW, c.y), 1f, pathEffect = dash)
+                    // The value at the finger, on whichever scale it is over.
+                    val label = when {
+                        c.y < priceBand.bottom -> formatPrice(pTop - (c.y - priceBand.top) / priceBand.height * (pTop - pBottom))
+                        else -> null
+                    }
+                    if (label != null) drawTags(measurer, tagStyle, listOf(Tag(c.y, label, text, solid = true)), plotW, size.width, priceBand, onColor = surface)
+                    val date = Instant.ofEpochMilli(candles[focus].openTimeMillis).atZone(ZONE)
+                    val dl = measurer.measure(if (intraday) DAY_MONTH.format(date) + " " + TIME.format(date) else DAY_MONTH_YEAR.format(date), tagStyle.copy(color = surface))
+                    val bx = (x - dl.size.width / 2f - 6f).coerceIn(0f, plotW - dl.size.width - 12f)
+                    drawRect(text, Offset(bx, dateTop + 2f), Size(dl.size.width + 12f, dateH - 4f))
+                    drawText(dl, topLeft = Offset(bx + 6f, dateTop + (dateH - dl.size.height) / 2f))
+                }
+            }
+
+            // ---- pane legends, as tappable text at the top of each pane ----
+            panes.forEachIndexed { k, d ->
+                Box(Modifier.offset(y = with(density) { (priceH + k * paneH).toDp() } + 2.dp).padding(start = 6.dp, end = 66.dp)) {
+                    LegendRow(d, focus, onStudyClick) { t -> tone(t, d.shift) }
+                }
+            }
+            if (back > 2f) {
+                Text(
+                    "»",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = surface,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = (-70).dp, y = with(density) { (priceH).toDp() } - 34.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Accent)
+                        .clickable { back = 0f }
+                        .padding(horizontal = 10.dp, vertical = 2.dp),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Above the plot, so nothing sits on the candles: the bar under the crosshair (or the
+ * newest), then every price-pane study with its values, wrapped onto as few lines as fit.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ChartHeader(
+    title: String,
+    bar: Candle,
+    prev: Candle?,
+    studies: List<Drawn>,
+    focus: Int,
+    onStudyClick: (StudyInstance) -> Unit,
+    tone: (Drawn, Int) -> Color,
+) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    Column(Modifier.fillMaxWidth().padding(start = 6.dp, end = 8.dp, bottom = 6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, style = MaterialTheme.typography.labelMedium, color = Chalk500, maxLines = 1, modifier = Modifier.weight(1f))
+            if (prev != null) {
+                val change = bar.close - prev.close
+                Text(
+                    "%+.2f  %+.2f%%".format(Locale.US, change, change / prev.close * 100),
+                    style = NumStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                    color = if (change >= 0) QuoteUp else QuoteDown,
+                    maxLines = 1,
+                )
+            }
+        }
+        Text(
+            buildAnnotatedString {
+                listOf("O" to bar.open, "H" to bar.high, "L" to bar.low, "C" to bar.close).forEachIndexed { k, (label, v) ->
+                    if (k > 0) append("   ")
+                    withStyle(SpanStyle(color = Chalk500)) { append(label); append(' ') }
+                    append(formatPrice(v))
                 }
             },
-    ) {
-        Canvas(Modifier.fillMaxWidth().height(with(density) { totalH.toDp() })) {
-            widthPx = size.width
-            val plotW = size.width - axisW
-            val priceBand = Band(0f, priceH)
-            val paneBands = panes.indices.map { Band(priceH + it * paneH, priceH + (it + 1) * paneH) }
-            val dateTop = priceH + paneH * panes.size
-
-            // ---- price scale ----
-            var hi = Double.NEGATIVE_INFINITY
-            var lo = Double.POSITIVE_INFINITY
-            for (i in first..last) { hi = max(hi, candles[i].high); lo = min(lo, candles[i].low) }
-            for (d in overlays) {
-                if (d.instance.id in NO_AUTOSCALE) continue
-                for (s in d.result.series) for (i in first..last) {
-                    val v = s.values.getOrNull(i - s.offset) ?: continue
-                    hi = max(hi, v); lo = min(lo, v)
-                }
+            style = NumStyle.copy(fontSize = 11.sp),
+            color = ink,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 1.dp),
+        )
+        if (studies.isNotEmpty()) {
+            FlowRow(
+                Modifier.padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                studies.forEach { d -> LegendRow(d, focus, onStudyClick, wash = false) { t -> tone(d, t) } }
             }
-            if (!hi.isFinite() || !lo.isFinite()) return@Canvas
-            val padV = ((hi - lo) * 0.08).takeIf { it > 0 } ?: (hi * 0.01)
-            // Room under the candles for the volume bars, as terminals leave it.
-            val footShare = if (foot != null) 0.2 else 0.0
-            val pTop = hi + padV
-            val pBottom = lo - padV - (hi - lo + 2 * padV) * footShare / (1 - footShare)
-            fun py(v: Double): Float = (priceBand.top + (pTop - v) / (pTop - pBottom) * priceBand.height).toFloat()
-
-            // ---- grids ----
-            val dateTicks = dateTicks(candles, first, last, intraday, slot, 64.dp.toPx(), ::xAt)
-            for (band in listOf(priceBand) + paneBands) {
-                for ((i, _) in dateTicks) drawLine(grid, Offset(xAt(i.toFloat()), band.top), Offset(xAt(i.toFloat()), band.bottom), 1f)
-            }
-            val priceTicks = niceTicks(pBottom.coerceAtLeast(lo - padV), pTop, 6)
-            for (t in priceTicks) drawLine(grid, Offset(0f, py(t)), Offset(plotW, py(t)), 1f)
-            for (b in paneBands) drawLine(grid.copy(alpha = 1f), Offset(0f, b.top), Offset(size.width, b.top), 1.5f)
-            drawLine(grid, Offset(plotW, 0f), Offset(plotW, dateTop), 1f)
-            drawLine(grid, Offset(0f, dateTop), Offset(size.width, dateTop), 1f)
-
-            clipRect(0f, priceBand.top, plotW, priceBand.bottom) {
-                // Volume first, under everything.
-                foot?.let { f ->
-                    val bars = f.result.series.first()
-                    var vmax = 0.0
-                    for (i in first..last) vmax = max(vmax, bars.values[i] ?: 0.0)
-                    if (vmax > 0) {
-                        val footH = priceBand.height * footShare.toFloat()
-                        fun vy(v: Double) = (priceBand.bottom - v / vmax * footH).toFloat()
-                        drawHistogram(bars, first, last, slot, ::xAt, { vy(it) }, vy(0.0)) { t -> tone(t) }
-                        f.result.series.drop(1).forEach { s -> drawSeries(s, first, last, slot, ::xAt, { vy(it) }, tone(s.tone, f.shift)) }
-                    }
-                }
-                zones?.let { z ->
-                    drawZones(z, measurer, axisStyle.copy(fontSize = 9.sp), slot, plotW, priceBand.height, pTop, pBottom,
-                        { i -> xAt((i + overlayStart).toFloat()) }, ::py)
-                }
-                for (d in overlays) {
-                    d.result.fills.forEach { fill -> drawFill(d.result.series[fill.upper], d.result.series[fill.lower], first, last, ::xAt, ::py, tone(fill.toneAbove, d.shift), tone(fill.toneBelow, d.shift)) }
-                }
-                drawCandlesIn(candles, first, last, slot, ::xAt, ::py, up, down)
-                for (d in overlays) for (s in d.result.series) drawSeries(s, first, last, slot, ::xAt, ::py, tone(s.tone, d.shift))
-                if (compare.isNotEmpty()) {
-                    val path = Path()
-                    var started = false
-                    for (i in max(first, overlayStart)..last) {
-                        val v = compare.getOrNull(i - overlayStart) ?: continue
-                        if (!started) path.moveTo(xAt(i.toFloat()), py(v)) else path.lineTo(xAt(i.toFloat()), py(v))
-                        started = true
-                    }
-                    if (started) drawPath(path, compareColor, style = Stroke(2.5f))
-                }
-                // Last price rule.
-                val lastBar = candles[lastIdx]
-                val lastColor = if (lastBar.close >= lastBar.open) up else down
-                drawLine(lastColor.copy(alpha = 0.6f), Offset(0f, py(lastBar.close)), Offset(plotW, py(lastBar.close)), 1f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(3f, 4f)))
-                // Story ticks along the foot of the price pane.
-                if (storyTimes.isNotEmpty()) {
-                    val marked = HashSet<Int>()
-                    for (at in storyTimes) {
-                        val idx = candles.indexOfLast { it.openTimeMillis <= at }
-                        if (idx in first..last) marked += idx
-                    }
-                    for (idx in marked) drawCircle(Accent, 2.5.dp.toPx(), Offset(xAt(idx.toFloat()), priceBand.bottom - 4.dp.toPx()))
-                }
-            }
-
-            // ---- panes ----
-            panes.forEachIndexed { k, d ->
-                val band = paneBands[k]
-                val r = d.result
-                val (minV, maxV) = r.bounds ?: run {
-                    var a = Double.POSITIVE_INFINITY
-                    var b = Double.NEGATIVE_INFINITY
-                    for (s in r.series) for (i in first..last) {
-                        val v = s.values.getOrNull(i - s.offset) ?: continue
-                        a = min(a, v); b = max(b, v)
-                    }
-                    for (l in r.levels) { a = min(a, l.value); b = max(b, l.value) }
-                    if (!a.isFinite()) (0.0 to 1.0) else {
-                        val pad = ((b - a) * 0.1).takeIf { it > 0 } ?: max(abs(a) * 0.1, 1.0)
-                        (a - pad) to (b + pad)
-                    }
-                }
-                val inner = Band(band.top + 18.dp.toPx(), band.bottom - 6.dp.toPx())
-                fun vy(v: Double): Float = (inner.top + (maxV - v) / (maxV - minV) * inner.height).toFloat()
-                clipRect(0f, band.top, plotW, band.bottom) {
-                    r.band?.let { (a, b) ->
-                        drawRect(palette[2].copy(alpha = 0.07f), Offset(0f, vy(b)), Size(plotW, vy(a) - vy(b)))
-                    }
-                    for (l in r.levels) {
-                        drawLine(
-                            Chalk500.copy(alpha = if (l.dashed) 0.6f else 0.35f), Offset(0f, vy(l.value)), Offset(plotW, vy(l.value)), 1f,
-                            pathEffect = if (l.dashed) PathEffect.dashPathEffect(floatArrayOf(6f, 6f)) else null,
-                        )
-                    }
-                    r.fills.forEach { fill -> drawFill(r.series[fill.upper], r.series[fill.lower], first, last, ::xAt, { vy(it) }, tone(fill.toneAbove, d.shift), tone(fill.toneBelow, d.shift)) }
-                    for (s in r.series) {
-                        if (s.style == SeriesStyle.HISTOGRAM) {
-                            drawHistogram(s, first, last, slot, ::xAt, { vy(it) }, vy(0.0.coerceIn(minV, maxV))) { t -> tone(t, d.shift) }
-                        } else {
-                            drawSeries(s, first, last, slot, ::xAt, { vy(it) }, tone(s.tone, d.shift))
-                        }
-                    }
-                }
-                // Axis labels: the levels for bounded studies, else a few round numbers.
-                val labels = if (r.levels.isNotEmpty()) r.levels.map { it.value } else niceTicks(minV, maxV, 3)
-                for (v in labels) {
-                    val y = vy(v)
-                    if (y < inner.top - 2 || y > inner.bottom + 2) continue
-                    axisLabel(measurer, formatValue(v, r.format), axisStyle, plotW, y)
-                }
-            }
-
-            // ---- price axis labels and value tags ----
-            for (t in priceTicks) if (py(t) in 8f..(priceBand.bottom - 8f)) axisLabel(measurer, formatPrice(t), axisStyle, plotW, py(t))
-
-            val tags = ArrayList<Triple<Float, String, Color>>()
-            val lastBar = candles[lastIdx]
-            tags += Triple(py(lastBar.close), formatPrice(lastBar.close), if (lastBar.close >= lastBar.open) up else down)
-            for (d in overlays) for (s in d.result.series) {
-                if (s.quiet) continue
-                val v = lastDefined(s, last) ?: continue
-                val y = py(v)
-                if (y in priceBand.top..priceBand.bottom) tags += Triple(y, formatPrice(v), tone(s.tone, d.shift))
-            }
-            foot?.let { f ->
-                val v = f.result.series.first().values.getOrNull(last)
-                if (v != null) tags += Triple(priceBand.bottom - 8.dp.toPx(), formatVolume(v), tone(f.result.series.first().tones?.getOrNull(last) ?: Tone.UP).copy(alpha = 1f))
-            }
-            drawTags(measurer, tagStyle, tags, plotW, size.width, priceBand)
-            panes.forEachIndexed { k, d ->
-                val band = paneBands[k]
-                val r = d.result
-                val (minV, maxV) = r.bounds ?: run {
-                    var a = Double.POSITIVE_INFINITY; var b = Double.NEGATIVE_INFINITY
-                    for (s in r.series) for (i in first..last) { val v = s.values.getOrNull(i - s.offset) ?: continue; a = min(a, v); b = max(b, v) }
-                    for (l in r.levels) { a = min(a, l.value); b = max(b, l.value) }
-                    if (!a.isFinite()) (0.0 to 1.0) else { val pad = ((b - a) * 0.1).takeIf { it > 0 } ?: max(abs(a) * 0.1, 1.0); (a - pad) to (b + pad) }
-                }
-                val inner = Band(band.top + 18.dp.toPx(), band.bottom - 6.dp.toPx())
-                val paneTags = r.series.mapNotNull { s ->
-                    if (s.quiet) return@mapNotNull null
-                    val v = lastDefined(s, last) ?: return@mapNotNull null
-                    val color = if (s.style == SeriesStyle.HISTOGRAM) tone(s.tones?.getOrNull(last) ?: s.tone, d.shift).copy(alpha = 1f) else tone(s.tone, d.shift)
-                    Triple((inner.top + (maxV - v) / (maxV - minV) * inner.height).toFloat(), formatValue(v, r.format), color)
-                }
-                drawTags(measurer, tagStyle, paneTags, plotW, size.width, band)
-            }
-
-            // ---- date axis ----
-            for ((i, label) in dateTicks) {
-                val m = measurer.measure(label, axisStyle)
-                val x = (xAt(i.toFloat()) - m.size.width / 2f).coerceIn(0f, plotW - m.size.width)
-                drawText(m, topLeft = Offset(x, dateTop + (dateH - m.size.height) / 2f))
-            }
-
-            // ---- crosshair ----
-            cross?.let { c ->
-                val x = xAt(focus.toFloat())
-                val dash = PathEffect.dashPathEffect(floatArrayOf(6f, 5f))
-                drawLine(text.copy(alpha = 0.5f), Offset(x, 0f), Offset(x, dateTop), 1f, pathEffect = dash)
-                if (c.y < dateTop) drawLine(text.copy(alpha = 0.5f), Offset(0f, c.y), Offset(plotW, c.y), 1f, pathEffect = dash)
-                // The value at the finger, on whichever scale it is over.
-                val label = when {
-                    c.y < priceBand.bottom -> formatPrice(pTop - (c.y - priceBand.top) / priceBand.height * (pTop - pBottom))
-                    else -> null
-                }
-                if (label != null) drawTags(measurer, tagStyle, listOf(Triple(c.y, label, text)), plotW, size.width, priceBand, onColor = surface)
-                val date = Instant.ofEpochMilli(candles[focus].openTimeMillis).atZone(ZONE)
-                val dl = measurer.measure(if (intraday) DAY_MONTH.format(date) + " " + TIME.format(date) else DAY_MONTH_YEAR.format(date), tagStyle.copy(color = surface))
-                val bx = (x - dl.size.width / 2f - 6f).coerceIn(0f, plotW - dl.size.width - 12f)
-                drawRect(text, Offset(bx, dateTop + 2f), Size(dl.size.width + 12f, dateH - 4f))
-                drawText(dl, topLeft = Offset(bx + 6f, dateTop + (dateH - dl.size.height) / 2f))
-            }
-        }
-
-        // ---- legends, as tappable text over each pane ----
-        val bar = candles[focus]
-        val prev = candles.getOrNull(focus - 1)
-        Column(Modifier.padding(start = 6.dp, top = 4.dp, end = 66.dp)) {
-            Text(
-                title,
-                style = MaterialTheme.typography.labelMedium,
-                color = Chalk500,
-                maxLines = 1,
-                modifier = Modifier.background(MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)),
-            )
-            val change = prev?.let { bar.close - it.close }
-            val pct = prev?.let { (bar.close - it.close) / it.close * 100 }
-            val barColor = if (bar.close >= bar.open) up else down
-            Text(
-                "O ${formatPrice(bar.open)}  H ${formatPrice(bar.high)}  L ${formatPrice(bar.low)}  C ${formatPrice(bar.close)}" +
-                    (if (change != null && pct != null) "  %+.2f (%+.2f%%)".format(Locale.US, change, pct) else ""),
-                style = NumStyle.copy(fontSize = 10.sp),
-                color = barColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.background(MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)),
-            )
-            (listOfNotNull(foot) + overlays).forEach { d ->
-                LegendRow(d, focus, onStudyClick) { t -> tone(t, d.shift) }
-            }
-        }
-        panes.forEachIndexed { k, d ->
-            Box(Modifier.offset(y = with(density) { (priceH + k * paneH).toDp() } + 2.dp).padding(start = 6.dp, end = 66.dp)) {
-                LegendRow(d, focus, onStudyClick) { t -> tone(t, d.shift) }
-            }
-        }
-        if (back > 2f) {
-            Text(
-                "»",
-                style = MaterialTheme.typography.titleMedium,
-                color = surface,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .offset(x = (-70).dp, y = with(density) { (priceH).toDp() } - 34.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(Accent)
-                    .clickable { back = 0f }
-                    .padding(horizontal = 10.dp, vertical = 2.dp),
-            )
         }
     }
 }
 
 @Composable
-private fun LegendRow(d: Drawn, focus: Int, onClick: (StudyInstance) -> Unit, color: (Int) -> Color) {
+private fun LegendRow(d: Drawn, focus: Int, onClick: (StudyInstance) -> Unit, wash: Boolean = true, color: (Int) -> Color) {
     Row(
         Modifier
             .clip(RoundedCornerShape(4.dp))
-            // A wash behind the text, so a legend over the candles stays readable.
-            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.72f))
+            // A wash behind the text, so a legend over a line stays readable.
+            .background(if (wash) MaterialTheme.colorScheme.surface.copy(alpha = 0.72f) else Color.Transparent)
             .clickable { onClick(d.instance) }
             .padding(horizontal = 2.dp, vertical = 1.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // The swatch ties the name to its line now that the values sit off the chart.
+        // The first series with a value here: SuperTrend's swatch turns with its line.
+        val first = d.result.series.firstOrNull { !it.quiet && it.values.getOrNull(focus - it.offset) != null }
+            ?: d.result.series.firstOrNull { !it.quiet }
+        if (first != null) {
+            val t = if (first.style == SeriesStyle.HISTOGRAM) first.tones?.getOrNull(focus) ?: first.tone else first.tone
+            Box(Modifier.size(width = 10.dp, height = 3.dp).clip(RoundedCornerShape(2.dp)).background(color(t).copy(alpha = 1f)))
+        }
         Text(d.title, style = MaterialTheme.typography.labelSmall, color = Chalk500, maxLines = 1)
         d.result.series.filterNot { it.quiet }.forEach { s ->
             val v = s.values.getOrNull(focus - s.offset) ?: return@forEach
@@ -625,7 +690,7 @@ private fun DrawScope.drawFill(
         val path = Path().apply {
             moveTo(x0, y(a0)); lineTo(x1, y(a1)); lineTo(x1, y(b1)); lineTo(x0, y(b0)); close()
         }
-        drawPath(path, (if (a0 + a1 >= b0 + b1) above else below).copy(alpha = 0.10f))
+        drawPath(path, (if (a0 + a1 >= b0 + b1) above else below).copy(alpha = 0.06f))
     }
 }
 
@@ -634,28 +699,46 @@ private fun DrawScope.axisLabel(measurer: TextMeasurer, text: String, style: Tex
     drawText(m, topLeft = Offset(plotW + 6f, y - m.size.height / 2f))
 }
 
-/** Value tags on the right scale, nudged apart so none hides another. */
+/**
+ * Value tags on the right scale, nudged apart so none hides another. A solid tag is a
+ * filled chip; the rest are tinted, so the last price stands out of a stack of studies.
+ * Returns where each tag landed, so axis labels can step out of their way.
+ */
 private fun DrawScope.drawTags(
-    measurer: TextMeasurer, style: TextStyle, tags: List<Triple<Float, String, Color>>,
+    measurer: TextMeasurer, style: TextStyle, tags: List<Tag>,
     plotW: Float, width: Float, band: Band, onColor: Color? = null,
-) {
-    if (tags.isEmpty()) return
+): List<Float> {
+    if (tags.isEmpty()) return emptyList()
     val h = measurer.measure("0", style).size.height + 4f
-    val placed = tags.sortedBy { it.first }.map { it.first.coerceIn(band.top + h / 2, band.bottom - h / 2) to it }.toMutableList()
+    val placed = tags.sortedBy { it.y }.map { it.y.coerceIn(band.top + h / 2, band.bottom - h / 2) to it }.toMutableList()
     for (k in 1 until placed.size) {
         if (placed[k].first - placed[k - 1].first < h) placed[k] = (placed[k - 1].first + h) to placed[k].second
     }
     val overflow = (placed.lastOrNull()?.first ?: 0f) + h / 2 - band.bottom
     if (overflow > 0) for (k in placed.indices) placed[k] = (placed[k].first - overflow) to placed[k].second
     for ((y, tag) in placed) {
-        val (_, label, color) = tag
-        val fg = onColor ?: if (color.luminance() > 0.55f) Color.Black else Color.White
-        val m = measurer.measure(label, style.copy(color = fg))
+        val fg = when {
+            !tag.solid -> tag.color
+            onColor != null -> onColor
+            tag.color.luminance() > 0.55f -> Color.Black
+            else -> Color.White
+        }
+        val m = measurer.measure(tag.label, style.copy(color = fg))
         val w = min(width - plotW - 2f, m.size.width + 10f)
-        drawRoundRect(color, Offset(plotW + 1f, y - h / 2), Size(w, h), androidx.compose.ui.geometry.CornerRadius(4f, 4f))
+        val radius = androidx.compose.ui.geometry.CornerRadius(4f, 4f)
+        if (tag.solid) {
+            drawRoundRect(tag.color, Offset(plotW + 1f, y - h / 2), Size(w, h), radius)
+        } else {
+            drawRoundRect(tag.color.copy(alpha = 0.13f), Offset(plotW + 1f, y - h / 2), Size(w, h), radius)
+        }
         drawText(m, topLeft = Offset(plotW + 6f, y - m.size.height / 2f))
     }
+    return placed.map { it.first }
 }
+
+/** Level labels on an oscillator's scale: 70, not 70.00. */
+private fun axisValue(v: Double, format: ValueFormat): String =
+    if (format == ValueFormat.NUMBER && v == Math.rint(v) && abs(v) < 1e6) "%.0f".format(Locale.US, v) else formatValue(v, format)
 
 /** Round numbers between [lo] and [hi], about [count] of them. */
 internal fun niceTicks(lo: Double, hi: Double, count: Int): List<Double> {
@@ -674,6 +757,7 @@ private fun dateTicks(
 ): List<Pair<Int, String>> {
     val majors = ArrayList<Pair<Int, String>>()
     val minors = ArrayList<Pair<Int, String>>()
+    val weeks = ArrayList<Pair<Int, String>>()
     for (i in max(1, first)..last) {
         val d = Instant.ofEpochMilli(candles[i].openTimeMillis).atZone(ZONE)
         val p = Instant.ofEpochMilli(candles[i - 1].openTimeMillis).atZone(ZONE)
@@ -684,10 +768,12 @@ private fun dateTicks(
             if (d.year != p.year) majors += i to d.year.toString()
             else if (d.monthValue != p.monthValue) majors += i to MONTH.format(d)
             else if (d.dayOfMonth >= 15 && p.dayOfMonth < 15) minors += i to d.dayOfMonth.toString()
+            // A new week, for short ranges where months alone leave the axis bare.
+            else if (d.dayOfWeek < p.dayOfWeek) weeks += i to d.dayOfMonth.toString()
         }
     }
     val kept = ArrayList<Pair<Int, String>>()
-    for (t in majors + minors) {
+    for (t in majors + minors + weeks) {
         if (kept.none { abs(x(it.first.toFloat()) - x(t.first.toFloat())) < minGap }) kept += t
     }
     return kept.sortedBy { it.first }

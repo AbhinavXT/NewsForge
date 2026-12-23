@@ -415,7 +415,6 @@ private fun ChartSection(
 ) {
     Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
         RangeChips(chart.range, onSetRange)
-        compareRow()
 
         // Analysed from the very bars of the range, so the zone indices line up with the
         // window; the chart shifts them onto the full history it draws.
@@ -436,6 +435,7 @@ private fun ChartSection(
             if (zones != null) {
                 NfChip(label = "Order blocks", selected = showZones, onClick = { showZones = !showZones })
             }
+            compareRow()
         }
 
         // The whole stored series, so studies are warmed up from the first visible bar
@@ -449,7 +449,7 @@ private fun ChartSection(
                 instances = studies,
                 intraday = chart.range.interval.isIntraday,
                 title = "$symbol · ${if (chart.range.interval.isIntraday) "5m" else "1D"} · NSE",
-                modifier = Modifier.padding(start = 4.dp, top = 8.dp),
+                modifier = Modifier.padding(start = 10.dp, top = 6.dp),
                 yearHigh = chart.yearRange?.high,
                 yearLow = chart.yearRange?.low,
                 storyTimes = chart.storyTimes,
@@ -460,7 +460,7 @@ private fun ChartSection(
                 onStudyClick = { if (settings != null) editing = it },
             )
             Text(
-                "Drag to scroll back · pinch to zoom · hold for crosshair · tap a legend to edit",
+                "Drag to scroll · pinch to zoom · hold for crosshair · tap a name to edit",
                 style = MaterialTheme.typography.labelSmall,
                 color = Chalk500,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
