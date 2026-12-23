@@ -8,7 +8,11 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.abhinavxt.newsforge.core.quote.NseSymbolQuotes
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.rank.MarketPhase
+import com.abhinavxt.newsforge.core.research.BuyStrength
+import com.abhinavxt.newsforge.core.research.BuyStrengthScorer
+import com.abhinavxt.newsforge.core.research.Factor
 import com.abhinavxt.newsforge.core.research.Horizon
+import com.abhinavxt.newsforge.core.research.RedFlag
 import com.abhinavxt.newsforge.core.research.ScoreInputs
 import com.abhinavxt.newsforge.core.research.StockScore
 import com.abhinavxt.newsforge.core.research.StockScorer
@@ -22,6 +26,7 @@ import com.abhinavxt.newsforge.data.NewsRepository
 import com.abhinavxt.newsforge.data.QuoteRepository
 import com.abhinavxt.newsforge.data.ResearchRepository
 import com.abhinavxt.newsforge.data.ScanUniverse
+import com.abhinavxt.newsforge.data.StrengthRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,11 +44,23 @@ data class RankRow(
     val last: Double?,
     val changePercent: Double?,
     val score: StockScore,
-)
+    val strength: BuyStrength? = null,
+    /** Rank on [strength] rather than the horizon's rule score. */
+    val byStrength: Boolean = true,
+) {
+    private val useStrength: Boolean get() = byStrength && strength != null
+    val value: Int get() = if (useStrength) strength!!.score else score.score
+    val verdict: Verdict get() = if (useStrength) strength!!.verdict else score.verdict
+    val reasonsFor: List<Factor> get() = if (useStrength) strength!!.reasonsFor else score.reasonsFor
+    val reasonsAgainst: List<Factor> get() = if (useStrength) strength!!.reasonsAgainst else score.reasonsAgainst
+    val redFlags: List<RedFlag> get() = if (useStrength) strength!!.redFlags else emptyList()
+}
 
 data class RankingUiState(
     val universe: ScanUniverse = ScanUniverse.NIFTY_50,
     val horizon: Horizon = Horizon.SWING,
+    /** Rank on the buy-strength score; false for the horizon's rule score alone. */
+    val byStrength: Boolean = true,
     val running: Boolean = false,
     val done: Int = 0,
     val total: Int = 0,
@@ -56,7 +73,7 @@ data class RankingUiState(
 ) {
     /** The strongest few that clear a favourable verdict: the list's recommendations. */
     val picks: List<RankRow>
-        get() = rows.filter { it.score.verdict == Verdict.STRONG || it.score.verdict == Verdict.FAVOURABLE }.take(MAX_PICKS)
+        get() = rows.filter { it.verdict == Verdict.STRONG || it.verdict == Verdict.FAVOURABLE }.take(MAX_PICKS)
 
     companion object {
         const val MAX_PICKS = 5
@@ -78,12 +95,16 @@ class RankingViewModel(
     private val candles: CandleRepository,
     private val quotes: QuoteRepository,
     private val news: NewsRepository,
+    private val strengths: StrengthRepository,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
     private val state = MutableStateFlow(RankingUiState())
     val uiState: StateFlow<RankingUiState> = state.asStateFlow()
     private var job: Job? = null
+    /** Swing-blend strength per name, for the ledger whatever horizon is ranked. */
+    private val swingOf = java.util.concurrent.ConcurrentHashMap<String, BuyStrength>()
+    private val RankRow.swing: BuyStrength? get() = swingOf[symbol]
 
     init {
         viewModelScope.launch {
@@ -106,6 +127,11 @@ class RankingViewModel(
         run()
     }
 
+    fun setByStrength(on: Boolean) {
+        if (on == state.value.byStrength) return
+        state.update { s -> s.copy(byStrength = on, rows = s.rows.map { it.copy(byStrength = on) }.sortedWith(ORDER)) }
+    }
+
     fun run() {
         job?.cancel()
         val universe = state.value.universe
@@ -126,6 +152,7 @@ class RankingViewModel(
                 return@launch
             }
             state.update { it.copy(total = symbols.size) }
+            strengths.warm()
             val open = MarketClock.phase(clock()) == MarketPhase.OPEN
             val gate = Semaphore(PARALLEL)
             val workers = symbols.map { symbol ->
@@ -138,6 +165,10 @@ class RankingViewModel(
                 }
             }
             workers.forEach { it.join() }
+            // Every name scored today goes in the ledger, so the score can be checked later.
+            guard {
+                strengths.record(state.value.rows.mapNotNull { r -> r.swing?.let { it to r.last } })
+            }
             state.update {
                 it.copy(
                     running = false,
@@ -172,13 +203,16 @@ class RankingViewModel(
         if (technicals == null && quote == null && fundamentals == null) return null
         val hits = if (bars.isEmpty()) emptyList() else ScanEngine.run(symbol, bars, ScanRule.BUILT_IN, newerThanMillis = clock() - FRESH_BAR_MS)
         val score = StockScorer.score(ScoreInputs(symbol, technicals, snapshot, quote, fundamentals, hits), horizon)
+        val inputs = guard { strengths.inputs(symbol, bars, technicals, snapshot, quote, fundamentals, hits, deep = false) }
         return RankRow(
             symbol = symbol,
             name = fundamentals?.name,
             last = live ?: technicals?.last,
             changePercent = quote?.changePercent,
             score = score,
-        )
+            strength = inputs?.let { BuyStrengthScorer.score(it, horizon) },
+            byStrength = state.value.byStrength,
+        ).also { inputs?.let { swingOf[symbol] = BuyStrengthScorer.score(it, Horizon.SWING) } }
     }
 
     private suspend fun <T> guard(block: suspend () -> T?): T? = try {
@@ -195,7 +229,7 @@ class RankingViewModel(
         private const val FRESH_BAR_MS = 5L * 24 * 60 * 60 * 1000
 
         /** Judged rows by score; unjudged ones after, alphabetically. */
-        val ORDER: Comparator<RankRow> = compareBy<RankRow>({ it.score.verdict == Verdict.UNKNOWN }, { -it.score.score }, { it.symbol })
+        val ORDER: Comparator<RankRow> = compareBy<RankRow>({ it.verdict == Verdict.UNKNOWN }, { -it.value }, { it.symbol })
 
         fun factory(
             research: ResearchRepository,
@@ -203,8 +237,9 @@ class RankingViewModel(
             candles: CandleRepository,
             quotes: QuoteRepository,
             news: NewsRepository,
+            strengths: StrengthRepository,
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { RankingViewModel(research, market, candles, quotes, news) }
+            initializer { RankingViewModel(research, market, candles, quotes, news, strengths) }
         }
     }
 }

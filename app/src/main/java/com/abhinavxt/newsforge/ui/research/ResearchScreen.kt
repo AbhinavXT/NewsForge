@@ -77,6 +77,7 @@ fun ResearchScreen(
     onOpenLink: (String) -> Unit,
     onOpenRankings: () -> Unit,
     onBack: () -> Unit,
+    onOpenLearn: () -> Unit = {},
 ) {
     val report = state.report
     Column(Modifier.fillMaxSize()) {
@@ -101,7 +102,7 @@ fun ResearchScreen(
         if (report == null) {
             SearchPane(state, onQueryChange, onOpenCompany, onOpenRankings)
         } else {
-            ReportPane(report, onOpenSymbol, onOpenLink)
+            ReportPane(report, onOpenSymbol, onOpenLink, onOpenLearn)
         }
     }
 }
@@ -168,7 +169,12 @@ private fun SearchPane(
 }
 
 @Composable
-private fun ReportPane(report: StockReport, onOpenSymbol: (String) -> Unit, onOpenLink: (String) -> Unit) {
+private fun ReportPane(
+    report: StockReport,
+    onOpenSymbol: (String) -> Unit,
+    onOpenLink: (String) -> Unit,
+    onOpenLearn: () -> Unit,
+) {
     var horizon by rememberSaveable { mutableStateOf(Horizon.SWING) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
         item("price") { PriceCard(report) }
@@ -186,7 +192,8 @@ private fun ReportPane(report: StockReport, onOpenSymbol: (String) -> Unit, onOp
                 }
             }
         }
-        item("scores-title") { SectionTitle("Scores") }
+        buyStrengthItems(report.strength, report.strengthComplete, horizon, { horizon = it }, onOpenLearn)
+        item("scores-title") { SectionTitle("Rule scores by horizon") }
         item("scores") { ScoresOverview(report.scores) { horizon = it } }
         report.scores[horizon]?.let { score ->
             item("horizon") {
@@ -336,7 +343,7 @@ private fun ReasonsCard(score: StockScore) {
 }
 
 @Composable
-private fun FactorLine(factor: Factor, up: Boolean?) {
+internal fun FactorLine(factor: Factor, up: Boolean?) {
     Row(Modifier.padding(vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             when (up) {

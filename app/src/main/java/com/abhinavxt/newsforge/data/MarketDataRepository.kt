@@ -107,6 +107,43 @@ class MarketDataRepository(
         null
     }
 
+    /**
+     * Every strike of one expiry, with prices and IV, for an index or an F&O stock.
+     *
+     * @param expiry as NSE writes it ("29-Dec-2026"); the nearest when null.
+     */
+    suspend fun optionLadder(symbol: String, expiry: String? = null): com.abhinavxt.newsforge.core.quote.OptionLadder? =
+        withContext(Dispatchers.IO) {
+            val clean = symbol.trim().uppercase(java.util.Locale.US)
+            val encoded = java.net.URLEncoder.encode(clean, "UTF-8")
+            val expiries = get("$NSE_API/option-chain-contract-info?symbol=$encoded")
+                ?.let { NseJson.expiries(it) }
+                .orEmpty()
+                .sortedBy { OptionChains.parseExpiry(it) ?: Long.MAX_VALUE }
+            val wanted = expiry ?: expiries.firstOrNull()
+            val type = if (clean in com.abhinavxt.newsforge.core.quote.OptionLadders.INDICES) "Indices" else "Equity"
+            val routes = buildList {
+                if (wanted != null) {
+                    add("$NSE_API/option-chain-v3?type=$type&symbol=$encoded&expiry=" + wanted.replace(" ", "%20"))
+                }
+                if (type == "Indices") add("$NSE_API/option-chain-indices?symbol=$encoded")
+                else add("$NSE_API/option-chain-equities?symbol=$encoded")
+            }
+            for (url in routes) {
+                val bytes = get(url) ?: continue
+                val (rows, underlying) = runCatching { NseJson.optionChain(bytes) }.getOrNull() ?: continue
+                com.abhinavxt.newsforge.core.quote.OptionLadders.from(clean, rows, underlying, expiries, clock(), wanted)
+                    ?.let { return@withContext it }
+            }
+            null
+        }
+
+    /** Every constituent row of an index (`NIFTY 50`, `NIFTY 500`, `NIFTY BANK`…), as NSE sends it. */
+    suspend fun indexRows(index: String): List<Map<String, String?>>? = withContext(Dispatchers.IO) {
+        val bytes = get(ExchangeQuotes.urlFor(index)) ?: return@withContext null
+        runCatching { NseJson.rows(bytes) }.getOrNull()
+    }
+
     private val preOpenState = kotlinx.coroutines.flow.MutableStateFlow<PreOpenSnapshot?>(null)
     private val flagsState = kotlinx.coroutines.flow.MutableStateFlow(TradeFlags())
     private val moodState = kotlinx.coroutines.flow.MutableStateFlow<MoodInputsPart?>(null)

@@ -48,6 +48,7 @@ fun RankingScreen(
     state: RankingUiState,
     onSetUniverse: (ScanUniverse) -> Unit,
     onSetHorizon: (Horizon) -> Unit,
+    onSetByStrength: (Boolean) -> Unit = {},
     onRerun: () -> Unit,
     onOpenResearch: (String) -> Unit,
     onOpenSearch: () -> Unit,
@@ -69,6 +70,10 @@ fun RankingScreen(
             onSelect = { onSetHorizon(Horizon.entries[it]) },
             modifier = Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 4.dp),
         )
+        ChipStrip {
+            NfChip("Buy strength", selected = state.byStrength, onClick = { onSetByStrength(true) })
+            NfChip("Rule score", selected = !state.byStrength, onClick = { onSetByStrength(false) })
+        }
         ChipStrip {
             ScanUniverse.entries.forEach { u ->
                 NfChip(u.label, selected = u == state.universe, onClick = { onSetUniverse(u) })
@@ -97,7 +102,13 @@ fun RankingScreen(
             }
             item("blurb") {
                 Text(
-                    state.horizon.blurb + ".",
+                    if (state.byStrength) {
+                        "Buy strength: every signal the app reads, blended for ${state.horizon.label.lowercase()} " +
+                            "and marked down for red flags. Rankings use only the fundamentals and filings already " +
+                            "loaded, so a stock's full report, which reads them all, can score differently."
+                    } else {
+                        state.horizon.blurb + "."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = Chalk500,
                     modifier = Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 4.dp),
@@ -118,13 +129,16 @@ fun RankingScreen(
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(row.symbol, style = NumStyle, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                                    Text("${row.score.score}", style = NumStyle, fontWeight = FontWeight.Bold, color = verdictColor(row.score.verdict))
+                                    Text("${row.value}", style = NumStyle, fontWeight = FontWeight.Bold, color = verdictColor(row.verdict))
                                 }
-                                row.score.reasonsFor.take(2).forEach {
+                                row.reasonsFor.take(2).forEach {
                                     Text("▲ " + it.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                                row.score.reasonsAgainst.firstOrNull()?.let {
+                                row.reasonsAgainst.firstOrNull()?.let {
                                     Text("▼ " + it.note, style = MaterialTheme.typography.bodySmall, color = Chalk500)
+                                }
+                                row.redFlags.firstOrNull()?.let {
+                                    Text("⚑ " + it.label + ": " + it.detail, style = MaterialTheme.typography.bodySmall, color = com.abhinavxt.newsforge.ui.theme.QuoteDown)
                                 }
                             }
                         }
@@ -167,15 +181,14 @@ fun RankingScreen(
 
 @Composable
 private fun RankLine(rank: Int, row: RankRow, onOpen: (String) -> Unit) {
-    val score = row.score
-    val judged = score.verdict != Verdict.UNKNOWN
+    val judged = row.verdict != Verdict.UNKNOWN
     Row(
         Modifier
             .fillMaxWidth()
             .clickable { onOpen(row.symbol) }
             .semantics {
                 contentDescription = "Rank $rank, ${row.symbol}, " +
-                    if (judged) "score ${score.score}, ${score.verdict.label}" else "not enough data"
+                    if (judged) "score ${row.value}, ${row.verdict.label}" else "not enough data"
             }
             .padding(horizontal = ScreenGutter + 2.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -188,7 +201,7 @@ private fun RankLine(rank: Int, row: RankRow, onOpen: (String) -> Unit) {
                 row.changePercent?.let { ChangePill(it) }
             }
             Text(
-                (score.reasonsFor.firstOrNull() ?: score.reasonsAgainst.firstOrNull())?.note ?: score.verdict.label,
+                row.redFlags.firstOrNull()?.let { "⚑ " + it.label } ?: (row.reasonsFor.firstOrNull() ?: row.reasonsAgainst.firstOrNull())?.note ?: row.verdict.label,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -197,13 +210,13 @@ private fun RankLine(rank: Int, row: RankRow, onOpen: (String) -> Unit) {
         }
         Column(Modifier.width(72.dp), horizontalAlignment = Alignment.End) {
             Text(
-                if (judged) "${score.score}" else "—",
+                if (judged) "${row.value}" else "—",
                 style = NumStyle,
                 fontWeight = FontWeight.Bold,
-                color = verdictColor(score.verdict),
+                color = verdictColor(row.verdict),
             )
-            ScoreBar(if (judged) score.score / 100f else 0f, if (judged) verdictColor(score.verdict) else Accent, Modifier.fillMaxWidth().padding(top = 4.dp))
-            Text(score.verdict.label, style = MaterialTheme.typography.labelSmall, color = Chalk500, maxLines = 1)
+            ScoreBar(if (judged) row.value / 100f else 0f, if (judged) verdictColor(row.verdict) else Accent, Modifier.fillMaxWidth().padding(top = 4.dp))
+            Text(row.verdict.label, style = MaterialTheme.typography.labelSmall, color = Chalk500, maxLines = 1)
         }
     }
 }

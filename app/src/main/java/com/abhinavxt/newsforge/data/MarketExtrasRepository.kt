@@ -1,0 +1,209 @@
+package com.abhinavxt.newsforge.data
+
+import android.util.Log
+import com.abhinavxt.newsforge.core.filings.InsiderFiling
+import com.abhinavxt.newsforge.core.filings.InsiderTrade
+import com.abhinavxt.newsforge.core.filings.Insiders
+import com.abhinavxt.newsforge.core.filings.PledgeReading
+import com.abhinavxt.newsforge.core.filings.SastDeal
+import com.abhinavxt.newsforge.core.funds.EtfQuote
+import com.abhinavxt.newsforge.core.funds.FundMatch
+import com.abhinavxt.newsforge.core.funds.FundRecord
+import com.abhinavxt.newsforge.core.funds.Funds
+import com.abhinavxt.newsforge.core.market.GlobalCue
+import com.abhinavxt.newsforge.core.market.GlobalCues
+import com.abhinavxt.newsforge.data.net.ExtraJson
+import com.abhinavxt.newsforge.data.net.FeedFetcher
+import com.abhinavxt.newsforge.data.net.FetchResult
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import java.net.URLEncoder
+import java.time.Instant
+import java.time.format.DateTimeFormatter
+
+/** Everything the insider screen shows for the followed list, fetched together. */
+data class InsiderBook(
+    val trades: List<InsiderTrade>,
+    /** Filings whose detail could not be read: still worth a link. */
+    val unread: List<InsiderFiling>,
+    val sast: List<SastDeal>,
+    val pledges: Map<String, PledgeReading>,
+    val atMillis: Long,
+)
+
+/**
+ * The sources beyond the feeds and the quote poll: world markets overnight (CNBC's public
+ * quote service), mutual funds (mfapi.in, which mirrors AMFI's NAV files), and NSE's ETF,
+ * insider-trading, takeover-code and pledge lists.
+ *
+ * Each is asked for when a screen opens rather than on a schedule: none of them changes
+ * often enough to be worth a background poll, and two of them are not NSE's to rate-limit.
+ */
+class MarketExtrasRepository(
+    private val fetcher: FeedFetcher,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+
+    private val cueState = MutableStateFlow<List<GlobalCue>>(emptyList())
+    private var cueAt = 0L
+
+    /** The last overnight read, empty until the first fetch. */
+    fun globalCues(): StateFlow<List<GlobalCue>> = cueState.asStateFlow()
+
+    suspend fun refreshGlobal(force: Boolean = false): List<GlobalCue> = withContext(Dispatchers.IO) {
+        if (!force && cueState.value.isNotEmpty() && clock() - cueAt < CUE_GAP_MS) return@withContext cueState.value
+        val url = "https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol?symbols=" +
+            URLEncoder.encode(GlobalCues.CODES, "UTF-8") +
+            "&requestMethod=itv&noform=1&partnerId=2&fund=1&exthrs=1&output=json&events=1"
+        val cues = get(url, nse = false)
+            ?.let { runCatching { GlobalCues.parse(ExtraJson.cnbcQuotes(it)) }.getOrNull() }
+            .orEmpty()
+        if (cues.isNotEmpty()) {
+            cueState.value = cues
+            cueAt = clock()
+        }
+        cueState.value
+    }
+
+    // Funds
+
+    suspend fun searchFunds(query: String): List<FundMatch>? = withContext(Dispatchers.IO) {
+        val q = query.trim().takeIf { it.length >= 2 } ?: return@withContext emptyList()
+        get("$MFAPI/mf/search?q=" + URLEncoder.encode(q, "UTF-8"), nse = false)
+            ?.let { runCatching { Funds.search(ExtraJson.fundSearch(it)) }.getOrNull() }
+    }
+
+    private val fundCache = HashMap<Int, Pair<Long, FundRecord>>()
+
+    suspend fun fund(code: Int): FundRecord? = withContext(Dispatchers.IO) {
+        synchronized(fundCache) { fundCache[code] }?.let { (at, record) ->
+            if (clock() - at < FUND_MAX_AGE_MS) return@withContext record
+        }
+        val record = get("$MFAPI/mf/$code", nse = false)?.let { bytes ->
+            runCatching {
+                val (meta, rows) = ExtraJson.fundHistory(bytes)
+                Funds.record(meta, rows)
+            }.getOrNull()
+        }
+        if (record != null) synchronized(fundCache) { fundCache[code] = clock() to record }
+        record
+    }
+
+    private var etfCache: Pair<Long, Pair<List<EtfQuote>, String?>>? = null
+
+    /** Every listed ETF with its last NAV, and the date that NAV is for. */
+    suspend fun etfs(force: Boolean = false): Pair<List<EtfQuote>, String?>? = withContext(Dispatchers.IO) {
+        etfCache?.let { (at, held) -> if (!force && clock() - at < ETF_GAP_MS) return@withContext held }
+        val bytes = get("$NSE_API/etf", nse = true) ?: return@withContext etfCache?.second
+        val parsed = runCatching {
+            Funds.etfs(ExtraJson.nseList(bytes)) to ExtraJson.nseMeta(bytes)["navDate"]
+        }.getOrNull() ?: return@withContext etfCache?.second
+        if (parsed.first.isNotEmpty()) etfCache = clock() to parsed
+        parsed
+    }
+
+    // Insiders
+
+    /**
+     * Insider trades, takeover-code deals and pledges for [symbols].
+     *
+     * Insider detail costs a request per disclosure, so only the newest few per name and
+     * [MAX_DISCLOSURES] in all are opened; the rest are listed with their link.
+     */
+    suspend fun insiderBook(symbols: Collection<String>, days: Long = 90): InsiderBook = withContext(Dispatchers.IO) {
+        val names = symbols.map { it.uppercase() }.distinct().take(MAX_SYMBOLS)
+        val today = Instant.ofEpochMilli(clock()).atZone(IST).toLocalDate()
+        val since = clock() - days * DAY_MS
+        val gate = Semaphore(PARALLEL)
+        coroutineScope {
+            val filingsJob = names.map { symbol ->
+                async {
+                    gate.withPermit {
+                        get("$NSE_API/corporates-pit-gg?index=equities&symbol=${enc(symbol)}", nse = true)
+                            ?.let { runCatching { Insiders.filings(ExtraJson.nseList(it)) }.getOrNull() }
+                            .orEmpty()
+                            .filter { (it.filedAtMillis ?: 0L) >= since }
+                            .take(PER_SYMBOL)
+                    }
+                }
+            }
+            val pledgeJob = names.map { symbol ->
+                async {
+                    gate.withPermit {
+                        symbol to get("$NSE_API/corporate-pledgedata?index=equities&symbol=${enc(symbol)}", nse = true)
+                            ?.let { runCatching { Insiders.pledge(ExtraJson.nseList(it)) }.getOrNull() }
+                    }
+                }
+            }
+            val sastJob = async {
+                val from = today.minusDays(minOf(days, 30)).format(DMY)
+                get("$NSE_API/corporate-sast-reg29?index=equities&from_date=$from&to_date=${today.format(DMY)}", nse = true)
+                    ?.let { runCatching { Insiders.sast(ExtraJson.nseList(it)) }.getOrNull() }
+                    .orEmpty()
+            }
+            val filings = filingsJob.awaitAll().flatten().sortedByDescending { it.filedAtMillis ?: 0L }
+            val opened = filings.filter { it.xmlUrl != null }.take(MAX_DISCLOSURES)
+            val details = opened.map { filing ->
+                async {
+                    gate.withPermit {
+                        filing to get(filing.xmlUrl!!, nse = false)
+                            ?.let { runCatching { Insiders.disclosure(it.decodeToString(), filing) }.getOrNull() }
+                    }
+                }
+            }.awaitAll()
+            val read = details.filter { !it.second.isNullOrEmpty() }
+            InsiderBook(
+                trades = read.flatMap { it.second.orEmpty() }.sortedByDescending { it.filedAtMillis ?: 0L },
+                unread = filings - read.map { it.first }.toSet(),
+                sast = sastJob.await(),
+                pledges = pledgeJob.awaitAll().mapNotNull { (s, p) -> p?.let { s to it } }.toMap(),
+                atMillis = clock(),
+            )
+        }
+    }
+
+    private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+
+    private suspend fun get(url: String, nse: Boolean): ByteArray? {
+        val result = try {
+            if (nse) fetcher.fetch(url = url, validators = null, referer = FeedFetcher.NSE_HOME, prime = true, accept = JSON)
+            else fetcher.fetch(url = url, validators = null, accept = JSON)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "fetch failed: $url", e)
+            return null
+        }
+        if (result !is FetchResult.Success) {
+            Log.w(TAG, "$url: $result")
+            return null
+        }
+        return result.bytes
+    }
+
+    private companion object {
+        const val TAG = "MarketExtras"
+        const val NSE_API = "https://www.nseindia.com/api"
+        const val MFAPI = "https://api.mfapi.in"
+        const val JSON = "application/json, text/xml, */*"
+        const val CUE_GAP_MS = 5L * 60 * 1000
+        const val ETF_GAP_MS = 5L * 60 * 1000
+        const val FUND_MAX_AGE_MS = 6L * 60 * 60 * 1000
+        const val DAY_MS = 24L * 60 * 60 * 1000
+        const val MAX_SYMBOLS = 30
+        const val PER_SYMBOL = 4
+        const val MAX_DISCLOSURES = 30
+        const val PARALLEL = 4
+        val IST: java.time.ZoneId = java.time.ZoneId.of("Asia/Kolkata")
+        val DMY: DateTimeFormatter = DateTimeFormatter.ofPattern("dd-MM-yyyy")
+    }
+}

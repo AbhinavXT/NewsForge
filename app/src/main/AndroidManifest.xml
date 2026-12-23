@@ -65,6 +65,18 @@
             android:name=".notify.NotificationActionReceiver"
             android:exported="false" />
 
+        <!-- The home-screen market widget. Exported: the launcher is what binds it. -->
+        <receiver
+            android:name=".widget.MarketWidgetReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/market_widget_info" />
+        </receiver>
+
         <!--
             WorkManager hosts foreground workers in its own service, and from API 34 that
             service must declare a type. Merging the attribute in is the documented way to

@@ -10,6 +10,9 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.quote.NseSymbolQuotes
 import com.abhinavxt.newsforge.core.quote.SymbolSnapshot
+import com.abhinavxt.newsforge.core.quote.Candle
+import com.abhinavxt.newsforge.core.research.BuyStrength
+import com.abhinavxt.newsforge.core.research.BuyStrengthScorer
 import com.abhinavxt.newsforge.core.research.CompanyMatch
 import com.abhinavxt.newsforge.core.research.Fundamentals
 import com.abhinavxt.newsforge.core.research.Horizon
@@ -25,6 +28,7 @@ import com.abhinavxt.newsforge.data.MarketDataRepository
 import com.abhinavxt.newsforge.data.NewsRepository
 import com.abhinavxt.newsforge.data.QuoteRepository
 import com.abhinavxt.newsforge.data.ResearchRepository
+import com.abhinavxt.newsforge.data.StrengthRepository
 import com.abhinavxt.newsforge.data.WebStory
 import com.abhinavxt.newsforge.data.model.ScoredArticle
 import kotlinx.coroutines.CancellationException
@@ -56,6 +60,10 @@ data class StockReport(
     /** True once Screener was asked and gave nothing. */
     val fundamentalsMissing: Boolean = false,
     val scores: Map<Horizon, StockScore> = emptyMap(),
+    /** The buy-strength score at each horizon's blend of its trade and invest layers. */
+    val strength: Map<Horizon, BuyStrength> = emptyMap(),
+    /** True once insider filings and pledges were read into [strength]. */
+    val strengthComplete: Boolean = false,
     val hits: List<ScanHit> = emptyList(),
     val webNews: List<WebStory> = emptyList(),
     val appStories: List<ScoredArticle> = emptyList(),
@@ -82,6 +90,7 @@ class ResearchViewModel(
     private val candles: CandleRepository,
     private val quotes: QuoteRepository,
     private val news: NewsRepository,
+    private val strength: StrengthRepository,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
@@ -149,6 +158,7 @@ class ResearchViewModel(
             if (current?.symbol == symbol) change(current) else current
         }
 
+        val warmJob = async { strength.warm() }
         val snapshotJob = async { guard { market.symbolQuote(symbol) } }
         val barsJob = async { guard { candles.dailyBars(symbol) }.orEmpty() }
         val fundamentalsJob = async { guard { research.fundamentals(symbol, force) } }
@@ -167,6 +177,7 @@ class ResearchViewModel(
         }
         patch { it.copy(snapshot = snapshot, quote = quote, technicals = technicals, hits = hits) }
         rescore(symbol)
+        restrength(symbol, bars, deep = false)
 
         val fundamentals = fundamentalsJob.await()
         patch {
@@ -177,11 +188,35 @@ class ResearchViewModel(
             )
         }
         rescore(symbol)
+        restrength(symbol, bars, deep = false)
         val appStories = storiesJob.await()
         patch { it.copy(appStories = appStories) }
 
+        // Insider filings cost several requests: read them while the web news loads.
+        val deepJob = async {
+            warmJob.await()
+            restrength(symbol, bars, deep = true)
+        }
         val stories = guard { research.webNews(symbol, report.value?.name) }.orEmpty()
-        patch { it.copy(webNews = stories, loading = false, updatedAtMillis = clock()) }
+        patch { it.copy(webNews = stories) }
+        deepJob.await()
+        patch { it.copy(loading = false, updatedAtMillis = clock()) }
+        report.value?.takeIf { it.symbol == symbol }?.let { r ->
+            r.strength[Horizon.SWING]?.let { s ->
+                guard { strength.record(listOf(s to (r.snapshot?.ltp ?: r.quote?.ltp ?: r.technicals?.last))) }
+            }
+        }
+    }
+
+    private suspend fun restrength(symbol: String, bars: List<Candle>, deep: Boolean) {
+        val r = report.value?.takeIf { it.symbol == symbol } ?: return
+        val inputs = guard {
+            strength.inputs(symbol, bars, r.technicals, r.snapshot, r.quote, r.fundamentals, r.hits, deep)
+        } ?: return
+        val scored = Horizon.entries.associateWith { BuyStrengthScorer.score(inputs, it) }
+        report.update { current ->
+            if (current?.symbol == symbol) current.copy(strength = scored, strengthComplete = current.strengthComplete || deep) else current
+        }
     }
 
     private fun rescore(symbol: String) = report.update { current ->
@@ -217,8 +252,9 @@ class ResearchViewModel(
             candles: CandleRepository,
             quotes: QuoteRepository,
             news: NewsRepository,
+            strength: StrengthRepository,
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { ResearchViewModel(symbol, research, market, candles, quotes, news) }
+            initializer { ResearchViewModel(symbol, research, market, candles, quotes, news, strength) }
         }
     }
 }

@@ -49,6 +49,8 @@ fun JournalScreen(
     entries: List<JournalEntry>,
     stats: List<SetupStats>,
     quotes: Map<String, DeskPayload>,
+    report: com.abhinavxt.newsforge.core.plan.JournalReport? = null,
+    comparisons: List<com.abhinavxt.newsforge.core.plan.SetupComparison> = emptyList(),
     onClose: (Long, Double) -> Unit,
     onDelete: (Long) -> Unit,
     onOpenSymbol: (String) -> Unit,
@@ -71,6 +73,7 @@ fun JournalScreen(
         },
     ) { padding ->
         LazyColumn(Modifier.padding(padding).fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+            if (report != null) journalReportItems(report, comparisons)
             item(key = "stats-title") { SectionTitle("By setup", count = stats.size) }
             if (stats.isEmpty()) {
                 item(key = "stats-empty") {

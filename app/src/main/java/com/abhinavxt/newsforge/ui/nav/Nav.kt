@@ -49,6 +49,25 @@ sealed interface Detail {
 
     /** Unread stories one at a time. The queue itself is held by the shell. */
     data object CatchUp : Detail
+
+    /** The list of market tools: options, heatmap, compare, results, insiders, funds. */
+    data object Tools : Detail
+
+    /** One underlying's option chain and payoff builder. */
+    data class Options(val symbol: String = "NIFTY") : Detail
+
+    data object Heatmap : Detail
+
+    /** Stocks on one rebased chart; [symbols] are the ones it opens with. */
+    data class Compare(val symbols: List<String> = emptyList()) : Detail
+
+    data object Earnings : Detail
+
+    data object Insiders : Detail
+
+    data object Funds : Detail
+    data object Learn : Detail
+    data object ScoreCheck : Detail
 }
 
 /**

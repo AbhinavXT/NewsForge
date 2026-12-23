@@ -84,6 +84,8 @@ dependencies {
     // Article images in the reader. The OkHttp fetcher is picked up automatically.
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
+    // The home-screen widget.
+    implementation(libs.glance.appwidget)
     testImplementation(libs.junit)
     testImplementation(libs.org.json)
     androidTestImplementation(platform(libs.androidx.compose.bom))

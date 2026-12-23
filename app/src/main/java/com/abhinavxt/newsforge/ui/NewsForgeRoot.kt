@@ -55,6 +55,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.flow.map
+import com.abhinavxt.newsforge.ui.today.globalCueItems
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -157,6 +159,8 @@ fun NewsForgeRoot(
     ipoRepository: com.abhinavxt.newsforge.data.IpoRepository,
     chartPreferences: com.abhinavxt.newsforge.data.ChartPreferences,
     tickerForgeApi: com.abhinavxt.newsforge.data.TickerForgeApi,
+    marketExtrasRepository: com.abhinavxt.newsforge.data.MarketExtrasRepository,
+    strengthRepository: com.abhinavxt.newsforge.data.StrengthRepository,
     openSymbol: String? = null,
     onSymbolConsumed: () -> Unit = {},
     openDesk: Boolean = false,
@@ -576,6 +580,8 @@ fun NewsForgeRoot(
                             ),
                         )
                         val deskBrief by deskBriefViewModel.state.collectAsStateWithLifecycle()
+                        val globalCues by marketExtrasRepository.globalCues().collectAsStateWithLifecycle()
+                        LaunchedEffect(Unit) { runCatching { marketExtrasRepository.refreshGlobal() } }
                         com.abhinavxt.newsforge.ui.today.TodayScreen(
                             state = today,
                             onRefresh = { todayViewModel.refresh(); deskBriefViewModel.refresh() },
@@ -587,7 +593,10 @@ fun NewsForgeRoot(
                             onSetRangeBreakAlerts = todayViewModel::setRangeBreakAlerts,
                             onSetPreOpenAlert = todayViewModel::setPreOpenAlert,
                             onBack = { Nav.pop(nav)?.let { nav = it } },
-                            extraItems = { deskBriefItems(deskBrief, pushSymbol) },
+                            extraItems = {
+                                globalCueItems(globalCues)
+                                deskBriefItems(deskBrief, pushSymbol)
+                            },
                         )
                     }
 
@@ -601,6 +610,7 @@ fun NewsForgeRoot(
                                 candles = candleRepository,
                                 quotes = quoteRepository,
                                 news = repository,
+                                strength = strengthRepository,
                             ),
                         )
                         val research by researchViewModel.uiState.collectAsStateWithLifecycle()
@@ -618,6 +628,7 @@ fun NewsForgeRoot(
                             },
                             onOpenRankings = { nav = Nav.push(nav, Detail.Rankings) },
                             onBack = { Nav.pop(nav)?.let { nav = it } },
+                            onOpenLearn = { nav = Nav.push(nav, Detail.Learn) },
                         )
                     }
 
@@ -629,6 +640,7 @@ fun NewsForgeRoot(
                                 candles = candleRepository,
                                 quotes = quoteRepository,
                                 news = repository,
+                                strengths = strengthRepository,
                             ),
                         )
                         val ranking by rankingViewModel.uiState.collectAsStateWithLifecycle()
@@ -636,6 +648,7 @@ fun NewsForgeRoot(
                             state = ranking,
                             onSetUniverse = rankingViewModel::setUniverse,
                             onSetHorizon = rankingViewModel::setHorizon,
+                            onSetByStrength = rankingViewModel::setByStrength,
                             onRerun = rankingViewModel::run,
                             onOpenResearch = { symbol -> nav = Nav.push(nav, Detail.Research(symbol)) },
                             onOpenSearch = { nav = Nav.push(nav, Detail.Research()) },
@@ -683,14 +696,173 @@ fun NewsForgeRoot(
                         )
                     }
 
+                    is Detail.Tools -> {
+                        val cues by marketExtrasRepository.globalCues().collectAsStateWithLifecycle()
+                        LaunchedEffect(Unit) { runCatching { marketExtrasRepository.refreshGlobal() } }
+                        com.abhinavxt.newsforge.ui.tools.ToolsScreen(
+                            cues = cues,
+                            onOpen = { tool ->
+                                val next = when (tool) {
+                                    com.abhinavxt.newsforge.ui.tools.Tool.OPTIONS -> Detail.Options()
+                                    com.abhinavxt.newsforge.ui.tools.Tool.HEATMAP -> Detail.Heatmap
+                                    com.abhinavxt.newsforge.ui.tools.Tool.COMPARE -> Detail.Compare()
+                                    com.abhinavxt.newsforge.ui.tools.Tool.EARNINGS -> Detail.Earnings
+                                    com.abhinavxt.newsforge.ui.tools.Tool.INSIDERS -> Detail.Insiders
+                                    com.abhinavxt.newsforge.ui.tools.Tool.FUNDS -> Detail.Funds
+                                    com.abhinavxt.newsforge.ui.tools.Tool.STRENGTH -> Detail.Rankings
+                                    com.abhinavxt.newsforge.ui.tools.Tool.SCORE_CHECK -> Detail.ScoreCheck
+                                    com.abhinavxt.newsforge.ui.tools.Tool.LEARN -> Detail.Learn
+                                    com.abhinavxt.newsforge.ui.tools.Tool.IPOS -> Detail.Ipos
+                                }
+                                nav = Nav.push(nav, next)
+                            },
+                            onBack = { Nav.pop(nav)?.let { nav = it } },
+                        )
+                    }
+
+                    is Detail.Options -> {
+                        val optionsViewModel: com.abhinavxt.newsforge.ui.options.OptionsViewModel = viewModel(
+                            key = "options-${detail.symbol}",
+                            factory = com.abhinavxt.newsforge.ui.options.OptionsViewModel.factory(detail.symbol, marketDataRepository),
+                        )
+                        val options by optionsViewModel.uiState.collectAsStateWithLifecycle()
+                        com.abhinavxt.newsforge.ui.options.OptionsScreen(
+                            state = options,
+                            onSetSymbol = optionsViewModel::setSymbol,
+                            onSetExpiry = optionsViewModel::setExpiry,
+                            onSetTab = optionsViewModel::setTab,
+                            onAddLeg = optionsViewModel::addLeg,
+                            onChangeLots = optionsViewModel::changeLots,
+                            onRemoveLeg = optionsViewModel::removeLeg,
+                            onClearLegs = optionsViewModel::clearLegs,
+                            onPreset = optionsViewModel::applyPreset,
+                            onSetLot = optionsViewModel::setLot,
+                            onRefresh = optionsViewModel::refresh,
+                            onBack = { Nav.pop(nav)?.let { nav = it } },
+                        )
+                    }
+
+                    is Detail.Heatmap -> {
+                        val heatmapViewModel: com.abhinavxt.newsforge.ui.heatmap.HeatmapViewModel = viewModel(
+                            factory = com.abhinavxt.newsforge.ui.heatmap.HeatmapViewModel.factory(marketDataRepository, repository),
+                        )
+                        val heat by heatmapViewModel.uiState.collectAsStateWithLifecycle()
+                        com.abhinavxt.newsforge.ui.heatmap.HeatmapScreen(
+                            state = heat,
+                            onSetUniverse = heatmapViewModel::setUniverse,
+                            onToggleGrouped = heatmapViewModel::toggleGrouped,
+                            onRefresh = heatmapViewModel::load,
+                            onOpenSymbol = pushSymbol,
+                            onBack = { Nav.pop(nav)?.let { nav = it } },
+                        )
+                    }
+
+                    is Detail.Compare -> {
+                        val compareViewModel: com.abhinavxt.newsforge.ui.compare.CompareViewModel = viewModel(
+                            key = "compare-" + detail.symbols.joinToString(","),
+                            factory = com.abhinavxt.newsforge.ui.compare.CompareViewModel.factory(
+                                detail.symbols, candleRepository, marketDataRepository,
+                            ),
+                        )
+                        val compare by compareViewModel.uiState.collectAsStateWithLifecycle()
+                        com.abhinavxt.newsforge.ui.compare.CompareScreen(
+                            state = compare,
+                            onAdd = compareViewModel::add,
+                            onRemove = compareViewModel::remove,
+                            onSetRange = compareViewModel::setRange,
+                            onOpenSymbol = pushSymbol,
+                            onBack = { Nav.pop(nav)?.let { nav = it } },
+                        )
+                    }
+
+                    is Detail.Earnings -> {
+                        val earningsViewModel: com.abhinavxt.newsforge.ui.earnings.EarningsViewModel = viewModel(
+                            factory = com.abhinavxt.newsforge.ui.earnings.EarningsViewModel.factory(
+                                repository, candleRepository, quoteRepository,
+                            ),
+                        )
+                        val earnings by earningsViewModel.uiState.collectAsStateWithLifecycle()
+                        com.abhinavxt.newsforge.ui.earnings.EarningsScreen(
+                            state = earnings,
+                            onRefresh = earningsViewModel::refresh,
+                            onOpenSymbol = pushSymbol,
+                            onOpenLink = openLink,
+                            onBack = { Nav.pop(nav)?.let { nav = it } },
+                        )
+                    }
+
+                    is Detail.Insiders -> {
+                        val insidersViewModel: com.abhinavxt.newsforge.ui.insiders.InsidersViewModel = viewModel(
+                            factory = com.abhinavxt.newsforge.ui.insiders.InsidersViewModel.factory(marketExtrasRepository, repository),
+                        )
+                        val insiders by insidersViewModel.uiState.collectAsStateWithLifecycle()
+                        com.abhinavxt.newsforge.ui.insiders.InsidersScreen(
+                            state = insiders,
+                            onSetTab = insidersViewModel::setTab,
+                            onToggleAllMarket = insidersViewModel::toggleAllMarket,
+                            onRefresh = insidersViewModel::refresh,
+                            onOpenSymbol = pushSymbol,
+                            // Filings are HTML and zip files on NSE's archive: the browser handles both.
+                            onOpenLink = { Links.open(context, it) },
+                            onBack = { Nav.pop(nav)?.let { nav = it } },
+                        )
+                    }
+
+                    is Detail.Learn -> {
+                        com.abhinavxt.newsforge.ui.learn.LearnScreen(onBack = { Nav.pop(nav)?.let { nav = it } })
+                    }
+
+                    is Detail.ScoreCheck -> {
+                        val scoreCheckViewModel: com.abhinavxt.newsforge.ui.research.ScoreCheckViewModel = viewModel(
+                            factory = com.abhinavxt.newsforge.ui.research.ScoreCheckViewModel.factory(strengthRepository),
+                        )
+                        val check by scoreCheckViewModel.uiState.collectAsStateWithLifecycle()
+                        com.abhinavxt.newsforge.ui.research.ScoreCheckScreen(
+                            state = check,
+                            onRefresh = scoreCheckViewModel::refresh,
+                            onClear = scoreCheckViewModel::clear,
+                            onOpenRankings = { nav = Nav.push(nav, Detail.Rankings) },
+                            onBack = { Nav.pop(nav)?.let { nav = it } },
+                        )
+                    }
+
+                    is Detail.Funds -> {
+                        val fundsViewModel: com.abhinavxt.newsforge.ui.funds.FundsViewModel = viewModel(
+                            factory = com.abhinavxt.newsforge.ui.funds.FundsViewModel.factory(marketExtrasRepository),
+                        )
+                        val funds by fundsViewModel.uiState.collectAsStateWithLifecycle()
+                        com.abhinavxt.newsforge.ui.funds.FundsScreen(
+                            state = funds,
+                            onSetTab = fundsViewModel::setTab,
+                            onQuery = fundsViewModel::setQuery,
+                            onOpenFund = fundsViewModel::open,
+                            onCloseFund = fundsViewModel::close,
+                            onEtfFilter = fundsViewModel::setEtfFilter,
+                            onEtfSort = fundsViewModel::setEtfSort,
+                            onRefreshEtfs = fundsViewModel::loadEtfs,
+                            onOpenSymbol = pushSymbol,
+                            onBack = { Nav.pop(nav)?.let { nav = it } },
+                        )
+                    }
+
                     is Detail.Journal -> {
                         val journal by tradingPreferences.journal.collectAsStateWithLifecycle()
                         val exchangeQuotes by quoteRepository.quotes().collectAsStateWithLifecycle()
                         val deskQuotes by deskRepository.latestQuotes().collectAsStateWithLifecycle(emptyMap())
+                        val setupStats = remember(journal) { com.abhinavxt.newsforge.core.plan.Journal.stats(journal) }
+                        val tracked by tradingPreferences.tracked.collectAsStateWithLifecycle()
+                        val liveRecords by remember(tracked) {
+                            candleRepository.dailySeries(tracked.map { it.symbol }.toSet())
+                                .map { bars -> com.abhinavxt.newsforge.core.scan.SignalTracker.records(tracked, bars) }
+                        }.collectAsStateWithLifecycle(emptyList())
                         com.abhinavxt.newsforge.ui.today.JournalScreen(
                             entries = journal,
-                            stats = com.abhinavxt.newsforge.core.plan.Journal.stats(journal),
+                            stats = setupStats,
                             quotes = exchangeQuotes + deskQuotes,
+                            report = remember(journal) { com.abhinavxt.newsforge.core.plan.JournalAnalytics.report(journal) },
+                            comparisons = remember(setupStats, liveRecords) {
+                                com.abhinavxt.newsforge.core.plan.JournalAnalytics.compare(setupStats, liveRecords)
+                            },
                             onClose = { id, price -> tradingPreferences.closeTrade(id, price, System.currentTimeMillis()) },
                             onDelete = tradingPreferences::deleteTrade,
                             onOpenSymbol = pushSymbol,
@@ -730,6 +902,7 @@ fun NewsForgeRoot(
                             onOpenResearch = { nav = Nav.push(nav, Detail.Research()) },
                             onOpenRankings = { nav = Nav.push(nav, Detail.Rankings) },
                             onOpenIpos = { nav = Nav.push(nav, Detail.Ipos) },
+                            onOpenTools = { nav = Nav.push(nav, Detail.Tools) },
                             onToggleWatchlist = feedViewModel::toggleWatchlistOnly,
                             onSelectSymbol = feedViewModel::setSymbol,
                             onToggleSymbol = feedViewModel::toggleWatchlist,
@@ -1085,6 +1258,15 @@ private val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, Str
                         // The URL's own colons are safe: the split below stops at three parts.
                         is Detail.Reader -> add("${tab.name}:READER:${detail.url}")
                         is Detail.CatchUp -> add("${tab.name}:CATCHUP:")
+                        is Detail.Tools -> add("${tab.name}:TOOLS:")
+                        is Detail.Options -> add("${tab.name}:OPTIONS:${detail.symbol}")
+                        is Detail.Heatmap -> add("${tab.name}:HEATMAP:")
+                        is Detail.Compare -> add("${tab.name}:COMPARE:${detail.symbols.joinToString(",")}")
+                        is Detail.Earnings -> add("${tab.name}:EARNINGS:")
+                        is Detail.Insiders -> add("${tab.name}:INSIDERS:")
+                        is Detail.Funds -> add("${tab.name}:FUNDS:")
+                        is Detail.Learn -> add("${tab.name}:LEARN:")
+                        is Detail.ScoreCheck -> add("${tab.name}:SCORECHECK:")
                     }
                 }
             }
@@ -1114,6 +1296,15 @@ private val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, Str
                     ?.let { Detail.Ipo(it, parts[2].substringAfter('|', "")) } ?: continue
                 "READER" -> Detail.Reader(parts[2])
                 "CATCHUP" -> Detail.CatchUp
+                "TOOLS" -> Detail.Tools
+                "OPTIONS" -> Detail.Options(parts[2].ifBlank { "NIFTY" })
+                "HEATMAP" -> Detail.Heatmap
+                "COMPARE" -> Detail.Compare(parts[2].split(',').filter(String::isNotBlank))
+                "EARNINGS" -> Detail.Earnings
+                "INSIDERS" -> Detail.Insiders
+                "FUNDS" -> Detail.Funds
+                "LEARN" -> Detail.Learn
+                "SCORECHECK" -> Detail.ScoreCheck
                 else -> continue
             }
             stacks.getOrPut(owner) { ArrayList() }.add(detail)

@@ -118,6 +118,7 @@ fun FeedScreen(
     onOpenResearch: () -> Unit = {},
     onOpenRankings: () -> Unit = {},
     onOpenIpos: () -> Unit = {},
+    onOpenTools: () -> Unit = {},
     onToggleWatchlist: () -> Unit,
     onSetMode: (FeedMode) -> Unit,
     onRefresh: () -> Unit,
@@ -193,9 +194,9 @@ fun FeedScreen(
                         onClick = onOpenScans,
                     )
                     IconCircleButton(
-                        icon = R.drawable.ic_ipo,
-                        contentDescription = "IPOs",
-                        onClick = onOpenIpos,
+                        icon = R.drawable.ic_tools,
+                        contentDescription = "Tools: options, heatmap, compare, results, insiders, funds, IPOs",
+                        onClick = onOpenTools,
                     )
                     IconCircleButton(
                         icon = R.drawable.ic_research,

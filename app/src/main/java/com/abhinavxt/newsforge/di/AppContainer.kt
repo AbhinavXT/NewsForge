@@ -123,6 +123,18 @@ class AppContainer(context: Context) {
         com.abhinavxt.newsforge.data.IpoRepository(fetcher, researchRepository)
     }
 
+    /** World markets overnight, mutual funds, ETFs and NSE's insider and pledge lists. */
+    val marketExtrasRepository: com.abhinavxt.newsforge.data.MarketExtrasRepository by lazy {
+        com.abhinavxt.newsforge.data.MarketExtrasRepository(fetcher)
+    }
+
+    val strengthRepository: com.abhinavxt.newsforge.data.StrengthRepository by lazy {
+        com.abhinavxt.newsforge.data.StrengthRepository(
+            appContext, marketDataRepository, quoteRepository, candleRepository, repository, marketExtrasRepository,
+            researchRepository,
+        )
+    }
+
     val readerRepository: ReaderRepository by lazy {
         ReaderRepository(fetcher, database.readerDao())
     }
