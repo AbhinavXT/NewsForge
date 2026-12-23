@@ -136,7 +136,7 @@ fun PriceChart(
  * Anything outside the visible price range is left off rather than pinned to the frame:
  * a level drawn at the edge reads as a level at the edge.
  */
-private fun DrawScope.drawZones(
+internal fun DrawScope.drawZones(
     zones: ZoneAnalysis,
     measurer: TextMeasurer,
     style: TextStyle,

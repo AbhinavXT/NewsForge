@@ -113,6 +113,16 @@ class AppContainer(context: Context) {
         com.abhinavxt.newsforge.data.ResearchRepository(fetcher, symbolDirectory, appContext.cacheDir)
     }
 
+    /** The chart's indicators and favourites, shared by every stock's chart. */
+    val chartPreferences: com.abhinavxt.newsforge.data.ChartPreferences by lazy {
+        com.abhinavxt.newsforge.data.ChartPreferences(appContext)
+    }
+
+    /** The IPO board, each issue's record and its news. */
+    val ipoRepository: com.abhinavxt.newsforge.data.IpoRepository by lazy {
+        com.abhinavxt.newsforge.data.IpoRepository(fetcher, researchRepository)
+    }
+
     val readerRepository: ReaderRepository by lazy {
         ReaderRepository(fetcher, database.readerDao())
     }

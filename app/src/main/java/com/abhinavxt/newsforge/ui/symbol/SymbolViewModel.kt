@@ -91,6 +91,12 @@ data class SymbolUiState(
 data class SymbolChartState(
     val range: ChartRange = ChartRange.Default,
     val candles: List<Candle> = emptyList(),
+    /**
+     * Every stored bar at this range's interval, oldest first; [candles] is its tail.
+     * The chart computes its studies over all of it, so a 50-bar average is defined on
+     * the first bar of a one-month view, and the reader can scroll back into it.
+     */
+    val history: List<Candle> = emptyList(),
     val rsi: List<Double?> = emptyList(),
     val macd: Indicators.Macd = Indicators.Macd(emptyList(), emptyList(), emptyList()),
     val mfi: List<Double?> = emptyList(),
@@ -453,6 +459,7 @@ class SymbolViewModel(
             SymbolChartState(
                 range = selected,
                 candles = windowed,
+                history = bars,
                 rsi = Indicators.rsi(closes),
                 macd = Indicators.macd(closes),
                 mfi = Indicators.mfi(windowed),

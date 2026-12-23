@@ -154,6 +154,8 @@ fun NewsForgeRoot(
     scanPreferences: com.abhinavxt.newsforge.data.ScanPreferences,
     tradingPreferences: com.abhinavxt.newsforge.data.TradingPreferences,
     researchRepository: com.abhinavxt.newsforge.data.ResearchRepository,
+    ipoRepository: com.abhinavxt.newsforge.data.IpoRepository,
+    chartPreferences: com.abhinavxt.newsforge.data.ChartPreferences,
     tickerForgeApi: com.abhinavxt.newsforge.data.TickerForgeApi,
     openSymbol: String? = null,
     onSymbolConsumed: () -> Unit = {},
@@ -366,6 +368,7 @@ fun NewsForgeRoot(
                         SymbolScreen(
                             state = symbolState,
                             chart = symbolChart,
+                            chartSettings = chartPreferences,
                             studies = symbolStudies,
                             onSetRange = symbolViewModel::setRange,
                             onSetTier = symbolViewModel::setTier,
@@ -640,6 +643,46 @@ fun NewsForgeRoot(
                         )
                     }
 
+                    is Detail.Ipos -> {
+                        val ipoBoardViewModel: com.abhinavxt.newsforge.ui.ipo.IpoBoardViewModel = viewModel(
+                            factory = com.abhinavxt.newsforge.ui.ipo.IpoBoardViewModel.factory(ipoRepository),
+                        )
+                        val ipoBoard by ipoBoardViewModel.uiState.collectAsStateWithLifecycle()
+                        com.abhinavxt.newsforge.ui.ipo.IpoBoardScreen(
+                            state = ipoBoard,
+                            onRefresh = { ipoBoardViewModel.refresh() },
+                            onSetFilter = ipoBoardViewModel::setFilter,
+                            onSetTab = ipoBoardViewModel::setTab,
+                            onOpenIpo = { row -> nav = Nav.push(nav, Detail.Ipo(row.id, row.name)) },
+                            // Google News redirects and PDFs are for the browser, not the reader.
+                            onOpenLink = { link ->
+                                if (link.contains("news.google.com")) Links.open(context, link) else openLink(link)
+                            },
+                            onBack = { Nav.pop(nav)?.let { nav = it } },
+                        )
+                    }
+
+                    is Detail.Ipo -> {
+                        val ipoViewModel: com.abhinavxt.newsforge.ui.ipo.IpoDetailViewModel = viewModel(
+                            key = "ipo-${detail.id}",
+                            factory = com.abhinavxt.newsforge.ui.ipo.IpoDetailViewModel.factory(
+                                detail.id, detail.name, ipoRepository,
+                            ),
+                        )
+                        val ipo by ipoViewModel.uiState.collectAsStateWithLifecycle()
+                        com.abhinavxt.newsforge.ui.ipo.IpoDetailScreen(
+                            state = ipo,
+                            onRefresh = ipoViewModel::refresh,
+                            onOpenLink = { link ->
+                                val external = link.contains("news.google.com") || link.endsWith(".pdf", ignoreCase = true) ||
+                                    link.contains("sebi.gov.in") || link.contains("investorgain.com")
+                                if (external) Links.open(context, link) else openLink(link)
+                            },
+                            onOpenSymbol = pushSymbol,
+                            onBack = { Nav.pop(nav)?.let { nav = it } },
+                        )
+                    }
+
                     is Detail.Journal -> {
                         val journal by tradingPreferences.journal.collectAsStateWithLifecycle()
                         val exchangeQuotes by quoteRepository.quotes().collectAsStateWithLifecycle()
@@ -686,6 +729,7 @@ fun NewsForgeRoot(
                             onOpenToday = { nav = Nav.push(nav, Detail.Today) },
                             onOpenResearch = { nav = Nav.push(nav, Detail.Research()) },
                             onOpenRankings = { nav = Nav.push(nav, Detail.Rankings) },
+                            onOpenIpos = { nav = Nav.push(nav, Detail.Ipos) },
                             onToggleWatchlist = feedViewModel::toggleWatchlistOnly,
                             onSelectSymbol = feedViewModel::setSymbol,
                             onToggleSymbol = feedViewModel::toggleWatchlist,
@@ -1035,6 +1079,9 @@ private val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, Str
                         is Detail.Journal -> add("${tab.name}:JOURNAL:")
                         is Detail.Research -> add("${tab.name}:RESEARCH:${detail.symbol}")
                         is Detail.Rankings -> add("${tab.name}:RANKINGS:")
+                        is Detail.Ipos -> add("${tab.name}:IPOS:")
+                        // The name may hold anything but a newline; the id goes first.
+                        is Detail.Ipo -> add("${tab.name}:IPO:${detail.id}|${detail.name}")
                         // The URL's own colons are safe: the split below stops at three parts.
                         is Detail.Reader -> add("${tab.name}:READER:${detail.url}")
                         is Detail.CatchUp -> add("${tab.name}:CATCHUP:")
@@ -1062,6 +1109,9 @@ private val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, Str
                 "JOURNAL" -> Detail.Journal
                 "RESEARCH" -> Detail.Research(parts[2])
                 "RANKINGS" -> Detail.Rankings
+                "IPOS" -> Detail.Ipos
+                "IPO" -> parts[2].substringBefore('|').toIntOrNull()
+                    ?.let { Detail.Ipo(it, parts[2].substringAfter('|', "")) } ?: continue
                 "READER" -> Detail.Reader(parts[2])
                 "CATCHUP" -> Detail.CatchUp
                 else -> continue

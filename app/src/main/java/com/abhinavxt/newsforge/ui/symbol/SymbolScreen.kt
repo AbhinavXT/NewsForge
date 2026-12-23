@@ -12,6 +12,7 @@ import com.abhinavxt.newsforge.ui.components.Eyebrow
 import com.abhinavxt.newsforge.core.ta.OrderBlocks
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
@@ -94,6 +95,8 @@ fun SymbolScreen(
     state: SymbolUiState,
     chart: SymbolChartState,
     onSetRange: (ChartRange) -> Unit,
+    /** The chart's indicators; null draws the default set, not editable. */
+    chartSettings: com.abhinavxt.newsforge.data.ChartPreferences? = null,
     onSetTier: (WatchTier?) -> Unit,
     onSetAlertLevel: (CompanyAlertLevel) -> Unit,
     onOpenStory: (ScoredArticle) -> Unit,
@@ -184,6 +187,8 @@ fun SymbolScreen(
                         RelativeStrength(state)
                         ChartSection(
                             chart = chart,
+                            symbol = state.symbol,
+                            settings = chartSettings,
                             onSetRange = onSetRange,
                             compareRow = {
                                 CompareRow(
@@ -403,6 +408,8 @@ private fun HeaderLabel(text: String) {
 @Composable
 private fun ChartSection(
     chart: SymbolChartState,
+    symbol: String,
+    settings: com.abhinavxt.newsforge.data.ChartPreferences?,
     onSetRange: (ChartRange) -> Unit,
     compareRow: @Composable () -> Unit = {},
 ) {
@@ -410,31 +417,76 @@ private fun ChartSection(
         RangeChips(chart.range, onSetRange)
         compareRow()
 
-        // Analysed from the very bars drawn, so the zone indices line up with the candles.
-        // Remembered on the list itself: the analysis is a few passes over a few hundred
-        // bars, cheap, but not something to redo on every recomposition.
-        var showZones by rememberSaveable { mutableStateOf(true) }
+        // Analysed from the very bars of the range, so the zone indices line up with the
+        // window; the chart shifts them onto the full history it draws.
+        var showZones by rememberSaveable { mutableStateOf(false) }
         val zones = remember(chart.candles, chart.price?.last) {
             OrderBlocks.analyze(chart.candles, chart.price?.last)
         }
-        if (zones != null) {
-            ChipStrip {
-                NfChip(
-                    label = "Order blocks",
-                    selected = showZones,
-                    onClick = { showZones = !showZones },
-                )
+        val studies = settings?.studies?.collectAsStateWithLifecycle()?.value
+            ?: com.abhinavxt.newsforge.core.ta.ChartStudies.defaults
+        val favourites = settings?.favourites?.collectAsStateWithLifecycle()?.value.orEmpty()
+        var picking by rememberSaveable { mutableStateOf(false) }
+        var editing by remember { mutableStateOf<com.abhinavxt.newsforge.core.ta.StudyInstance?>(null) }
+
+        ChipStrip {
+            if (settings != null) {
+                NfChip(label = "ƒx Indicators", selected = false, onClick = { picking = true }, count = studies.size)
+            }
+            if (zones != null) {
+                NfChip(label = "Order blocks", selected = showZones, onClick = { showZones = !showZones })
             }
         }
 
-        PriceChart(
-            candles = chart.candles,
-            storyTimes = chart.storyTimes,
-            modifier = Modifier.padding(start = 16.dp, end = 4.dp, top = 12.dp),
-            compare = chart.compare?.line.orEmpty(),
-            compareColor = CompareColor,
-            zones = zones?.takeIf { showZones },
-        )
+        // The whole stored series, so studies are warmed up from the first visible bar
+        // and the reader can scroll back past the range.
+        val history = chart.history.ifEmpty { chart.candles }
+        val overlayStart = (history.size - chart.candles.size).coerceAtLeast(0)
+        if (history.size >= 2) {
+            com.abhinavxt.newsforge.ui.chart.StudyChart(
+                candles = history,
+                visibleBars = chart.candles.size.coerceAtLeast(20),
+                instances = studies,
+                intraday = chart.range.interval.isIntraday,
+                title = "$symbol · ${if (chart.range.interval.isIntraday) "5m" else "1D"} · NSE",
+                modifier = Modifier.padding(start = 4.dp, top = 8.dp),
+                yearHigh = chart.yearRange?.high,
+                yearLow = chart.yearRange?.low,
+                storyTimes = chart.storyTimes,
+                compare = chart.compare?.line.orEmpty(),
+                compareColor = CompareColor,
+                zones = zones?.takeIf { showZones },
+                overlayStart = overlayStart,
+                onStudyClick = { if (settings != null) editing = it },
+            )
+            Text(
+                "Drag to scroll back · pinch to zoom · hold for crosshair · tap a legend to edit",
+                style = MaterialTheme.typography.labelSmall,
+                color = Chalk500,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
+
+        if (picking && settings != null) {
+            com.abhinavxt.newsforge.ui.chart.IndicatorSheet(
+                active = studies,
+                favourites = favourites,
+                onAdd = settings::add,
+                onRemove = settings::remove,
+                onEdit = { editing = it },
+                onToggleFavourite = settings::toggleFavourite,
+                onReset = settings::reset,
+                onDismiss = { picking = false },
+            )
+        }
+        editing?.let { inst ->
+            com.abhinavxt.newsforge.ui.chart.StudyEditor(
+                instance = inst,
+                onSave = { params -> settings?.update(inst.key, params); editing = null },
+                onRemove = { settings?.remove(inst.key); editing = null },
+                onDismiss = { editing = null },
+            )
+        }
 
         if (zones != null && showZones) {
             ZoneCard(zones, Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp))
@@ -460,29 +512,8 @@ private fun ChartSection(
             return
         }
 
-        // Above the oscillators: it is the only one of the three that says anything about
-        // why a move happened rather than how far it has gone.
+        // Today's volume against a normal session: the chart's bars cannot say "unusual".
         chart.volume?.let { VolumePane(it) }
-
-        RsiPane(chart.rsi)
-        MacdPane(chart.macd)
-
-        chart.mfi.lastOrNull { it != null }?.let { mfi ->
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = "MFI 14",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = String.format(java.util.Locale.US, "%.1f", mfi),
-                    style = MaterialTheme.typography.labelMedium,
-                )
-            }
-        }
     }
 }
 
