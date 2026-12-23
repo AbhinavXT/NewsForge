@@ -3,6 +3,12 @@ package com.abhinavxt.newsforge.data
 import android.util.Log
 import com.abhinavxt.newsforge.core.market.BlockDeal
 import com.abhinavxt.newsforge.core.market.BlockDeals
+import com.abhinavxt.newsforge.core.market.Derivatives
+import com.abhinavxt.newsforge.core.market.DerivativesDay
+import com.abhinavxt.newsforge.core.market.ExchangePulse
+import com.abhinavxt.newsforge.core.market.ExchangePulseParser
+import com.abhinavxt.newsforge.core.market.SnapshotList
+import com.abhinavxt.newsforge.core.market.SymbolMeta
 import com.abhinavxt.newsforge.core.market.InstitutionalFlow
 import com.abhinavxt.newsforge.core.market.InstitutionalFlows
 import com.abhinavxt.newsforge.core.market.PreOpenSnapshot
@@ -193,12 +199,16 @@ class MarketDataRepository(
         val asm = get("$NSE_API/reportASM")
             ?.let { TradeFlagParser.surveillance(NseJson.rowsUnder(it, "longterm", "shortterm")) }
         val (delivery, deliveryDate) = latestDelivery() ?: (null to null)
+        val limitUse = latestArchive({ "$ARCHIVES/archives/nsccl/mwpl/combineoi_${it.format(DDMMYYYY)}.zip" }) { bytes ->
+            Derivatives.fromZip(bytes) { lines -> Derivatives.limitUse(lines.joinToString("\n")) }?.takeIf { it.isNotEmpty() }
+        }?.first
         flagsState.value = TradeFlags(
             fnoBan = ban ?: held.fnoBan,
             priceBands = bands?.takeIf { it.isNotEmpty() } ?: held.priceBands,
             surveillance = asm?.takeIf { it.isNotEmpty() } ?: held.surveillance,
             delivery = delivery ?: held.delivery,
             deliveryDate = deliveryDate ?: held.deliveryDate,
+            limitUse = limitUse ?: held.limitUse,
             fetchedAtMillis = clock(),
         )
     }
@@ -225,8 +235,127 @@ class MarketDataRepository(
         blockState.value = deals
     }
 
+    private val pulseState = kotlinx.coroutines.flow.MutableStateFlow<ExchangePulse?>(null)
+    private val derivativesState = kotlinx.coroutines.flow.MutableStateFlow(DerivativesDay())
+    private val metaCache = java.util.concurrent.ConcurrentHashMap<String, SymbolMeta>()
+
+    /** The exchange's whole-market read: breadth, indices, busiest options, turnover, lists. */
+    fun pulse(): kotlinx.coroutines.flow.StateFlow<ExchangePulse?> = pulseState
+
+    /** Yesterday's futures open interest, participant positions and bulk deals. */
+    fun derivatives(): kotlinx.coroutines.flow.StateFlow<DerivativesDay> = derivativesState
+
+    /**
+     * The home page's market calls, at most every [MOOD_GAP_MS]. Each part is kept from
+     * the last good fetch when its call fails, so one refusal does not blank the card.
+     */
+    suspend fun refreshPulse(force: Boolean = false) = withContext(Dispatchers.IO) {
+        val held = pulseState.value
+        if (!force && held != null && clock() - held.atMillis < MOOD_GAP_MS) return@withContext
+        val stats = get("$NEXT_API?functionName=getMarketStatistics")
+            ?.let { ExchangePulseParser.stats(NseJson.flatten(it)) }
+        val indices = get("$NEXT_API?functionName=getIndexData&type=All")
+            ?.let { runCatching { ExchangePulseParser.indices(NseJson.rows(it)) }.getOrNull() }
+        val active = get("$NEXT_API?functionName=getActiveContracts")?.let { bytes ->
+            ExchangePulseParser.activeOptions(
+                NseJson.arrays(bytes, "mostActiveCall", "mostActivePut", "mostActiveContractbyOI"),
+                NseJson.meta(bytes)["as_on_date"],
+            )
+        }
+        val turnover = get("$NEXT_API?functionName=getMarketTurnover")
+            ?.let { runCatching { ExchangePulseParser.turnover(NseJson.rows(it)) }.getOrNull() }
+        val ipo = get("$NEXT_API?functionName=getIpoTracker")
+            ?.let { runCatching { ExchangePulseParser.ipo(NseJson.rows(it).firstOrNull()) }.getOrNull() }
+        val movers = LinkedHashMap<SnapshotList, List<com.abhinavxt.newsforge.core.market.SnapshotMover>>()
+        var stamp: String? = null
+        for (list in SnapshotList.entries) {
+            val bytes = get("$NEXT_API?functionName=getMarketSnapshot&type=${list.code}") ?: continue
+            val rows = ExchangePulseParser.movers(NseJson.arrays(bytes, list.key)[list.key].orEmpty())
+            if (rows.isNotEmpty()) movers[list] = rows
+            stamp = stamp ?: NseJson.flatten(bytes)["data.Timestamp"]
+        }
+        if (stats == null && indices.isNullOrEmpty() && active == null && turnover.isNullOrEmpty() && movers.isEmpty()) {
+            return@withContext
+        }
+        pulseState.value = ExchangePulse(
+            stats = stats ?: held?.stats,
+            indices = indices?.takeIf { it.isNotEmpty() } ?: held?.indices.orEmpty(),
+            activeOptions = active ?: held?.activeOptions,
+            turnover = turnover?.takeIf { it.isNotEmpty() } ?: held?.turnover.orEmpty(),
+            ipo = ipo ?: held?.ipo,
+            movers = movers.ifEmpty { held?.movers.orEmpty() },
+            moversStampedAt = stamp ?: held?.moversStampedAt,
+            atMillis = clock(),
+        )
+    }
+
+    /**
+     * The end-of-day derivatives files, at most every [FLAGS_GAP_MS]: the F&O bhavcopy
+     * for futures open interest (a 1.4 MB zip), participant-wise open interest for the
+     * same session, and the latest bulk and block deal files.
+     */
+    suspend fun refreshDerivatives(force: Boolean = false) = withContext(Dispatchers.IO) {
+        val held = derivativesState.value
+        if (!force && clock() - held.fetchedAtMillis < FLAGS_GAP_MS) return@withContext
+        val futures = latestArchive({ "$ARCHIVES/content/fo/BhavCopy_NSE_FO_0_0_0_${it.format(YYYYMMDD)}_F_0000.csv.zip" }) { bytes ->
+            Derivatives.fromZip(bytes) { lines -> Derivatives.futures(lines) }?.takeIf { it.second.isNotEmpty() }
+        }
+        val day = futures?.second
+        // The participant file for the bhavcopy's session, so the two describe one day.
+        val participants = (day?.let { listOf(it) } ?: lastWeekdays(7)).firstNotNullOfOrNull { d ->
+            getArchive("$ARCHIVES/content/nsccl/fao_participant_oi_${d.format(DDMMYYYY)}.csv")
+                ?.let { Derivatives.participants(it) }?.takeIf { it.isNotEmpty() }
+        }
+        val bulk = getArchive("$ARCHIVES/content/equities/bulk.csv")?.let { Derivatives.deals(it, block = false) }
+        val block = getArchive("$ARCHIVES/content/equities/block.csv")?.let { Derivatives.deals(it, block = true) }
+        val deals = if (bulk == null && block == null) null else (bulk.orEmpty() + block.orEmpty()).sortedByDescending { it.valueRupees }
+        derivativesState.value = DerivativesDay(
+            date = futures?.first?.first ?: day?.toString() ?: held.date,
+            futures = futures?.first?.second ?: held.futures,
+            participants = participants ?: held.participants,
+            bulkDeals = deals ?: held.bulkDeals,
+            fetchedAtMillis = clock(),
+        )
+    }
+
+    /** Listing facts from the quote page: F&O, lendable, ISIN. Cached for the process. */
+    suspend fun symbolMeta(symbol: String): SymbolMeta? = withContext(Dispatchers.IO) {
+        val key = symbol.trim().uppercase()
+        metaCache[key]?.let { return@withContext it }
+        val bytes = get("$NSE_API/NextApi/apiClient/GetQuoteApi?functionName=getMetaData&symbol=" +
+            java.net.URLEncoder.encode(key, "UTF-8")) ?: return@withContext null
+        ExchangePulseParser.symbolMeta(NseJson.meta(bytes))?.also { metaCache[key] = it }
+    }
+
+    /** Weekdays from today back, newest first. */
+    private fun lastWeekdays(count: Int): List<java.time.LocalDate> {
+        val today = Instant.ofEpochMilli(clock()).atZone(MarketClock.ZONE).toLocalDate()
+        return (0L until count).map { today.minusDays(it) }
+            .filter { it.dayOfWeek != java.time.DayOfWeek.SATURDAY && it.dayOfWeek != java.time.DayOfWeek.SUNDAY }
+    }
+
+    /** The newest dated archive file that parses, walking back a week; with its date. */
+    private suspend fun <T : Any> latestArchive(
+        urlFor: (java.time.LocalDate) -> String,
+        parse: (ByteArray) -> T?,
+    ): Pair<T, java.time.LocalDate>? {
+        for (day in lastWeekdays(7)) {
+            val bytes = getArchiveBytes(urlFor(day)) ?: continue
+            val parsed = runCatching { parse(bytes) }.getOrNull() ?: continue
+            return parsed to day
+        }
+        return null
+    }
+
     /** A plain file from NSE's archive host, which needs no session. */
     private suspend fun getArchive(url: String): String? {
+        val bytes = getArchiveBytes(url) ?: return null
+        val text = bytes.decodeToString()
+        // A missing file comes back as an HTML page with a 200 often enough to check.
+        return text.takeUnless { it.trimStart().startsWith("<") }
+    }
+
+    private suspend fun getArchiveBytes(url: String): ByteArray? {
         val result = try {
             fetcher.fetch(url = url, validators = null)
         } catch (e: CancellationException) {
@@ -236,9 +365,7 @@ class MarketDataRepository(
             return null
         }
         if (result !is FetchResult.Success) return null
-        val text = result.bytes.decodeToString()
-        // A missing file comes back as an HTML page with a 200 often enough to check.
-        return text.takeUnless { it.trimStart().startsWith("<") }
+        return result.bytes
     }
 
     private suspend fun get(url: String): ByteArray? {
@@ -261,6 +388,9 @@ class MarketDataRepository(
         const val TAG = "MarketData"
         const val NSE_API = "https://www.nseindia.com/api"
         const val ARCHIVES = "https://nsearchives.nseindia.com"
+        const val NEXT_API = "$NSE_API/NextApi/apiClient"
+        val DDMMYYYY: java.time.format.DateTimeFormatter = java.time.format.DateTimeFormatter.ofPattern("ddMMyyyy")
+        val YYYYMMDD: java.time.format.DateTimeFormatter = java.time.format.DateTimeFormatter.BASIC_ISO_DATE
         const val MOOD_GAP_MS = 5L * 60 * 1000
         const val FLAGS_GAP_MS = 6L * 60 * 60 * 1000
         /** Up to this many bars fit in one ninety-day window. */

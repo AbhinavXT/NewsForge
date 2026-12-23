@@ -22,6 +22,8 @@ data class TradeFlags(
     /** Symbol to the last session's delivery percentage. */
     val delivery: Map<String, Double> = emptyMap(),
     val deliveryDate: String? = null,
+    /** F&O stock to its open interest as a share of the market-wide limit, per cent. */
+    val limitUse: Map<String, Double> = emptyMap(),
     val fetchedAtMillis: Long = 0L,
 )
 
@@ -147,6 +149,14 @@ object BuyerWarnings {
                 "F&O ban", "Above 95 % of its open-interest limit: only closing trades in its derivatives.",
                 WarningLevel.DANGER,
             )
+        } else {
+            flags.limitUse[symbol]?.takeIf { it >= Derivatives.NEAR_BAN_PERCENT }?.let { used ->
+                out += BuyerWarning(
+                    "Near F&O ban",
+                    String.format(Locale.US, "Open interest at %.0f %% of its limit; at 95 %% only closing trades are allowed.", used),
+                    WarningLevel.CAUTION,
+                )
+            }
         }
         flags.surveillance[symbol]?.let { stage ->
             out += BuyerWarning(

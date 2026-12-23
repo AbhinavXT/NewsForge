@@ -1,0 +1,81 @@
+{
+ "mostActiveCall": [
+  {
+   "change": -13.5,
+   "perChange": -6.58,
+   "identifier": "OPTIDXNIFTY29-12-2026CE25400.00",
+   "lastPrice": 191.7,
+   "symbol": "NIFTY",
+   "contract": "NIFTY 29DEC26 25400.00 CE"
+  },
+  {
+   "change": -14.8,
+   "perChange": -9.94,
+   "identifier": "OPTIDXNIFTY29-12-2026CE25500.00",
+   "lastPrice": 134.1,
+   "symbol": "NIFTY",
+   "contract": "NIFTY 29DEC26 25500.00 CE"
+  },
+  {
+   "change": -14.5,
+   "perChange": -8.24,
+   "identifier": "OPTIDXNIFTY29-12-2026CE25450.00",
+   "lastPrice": 161.4,
+   "symbol": "NIFTY",
+   "contract": "NIFTY 29DEC26 25450.00 CE"
+  }
+ ],
+ "mostActivePut": [
+  {
+   "change": -14.15,
+   "perChange": -12.99,
+   "identifier": "OPTIDXNIFTY29-12-2026PE25400.00",
+   "lastPrice": 94.8,
+   "symbol": "NIFTY",
+   "contract": "NIFTY 29DEC26 25400.00 PE"
+  },
+  {
+   "change": -11.4,
+   "perChange": -15.07,
+   "identifier": "OPTIDXNIFTY29-12-2026PE25300.00",
+   "lastPrice": 64.25,
+   "symbol": "NIFTY",
+   "contract": "NIFTY 29DEC26 25300.00 PE"
+  },
+  {
+   "change": -12.45,
+   "perChange": -13.73,
+   "identifier": "OPTIDXNIFTY29-12-2026PE25350.00",
+   "lastPrice": 78.25,
+   "symbol": "NIFTY",
+   "contract": "NIFTY 29DEC26 25350.00 PE"
+  }
+ ],
+ "mostActiveContractbyOI": [
+  {
+   "change": -4.65,
+   "perChange": -27.11,
+   "identifier": "OPTIDXNIFTY29-12-2026CE26000.00",
+   "lastPrice": 12.5,
+   "symbol": "NIFTY",
+   "contract": "NIFTY 29DEC26 26000.00 CE"
+  },
+  {
+   "change": -0.55,
+   "perChange": -27.5,
+   "identifier": "OPTIDXNIFTY29-12-2026CE27000.00",
+   "lastPrice": 1.45,
+   "symbol": "NIFTY",
+   "contract": "NIFTY 29DEC26 27000.00 CE"
+  },
+  {
+   "change": -14.8,
+   "perChange": -9.94,
+   "identifier": "OPTIDXNIFTY29-12-2026CE25500.00",
+   "lastPrice": 134.1,
+   "symbol": "NIFTY",
+   "contract": "NIFTY 29DEC26 25500.00 CE"
+  }
+ ],
+ "as_on_date": "23-DEC-2026 13:23:28"
+}

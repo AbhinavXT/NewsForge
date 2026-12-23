@@ -337,6 +337,15 @@ fun NewsForgeRoot(
                         val plannerLevels by symbolViewModel.plannerState.collectAsStateWithLifecycle()
                         val tradingSettings by tradingPreferences.settings.collectAsStateWithLifecycle()
                         LaunchedEffect(Unit) { runCatching { marketDataRepository.refreshFlags() } }
+                        val tradeFlagsNow by marketDataRepository.tradeFlags().collectAsStateWithLifecycle()
+                        val derivativesDay by marketDataRepository.derivatives().collectAsStateWithLifecycle()
+                        var symbolMeta by remember(detail.symbol) {
+                            mutableStateOf<com.abhinavxt.newsforge.core.market.SymbolMeta?>(null)
+                        }
+                        LaunchedEffect(detail.symbol) {
+                            symbolMeta = runCatching { marketDataRepository.symbolMeta(detail.symbol) }.getOrNull()
+                            runCatching { marketDataRepository.refreshDerivatives() }
+                        }
                         val earnings by symbolViewModel.earnings.collectAsStateWithLifecycle()
                         val priceAlerts by symbolViewModel.priceAlerts.collectAsStateWithLifecycle()
                         val compareMatches by
@@ -377,6 +386,9 @@ fun NewsForgeRoot(
                             signals = symbolSignals,
                             planner = plannerLevels,
                             exchangeLive = exchangeLive,
+                            exchangeFacts = com.abhinavxt.newsforge.ui.symbol.SymbolExchangeFacts.of(
+                                detail.symbol, symbolMeta, derivativesDay, tradeFlagsNow,
+                            ),
                             riskRupees = tradingSettings.riskRupees,
                             maxCapital = tradingSettings.maxCapital,
                             onLogTrade = { plan, setup ->

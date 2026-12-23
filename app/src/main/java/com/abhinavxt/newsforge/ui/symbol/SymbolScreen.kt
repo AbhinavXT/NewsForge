@@ -112,6 +112,8 @@ fun SymbolScreen(
     signals: com.abhinavxt.newsforge.core.scan.SymbolSignals = com.abhinavxt.newsforge.core.scan.SymbolSignals(),
     planner: PlannerLevels = PlannerLevels(),
     exchangeLive: com.abhinavxt.newsforge.core.quote.SymbolSnapshot? = null,
+    /** Listing flags, futures open interest and deals from the exchange's files. */
+    exchangeFacts: SymbolExchangeFacts? = null,
     riskRupees: Double = 0.0,
     maxCapital: Double = 0.0,
     onLogTrade: ((com.abhinavxt.newsforge.core.plan.TradePlan, String) -> Unit)? = null,
@@ -199,6 +201,9 @@ fun SymbolScreen(
             }
             if (exchangeLive != null) {
                 item(key = "exchange-live") { ExchangeLiveCard(exchangeLive) }
+            }
+            if (exchangeFacts != null) {
+                item(key = "exchange-facts") { ExchangeFactsCard(exchangeFacts) }
             }
             if (onLogTrade != null && riskRupees > 0) {
                 item(key = "planner") {

@@ -171,6 +171,42 @@ object NseJson {
         emptyMap()
     }
 
+    /**
+     * Every scalar in a JSON object, nested objects included, under dotted keys:
+     * `{"data":{"circuit":{"upper":72}}}` gives `data.circuit.upper = "72"`. Arrays are
+     * skipped; [arrays] reads those.
+     */
+    fun flatten(bytes: ByteArray): Map<String, String?> = try {
+        val out = HashMap<String, String?>()
+        fun walk(prefix: String, obj: JSONObject, depth: Int) {
+            for (key in obj.keys()) {
+                val name = if (prefix.isEmpty()) key else "$prefix.$key"
+                when (val value = obj.opt(key)) {
+                    is JSONObject -> if (depth < 4) walk(name, value, depth + 1)
+                    is JSONArray -> Unit
+                    else -> out[name] = if (obj.isNull(key)) null else value.toString()
+                }
+            }
+        }
+        walk("", JSONObject(bytes.toString(Charsets.UTF_8).trim()), 0)
+        out
+    } catch (e: JSONException) {
+        emptyMap()
+    }
+
+    /**
+     * The row arrays named [keys], read from the root or, failing that, from under `data`:
+     * NSE's snapshot calls answer `{"data":{"topGainers":[…],"topLoosers":[…]}}`, the
+     * active-contracts call puts its arrays at the root.
+     */
+    fun arrays(bytes: ByteArray, vararg keys: String): Map<String, List<Map<String, String?>>> = try {
+        val root = JSONObject(bytes.toString(Charsets.UTF_8).trim())
+        val holder = if (keys.any { root.optJSONArray(it) != null }) root else root.optJSONObject("data") ?: root
+        keys.associateWith { key -> holder.optJSONArray(key)?.let { toRows(it) }.orEmpty() }
+    } catch (e: JSONException) {
+        emptyMap()
+    }
+
     /** `{"grapthData":[[millis, price, phase, …], …]}` — NSE's spelling — as points. */
     fun graphPoints(bytes: ByteArray): List<com.abhinavxt.newsforge.core.quote.NseIntradayBars.Point> = try {
         val root = JSONObject(bytes.toString(Charsets.UTF_8).trim())

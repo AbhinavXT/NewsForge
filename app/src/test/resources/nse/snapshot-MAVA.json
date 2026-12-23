@@ -1,0 +1,71 @@
+{
+ "data": {
+  "topGainers": [],
+  "topLoosers": [],
+  "mostActiveValue": [
+   {
+    "symbol": "HDFCBANK",
+    "series": "EQ",
+    "openPrice": 862.55,
+    "highPrice": 1006.4,
+    "lowPrice": 669.2,
+    "lastPrice": 862.95,
+    "previousClose": 864.7,
+    "change": -1.75,
+    "totalTradedVolume": 14056136,
+    "mktType": "N",
+    "caExDt": null,
+    "caPurpose": null,
+    "basePrice": 864.7,
+    "averagePrice": 858.4,
+    "totalTradedValue": 12065787142.4,
+    "pPriceBand": null,
+    "pchange": -0.20238232913149068
+   },
+   {
+    "symbol": "INDIGO",
+    "series": "EQ",
+    "openPrice": 5410,
+    "highPrice": 5822,
+    "lowPrice": 3895.2,
+    "lastPrice": 5379,
+    "previousClose": 5473,
+    "change": -94,
+    "totalTradedVolume": 1400715,
+    "mktType": "N",
+    "caExDt": null,
+    "caPurpose": null,
+    "basePrice": 5473,
+    "averagePrice": 5350.67,
+    "totalTradedValue": 7494763729.05,
+    "pPriceBand": null,
+    "pchange": -1.717522382605518
+   },
+   {
+    "symbol": "KOTAKBANK",
+    "series": "EQ",
+    "openPrice": 514.1,
+    "highPrice": 537.05,
+    "lowPrice": 345.5,
+    "lastPrice": 510.6,
+    "previousClose": 514.25,
+    "change": -3.65,
+    "totalTradedVolume": 12544753,
+    "mktType": "N",
+    "caExDt": null,
+    "caPurpose": null,
+    "basePrice": 514.25,
+    "averagePrice": 510.86,
+    "totalTradedValue": 6408612517.58,
+    "pPriceBand": null,
+    "pchange": -0.7097715119105493
+   }
+  ],
+  "mostActiveVolume": [],
+  "volumeSpurtsValue": [],
+  "etfWatchValue": [],
+  "fiftyTwoWeekHigh": [],
+  "fiftyTwoWeekLow": [],
+  "Timestamp": "23-Dec-2026 13:24"
+ }
+}

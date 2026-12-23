@@ -1,0 +1,71 @@
+{
+ "data": {
+  "topGainers": [],
+  "topLoosers": [
+   {
+    "symbol": "TECHM",
+    "series": "EQ",
+    "openPrice": 937.1,
+    "highPrice": 978.9,
+    "lowPrice": 652.05,
+    "lastPrice": 925.35,
+    "previousClose": 950.75,
+    "change": -25.4,
+    "totalTradedVolume": 2534658,
+    "mktType": "N",
+    "caExDt": "30-Nov-2026",
+    "caPurpose": "BONUS 1:1",
+    "basePrice": 950.75,
+    "averagePrice": 928.26,
+    "totalTradedValue": 2352821635.08,
+    "pPriceBand": null,
+    "pchange": -2.671575072311333
+   },
+   {
+    "symbol": "MARUTI",
+    "series": "EQ",
+    "openPrice": 13525,
+    "highPrice": 17370,
+    "lowPrice": 10985,
+    "lastPrice": 13350,
+    "previousClose": 13625,
+    "change": -275,
+    "totalTradedVolume": 330631,
+    "mktType": "N",
+    "caExDt": "07-Aug-2026",
+    "caPurpose": "DIVIDEND - RS 140 PER SHARE",
+    "basePrice": 13625,
+    "averagePrice": 13391.84,
+    "totalTradedValue": 4427757451.04,
+    "pPriceBand": null,
+    "pchange": -2.018348623853211
+   },
+   {
+    "symbol": "COALINDIA",
+    "series": "EQ",
+    "openPrice": 387.9,
+    "highPrice": 491.25,
+    "lowPrice": 380.4,
+    "lastPrice": 381,
+    "previousClose": 388.35,
+    "change": -7.35,
+    "totalTradedVolume": 3816977,
+    "mktType": "N",
+    "caExDt": "04-Nov-2026",
+    "caPurpose": "INTERIM DIVIDEND - RS 10.25 PER SHARE",
+    "basePrice": 388.35,
+    "averagePrice": 383.03,
+    "totalTradedValue": 1462016700.31,
+    "pPriceBand": null,
+    "pchange": -1.8926226342217072
+   }
+  ],
+  "mostActiveValue": [],
+  "mostActiveVolume": [],
+  "volumeSpurtsValue": [],
+  "etfWatchValue": [],
+  "fiftyTwoWeekHigh": [],
+  "fiftyTwoWeekLow": [],
+  "Timestamp": "23-Dec-2026 13:24"
+ }
+}

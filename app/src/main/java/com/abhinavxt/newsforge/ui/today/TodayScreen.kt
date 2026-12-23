@@ -104,6 +104,7 @@ fun TodayScreen(
         ) {
             item(key = "mood") { MoodCard(state) }
             extraItems()
+            pulseItems(state)
 
             item(key = "journal") {
                 NfCard(
@@ -219,6 +220,9 @@ fun TodayScreen(
                 }
             }
 
+            // The exchange's lists, futures open interest and positioning.
+            exchangeItems(state, onOpenSymbol)
+
             // Delivery.
             if (state.delivery.isNotEmpty()) {
                 item(key = "del-title") {
@@ -254,6 +258,9 @@ fun TodayScreen(
                     onClick = { onOpenSymbol(deal.symbol) },
                 )
             }
+
+            // Bulk and block deals from the daily files.
+            dealItems(state, onOpenSymbol)
 
             // Settings.
             item(key = "set-title") { SectionTitle("Trading settings") }
