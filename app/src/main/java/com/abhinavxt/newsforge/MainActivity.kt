@@ -92,6 +92,8 @@ class MainActivity : ComponentActivity() {
                         tickerForgeApi = container.tickerForgeApi,
                         marketExtrasRepository = container.marketExtrasRepository,
                         strengthRepository = container.strengthRepository,
+                        backtestRepository = container.backtestRepository,
+                        holdingsRepository = container.holdingsRepository,
                         openSymbol = pendingSymbol.value,
                         onSymbolConsumed = { pendingSymbol.value = null },
                         openDesk = pendingDesk.value,

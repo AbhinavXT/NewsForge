@@ -131,8 +131,18 @@ class AppContainer(context: Context) {
     val strengthRepository: com.abhinavxt.newsforge.data.StrengthRepository by lazy {
         com.abhinavxt.newsforge.data.StrengthRepository(
             appContext, marketDataRepository, quoteRepository, candleRepository, repository, marketExtrasRepository,
-            researchRepository,
+            researchRepository, holdingsRepository,
         )
+    }
+
+    /** Positions typed in by the reader, scored like the watchlist. */
+    val holdingsRepository: com.abhinavxt.newsforge.data.HoldingsRepository by lazy {
+        com.abhinavxt.newsforge.data.HoldingsRepository(appContext)
+    }
+
+    /** The buy-strength backtest, its calibration table and any weights it tuned. */
+    val backtestRepository: com.abhinavxt.newsforge.data.BacktestRepository by lazy {
+        com.abhinavxt.newsforge.data.BacktestRepository(appContext, marketDataRepository, candleRepository, repository)
     }
 
     val readerRepository: ReaderRepository by lazy {

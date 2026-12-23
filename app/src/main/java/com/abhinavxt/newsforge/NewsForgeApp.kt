@@ -13,6 +13,7 @@ class NewsForgeApp : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        com.abhinavxt.newsforge.data.BacktestRepository.loadApplied(this)
         // Both are cheap: enqueueUniquePeriodicWork with KEEP is a no-op once scheduled,
         // and the one-off is what populates an empty store on first launch.
         // Registered at startup so the channels appear in system settings before the

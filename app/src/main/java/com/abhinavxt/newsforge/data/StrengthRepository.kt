@@ -13,6 +13,9 @@ import com.abhinavxt.newsforge.core.research.LedgerReport
 import com.abhinavxt.newsforge.core.research.ScoreLedger
 import com.abhinavxt.newsforge.core.research.ScoreMark
 import com.abhinavxt.newsforge.core.research.StoryFact
+import com.abhinavxt.newsforge.core.research.StrengthChange
+import com.abhinavxt.newsforge.core.research.StrengthChanges
+import com.abhinavxt.newsforge.core.research.StrengthSnapshot
 import com.abhinavxt.newsforge.core.research.StrengthInputs
 import com.abhinavxt.newsforge.core.research.Technicals
 import com.abhinavxt.newsforge.core.scan.ScanHit
@@ -45,6 +48,7 @@ class StrengthRepository(
     private val news: NewsRepository,
     private val extras: MarketExtrasRepository,
     private val research: ResearchRepository? = null,
+    private val holdings: HoldingsRepository? = null,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val prefs = context.applicationContext.getSharedPreferences("score_ledger", Context.MODE_PRIVATE)
@@ -112,19 +116,26 @@ class StrengthRepository(
         )
     }
 
+    /** What one after-close sweep did. */
+    data class Sweep(val scored: Int, val changes: List<StrengthChange>)
+
     /**
-     * Scores every followed stock once a day after the close, from what the phone already
-     * holds (no per-stock requests), so the ledger fills without the reader opening each
-     * report. Returns how many were scored; 0 when already done today or still trading.
+     * Scores every followed stock and holding once a day after the close, from what the
+     * phone already holds (no per-stock requests), so the ledger fills without the reader
+     * opening each report, and band changes since the last sweep can be told. Scores 0
+     * when already done today or still trading.
      */
-    suspend fun sweep(): Int {
+    suspend fun sweep(): Sweep {
         val now = clock()
         // After a weekday's close only: weekends and holidays would repeat Friday's price.
-        if (com.abhinavxt.newsforge.core.rank.MarketClock.phase(now) != com.abhinavxt.newsforge.core.rank.MarketPhase.POST_CLOSE) return 0
+        if (com.abhinavxt.newsforge.core.rank.MarketClock.phase(now) != com.abhinavxt.newsforge.core.rank.MarketPhase.POST_CLOSE) return Sweep(0, emptyList())
         val today = ScoreLedger.dayOf(now)
-        if (prefs.getString(SWEPT, null) == today) return 0
-        val symbols = guard { news.watchlist().first() }.orEmpty().take(MAX_SWEEP)
-        if (symbols.isEmpty()) return 0
+        if (prefs.getString(SWEPT, null) == today) return Sweep(0, emptyList())
+        val deskHeld = guard { news.watchlistView().first() }?.desk.orEmpty()
+            .filterValues { it == com.abhinavxt.newsforge.core.notify.WatchTier.HOLDING || it == com.abhinavxt.newsforge.core.notify.WatchTier.LEVERAGED }.keys
+        val held = holdings?.symbols().orEmpty() + deskHeld
+        val symbols = (held + guard { news.watchlist().first() }.orEmpty()).map { it.uppercase() }.distinct().take(MAX_SWEEP)
+        if (symbols.isEmpty()) return Sweep(0, emptyList())
         warm()
         val scored = symbols.mapNotNull { symbol ->
             val bars = guard { candles.series(symbol, com.abhinavxt.newsforge.core.quote.CandleInterval.DAY).first() }.orEmpty()
@@ -140,9 +151,28 @@ class StrengthRepository(
             strength to (snapshot?.ltp ?: quote?.ltp ?: technicals?.last)
         }
         record(scored)
+        val changes = keepSnapshots(scored.map { StrengthSnapshot.of(it.first, today) }, held)
         prefs.edit().putString(SWEPT, today).apply()
-        return scored.size
+        return Sweep(scored.size, changes)
     }
+
+    /** Keeps [fresh] as the latest per stock and returns the band changes since the last ones. */
+    suspend fun keepSnapshots(fresh: List<StrengthSnapshot>, held: Set<String> = emptySet()): List<StrengthChange> =
+        ledgerLock.withLock {
+            val previous = latestSnapshots()
+            val changes = StrengthChanges.diff(previous, fresh, held)
+            val merged = previous + fresh.associateBy { it.symbol }
+            prefs.edit().putString(SNAPSHOTS, StrengthChanges.encode(merged.values)).apply()
+            changes
+        }
+
+    /** The last swing score kept per stock, best first. */
+    fun latest(): List<StrengthSnapshot> = latestSnapshots().values.sortedByDescending { it.score }
+
+    private fun latestSnapshots(): Map<String, StrengthSnapshot> = StrengthChanges.decode(prefs.getString(SNAPSHOTS, null))
+
+    /** One stock's kept scores, oldest first. */
+    fun history(symbol: String): List<ScoreMark> = marks().filter { it.symbol.equals(symbol, ignoreCase = true) }.sortedBy { it.day }
 
     // ---- Ledger -------------------------------------------------------------------------
 
@@ -188,6 +218,7 @@ class StrengthRepository(
     companion object {
         private const val KEY = "marks"
         private const val SWEPT = "swept_day"
+        private const val SNAPSHOTS = "snapshots"
         private const val MAX_SWEEP = 60
         private const val MIN_SWEEP_BARS = 60
         private const val MAX_STORIES = 80

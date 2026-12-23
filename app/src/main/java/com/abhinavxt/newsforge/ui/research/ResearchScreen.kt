@@ -78,6 +78,8 @@ fun ResearchScreen(
     onOpenRankings: () -> Unit,
     onBack: () -> Unit,
     onOpenLearn: () -> Unit = {},
+    tuning: com.abhinavxt.newsforge.data.StrengthTuning = com.abhinavxt.newsforge.data.StrengthTuning(),
+    onOpenBacktest: () -> Unit = {},
 ) {
     val report = state.report
     Column(Modifier.fillMaxSize()) {
@@ -102,7 +104,7 @@ fun ResearchScreen(
         if (report == null) {
             SearchPane(state, onQueryChange, onOpenCompany, onOpenRankings)
         } else {
-            ReportPane(report, onOpenSymbol, onOpenLink, onOpenLearn)
+            ReportPane(report, onOpenSymbol, onOpenLink, onOpenLearn, tuning, onOpenBacktest)
         }
     }
 }
@@ -174,6 +176,8 @@ private fun ReportPane(
     onOpenSymbol: (String) -> Unit,
     onOpenLink: (String) -> Unit,
     onOpenLearn: () -> Unit,
+    tuning: com.abhinavxt.newsforge.data.StrengthTuning,
+    onOpenBacktest: () -> Unit,
 ) {
     var horizon by rememberSaveable { mutableStateOf(Horizon.SWING) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
@@ -193,6 +197,7 @@ private fun ReportPane(
             }
         }
         buyStrengthItems(report.strength, report.strengthComplete, horizon, { horizon = it }, onOpenLearn)
+        strengthRecordItems(report.strength[horizon], report.scoreHistory, tuning, onOpenBacktest)
         item("scores-title") { SectionTitle("Rule scores by horizon") }
         item("scores") { ScoresOverview(report.scores) { horizon = it } }
         report.scores[horizon]?.let { score ->

@@ -1,0 +1,431 @@
+package com.abhinavxt.newsforge.ui.research
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.abhinavxt.newsforge.R
+import com.abhinavxt.newsforge.core.notify.WatchTier
+import com.abhinavxt.newsforge.core.quote.NseSymbolQuotes
+import com.abhinavxt.newsforge.core.rank.MarketClock
+import com.abhinavxt.newsforge.core.rank.MarketPhase
+import com.abhinavxt.newsforge.core.research.BuyStrength
+import com.abhinavxt.newsforge.core.research.BuyStrengthScorer
+import com.abhinavxt.newsforge.core.research.Holding
+import com.abhinavxt.newsforge.core.research.HoldingView
+import com.abhinavxt.newsforge.core.research.Holdings
+import com.abhinavxt.newsforge.core.research.Horizon
+import com.abhinavxt.newsforge.core.research.PortfolioHealth
+import com.abhinavxt.newsforge.core.research.Technicals
+import com.abhinavxt.newsforge.core.research.Verdict
+import com.abhinavxt.newsforge.core.scan.ScanEngine
+import com.abhinavxt.newsforge.core.scan.ScanRule
+import com.abhinavxt.newsforge.data.AlertPreferences
+import com.abhinavxt.newsforge.data.CandleRepository
+import com.abhinavxt.newsforge.data.HoldingsRepository
+import com.abhinavxt.newsforge.data.MarketDataRepository
+import com.abhinavxt.newsforge.data.NewsRepository
+import com.abhinavxt.newsforge.data.QuoteRepository
+import com.abhinavxt.newsforge.data.ResearchRepository
+import com.abhinavxt.newsforge.data.StrengthRepository
+import com.abhinavxt.newsforge.ui.components.EmptyState
+import com.abhinavxt.newsforge.ui.components.Eyebrow
+import com.abhinavxt.newsforge.ui.components.IconCircleButton
+import com.abhinavxt.newsforge.ui.components.NfCard
+import com.abhinavxt.newsforge.ui.components.ScoreBar
+import com.abhinavxt.newsforge.ui.components.ScreenGutter
+import com.abhinavxt.newsforge.ui.components.ScreenHeader
+import com.abhinavxt.newsforge.ui.components.SectionTitle
+import com.abhinavxt.newsforge.ui.components.SegmentedControl
+import com.abhinavxt.newsforge.ui.components.Stat
+import com.abhinavxt.newsforge.ui.components.StatStrip
+import com.abhinavxt.newsforge.ui.theme.Accent
+import com.abhinavxt.newsforge.ui.theme.Chalk500
+import com.abhinavxt.newsforge.ui.theme.NumStyle
+import com.abhinavxt.newsforge.ui.theme.QuoteDown
+import com.abhinavxt.newsforge.ui.theme.QuoteUp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import java.util.Locale
+
+data class HoldingsUiState(
+    val horizon: Horizon = Horizon.SWING,
+    val running: Boolean = false,
+    val views: List<HoldingView> = emptyList(),
+    val health: PortfolioHealth? = null,
+    val alerts: Boolean = true,
+)
+
+/**
+ * Your holdings, each with today's buy strength: typed in here, plus whatever the desk's
+ * position snapshot says you hold. The weakest come first, since they are the ones to act on.
+ */
+class HoldingsViewModel(
+    private val holdings: HoldingsRepository,
+    private val research: ResearchRepository,
+    private val market: MarketDataRepository,
+    private val candles: CandleRepository,
+    private val quotes: QuoteRepository,
+    private val news: NewsRepository,
+    private val strengths: StrengthRepository,
+    private val alertPrefs: AlertPreferences,
+    private val clock: () -> Long = System::currentTimeMillis,
+) : ViewModel() {
+    private val state = MutableStateFlow(HoldingsUiState(alerts = alertPrefs.strengthAlerts))
+    val uiState: StateFlow<HoldingsUiState> = state.asStateFlow()
+    private var job: Job? = null
+
+    init {
+        viewModelScope.launch { holdings.holdings.collect { refresh() } }
+    }
+
+    fun setHorizon(h: Horizon) {
+        if (h == state.value.horizon) return
+        state.update { it.copy(horizon = h) }
+        refresh()
+    }
+
+    fun setAlerts(on: Boolean) {
+        alertPrefs.strengthAlerts = on
+        state.update { it.copy(alerts = on) }
+    }
+
+    fun save(h: Holding) = holdings.upsert(h)
+
+    fun remove(symbol: String) = holdings.remove(symbol)
+
+    fun refresh() {
+        job?.cancel()
+        job = viewModelScope.launch {
+            val typed = holdings.holdings.value
+            val desk = guard { news.watchlistView().first() }?.desk.orEmpty()
+                .filterValues { it == WatchTier.HOLDING || it == WatchTier.LEVERAGED }.keys
+            val all = typed + desk.filter { d -> typed.none { it.symbol == d } }.map { Holding(it) }
+            if (all.isEmpty()) {
+                state.update { it.copy(running = false, views = emptyList(), health = null) }
+                return@launch
+            }
+            state.update { it.copy(running = true) }
+            val horizon = state.value.horizon
+            val gate = Semaphore(PARALLEL)
+            val open = MarketClock.phase(clock()) == MarketPhase.OPEN
+            val views: List<HoldingView> = coroutineScope {
+                all.map { h -> async { gate.withPermit { view(h, h.symbol in desk, horizon, open) } } }.awaitAll()
+            }
+            val sorted = views.sortedWith(compareBy<HoldingView>({ it.strength == null }, { it.strength?.score ?: 0 }))
+            state.update { it.copy(running = false, views = sorted, health = Holdings.health(sorted)) }
+            guard { strengths.record(views.mapNotNull { v -> v.strength?.takeIf { horizon == Horizon.SWING }?.let { it to v.last } }) }
+        }
+    }
+
+    private suspend fun view(h: Holding, fromDesk: Boolean, horizon: Horizon, open: Boolean): HoldingView {
+        val symbol = h.symbol
+        val bars = guard { candles.dailyBars(symbol) }.orEmpty()
+        val held = quotes.quotes().value[symbol]
+        val snapshot = market.snapshots().value[symbol] ?: if (open || held == null) guard { market.symbolQuote(symbol) } else null
+        val quote = held ?: snapshot?.let { NseSymbolQuotes.toPayload(it, guard { candles.averageDailyVolume(symbol) }, clock()) }
+        val live = snapshot?.ltp ?: quote?.ltp
+        val technicals = Technicals.from(bars, live)
+        val hits = if (bars.isEmpty()) emptyList() else ScanEngine.run(symbol, bars, ScanRule.BUILT_IN, newerThanMillis = clock() - FRESH_BAR_MS)
+        val fundamentals = research.cachedFundamentals(symbol)
+        val strength: BuyStrength? = guard { strengths.inputs(symbol, bars, technicals, snapshot, quote, fundamentals, hits, deep = false) }
+            ?.let { BuyStrengthScorer.score(it, horizon) }
+        return HoldingView(h, live ?: technicals?.last, quote?.changePercent, strength, fromDesk)
+    }
+
+    private suspend fun <T> guard(block: suspend () -> T?): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
+    }
+
+    companion object {
+        private const val PARALLEL = 3
+        private const val FRESH_BAR_MS = 5L * 24 * 60 * 60 * 1000
+
+        fun factory(
+            holdings: HoldingsRepository,
+            research: ResearchRepository,
+            market: MarketDataRepository,
+            candles: CandleRepository,
+            quotes: QuoteRepository,
+            news: NewsRepository,
+            strengths: StrengthRepository,
+            alertPrefs: AlertPreferences,
+        ): ViewModelProvider.Factory = viewModelFactory {
+            initializer { HoldingsViewModel(holdings, research, market, candles, quotes, news, strengths, alertPrefs) }
+        }
+    }
+}
+
+@Composable
+fun HoldingsScreen(
+    state: HoldingsUiState,
+    vm: HoldingsViewModel,
+    onOpenSymbol: (String) -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var editing by remember { mutableStateOf<Holding?>(null) }
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            ScreenHeader(
+                title = "Holdings",
+                subtitle = "${state.views.size} position${if (state.views.size == 1) "" else "s"} · buy strength for each",
+                onBack = onBack,
+                actions = {
+                    IconCircleButton(R.drawable.ic_refresh, "Score again", vm::refresh)
+                    IconCircleButton(R.drawable.ic_add, "Add a holding", { editing = Holding("") })
+                },
+            )
+        },
+    ) { padding ->
+        LazyColumn(Modifier.padding(padding).fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
+            item("horizon") {
+                SegmentedControl(
+                    options = Horizon.entries.map { it.label },
+                    selectedIndex = state.horizon.ordinal,
+                    onSelect = { vm.setHorizon(Horizon.entries[it]) },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 6.dp),
+                )
+            }
+            if (state.running) item("loading") { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 6.dp)) }
+            if (state.views.isEmpty() && !state.running) {
+                item("empty") {
+                    EmptyState(
+                        icon = R.drawable.ic_bookmark,
+                        title = "No holdings yet",
+                        body = "Add what you hold (quantity and average price are optional) to see each one's buy strength, " +
+                            "the weakest first, and get a note after the close when one changes band.",
+                        actionLabel = "Add a holding",
+                        onAction = { editing = Holding("") },
+                    )
+                }
+            }
+            state.health?.let { h -> item("health") { HealthStrip(h) } }
+            item("alerts") {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = ScreenGutter + 2.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Band-change alerts", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "After the close, when a holding or followed stock moves up or down a band, and which pillar moved it.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Chalk500,
+                        )
+                    }
+                    Switch(checked = state.alerts, onCheckedChange = vm::setAlerts)
+                }
+            }
+            val weak = state.health?.weakest.orEmpty()
+            if (weak.isNotEmpty()) {
+                item("weak-title") { SectionTitle("Needs a look", count = weak.size, accent = QuoteDown) }
+                items(weak, key = { "w-" + it.symbol }) { v -> HoldingRow(v, onOpenSymbol) { editing = v.holding } }
+            }
+            val rest = state.views.filter { it !in weak }
+            if (rest.isNotEmpty()) {
+                item("all-title") { SectionTitle(if (weak.isEmpty()) "All holdings" else "The rest", count = rest.size) }
+                items(rest, key = { "h-" + it.symbol }) { v -> HoldingRow(v, onOpenSymbol) { editing = v.holding } }
+            }
+        }
+    }
+    editing?.let { h ->
+        HoldingDialog(
+            initial = h,
+            onDismiss = { editing = null },
+            onSave = { vm.save(it); editing = null },
+            onRemove = if (h.symbol.isNotEmpty()) ({ vm.remove(h.symbol); editing = null }) else null,
+        )
+    }
+}
+
+@Composable
+private fun HealthStrip(h: PortfolioHealth) {
+    Column(Modifier.padding(horizontal = ScreenGutter, vertical = 6.dp)) {
+        StatStrip(
+            listOf(
+                Stat("Value", h.value?.let { rupees(it) } ?: "—", caption = h.dayPnl?.let { "today " + signedRupees(it) }),
+                Stat(
+                    "P&L", h.pnl?.let { signedRupees(it) } ?: "—",
+                    caption = h.pnlPercent?.let { "%+.1f%%".format(Locale.US, it) },
+                    color = h.pnl?.let { if (it >= 0) QuoteUp else QuoteDown },
+                ),
+                Stat(
+                    "Strength", h.strength?.toString() ?: "—",
+                    caption = h.strength?.let { BuyStrengthScorer.verdict(it).label },
+                    color = h.strength?.let { verdictColor(BuyStrengthScorer.verdict(it)) },
+                ),
+            ),
+        )
+        if (h.verdicts.isNotEmpty()) {
+            Text(
+                listOf(Verdict.STRONG, Verdict.FAVOURABLE, Verdict.NEUTRAL, Verdict.WEAK, Verdict.AVOID)
+                    .mapNotNull { v -> h.verdicts[v]?.let { "$it ${v.label.lowercase(Locale.US)}" } }.joinToString(" · "),
+                style = MaterialTheme.typography.labelSmall,
+                color = Chalk500,
+                modifier = Modifier.padding(top = 6.dp, start = 2.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun HoldingRow(v: HoldingView, onOpen: (String) -> Unit, onEdit: () -> Unit) {
+    val s = v.strength
+    val judged = s != null && s.verdict != Verdict.UNKNOWN
+    val color = if (judged) verdictColor(s!!.verdict) else Chalk500
+    NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp), onClick = { onOpen(v.symbol) }, rail = color) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(v.symbol, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    if (v.fromDesk) Eyebrow("desk")
+                }
+                val qty = v.holding.quantity
+                val avg = v.holding.averagePrice
+                Text(
+                    buildString {
+                        if (qty != null) append("%s × ".format(Locale.US, trim(qty)))
+                        if (avg != null) append("₹%,.2f → ".format(Locale.US, avg))
+                        append(v.last?.let { "₹%,.2f".format(Locale.US, it) } ?: "no price")
+                        v.changePercent?.let { append("  %+.2f%%".format(Locale.US, it)) }
+                    },
+                    style = NumStyle,
+                    color = Chalk500,
+                )
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text(if (judged) "${s!!.score}" else "—", style = NumStyle, fontWeight = FontWeight.Bold, color = color)
+                Text(s?.verdict?.label ?: "Not scored", style = MaterialTheme.typography.labelSmall, color = color)
+            }
+        }
+        if (judged) ScoreBar(s!!.score / 100f, color, Modifier.fillMaxWidth().padding(vertical = 8.dp))
+        v.pnl?.let { pnl ->
+            Text(
+                "P&L ${signedRupees(pnl)}" + (v.pnlPercent?.let { " (%+.1f%%)".format(Locale.US, it) } ?: ""),
+                style = NumStyle,
+                color = if (pnl >= 0) QuoteUp else QuoteDown,
+            )
+        }
+        s?.redFlags?.firstOrNull()?.let { f ->
+            Text("⚑ ${f.label}: ${f.detail}", style = MaterialTheme.typography.bodySmall, color = QuoteDown, modifier = Modifier.padding(top = 4.dp))
+        }
+        s?.reasonsAgainst?.firstOrNull()?.let { f ->
+            Text("Against: ${f.note}", style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(top = 2.dp))
+        }
+        s?.reasonsFor?.firstOrNull()?.let { f ->
+            Text("For: ${f.note}", style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(top = 2.dp))
+        }
+        Text(
+            "Edit",
+            style = MaterialTheme.typography.labelMedium,
+            color = Accent,
+            modifier = Modifier.padding(top = 6.dp).clickable(onClick = onEdit),
+        )
+    }
+}
+
+@Composable
+private fun HoldingDialog(initial: Holding, onDismiss: () -> Unit, onSave: (Holding) -> Unit, onRemove: (() -> Unit)?) {
+    var symbol by remember { mutableStateOf(initial.symbol) }
+    var qty by remember { mutableStateOf(initial.quantity?.let(::trim).orEmpty()) }
+    var avg by remember { mutableStateOf(initial.averagePrice?.let(::trim).orEmpty()) }
+    val valid = symbol.trim().isNotEmpty() && symbol.trim().all { it.isLetterOrDigit() || it == '&' || it == '-' }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial.symbol.isEmpty()) "Add a holding" else "Edit ${initial.symbol}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = symbol,
+                    onValueChange = { symbol = it.uppercase(Locale.US) },
+                    label = { Text("NSE symbol") },
+                    singleLine = true,
+                    enabled = initial.symbol.isEmpty(),
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                )
+                OutlinedTextField(
+                    value = qty,
+                    onValueChange = { qty = it.filter { c -> c.isDigit() || c == '.' } },
+                    label = { Text("Quantity (optional)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                )
+                OutlinedTextField(
+                    value = avg,
+                    onValueChange = { avg = it.filter { c -> c.isDigit() || c == '.' } },
+                    label = { Text("Average price, ₹ (optional)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = valid, onClick = { onSave(Holding(symbol.trim(), qty.toDoubleOrNull(), avg.toDoubleOrNull())) }) { Text("Save") }
+        },
+        dismissButton = {
+            Row {
+                if (onRemove != null) TextButton(onClick = onRemove) { Text("Remove", color = QuoteDown) }
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        },
+    )
+}
+
+private fun trim(v: Double): String = if (v == Math.floor(v)) v.toLong().toString() else "%.2f".format(Locale.US, v)
+
+private fun rupees(v: Double): String = when {
+    kotlin.math.abs(v) >= 1e7 -> "₹%.2f Cr".format(Locale.US, v / 1e7)
+    kotlin.math.abs(v) >= 1e5 -> "₹%.2f L".format(Locale.US, v / 1e5)
+    else -> "₹%,.0f".format(Locale.US, v)
+}
+
+private fun signedRupees(v: Double): String = (if (v >= 0) "+" else "−") + rupees(kotlin.math.abs(v))

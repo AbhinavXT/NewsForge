@@ -139,6 +139,43 @@ class Notifier(private val context: Context) {
     }
 
     /**
+     * Buy-strength band changes from the after-close sweep: one stock opens its page,
+     * several come as one inbox-style list. On the scan channel: an evening read.
+     */
+    fun postStrengthChanges(changes: List<com.abhinavxt.newsforge.core.research.StrengthChange>): Boolean {
+        if (changes.isEmpty() || !canPost()) return false
+        ensureChannels()
+        val first = changes.first()
+        val builder = NotificationCompat.Builder(context, CHANNEL_SCANS)
+            .setSmallIcon(R.drawable.ic_stat_newsforge)
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+        if (changes.size == 1) {
+            builder.setContentTitle(first.title)
+                .setContentText(first.detail)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(first.detail))
+                .setContentIntent(symbolIntent(first.symbol, "strength#${first.symbol}"))
+        } else {
+            val ups = changes.count { it.upgrade }
+            val title = "Buy strength: %d up, %d down".format(java.util.Locale.US, ups, changes.size - ups)
+            val style = NotificationCompat.InboxStyle().setBigContentTitle(title)
+            changes.take(MAX_STRENGTH_LINES).forEach { style.addLine(it.title) }
+            if (changes.size > MAX_STRENGTH_LINES) style.setSummaryText("+${changes.size - MAX_STRENGTH_LINES} more")
+            builder.setContentTitle(title)
+                .setContentText(changes.joinToString(" · ") { it.symbol })
+                .setStyle(style)
+                .setContentIntent(feedIntent("strength-changes"))
+        }
+        return try {
+            NotificationManagerCompat.from(context).notify(STRENGTH_ID, builder.build())
+            true
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Strength alert refused", e)
+            false
+        }
+    }
+
+    /**
      * One scan digest: a line per symbol, in the shade's inbox style.
      *
      * Silent, like the world digest: a list to read over coffee, not a signal to act on.
@@ -880,6 +917,8 @@ class Notifier(private val context: Context) {
         private const val WORLD_DIGEST_ID = 4302
         private const val SCAN_MORNING_ID = 4303
         private const val SCAN_CLOSE_ID = 4304
+        private const val STRENGTH_ID = 4310
+        private const val MAX_STRENGTH_LINES = 6
         const val CHANNEL_SCANS = "scan_digests"
         const val CHANNEL_SETUPS = "live_setups"
         private const val GROUP_SETUPS = "newsforge_setups"

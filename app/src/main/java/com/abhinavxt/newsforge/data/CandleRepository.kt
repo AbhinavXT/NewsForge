@@ -128,6 +128,20 @@ class CandleRepository(
     }
 
     /**
+     * Up to two years of daily bars for a backtest: what the phone holds when it holds
+     * [wanted] fresh ones, otherwise NSE's history read in full. Straight to NSE rather
+     * than the desk, whose answer arrives later on the bridge and is sized for charts.
+     */
+    suspend fun deepDailyBars(symbol: String, wanted: Int = DEEP_BARS): List<Candle> {
+        val key = symbol.trim().uppercase()
+        val held = series(key, CandleInterval.DAY).first()
+        val fresh = held.isNotEmpty() && clock() - held.last().openTimeMillis <= HISTORY_STALE_MS
+        if (held.size >= wanted * 9 / 10 && fresh) return held
+        withContext(ioDispatcher) { fetchFallback(key, wanted) }
+        return series(key, CandleInterval.DAY).first().ifEmpty { held }
+    }
+
+    /**
      * The mean volume of the last [sessions] completed daily bars, or null without enough.
      * The yardstick for an exchange quote's relative volume.
      */
@@ -339,6 +353,9 @@ class CandleRepository(
 
         /** Daily bars this old (a long weekend plus a holiday) need topping up. */
         const val HISTORY_STALE_MS = 4L * 24 * 60 * 60 * 1000
+
+        /** Two years of sessions, less holidays. */
+        const val DEEP_BARS = 480
         private const val DESK_WAIT_STEPS = 4
         private const val DESK_WAIT_STEP_MS = 750L
 

@@ -67,6 +67,8 @@ data class StockReport(
     val hits: List<ScanHit> = emptyList(),
     val webNews: List<WebStory> = emptyList(),
     val appStories: List<ScoredArticle> = emptyList(),
+    /** Swing scores kept for this stock, oldest first. */
+    val scoreHistory: List<com.abhinavxt.newsforge.core.research.ScoreMark> = emptyList(),
     val updatedAtMillis: Long? = null,
 )
 
@@ -206,6 +208,8 @@ class ResearchViewModel(
                 guard { strength.record(listOf(s to (r.snapshot?.ltp ?: r.quote?.ltp ?: r.technicals?.last))) }
             }
         }
+        val history = strength.history(symbol)
+        patch { it.copy(scoreHistory = history) }
     }
 
     private suspend fun restrength(symbol: String, bars: List<Candle>, deep: Boolean) {

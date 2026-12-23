@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
@@ -242,5 +243,91 @@ private fun PillarRow(p: PillarScore) {
                 Text(it.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
             }
         }
+    }
+}
+
+/**
+ * The score's own track record for this stock: how its kept scores have moved, and what
+ * stocks scored like this one did next in the last backtest.
+ */
+internal fun LazyListScope.strengthRecordItems(
+    s: BuyStrength?,
+    history: List<com.abhinavxt.newsforge.core.research.ScoreMark>,
+    tuning: com.abhinavxt.newsforge.data.StrengthTuning,
+    onOpenBacktest: () -> Unit,
+) {
+    if (s == null || s.verdict == Verdict.UNKNOWN) return
+    val bucket = tuning.near(s.score)
+    item("bs-record") {
+        NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 6.dp)) {
+            Eyebrow("Track record")
+            if (history.size >= 2) {
+                val scores = history.takeLast(60).map { it.score }
+                ScoreTrail(scores, Modifier.fillMaxWidth().padding(vertical = 8.dp))
+                val first = scores.first()
+                val last = scores.last()
+                Text(
+                    "Swing score %d → %d over the last %d kept readings (%s to %s).".format(
+                        Locale.US, first, last, scores.size, history.takeLast(60).first().day, history.last().day,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Chalk500,
+                )
+            }
+            if (bucket != null) {
+                Text(
+                    "In the %s backtest, scores of %d–%d went on to %s over %d sessions on average, rising %.0f%% of the time (%s against the whole list; %d cases).".format(
+                        Locale.US,
+                        tuning.calibrationUniverse ?: "last",
+                        bucket.from, bucket.to,
+                        bucket.mean?.let { "%+.2f%%".format(Locale.US, it) } ?: "—",
+                        tuning.calibrationSessions,
+                        (bucket.hitRate ?: 0.0) * 100,
+                        bucket.excess?.let { "%+.2f points".format(Locale.US, it) } ?: "—",
+                        bucket.count,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+                Text(
+                    "Price evidence only: the backtest cannot replay news, positions or filings.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Chalk500,
+                )
+            } else {
+                Text(
+                    "Run a backtest to see what stocks with scores like this went on to do.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Chalk500,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+            Text(
+                "Open the backtest",
+                style = MaterialTheme.typography.labelMedium,
+                color = Accent,
+                modifier = Modifier.padding(top = 8.dp).clickable(onClick = onOpenBacktest),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ScoreTrail(scores: List<Int>, modifier: Modifier = Modifier) {
+    val line = Accent
+    val grid = com.abhinavxt.newsforge.ui.theme.Hairline
+    androidx.compose.foundation.Canvas(modifier.then(Modifier.padding(0.dp)).height(48.dp)) {
+        val w = size.width
+        val h = size.height
+        fun y(v: Int) = h - v / 100f * h
+        listOf(30, 50, 70).forEach { level ->
+            drawLine(grid, androidx.compose.ui.geometry.Offset(0f, y(level)), androidx.compose.ui.geometry.Offset(w, y(level)), strokeWidth = 1f)
+        }
+        val path = androidx.compose.ui.graphics.Path()
+        scores.forEachIndexed { i, v ->
+            val x = if (scores.size == 1) w else i.toFloat() / (scores.size - 1) * w
+            if (i == 0) path.moveTo(x, y(v)) else path.lineTo(x, y(v))
+        }
+        drawPath(path, line, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3f))
     }
 }

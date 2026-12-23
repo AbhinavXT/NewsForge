@@ -105,6 +105,7 @@ fun ScoreCheckScreen(
     onOpenRankings: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenBacktest: () -> Unit = {},
 ) {
     var confirm by remember { mutableStateOf(false) }
     Scaffold(
@@ -131,6 +132,11 @@ fun ScoreCheckScreen(
                     color = Chalk500,
                     modifier = Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 8.dp),
                 )
+            }
+            item("backtest") {
+                TextButton(onClick = onOpenBacktest, modifier = Modifier.padding(horizontal = ScreenGutter)) {
+                    Text("Not willing to wait? Backtest two years of prices now")
+                }
             }
             val r = state.report
             if (r != null && r.all.checked5 == 0) {

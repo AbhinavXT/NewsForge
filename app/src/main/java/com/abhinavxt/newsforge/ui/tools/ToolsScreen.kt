@@ -32,6 +32,8 @@ import com.abhinavxt.newsforge.ui.today.globalCueItems
 /** Every market tool that is not a feed, in one list. */
 enum class Tool(val title: String, val blurb: String, @DrawableRes val icon: Int) {
     STRENGTH("Buy strength rankings", "Every signal in one score per stock, ranked, with red flags marked", R.drawable.ic_rank),
+    HOLDINGS("Holdings", "What you hold, each with its buy strength, the weakest first; alerts when one changes band", R.drawable.ic_bookmark),
+    BACKTEST("Backtest the score", "Two years replayed: did high scores beat low ones, which pillars worked, and tuned weights", R.drawable.ic_chart),
     SCORE_CHECK("Score check", "How each score band actually did 5 and 20 sessions later", R.drawable.ic_research),
     LEARN("What moves a stock", "Alignment, order blocks, open interest, news, results, owners: how each works", R.drawable.ic_bookmark),
     OPTIONS("Option chain & payoff", "Strike-by-strike OI, IV and prices; build a spread and see its expiry payoff", R.drawable.ic_chart),

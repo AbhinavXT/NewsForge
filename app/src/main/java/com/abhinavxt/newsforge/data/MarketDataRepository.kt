@@ -66,7 +66,12 @@ class MarketDataRepository(
         // Windows on the current route, newest first; one that fails ends the walk, since
         // the next one back would fail the same way. The old route is the last resort.
         val rows = ArrayList<Map<String, String?>>()
-        val windows = if (bars <= TOP_UP_LIMIT) 1 else NseHistory.YEAR_WINDOWS
+        // Past a year (the backtest asks for two), one more ~62-session window per step.
+        val windows = when {
+            bars <= TOP_UP_LIMIT -> 1
+            bars <= 300 -> NseHistory.YEAR_WINDOWS
+            else -> (bars / 60 + 1).coerceAtMost(NseHistory.MAX_WINDOWS)
+        }
         for (end in NseHistory.windowEnds(today, windows)) {
             val bytes = get(NseHistory.nextApiUrlFor(symbol, end)) ?: break
             val page = runCatching { NseJson.rows(bytes) }.getOrNull() ?: break
@@ -78,7 +83,7 @@ class MarketDataRepository(
                 runCatching { NseJson.rows(bytes) }.getOrNull()?.let { rows += it }
             }
         }
-        NseHistory.parse(rows).takeIf { it.isNotEmpty() }
+        com.abhinavxt.newsforge.core.quote.CorporateActions.adjust(NseHistory.parse(rows)).takeIf { it.isNotEmpty() }
     }
 
     /**

@@ -161,6 +161,8 @@ fun NewsForgeRoot(
     tickerForgeApi: com.abhinavxt.newsforge.data.TickerForgeApi,
     marketExtrasRepository: com.abhinavxt.newsforge.data.MarketExtrasRepository,
     strengthRepository: com.abhinavxt.newsforge.data.StrengthRepository,
+    backtestRepository: com.abhinavxt.newsforge.data.BacktestRepository,
+    holdingsRepository: com.abhinavxt.newsforge.data.HoldingsRepository,
     openSymbol: String? = null,
     onSymbolConsumed: () -> Unit = {},
     openDesk: Boolean = false,
@@ -614,8 +616,11 @@ fun NewsForgeRoot(
                             ),
                         )
                         val research by researchViewModel.uiState.collectAsStateWithLifecycle()
+                        val tuning by backtestRepository.tuning.collectAsStateWithLifecycle()
                         com.abhinavxt.newsforge.ui.research.ResearchScreen(
                             state = research,
+                            tuning = tuning,
+                            onOpenBacktest = { nav = Nav.push(nav, Detail.Backtest) },
                             onQueryChange = researchViewModel::setQuery,
                             onOpenCompany = { symbol, name -> researchViewModel.open(symbol, name) },
                             onCloseReport = researchViewModel::close,
@@ -711,6 +716,8 @@ fun NewsForgeRoot(
                                     com.abhinavxt.newsforge.ui.tools.Tool.FUNDS -> Detail.Funds
                                     com.abhinavxt.newsforge.ui.tools.Tool.STRENGTH -> Detail.Rankings
                                     com.abhinavxt.newsforge.ui.tools.Tool.SCORE_CHECK -> Detail.ScoreCheck
+                                    com.abhinavxt.newsforge.ui.tools.Tool.BACKTEST -> Detail.Backtest
+                                    com.abhinavxt.newsforge.ui.tools.Tool.HOLDINGS -> Detail.Holdings
                                     com.abhinavxt.newsforge.ui.tools.Tool.LEARN -> Detail.Learn
                                     com.abhinavxt.newsforge.ui.tools.Tool.IPOS -> Detail.Ipos
                                 }
@@ -822,6 +829,42 @@ fun NewsForgeRoot(
                             onRefresh = scoreCheckViewModel::refresh,
                             onClear = scoreCheckViewModel::clear,
                             onOpenRankings = { nav = Nav.push(nav, Detail.Rankings) },
+                            onOpenBacktest = { nav = Nav.push(nav, Detail.Backtest) },
+                            onBack = { Nav.pop(nav)?.let { nav = it } },
+                        )
+                    }
+
+                    is Detail.Backtest -> {
+                        val backtestViewModel: com.abhinavxt.newsforge.ui.research.BacktestViewModel = viewModel(
+                            factory = com.abhinavxt.newsforge.ui.research.BacktestViewModel.factory(backtestRepository),
+                        )
+                        val backtest by backtestViewModel.uiState.collectAsStateWithLifecycle()
+                        com.abhinavxt.newsforge.ui.research.BacktestScreen(
+                            state = backtest,
+                            vm = backtestViewModel,
+                            onOpenSymbol = { symbol -> nav = Nav.push(nav, Detail.Research(symbol)) },
+                            onBack = { Nav.pop(nav)?.let { nav = it } },
+                        )
+                    }
+
+                    is Detail.Holdings -> {
+                        val holdingsViewModel: com.abhinavxt.newsforge.ui.research.HoldingsViewModel = viewModel(
+                            factory = com.abhinavxt.newsforge.ui.research.HoldingsViewModel.factory(
+                                holdings = holdingsRepository,
+                                research = researchRepository,
+                                market = marketDataRepository,
+                                candles = candleRepository,
+                                quotes = quoteRepository,
+                                news = repository,
+                                strengths = strengthRepository,
+                                alertPrefs = alertPreferences,
+                            ),
+                        )
+                        val holdingsState by holdingsViewModel.uiState.collectAsStateWithLifecycle()
+                        com.abhinavxt.newsforge.ui.research.HoldingsScreen(
+                            state = holdingsState,
+                            vm = holdingsViewModel,
+                            onOpenSymbol = { symbol -> nav = Nav.push(nav, Detail.Research(symbol)) },
                             onBack = { Nav.pop(nav)?.let { nav = it } },
                         )
                     }
@@ -1267,6 +1310,8 @@ private val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, Str
                         is Detail.Funds -> add("${tab.name}:FUNDS:")
                         is Detail.Learn -> add("${tab.name}:LEARN:")
                         is Detail.ScoreCheck -> add("${tab.name}:SCORECHECK:")
+                        is Detail.Backtest -> add("${tab.name}:BACKTEST:")
+                        is Detail.Holdings -> add("${tab.name}:HOLDINGS:")
                     }
                 }
             }
@@ -1305,6 +1350,8 @@ private val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, Str
                 "FUNDS" -> Detail.Funds
                 "LEARN" -> Detail.Learn
                 "SCORECHECK" -> Detail.ScoreCheck
+                "BACKTEST" -> Detail.Backtest
+                "HOLDINGS" -> Detail.Holdings
                 else -> continue
             }
             stacks.getOrPut(owner) { ArrayList() }.add(detail)

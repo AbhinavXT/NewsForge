@@ -233,26 +233,35 @@ object BuyStrengthScorer {
         Horizon.LONG_TERM -> 0.2
     }
 
-    fun score(i: StrengthInputs, horizon: Horizon = Horizon.SWING): BuyStrength {
+    /**
+     * Pillar weights tuned by the backtest and switched on by the reader, or null for the
+     * shipped ones. Read by every caller that does not pass weights of its own.
+     */
+    @Volatile
+    var activeWeights: Map<Pillar, Double>? = null
+
+    /** The weight [p] carries under [weights], the shipped one where they say nothing. */
+    fun weightOf(p: Pillar, weights: Map<Pillar, Double>?): Double = weights?.get(p) ?: p.weight
+
+    fun score(
+        i: StrengthInputs,
+        horizon: Horizon = Horizon.SWING,
+        weights: Map<Pillar, Double>? = activeWeights,
+    ): BuyStrength {
         val alignment = alignment(i)
         val pillars = Pillar.entries.map { p -> pillar(p, rules(p, i, alignment)) }
-        val trade = layer(pillars, StrengthLayer.TRADE)
-        val invest = layer(pillars, StrengthLayer.INVEST)
+        val trade = layer(pillars, StrengthLayer.TRADE, weights)
+        val invest = layer(pillars, StrengthLayer.INVEST, weights)
         val share = tradeShare(horizon)
-        val raw = when {
-            trade != null && invest != null -> trade * share + invest * (1 - share)
-            trade != null -> trade.toDouble()
-            invest != null -> invest.toDouble()
-            else -> 50.0
-        }
+        val raw = blend(trade, invest, share)
         val flags = redFlags(i)
         val multiplier = flags.fold(1.0) { m, f -> m * f.multiplier }.coerceAtLeast(FLOOR)
         val cap = flags.mapNotNull { it.cap }.minOrNull() ?: 100
         val final = (raw * multiplier).coerceAtMost(cap.toDouble()).toInt().coerceIn(0, 100)
 
-        val possible = Pillar.entries.sumOf { it.weight * if (it.layer == StrengthLayer.TRADE) share else 1 - share }
+        val possible = Pillar.entries.sumOf { weightOf(it, weights) * if (it.layer == StrengthLayer.TRADE) share else 1 - share }
         val had = pillars.sumOf { ps ->
-            ps.coverage * ps.pillar.weight * if (ps.pillar.layer == StrengthLayer.TRADE) share else 1 - share
+            ps.coverage * weightOf(ps.pillar, weights) * if (ps.pillar.layer == StrengthLayer.TRADE) share else 1 - share
         }
         val coverage = if (possible > 0) had / possible else 0.0
         val verdict = when {
@@ -303,14 +312,27 @@ object BuyStrengthScorer {
         return PillarScore(p, score, factors, if (possible > 0) had / possible else 0.0)
     }
 
-    private fun layer(pillars: List<PillarScore>, layer: StrengthLayer): Int? {
+    /** The two layers blended at [share] for the trade layer; 50 when neither was judged. */
+    fun blend(trade: Int?, invest: Int?, share: Double): Double = when {
+        trade != null && invest != null -> trade * share + invest * (1 - share)
+        trade != null -> trade.toDouble()
+        invest != null -> invest.toDouble()
+        else -> 50.0
+    }
+
+    /**
+     * One layer's score from its pillars: their weighted mean, or null when less than
+     * [MIN_LAYER_COVERAGE] of the layer's weight had data. Public so the backtest can
+     * re-weigh stored pillar scores without re-running every rule.
+     */
+    fun layer(pillars: List<PillarScore>, layer: StrengthLayer, weights: Map<Pillar, Double>? = null): Int? {
         val mine = pillars.filter { it.pillar.layer == layer }
-        val possible = mine.sumOf { it.pillar.weight }
+        val possible = mine.sumOf { weightOf(it.pillar, weights) }
         // A pillar with half its rules counts for half its weight.
-        val weights = mine.associateWith { it.pillar.weight * it.coverage }
-        val had = weights.values.sum()
-        if (possible <= 0 || had / possible < MIN_LAYER_COVERAGE) return null
-        return (mine.sumOf { (it.score ?: 0) * weights.getValue(it) } / had).toInt()
+        val share = mine.associateWith { weightOf(it.pillar, weights) * it.coverage }
+        val had = share.values.sum()
+        if (possible <= 0 || had <= 0 || had / possible < MIN_LAYER_COVERAGE) return null
+        return (mine.sumOf { (it.score ?: 0) * share.getValue(it) } / had).toInt()
     }
 
     private fun rules(p: Pillar, i: StrengthInputs, a: Alignment?): List<Rule> = when (p) {

@@ -1,0 +1,94 @@
+package com.abhinavxt.newsforge.core.research
+
+import java.util.Locale
+
+/** A position the reader entered by hand. Quantity and cost are optional: a symbol alone still gets a score. */
+data class Holding(
+    val symbol: String,
+    val quantity: Double? = null,
+    val averagePrice: Double? = null,
+)
+
+/** A holding with today's price and buy strength. */
+data class HoldingView(
+    val holding: Holding,
+    val last: Double?,
+    val changePercent: Double?,
+    val strength: BuyStrength?,
+    /** True when the desk's position snapshot says it is held, rather than only typed in. */
+    val fromDesk: Boolean = false,
+) {
+    val symbol: String get() = holding.symbol
+    val value: Double? get() = holding.quantity?.let { q -> last?.let { q * it } }
+    val cost: Double? get() = holding.quantity?.let { q -> holding.averagePrice?.let { q * it } }
+    val pnl: Double? get() = value?.let { v -> cost?.let { v - it } }
+    val pnlPercent: Double? get() = holding.averagePrice?.takeIf { it > 0 }?.let { a -> last?.let { (it - a) / a * 100 } }
+    val dayPnl: Double?
+        get() = value?.let { v -> changePercent?.let { c -> v - v / (1 + c / 100) } }
+
+    /** Weak, avoid or red-flagged: the ones that need a look. */
+    val needsLook: Boolean
+        get() = strength != null && (
+            strength.verdict == Verdict.WEAK || strength.verdict == Verdict.AVOID || strength.redFlags.isNotEmpty()
+            )
+}
+
+data class PortfolioHealth(
+    val value: Double?,
+    val cost: Double?,
+    val pnl: Double?,
+    val dayPnl: Double?,
+    /** Score weighted by position value where known, plain mean otherwise. */
+    val strength: Int?,
+    val verdicts: Map<Verdict, Int>,
+    /** Weakest first: the ones to look at. */
+    val weakest: List<HoldingView>,
+) {
+    val pnlPercent: Double? get() = cost?.takeIf { it > 0 }?.let { c -> pnl?.let { it / c * 100 } }
+}
+
+object Holdings {
+
+    fun health(views: List<HoldingView>): PortfolioHealth {
+        val valued = views.filter { it.value != null }
+        val value = valued.takeIf { it.isNotEmpty() }?.sumOf { it.value!! }
+        val costed = views.filter { it.cost != null && it.value != null }
+        val cost = costed.takeIf { it.isNotEmpty() }?.sumOf { it.cost!! }
+        val pnl = costed.takeIf { it.isNotEmpty() }?.sumOf { it.pnl!! }
+        val day = views.mapNotNull { it.dayPnl }.takeIf { it.isNotEmpty() }?.sum()
+        val judged = views.filter { it.strength != null && it.strength.verdict != Verdict.UNKNOWN }
+        val weighted = judged.filter { it.value != null }
+        val strength = when {
+            weighted.size == judged.size && weighted.isNotEmpty() && weighted.sumOf { it.value!! } > 0 ->
+                (weighted.sumOf { it.strength!!.score * it.value!! } / weighted.sumOf { it.value!! }).toInt()
+            judged.isNotEmpty() -> judged.map { it.strength!!.score }.average().toInt()
+            else -> null
+        }
+        return PortfolioHealth(
+            value = value,
+            cost = cost,
+            pnl = pnl,
+            dayPnl = day,
+            strength = strength,
+            verdicts = judged.groupingBy { it.strength!!.verdict }.eachCount(),
+            weakest = views.filter { it.needsLook }.sortedBy { it.strength?.score ?: 100 },
+        )
+    }
+
+    /** `SYMBOL|quantity|average` lines; blank fields for unknowns. */
+    fun encode(holdings: List<Holding>): String = holdings.joinToString("\n") { h ->
+        listOf(h.symbol, h.quantity?.let { fmt(it) }.orEmpty(), h.averagePrice?.let { fmt(it) }.orEmpty()).joinToString("|")
+    }
+
+    fun decode(raw: String?): List<Holding> = raw.orEmpty().lineSequence().mapNotNull { line ->
+        val f = line.split('|')
+        val symbol = f.getOrNull(0)?.trim()?.uppercase(Locale.US)?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+        Holding(symbol, f.getOrNull(1)?.toDoubleOrNull()?.takeIf { it > 0 }, f.getOrNull(2)?.toDoubleOrNull()?.takeIf { it > 0 })
+    }.distinctBy { it.symbol }.toList()
+
+    /** Adds or replaces [h] by symbol. */
+    fun upsert(list: List<Holding>, h: Holding): List<Holding> =
+        list.filterNot { it.symbol == h.symbol } + h.copy(symbol = h.symbol.trim().uppercase(Locale.US))
+
+    private fun fmt(v: Double): String = if (v == Math.floor(v)) v.toLong().toString() else String.format(Locale.US, "%.4f", v).trimEnd('0')
+}

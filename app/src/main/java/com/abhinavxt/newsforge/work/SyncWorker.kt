@@ -99,7 +99,12 @@ class SyncWorker(
             tolerate(TAG, "offline copies") { container.savedArticles.backfill() }
             tolerate(TAG, "reading positions") { container.readerRepository.prune() }
             // The widget draws from its own fetch; this only tells it a fresh one is due.
-            tolerate(TAG, "strength ledger") { container.strengthRepository.sweep() }
+            tolerate(TAG, "strength ledger") {
+                val sweep = container.strengthRepository.sweep()
+                if (container.alertPreferences.strengthAlerts && container.alertPreferences.enabled) {
+                    container.notifier.postStrengthChanges(sweep.changes)
+                }
+            }
             tolerate(TAG, "widget") { com.abhinavxt.newsforge.widget.MarketWidget.refreshAll(applicationContext) }
             Log.i(
                 TAG,

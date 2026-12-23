@@ -68,6 +68,12 @@ sealed interface Detail {
     data object Funds : Detail
     data object Learn : Detail
     data object ScoreCheck : Detail
+
+    /** The buy-strength score replayed on two years of prices. */
+    data object Backtest : Detail
+
+    /** Typed-in and desk-held positions, each with its buy strength. */
+    data object Holdings : Detail
 }
 
 /**

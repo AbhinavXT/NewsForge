@@ -49,6 +49,8 @@ data class WidgetSnapshot(
     /** Followed names with the biggest moves today, either way. */
     val movers: List<Pair<String, Double>> = emptyList(),
     val headline: String? = null,
+    /** The strongest followed names from the last after-close sweep: symbol and score. */
+    val strongest: List<Pair<String, Int>> = emptyList(),
     val atMillis: Long = 0L,
 ) {
     fun encode(): String = buildList {
@@ -57,6 +59,7 @@ data class WidgetSnapshot(
         if (advances != null && declines != null) add("b|$advances|$declines")
         this@WidgetSnapshot.movers.forEach { (s, c) -> add("m|${clean(s)}|$c") }
         headline?.let { add("h|${clean(it)}") }
+        this@WidgetSnapshot.strongest.forEach { (sym, score) -> add("s|${clean(sym)}|$score") }
     }.joinToString("\n")
 
     companion object {
@@ -74,6 +77,7 @@ data class WidgetSnapshot(
                     "b" -> snap.copy(advances = f.getOrNull(1)?.toIntOrNull(), declines = f.getOrNull(2)?.toIntOrNull())
                     "m" -> f.getOrNull(2)?.toDoubleOrNull()?.let { snap.copy(movers = snap.movers + (f[1] to it)) } ?: snap
                     "h" -> snap.copy(headline = f.getOrNull(1))
+                    "s" -> f.getOrNull(2)?.toIntOrNull()?.let { snap.copy(strongest = snap.strongest + (f[1] to it)) } ?: snap
                     else -> snap
                 }
             }
@@ -133,6 +137,12 @@ class MarketWidget : GlanceAppWidget() {
                 .take(MOVERS)
         }
         val headline = async { container.repository.stories().first().firstOrNull()?.article?.title }
+        val strongest = runCatching {
+            container.strengthRepository.latest()
+                .filter { it.verdict == com.abhinavxt.newsforge.core.research.Verdict.STRONG || it.verdict == com.abhinavxt.newsforge.core.research.Verdict.FAVOURABLE }
+                .take(STRONGEST)
+                .map { it.symbol to it.score }
+        }.getOrDefault(emptyList())
         val p = pulse.await()
         WidgetSnapshot(
             indices = p?.indices.orEmpty()
@@ -143,6 +153,7 @@ class MarketWidget : GlanceAppWidget() {
             declines = p?.stats?.declines,
             movers = movers.await(),
             headline = headline.await(),
+            strongest = strongest,
             atMillis = System.currentTimeMillis(),
         )
     }
@@ -183,6 +194,19 @@ class MarketWidget : GlanceAppWidget() {
                 Text("YOUR LIST", style = TextStyle(color = dim, fontSize = 10.sp, fontWeight = FontWeight.Bold))
                 s.movers.forEach { (symbol, change) -> MoveRow(symbol, "", change, ink, dim) }
             }
+            if (s.strongest.isNotEmpty()) {
+                Spacer(GlanceModifier.height(6.dp))
+                Text("BUY STRENGTH", style = TextStyle(color = dim, fontSize = 10.sp, fontWeight = FontWeight.Bold))
+                s.strongest.forEach { (symbol, score) ->
+                    Row(GlanceModifier.fillMaxWidth().padding(vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(symbol, style = TextStyle(color = ink, fontSize = 12.sp, fontWeight = FontWeight.Medium), modifier = GlanceModifier.defaultWeight())
+                        Text(
+                            "$score " + if (score >= 70) "Strong" else "Favourable",
+                            style = TextStyle(color = ColorProvider(Color(0xFF3FB950)), fontSize = 12.sp, fontWeight = FontWeight.Bold),
+                        )
+                    }
+                }
+            }
             s.headline?.let {
                 Spacer(GlanceModifier.height(6.dp))
                 Text(it, style = TextStyle(color = ink, fontSize = 12.sp), maxLines = 2)
@@ -215,6 +239,7 @@ class MarketWidget : GlanceAppWidget() {
         private const val FRESH_MS = 10L * 60 * 1000
         private const val FETCH_TIMEOUT_MS = 25_000L
         private const val MOVERS = 3
+        private const val STRONGEST = 3
         private val INDICES = listOf("NIFTY 50", "NIFTY BANK")
         private val TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM HH:mm", Locale.US).withZone(ZoneId.of("Asia/Kolkata"))
 
