@@ -166,7 +166,7 @@ class FeedBackupTest {
     fun theFileNameCarriesTheDay() {
         val at = java.time.ZonedDateTime.parse("2026-09-17T19:20:00+05:30").toInstant().toEpochMilli()
         assertEquals(
-            "newsforge-feeds-2026-09-17.json",
+            "newsforge-backup-2026-09-17.json",
             FeedBackup.fileName(at, ZoneId.of("Asia/Kolkata")),
         )
     }

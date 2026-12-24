@@ -82,11 +82,16 @@ fun TradePlannerCard(
     LaunchedEffect(entry, basis) {
         if (basis != StopBasis.CUSTOM) stopFrom(basis)?.let { stopText = "%.2f".format(Locale.US, it) }
     }
-    val plan = entry?.let { e ->
+    var sharesText by rememberSaveable(symbol) { mutableStateOf("") }
+    val sized = entry?.let { e ->
         stopText.toDoubleOrNull()?.let { s ->
             TradePlans.plan(PlanInputs(e, s, riskRupees, maxCapital.takeIf { it > 0 }, levels.atr))
         }
     }
+
+    // Blank takes the risk-sized number; anything typed is what gets logged.
+    val shares = sharesText.toIntOrNull()
+    val plan = if (sharesText.isBlank()) sized else sized?.withQuantity(shares ?: 0)
 
     NfCard(modifier = modifier.padding(horizontal = ScreenGutter, vertical = 6.dp), contentPadding = PaddingValues(14.dp)) {
         Eyebrow("Trade planner · risk ₹%,.0f".format(Locale.US, riskRupees))
@@ -141,6 +146,14 @@ fun TradePlannerCard(
                 modifier = Modifier.padding(top = 8.dp),
             )
         } else {
+            OutlinedTextField(
+                value = sharesText,
+                onValueChange = { sharesText = it.filter(Char::isDigit) },
+                label = { Text("Number of shares (blank: ${sized?.quantity ?: 0} fits your risk)") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            )
             StatStrip(
                 listOf(
                     Stat("Quantity", plan.quantity.toString(), caption = "₹%,.0f".format(Locale.US, plan.capital)),
@@ -156,6 +169,18 @@ fun TradePlannerCard(
                 color = Chalk500,
                 modifier = Modifier.padding(top = 4.dp),
             )
+            if (plan.riskRupees > riskRupees * 1.001) {
+                Text(
+                    "Risks ₹%,.0f, more than your ₹%,.0f a trade.".format(Locale.US, plan.riskRupees, riskRupees),
+                    style = MaterialTheme.typography.bodySmall, color = QuoteDown, modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+            if (maxCapital > 0 && plan.capital > maxCapital) {
+                Text(
+                    "Uses ₹%,.0f, more than your ₹%,.0f limit.".format(Locale.US, plan.capital, maxCapital),
+                    style = MaterialTheme.typography.bodySmall, color = QuoteDown, modifier = Modifier.padding(top = 4.dp),
+                )
+            }
             for (warning in plan.warnings) {
                 Text(warning, style = MaterialTheme.typography.bodySmall, color = QuoteDown, modifier = Modifier.padding(top = 4.dp))
             }

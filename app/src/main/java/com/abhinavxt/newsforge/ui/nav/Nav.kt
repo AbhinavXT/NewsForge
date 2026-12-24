@@ -75,6 +75,18 @@ sealed interface Detail {
     /** Typed-in and desk-held positions, each with its buy strength. */
     data object Holdings : Detail
 
+    /** A company's materials, deals and partners as a graph; an empty symbol opens on the search box. */
+    data class Web(val symbol: String = "") : Detail
+
+    /** Everyone who uses one material; [material] is its enum name. */
+    data class MaterialUsers(val material: String) : Detail
+
+    /** A company beside others in its industry. */
+    data class Peers(val symbol: String) : Detail
+
+    /** Trading a stock's past one day at a time. */
+    data object Replay : Detail
+
     /** Ask NewsForge: Claude over the app's own data. */
     data object Ask : Detail
 

@@ -139,7 +139,7 @@ object NseJson {
     /** Rows from `{"a":{"data":[…]},"b":{"data":[…]}}`, every named block concatenated. */
     fun rowsUnder(bytes: ByteArray, vararg blocks: String): List<Map<String, String?>> = try {
         val root = JSONObject(bytes.toString(Charsets.UTF_8).trim())
-        blocks.flatMap { name -> root.optJSONObject(name)?.optJSONArray("data")?.let { toRows(it) }.orEmpty() }
+        blocks.flatMap { name -> (root.optJSONArray(name) ?: root.optJSONObject(name)?.optJSONArray("data"))?.let { toRows(it) }.orEmpty() }
     } catch (e: JSONException) {
         emptyList()
     }

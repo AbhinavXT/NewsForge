@@ -18,7 +18,7 @@ class BackupFormatException(message: String, cause: Throwable? = null) :
  */
 object BackupJson {
 
-    fun encode(records: List<Map<String, String?>>, exportedAtIso: String): String {
+    fun encode(records: List<Map<String, String?>>, exportedAtIso: String, books: Map<String, String> = emptyMap()): String {
         val feeds = JSONArray()
         for (record in records) {
             val row = JSONObject()
@@ -31,6 +31,7 @@ object BackupJson {
             .put(FeedBackup.VERSION_KEY, FeedBackup.VERSION)
             .put(FeedBackup.EXPORTED_AT_KEY, exportedAtIso)
             .put(FeedBackup.FEEDS_KEY, feeds)
+            .put(FeedBackup.BOOKS_KEY, JSONObject(books))
             // Indented, because a backup that a person can open and read is one they can
             // also fix by hand when a URL has rotted, and that is half the value of
             // having the file at all.
@@ -74,5 +75,11 @@ object BackupJson {
             rows.add(map)
         }
         return rows
+    }
+
+    /** The trades and holdings in a file [decode] has accepted; empty for one written before they were kept. */
+    fun books(text: String): Map<String, String> {
+        val books = JSONObject(text.trim()).optJSONObject(FeedBackup.BOOKS_KEY) ?: return emptyMap()
+        return books.keys().asSequence().associateWith { books.optString(it) }
     }
 }

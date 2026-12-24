@@ -2,6 +2,7 @@ package com.abhinavxt.newsforge.core.rank
 
 import java.time.DayOfWeek
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -17,17 +18,15 @@ enum class MarketPhase {
     /** After 15:30 on a weekday. */
     POST_CLOSE,
 
-    /** Saturday or Sunday. */
+    /** Saturday, Sunday or an exchange holiday. */
     WEEKEND,
 }
 
 /**
  * Session times for NSE/BSE cash equity, in IST.
  *
- * Trading holidays are not handled yet, so a Diwali Monday reads as [PRE_OPEN] then
- * [OPEN]. The only consequence is a faster decay rate on a day with no prices to react
- * to, which is not worth shipping a holiday calendar for until the calendar has somewhere
- * else to earn its keep.
+ * Holidays come from the exchange's own list, fetched weekly into [holidays]; until the
+ * first fetch a holiday reads as a session, which is the safer way to be wrong.
  */
 object MarketClock {
 
@@ -36,9 +35,16 @@ object MarketClock {
     val OPEN_TIME: LocalTime = LocalTime.of(9, 15)
     val CLOSE_TIME: LocalTime = LocalTime.of(15, 30)
 
+    /** Days the exchange is shut besides weekends. Set once a list has been read. */
+    @Volatile
+    var holidays: Set<LocalDate> = emptySet()
+
+    fun isTradingDay(day: LocalDate): Boolean =
+        day.dayOfWeek != DayOfWeek.SATURDAY && day.dayOfWeek != DayOfWeek.SUNDAY && day !in holidays
+
     fun phase(nowMillis: Long, zone: ZoneId = ZONE): MarketPhase {
         val now = ZonedDateTime.ofInstant(Instant.ofEpochMilli(nowMillis), zone)
-        if (now.dayOfWeek == DayOfWeek.SATURDAY || now.dayOfWeek == DayOfWeek.SUNDAY) {
+        if (!isTradingDay(now.toLocalDate())) {
             return MarketPhase.WEEKEND
         }
         val time = now.toLocalTime()
@@ -72,9 +78,7 @@ object MarketClock {
         var day = ZonedDateTime.ofInstant(Instant.ofEpochMilli(nowMillis), zone)
         repeat(MAX_LOOKBACK_DAYS) {
             val close = day.with(CLOSE_TIME)
-            val isTradingDay = day.dayOfWeek != DayOfWeek.SATURDAY &&
-                day.dayOfWeek != DayOfWeek.SUNDAY
-            if (isTradingDay && close.toInstant().toEpochMilli() <= nowMillis) {
+            if (isTradingDay(day.toLocalDate()) && close.toInstant().toEpochMilli() <= nowMillis) {
                 return close.toInstant().toEpochMilli()
             }
             day = day.minusDays(1)

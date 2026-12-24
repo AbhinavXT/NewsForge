@@ -93,6 +93,9 @@ class TradingDayTest {
         assertEquals(999.0, plan.riskRupees, 1e-9)
         assertEquals(listOf(103.0, 106.0, 109.0), plan.targets)
         assertTrue(plan.warnings.isEmpty())
+        val own = plan.withQuantity(50)
+        assertEquals(5000.0, own.capital, 1e-9)
+        assertEquals(150.0, own.riskRupees, 1e-9)
 
         val capped = TradePlans.plan(PlanInputs(100.0, 99.0, 5000.0, maxCapital = 20000.0, atr = 10.0))!!
         assertEquals(200, capped.quantity)

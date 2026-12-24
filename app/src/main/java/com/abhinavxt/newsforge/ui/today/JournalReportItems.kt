@@ -1,7 +1,9 @@
 package com.abhinavxt.newsforge.ui.today
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,11 +22,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.abhinavxt.newsforge.core.plan.EquityPoint
 import com.abhinavxt.newsforge.core.plan.JournalReport
+import com.abhinavxt.newsforge.core.plan.Mistake
 import com.abhinavxt.newsforge.core.plan.SetupComparison
 import com.abhinavxt.newsforge.core.plan.SliceStats
 import com.abhinavxt.newsforge.ui.components.Eyebrow
 import com.abhinavxt.newsforge.ui.components.KeyValue
 import com.abhinavxt.newsforge.ui.components.NfCard
+import com.abhinavxt.newsforge.ui.components.NfChip
 import com.abhinavxt.newsforge.ui.components.ScreenGutter
 import com.abhinavxt.newsforge.ui.components.SectionTitle
 import com.abhinavxt.newsforge.ui.components.Stat
@@ -35,6 +39,15 @@ import com.abhinavxt.newsforge.ui.theme.NumStyle
 import com.abhinavxt.newsforge.ui.theme.QuoteDown
 import com.abhinavxt.newsforge.ui.theme.QuoteUp
 import java.util.Locale
+
+/** Tick what went wrong; nothing ticked means nothing did. */
+@Composable
+internal fun MistakeChips(picked: Set<Mistake>, onChange: (Set<Mistake>) -> Unit) {
+    Eyebrow("What went wrong?", Modifier.padding(top = 6.dp))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Mistake.entries.forEach { m -> NfChip(m.label, selected = m in picked, onClick = { onChange(if (m in picked) picked - m else picked + m) }) }
+    }
+}
 
 /** The journal's numbers: the curve, the edge per trade, where it comes from. */
 internal fun LazyListScope.journalReportItems(report: JournalReport, comparisons: List<SetupComparison>) {
@@ -94,6 +107,18 @@ internal fun LazyListScope.journalReportItems(report: JournalReport, comparisons
                     Eyebrow("By weekday entered", Modifier.padding(top = 10.dp))
                     report.byWeekday.forEach { SliceRow(it) }
                 }
+            }
+        }
+    }
+    if (report.byMistake.isNotEmpty()) {
+        item(key = "report-mistakes") {
+            NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp)) {
+                Eyebrow("What each mistake cost you")
+                report.byMistake.forEach { SliceRow(it) }
+                Text(
+                    "A trade with two mistakes counts under both.",
+                    style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(top = 4.dp),
+                )
             }
         }
     }

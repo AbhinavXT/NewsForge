@@ -3,6 +3,7 @@ package com.abhinavxt.newsforge.data
 import android.content.Context
 import com.abhinavxt.newsforge.core.plan.Journal
 import com.abhinavxt.newsforge.core.plan.JournalEntry
+import com.abhinavxt.newsforge.core.plan.Mistake
 import com.abhinavxt.newsforge.core.scan.SignalTracker
 import com.abhinavxt.newsforge.core.scan.TrackedSignal
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,6 +36,9 @@ class TradingPreferences(context: Context) {
     val journal: StateFlow<List<JournalEntry>> = journalState.asStateFlow()
     val tracked: StateFlow<List<TrackedSignal>> = trackedState.asStateFlow()
 
+    /** Names with a logged trade still open, so their prices are kept fresh. */
+    fun openSymbols(): Set<String> = journalState.value.filter { it.open }.map { it.symbol }.toSet()
+
     fun current(): TradingSettings = settingsState.value
 
     fun update(change: (TradingSettings) -> TradingSettings) {
@@ -56,6 +60,23 @@ class TradingPreferences(context: Context) {
     fun closeTrade(id: Long, exit: Double, atMillis: Long) = saveJournal(
         journalState.value.map { if (it.id == id) it.copy(exit = exit, closedAtMillis = atMillis) else it }
     )
+
+    @Synchronized
+    fun setQuantity(id: Long, shares: Int) = saveJournal(journalState.value.map { if (it.id == id) it.copy(quantity = shares) else it })
+
+    @Synchronized
+    fun setMistakes(id: Long, mistakes: Set<Mistake>) = saveJournal(journalState.value.map { if (it.id == id) it.copy(mistakes = mistakes) else it })
+
+    fun exportJournal(): String = Journal.encode(journalState.value)
+
+    /** Adds logged trades this journal does not have; returns how many. */
+    @Synchronized
+    fun restoreJournal(raw: String): Int {
+        val have = journalState.value.map { it.id }.toSet()
+        val fresh = Journal.decode(raw).filter { it.id !in have }
+        if (fresh.isNotEmpty()) saveJournal((journalState.value + fresh).sortedBy { it.openedAtMillis })
+        return fresh.size
+    }
 
     @Synchronized
     fun deleteTrade(id: Long) = saveJournal(journalState.value.filterNot { it.id == id })

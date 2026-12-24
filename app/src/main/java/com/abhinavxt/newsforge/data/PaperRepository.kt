@@ -1,6 +1,7 @@
 package com.abhinavxt.newsforge.data
 
 import android.content.Context
+import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.plan.PaperBook
 import com.abhinavxt.newsforge.core.plan.PaperTrade
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -8,8 +9,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /** The paper book on SharedPreferences: starting cash and every trade. */
-class PaperRepository(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences("paper", Context.MODE_PRIVATE)
+class PaperRepository(context: Context, name: String = "paper") {
+    private val prefs = context.applicationContext.getSharedPreferences(name, Context.MODE_PRIVATE)
     private val state = MutableStateFlow(PaperBook.decode(prefs.getString(KEY, null)))
 
     /** Starting cash and the trades. */
@@ -21,20 +22,20 @@ class PaperRepository(context: Context) {
     fun open(trade: PaperTrade) = write(state.value.first, state.value.second + trade)
 
     @Synchronized
-    fun close(id: Long, price: Double, atMillis: Long, reason: String = "Closed") = write(
-        state.value.first,
-        state.value.second.map { if (it.id == id && it.open) it.copy(exit = price, closedAtMillis = atMillis, exitReason = reason) else it },
-    )
+    fun close(id: Long, shares: Int, price: Double, atMillis: Long) =
+        write(state.value.first, PaperBook.close(state.value.second, id, shares, price, atMillis))
 
-    /** Applies automatic exits; returns the ones that were still open here, so each rings once. */
     @Synchronized
-    fun applyExits(exits: List<PaperTrade>): List<PaperTrade> {
-        val stillOpen = state.value.second.filter { it.open }.map { it.id }.toSet()
-        val fresh = exits.filter { it.id in stillOpen }
-        if (fresh.isEmpty()) return emptyList()
-        val byId = fresh.associateBy { it.id }
-        write(state.value.first, state.value.second.map { byId[it.id] ?: it })
-        return fresh
+    fun update(id: Long, change: (PaperTrade) -> PaperTrade) = write(state.value.first, state.value.second.map { if (it.id == id) change(it) else it })
+
+    /** Carries the book to the latest quotes; returns the trades that filled or closed, so each rings once. */
+    @Synchronized
+    fun advance(quotes: Map<String, DeskPayload>, nowMillis: Long): List<PaperTrade> {
+        val before = state.value.second
+        val after = PaperBook.advance(before, quotes, nowMillis)
+        if (after == before) return emptyList()
+        write(state.value.first, after)
+        return before.zip(after).filter { (old, new) -> old.pending != new.pending || old.open != new.open }.map { it.second }
     }
 
     @Synchronized
@@ -42,6 +43,18 @@ class PaperRepository(context: Context) {
 
     @Synchronized
     fun reset(startCash: Double) = write(startCash, emptyList())
+
+    fun export(): String = PaperBook.encode(state.value.first, state.value.second)
+
+    /** Adds trades this book does not have; returns how many. The cash comes along only into an empty book. */
+    @Synchronized
+    fun restore(raw: String): Int {
+        val (cash, trades) = PaperBook.decode(raw)
+        val have = state.value.second.map { it.id }.toSet()
+        val fresh = trades.filter { it.id !in have }
+        if (fresh.isNotEmpty()) write(if (have.isEmpty()) cash else state.value.first, (state.value.second + fresh).sortedBy { it.openedAtMillis })
+        return fresh.size
+    }
 
     @Synchronized
     private fun write(cash: Double, trades: List<PaperTrade>) {

@@ -392,13 +392,14 @@ class NewsRepository(
      * nothing about which were built in, so a restore onto a build with a different seed
      * list simply treats them as feeds.
      */
-    suspend fun exportFeeds(): String = withContext(ioDispatcher) {
+    suspend fun exportFeeds(books: Map<String, String> = emptyMap()): String = withContext(ioDispatcher) {
         BackupJson.encode(
             records = FeedBackup.toRecords(feedDao.all().map { it.toRecord() }),
             exportedAtIso = OffsetDateTime.ofInstant(
                 Instant.ofEpochMilli(clock()),
                 ZoneId.systemDefault(),
             ).toString(),
+            books = books,
         )
     }
 

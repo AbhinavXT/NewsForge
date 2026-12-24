@@ -27,6 +27,8 @@ data class ScanSettings(
     val closeDigest: Boolean = true,
     /** Rule ids the digests report on; empty means the ready-made pipes. */
     val digestRules: Set<String> = emptySet(),
+    /** Every fresh bullish hit at the close becomes a small paper trade. */
+    val paperTrade: Boolean = false,
 )
 
 /** Scan settings, on SharedPreferences, behind a [StateFlow] for the screen and the worker. */
@@ -45,6 +47,8 @@ class ScanPreferences(context: Context) {
     fun setMorningDigest(enabled: Boolean) = update { it.copy(morningDigest = enabled) }
 
     fun setCloseDigest(enabled: Boolean) = update { it.copy(closeDigest = enabled) }
+
+    fun setPaperTrade(enabled: Boolean) = update { it.copy(paperTrade = enabled) }
 
     fun addCustom(rule: ScanRule) = update { it.copy(custom = it.custom + rule) }
 
@@ -83,6 +87,7 @@ class ScanPreferences(context: Context) {
             .putString(KEY_CUSTOM, ScanEngine.encodeCustom(next.custom))
             .putBoolean(KEY_MORNING, next.morningDigest)
             .putBoolean(KEY_CLOSE, next.closeDigest)
+            .putBoolean(KEY_PAPER, next.paperTrade)
             .putStringSet(KEY_DIGEST_RULES, next.digestRules)
             .apply()
     }
@@ -93,6 +98,7 @@ class ScanPreferences(context: Context) {
         custom = ScanEngine.decodeCustom(prefs.getString(KEY_CUSTOM, null)),
         morningDigest = prefs.getBoolean(KEY_MORNING, true),
         closeDigest = prefs.getBoolean(KEY_CLOSE, true),
+        paperTrade = prefs.getBoolean(KEY_PAPER, false),
         digestRules = prefs.getStringSet(KEY_DIGEST_RULES, emptySet()).orEmpty(),
     )
 
@@ -101,6 +107,7 @@ class ScanPreferences(context: Context) {
         const val KEY_CUSTOM = "custom"
         const val KEY_MORNING = "morning_digest"
         const val KEY_CLOSE = "close_digest"
+        const val KEY_PAPER = "paper_trade"
         const val KEY_DIGEST_RULES = "digest_rules"
         const val KEY_MORNING_DAY = "last_morning_day"
         const val KEY_CLOSE_DAY = "last_close_day"

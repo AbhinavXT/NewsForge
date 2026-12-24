@@ -140,6 +140,18 @@ class AppContainer(context: Context) {
         com.abhinavxt.newsforge.data.HoldingsRepository(appContext)
     }
 
+    /** One company's materials, deals, partners and results, tied to its price. */
+    val stockWebRepository: com.abhinavxt.newsforge.data.StockWebRepository by lazy {
+        com.abhinavxt.newsforge.data.StockWebRepository(
+            researchRepository, marketExtrasRepository, candleRepository, symbolDirectory,
+            com.abhinavxt.newsforge.data.FilingDocuments(marketExtrasRepository, appContext.cacheDir), ::lexicon,
+        )
+    }
+
+    val linkRepository: com.abhinavxt.newsforge.data.LinkRepository by lazy {
+        com.abhinavxt.newsforge.data.LinkRepository(appContext, stockWebRepository, marketExtrasRepository)
+    }
+
     /** The buy-strength backtest, its calibration table and any weights it tuned. */
     val backtestRepository: com.abhinavxt.newsforge.data.BacktestRepository by lazy {
         com.abhinavxt.newsforge.data.BacktestRepository(appContext, marketDataRepository, candleRepository, repository)
@@ -169,6 +181,19 @@ class AppContainer(context: Context) {
     }
 
     /** Trades imported from a broker's tradebook, for returns and tax. */
+    /** What the scans would have earned: every close-of-day hit, traded on paper. */
+    val scanPaperRepository: com.abhinavxt.newsforge.data.PaperRepository by lazy {
+        com.abhinavxt.newsforge.data.PaperRepository(appContext, "scan_paper")
+    }
+
+    val tradeBooks: com.abhinavxt.newsforge.data.TradeBooks by lazy {
+        com.abhinavxt.newsforge.data.TradeBooks(paperRepository, scanPaperRepository, tradingPreferences, portfolioRepository, holdingsRepository)
+    }
+
+    val holidayRepository: com.abhinavxt.newsforge.data.HolidayRepository by lazy {
+        com.abhinavxt.newsforge.data.HolidayRepository(appContext) { marketExtrasRepository }
+    }
+
     val portfolioRepository: com.abhinavxt.newsforge.data.PortfolioRepository by lazy {
         com.abhinavxt.newsforge.data.PortfolioRepository(appContext)
     }

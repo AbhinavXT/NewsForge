@@ -17,6 +17,15 @@ class HoldingsRepository(context: Context) {
 
     fun remove(symbol: String) = write(state.value.filterNot { it.symbol.equals(symbol, ignoreCase = true) })
 
+    fun export(): String = Holdings.encode(state.value)
+
+    /** Adds holdings not already here; one typed in on this phone wins over the file's. */
+    fun restore(raw: String): Int {
+        val fresh = Holdings.decode(raw).filter { it.symbol !in symbols() }
+        if (fresh.isNotEmpty()) write(state.value + fresh)
+        return fresh.size
+    }
+
     fun symbols(): Set<String> = state.value.map { it.symbol }.toSet()
 
     @Synchronized

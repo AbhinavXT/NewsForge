@@ -31,7 +31,7 @@ object HeadlineNumbers {
     ).sortedByDescending { it.first.length }
 
     private val AMOUNT = Regex(
-        """(\d[\d,]*(?:\.\d+)?)\s*(lakh\s+crore|crore|cr|lakh|billion|bn|million|mn|trillion)\b""",
+        """(\d[\d,]*(?:\.\d+)?)\s*(lakh\s+crores?|crores?|cr|lakhs?|billion|bn|million|mn|trillion)\b""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -46,17 +46,15 @@ object HeadlineNumbers {
      *
      * @return null when the text names no amount, which is the common case.
      */
-    fun croreIn(text: String?): Double? {
-        if (text.isNullOrBlank()) return null
-        var largest: Double? = null
-        for (match in AMOUNT.findAll(text)) {
-            val value = match.groupValues[1].replace(",", "").toDoubleOrNull() ?: continue
-            val unit = match.groupValues[2].lowercase(Locale.US).replace(Regex("\\s+"), " ")
-            val multiplier = UNITS.firstOrNull { it.first == unit }?.second ?: continue
-            val crore = value * multiplier
-            if (largest == null || crore > largest) largest = crore
-        }
-        return largest
+    fun croreIn(text: String?): Double? = amounts(text).maxOrNull()
+
+    /** The first amount named, for headlines that end on a running total. */
+    fun firstCroreIn(text: String?): Double? = amounts(text).firstOrNull()
+
+    private fun amounts(text: String?): Sequence<Double> = AMOUNT.findAll(text.orEmpty()).mapNotNull { match ->
+        val value = match.groupValues[1].replace(",", "").toDoubleOrNull() ?: return@mapNotNull null
+        val unit = match.groupValues[2].lowercase(Locale.US).replace(Regex("\\s+"), " ").removeSuffix("s")
+        UNITS.firstOrNull { it.first == unit }?.let { value * it.second }
     }
 
     /** Largest percentage in the text, for the same reason. */

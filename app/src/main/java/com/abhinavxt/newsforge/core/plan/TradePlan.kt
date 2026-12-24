@@ -36,7 +36,10 @@ data class TradePlan(
     /** 1R, 2R and 3R. */
     val targets: List<Double>,
     val warnings: List<String>,
-)
+) {
+    /** The same levels with the reader's own number of shares. */
+    fun withQuantity(shares: Int): TradePlan = copy(quantity = shares, capital = shares * entry, riskRupees = shares * riskPerShare)
+}
 
 /**
  * Position sizing from risk: how many shares, so that being wrong costs what you chose.

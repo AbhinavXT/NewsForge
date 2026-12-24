@@ -13,6 +13,8 @@ class NewsForgeApp : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        // Touched first: every clock check below and in the workers reads the list it loads.
+        container.holidayRepository
         com.abhinavxt.newsforge.data.BacktestRepository.loadApplied(this)
         // Both are cheap: enqueueUniquePeriodicWork with KEEP is a no-op once scheduled,
         // and the one-off is what populates an empty store on first launch.

@@ -15,8 +15,14 @@ class PortfolioRepository(context: Context) {
 
     /** Adds the file's trades; returns how many were new. */
     @Synchronized
-    fun import(csv: String): Int {
-        val incoming = Portfolio.parseTradebook(csv)
+    fun import(csv: String): Int = merge(Portfolio.parseTradebook(csv))
+
+    fun export(): String = Portfolio.encode(state.value)
+
+    @Synchronized
+    fun restore(raw: String): Int = merge(Portfolio.decode(raw))
+
+    private fun merge(incoming: List<Trade>): Int {
         if (incoming.isEmpty()) return 0
         // Identical fills on one day are real (one order filled in parts), so merge by count:
         // a re-import of the same file adds nothing, an overlapping one adds only the new days.

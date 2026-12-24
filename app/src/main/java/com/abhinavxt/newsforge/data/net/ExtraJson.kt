@@ -20,6 +20,11 @@ object ExtraJson {
         rows(list)
     }
 
+    /** CNBC's chart history: `barData.priceBars[]`. */
+    fun cnbcBars(bytes: ByteArray): List<Map<String, String?>> = parse(bytes) { root ->
+        rows((root as? JSONObject)?.optJSONObject("barData")?.optJSONArray("priceBars"))
+    }
+
     /** Any NSE list response: a bare array, or an object whose `data` is one. */
     fun nseList(bytes: ByteArray): List<Map<String, String?>> = parse(bytes) { root ->
         when (root) {

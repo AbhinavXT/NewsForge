@@ -271,7 +271,7 @@ class MarketDataRepository(
     private suspend fun latestDelivery(): Pair<Map<String, Double>, String>? {
         var day = Instant.ofEpochMilli(clock()).atZone(MarketClock.ZONE).toLocalDate()
         repeat(7) {
-            if (day.dayOfWeek != java.time.DayOfWeek.SATURDAY && day.dayOfWeek != java.time.DayOfWeek.SUNDAY) {
+            if (MarketClock.isTradingDay(day)) {
                 val name = day.format(java.time.format.DateTimeFormatter.ofPattern("ddMMyyyy"))
                 val csv = getArchive("$ARCHIVES/products/content/sec_bhavdata_full_$name.csv")
                 val parsed = csv?.let { TradeFlagParser.delivery(it) }
@@ -385,7 +385,7 @@ class MarketDataRepository(
     private fun lastWeekdays(count: Int): List<java.time.LocalDate> {
         val today = Instant.ofEpochMilli(clock()).atZone(MarketClock.ZONE).toLocalDate()
         return (0L until count).map { today.minusDays(it) }
-            .filter { it.dayOfWeek != java.time.DayOfWeek.SATURDAY && it.dayOfWeek != java.time.DayOfWeek.SUNDAY }
+            .filter(MarketClock::isTradingDay)
     }
 
     /** The newest dated archive file that parses, walking back a week; with its date. */

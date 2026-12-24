@@ -4,6 +4,9 @@ import android.util.Log
 import com.abhinavxt.newsforge.core.feed.FeedParser
 import com.abhinavxt.newsforge.core.research.CompanyMatch
 import com.abhinavxt.newsforge.core.research.Fundamentals
+import com.abhinavxt.newsforge.core.links.Industries
+import com.abhinavxt.newsforge.core.links.Industry
+import com.abhinavxt.newsforge.core.links.Listed
 import com.abhinavxt.newsforge.core.research.ScreenerParser
 import com.abhinavxt.newsforge.data.net.FeedFetcher
 import com.abhinavxt.newsforge.data.net.FetchResult
@@ -119,6 +122,27 @@ class ResearchRepository(
         stories
     }
 
+    /** Every industry Screener sorts companies into. */
+    suspend fun industries(): List<Industry> = withContext(Dispatchers.IO) { marketPage("market", Industries.URL)?.let(Industries::parse).orEmpty() }
+
+    /**
+     * The NSE companies in one industry, largest first.
+     *
+     * shortcut: the first page only, so the smallest names of a big industry are missing; follow the pager if they matter.
+     */
+    suspend fun companiesIn(industry: Industry): List<Listed> = withContext(Dispatchers.IO) {
+        marketPage(industry.url.trimEnd('/').substringAfterLast('/'), industry.url)?.let(Industries::companies).orEmpty()
+    }
+
+    /** Kept a month: who is in which industry hardly changes, and there are dozens of pages. */
+    private suspend fun marketPage(key: String, url: String): String? {
+        val file = File(File(cacheDir, "industries"), "$key.html.gz")
+        if (file.exists() && clock() - file.lastModified() < INDUSTRY_MAX_AGE_MS) runCatching { return readPage(file) }
+        val html = screener(url) ?: return file.takeIf { it.exists() }?.let { runCatching { readPage(it) }.getOrNull() }
+        runCatching { writePage(file, html) }
+        return html
+    }
+
     /**
      * Any Google News search, newest first, cached like [webNews] under the query itself.
      * The IPO screens use it for the market's IPO coverage and for one issuer's.
@@ -188,6 +212,7 @@ class ResearchRepository(
     companion object {
         private const val TAG = "ResearchRepository"
         const val PAGE_MAX_AGE_MS = 24L * 60 * 60 * 1000
+        const val INDUSTRY_MAX_AGE_MS = 30L * 24 * 60 * 60 * 1000
         const val NEWS_MAX_AGE_MS = 20L * 60 * 1000
         const val SCREENER_GAP_MS = 1_500L
         const val MAX_STORIES = 15

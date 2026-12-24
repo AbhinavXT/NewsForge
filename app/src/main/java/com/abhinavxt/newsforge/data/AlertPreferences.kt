@@ -67,6 +67,11 @@ class AlertPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_STRENGTH, true)
         set(value) = prefs.edit().putBoolean(KEY_STRENGTH, value).apply()
 
+    /** Alerts when a material or a partner of a followed company makes news. */
+    var linkAlerts: Boolean
+        get() = prefs.getBoolean(KEY_LINKS, true)
+        set(value) = prefs.edit().putBoolean(KEY_LINKS, value).apply()
+
     /** End of the last quiet period a digest was sent for, so one night gives one digest. */
     var lastDigestFor: Long
         get() = prefs.getLong(KEY_LAST_DIGEST, 0L)
@@ -94,6 +99,7 @@ class AlertPreferences(context: Context) {
         const val KEY_QUIET_UNTIL = "quietUntil"
         const val KEY_DIGEST = "digest"
         const val KEY_STRENGTH = "strength_changes"
+        const val KEY_LINKS = "link_alerts"
         const val KEY_LAST_DIGEST = "lastDigestFor"
         const val DEFAULT_FROM = 22 * 60
         const val DEFAULT_UNTIL = 6 * 60 + 30

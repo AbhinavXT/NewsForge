@@ -92,6 +92,7 @@ fun ScansScreen(
     onLoadOptions: (String) -> Unit,
     onSetMorningDigest: (Boolean) -> Unit,
     onSetCloseDigest: (Boolean) -> Unit,
+    onSetPaperTrade: (Boolean) -> Unit,
     onOpenSymbol: (String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -230,8 +231,9 @@ fun ScansScreen(
                 NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp)) {
                     SwitchRow("Set-ups before the open (08:30)", state.settings.morningDigest, onSetMorningDigest)
                     SwitchRow("Results after the close (17:00)", state.settings.closeDigest, onSetCloseDigest)
+                    SwitchRow("Paper trade every new bullish hit", state.settings.paperTrade, onSetPaperTrade)
                     Text(
-                        "Weekdays, on the ready-made pipes and any you build, for the names above.",
+                        "Trading days, on the ready-made pipes and any you build, for the names above. Paper trades are ₹25,000 each with a trailing stop; read them under Paper trading, Scans.",
                         style = MaterialTheme.typography.bodySmall,
                         color = Chalk500,
                         modifier = Modifier.padding(top = 4.dp),

@@ -11,7 +11,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -22,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -35,11 +38,16 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.abhinavxt.newsforge.R
+import com.abhinavxt.newsforge.core.plan.Journal
+import com.abhinavxt.newsforge.core.plan.JournalAnalytics
 import com.abhinavxt.newsforge.core.plan.PaperBook
 import com.abhinavxt.newsforge.core.plan.PaperStats
 import com.abhinavxt.newsforge.core.plan.PaperTrade
+import com.abhinavxt.newsforge.core.rank.MarketClock
+import com.abhinavxt.newsforge.core.rank.MarketPhase
 import com.abhinavxt.newsforge.di.AppContainer
 import com.abhinavxt.newsforge.ui.components.IconCircleButton
+import com.abhinavxt.newsforge.ui.components.KeyValue
 import com.abhinavxt.newsforge.ui.components.NfCard
 import com.abhinavxt.newsforge.ui.components.NfChip
 import com.abhinavxt.newsforge.ui.components.ScreenGutter
@@ -53,6 +61,9 @@ import com.abhinavxt.newsforge.ui.theme.Chalk500
 import com.abhinavxt.newsforge.ui.theme.NumStyle
 import com.abhinavxt.newsforge.ui.theme.QuoteDown
 import com.abhinavxt.newsforge.ui.theme.QuoteUp
+import com.abhinavxt.newsforge.ui.today.MistakeChips
+import com.abhinavxt.newsforge.ui.today.journalReportItems
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.Instant
@@ -71,7 +82,9 @@ private fun price(v: Double) = String.format(Locale.US, "₹%,.2f", v)
  */
 @Composable
 fun PaperScreen(app: AppContainer, onOpenSymbol: (String) -> Unit, onBack: () -> Unit, startSymbol: String? = null) {
-    val book by app.paperRepository.book.collectAsStateWithLifecycle()
+    var scans by rememberSaveable { mutableStateOf(false) }
+    val repo = if (scans) app.scanPaperRepository else app.paperRepository
+    val book by repo.book.collectAsStateWithLifecycle()
     val quotes by app.quoteRepository.quotes().collectAsStateWithLifecycle()
     val snapshots by app.marketDataRepository.snapshots().collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -82,30 +95,97 @@ fun PaperScreen(app: AppContainer, onOpenSymbol: (String) -> Unit, onBack: () ->
         quotes.mapNotNull { (k, v) -> v.ltp?.let { k to it } }.toMap() + snapshots.mapValues { it.value.ltp }
     }
     val stats = remember(book, prices) { PaperBook.stats(startCash, trades, prices) }
-    LaunchedEffect(trades.filter { it.open }.map { it.symbol }.toSet()) {
-        for (s in trades.filter { it.open }.map { it.symbol }.distinct()) runCatching { app.marketDataRepository.symbolQuote(s) }
-        runCatching { com.abhinavxt.newsforge.work.checkPaperTrades(app) }
+    var closing by rememberSaveable { mutableStateOf<Long?>(null) }
+    var editing by rememberSaveable { mutableStateOf<Long?>(null) }
+    val openSymbols = remember(trades) { trades.filter { it.open }.map { it.symbol }.toSet() }
+    LaunchedEffect(openSymbols) {
+        while (openSymbols.isNotEmpty()) {
+            for (s in openSymbols) runCatching { app.marketDataRepository.symbolQuote(s) }
+            runCatching { app.quoteRepository.refreshLive(openSymbols) }
+            runCatching { com.abhinavxt.newsforge.work.checkPaperTrades(app) }
+            delay(60_000)
+        }
     }
+    // How the Nifty did while this book was running: the bar to beat for doing nothing.
+    val since = trades.minOfOrNull { it.openedAtMillis }
+    val nifty by produceState<Double?>(null, since) {
+        val from = since?.let { Instant.ofEpochMilli(it).atZone(ZoneId.of("Asia/Kolkata")).toLocalDate() } ?: return@produceState
+        val closes = app.marketExtrasRepository.dailyCloses(".NSEI") ?: return@produceState
+        val start = closes.filterKeys { it < from }.maxByOrNull { it.key }?.value ?: return@produceState
+        value = (closes.maxBy { it.key }.value / start - 1) * 100
+    }
+    val report = remember(trades) { JournalAnalytics.report(PaperBook.asJournal(trades)) }
+    // The lessons are about a person's habits; the scans have none.
+    val lessons = remember(trades, scans) { if (scans) emptyList() else PaperBook.lessons(trades) }
+    val setups = remember(trades) { Journal.stats(PaperBook.asJournal(trades)) }
+    val autoTrade = app.scanPreferences.settings.collectAsStateWithLifecycle().value.paperTrade
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             ScreenHeader(
                 title = "Paper trading",
-                subtitle = "Virtual ${PaperBook.compact(startCash)} · auto stops and targets",
+                subtitle = "Virtual ${PaperBook.compact(startCash)} · real charges and slippage",
                 onBack = onBack,
-                actions = { IconCircleButton(R.drawable.ic_add, "New paper trade", onClick = { adding = true }) },
+                actions = { if (!scans) IconCircleButton(R.drawable.ic_add, "New paper trade", onClick = { adding = true }) },
             )
         },
     ) { padding ->
         LazyColumn(Modifier.padding(padding).fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-            item(key = "summary") { SummaryCard(stats) }
-            val open = trades.filter { it.open }.sortedByDescending { it.openedAtMillis }
+            item(key = "books") {
+                ChipStrip {
+                    NfChip("Mine", selected = !scans, onClick = { scans = false })
+                    NfChip("Scans", selected = scans, onClick = { scans = true })
+                }
+            }
+            if (scans) {
+                item(key = "scan-note") {
+                    Text(
+                        if (autoTrade) "Every new bullish hit after the close buys ₹25,000 at the next open and exits on a stop trailing two average daily ranges behind."
+                        else "Off. Turn on \"Paper trade every new bullish hit\" at the bottom of Scans to see what each scan earns after charges.",
+                        style = MaterialTheme.typography.bodySmall, color = Chalk500,
+                        modifier = Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 4.dp),
+                    )
+                }
+                if (setups.isNotEmpty()) {
+                    item(key = "scan-table") {
+                        Column {
+                            SectionTitle("What each scan earned", count = setups.size)
+                            NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 3.dp)) {
+                                setups.sortedByDescending { it.totalRupees }.forEach { s ->
+                                    KeyValue(
+                                        "${s.setup} (${s.trades})",
+                                        String.format(Locale.US, "%s · %.0f%% wins", PaperBook.rupees(s.totalRupees), s.winRate * 100),
+                                        valueColor = if (s.totalRupees >= 0) QuoteUp else QuoteDown,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            item(key = "summary") { SummaryCard(stats, nifty) }
+            if (lessons.isNotEmpty()) {
+                item(key = "lessons") {
+                    Column {
+                        SectionTitle("What your trades say")
+                        NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 3.dp)) {
+                            lessons.forEach { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 4.dp)) }
+                        }
+                    }
+                }
+            }
+            val waiting = trades.filter { it.pending }.sortedByDescending { it.openedAtMillis }
+            if (waiting.isNotEmpty()) item(key = "waiting-title") { SectionTitle("Waiting orders", count = waiting.size) }
+            items(waiting, key = { "w${it.id}" }) { t ->
+                TradeRow(t, prices[t.symbol], onOpen = { onOpenSymbol(t.symbol) }, onEdit = { editing = t.id }, onDelete = { repo.delete(t.id) }, deleteLabel = "Cancel order")
+            }
+            val open = trades.filter { it.open && !it.pending }.sortedByDescending { it.openedAtMillis }
             item(key = "open-title") { SectionTitle("Open", count = open.size) }
             if (open.isEmpty()) {
                 item(key = "open-empty") {
                     Text(
-                        "No open paper trades. Tap + to open one at the live price, with a stop and a target.",
+                        if (scans) "No open scan trades." else "No open paper trades. Tap + to open one at the live price, with a stop and a target.",
                         style = MaterialTheme.typography.bodySmall, color = Chalk500,
                         modifier = Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 4.dp),
                     )
@@ -113,17 +193,32 @@ fun PaperScreen(app: AppContainer, onOpenSymbol: (String) -> Unit, onBack: () ->
             }
             items(open, key = { "o${it.id}" }) { t ->
                 val last = prices[t.symbol]
-                TradeRow(t, last, onOpen = { onOpenSymbol(t.symbol) }, onClose = last?.let { p -> { app.paperRepository.close(t.id, p, System.currentTimeMillis()) } })
+                TradeRow(t, last, onOpen = { onOpenSymbol(t.symbol) }, onClose = last?.let { { closing = t.id } }, onEdit = { editing = t.id })
             }
             val closed = trades.filter { !it.open }.sortedByDescending { it.closedAtMillis }
             item(key = "closed-title") { SectionTitle("Closed", count = closed.size) }
-            items(closed, key = { "c${it.id}" }) { t -> TradeRow(t, null, onOpen = { onOpenSymbol(t.symbol) }, onClose = null, onDelete = { app.paperRepository.delete(t.id) }) }
+            items(closed, key = { "c${it.id}" }) { t -> TradeRow(t, null, onOpen = { onOpenSymbol(t.symbol) }, onEdit = { editing = t.id }, onDelete = { repo.delete(t.id) }) }
+            if (report != null) journalReportItems(report, emptyList())
             item(key = "reset") {
                 TextButton(onClick = { resetting = true }, modifier = Modifier.padding(horizontal = ScreenGutter)) { Text("Start the book again") }
             }
         }
     }
 
+    trades.firstOrNull { it.id == closing && it.open }?.let { t ->
+        prices[t.symbol]?.let { last ->
+            CloseDialog(t, last, onDismiss = { closing = null }, onClose = { shares ->
+                repo.close(t.id, shares, last, System.currentTimeMillis())
+                closing = null
+            })
+        }
+    }
+    trades.firstOrNull { it.id == editing }?.let { t ->
+        EditDialog(t, prices[t.symbol], onDismiss = { editing = null }, onSave = { change ->
+            repo.update(t.id, change)
+            editing = null
+        })
+    }
     if (adding) {
         NewTradeDialog(
             app = app,
@@ -150,7 +245,7 @@ fun PaperScreen(app: AppContainer, onOpenSymbol: (String) -> Unit, onBack: () ->
                 }
             },
             confirmButton = {
-                TextButton(onClick = { app.paperRepository.reset(cashText.toDoubleOrNull()?.takeIf { it > 0 } ?: PaperBook.DEFAULT_CASH); resetting = false }) { Text("Reset") }
+                TextButton(onClick = { repo.reset(cashText.toDoubleOrNull()?.takeIf { it > 0 } ?: PaperBook.DEFAULT_CASH); resetting = false }) { Text("Reset") }
             },
             dismissButton = { TextButton(onClick = { resetting = false }) { Text("Cancel") } },
         )
@@ -158,12 +253,13 @@ fun PaperScreen(app: AppContainer, onOpenSymbol: (String) -> Unit, onBack: () ->
 }
 
 @Composable
-private fun SummaryCard(s: PaperStats) {
+private fun SummaryCard(s: PaperStats, nifty: Double?) {
     NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 6.dp)) {
         StatStrip(
             listOf(
                 Stat("Equity", PaperBook.compact(s.equity)),
-                Stat("Return", String.format(Locale.US, "%+.2f%%", s.returnPercent), color = if (s.returnPercent >= 0) QuoteUp else QuoteDown),
+                Stat("Return", String.format(Locale.US, "%+.2f%%", s.returnPercent), color = if (s.returnPercent >= 0) QuoteUp else QuoteDown,
+                    caption = nifty?.let { String.format(Locale.US, "Nifty %+.2f%%", it) }),
                 Stat("Cash", PaperBook.compact(s.cash)),
             ),
         )
@@ -171,8 +267,14 @@ private fun SummaryCard(s: PaperStats) {
             listOf(
                 Stat("Open P&L", PaperBook.compact(s.unrealised), color = if (s.unrealised >= 0) QuoteUp else QuoteDown),
                 Stat("Booked", PaperBook.compact(s.realised), color = if (s.realised >= 0) QuoteUp else QuoteDown),
+                Stat("Charges", PaperBook.compact(s.charges)),
+            ),
+        )
+        StatStrip(
+            listOf(
                 Stat("Win rate", s.winRate?.let { String.format(Locale.US, "%.0f%%", it * 100) } ?: "—", caption = "${s.closed} closed"),
-                Stat("Avg R", s.averageR?.let { String.format(Locale.US, "%+.2f", it) } ?: "—", caption = String.format(Locale.US, "DD %.1f%%", s.maxDrawdown)),
+                Stat("Avg R", s.averageR?.let { String.format(Locale.US, "%+.2f", it) } ?: "—"),
+                Stat("Worst fall", String.format(Locale.US, "%.1f%%", s.maxDrawdown)),
             ),
         )
         if (s.curve.size >= 3) {
@@ -196,31 +298,134 @@ private fun SummaryCard(s: PaperStats) {
 }
 
 @Composable
-private fun TradeRow(t: PaperTrade, last: Double?, onOpen: () -> Unit, onClose: (() -> Unit)?, onDelete: (() -> Unit)? = null) {
+private fun TradeRow(
+    t: PaperTrade,
+    last: Double?,
+    onOpen: () -> Unit,
+    onClose: (() -> Unit)? = null,
+    onEdit: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
+    deleteLabel: String = "Delete",
+) {
     NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 3.dp), onClick = onOpen) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("${t.symbol} · ${if (t.long) "Long" else "Short"} ${t.quantity}", style = MaterialTheme.typography.titleSmall)
+                Text("${t.symbol} · ${if (t.long) "Long" else "Short"} ${t.quantity} shares", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "In ${price(t.entry)}" + (t.stop?.let { " · stop ${price(it)}" } ?: "") + (t.target?.let { " · target ${price(it)}" } ?: "") +
-                        (if (t.setup.isNotBlank()) " · ${t.setup}" else ""),
+                    (if (t.pending) t.limit?.let { "Limit ${price(it)}" } ?: "At the next open" else "In ${price(t.entry)}") +
+                        (t.stop?.let { " · stop ${price(it)}" } ?: "") + (t.trail?.let { " trailing ${price(it)}" } ?: "") +
+                        (t.target?.let { " · target ${price(it)}" } ?: "") +
+                        (if (t.intraday) " · intraday" else "") + (if (t.setup.isNotBlank()) " · ${t.setup}" else ""),
                     style = MaterialTheme.typography.labelSmall, color = Chalk500,
                 )
                 Text(
-                    if (t.open) "Opened ${at(t.openedAtMillis)}" else "${t.exitReason ?: "Closed"} at ${price(t.exit ?: 0.0)} · ${at(t.closedAtMillis ?: 0)}",
+                    if (t.pending) "Placed ${at(t.openedAtMillis)}, waiting to fill"
+                    else if (t.open) "${PaperBook.rupees(t.cost)} invested · opened ${at(t.openedAtMillis)}"
+                    else "${t.exitReason ?: "Closed"} at ${price(t.exit ?: 0.0)} · ${at(t.closedAtMillis ?: 0)} · charges ${PaperBook.rupees(t.charges)}",
                     style = MaterialTheme.typography.labelSmall, color = Chalk500,
                 )
+                val bestR = t.bestR
+                val worstR = t.worstR
+                if (!t.pending && bestR != null && worstR != null) {
+                    Text(String.format(Locale.US, "Went as far as %+.1fR for you, %+.1fR against", bestR, worstR), style = MaterialTheme.typography.labelSmall, color = Chalk500)
+                }
+                if (t.mistakes.isNotEmpty()) Text(t.mistakes.joinToString(" · ") { it.label }, style = MaterialTheme.typography.labelSmall, color = QuoteDown)
+                if (t.note.isNotBlank()) Text(t.note, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
             }
-            val pnl = if (t.open) last?.let { t.pnlAt(it) } else t.realised
+            val pnl = if (t.pending) null else if (t.open) last?.let { t.pnlAt(it) } else t.realised
             Column(horizontalAlignment = Alignment.End) {
                 pnl?.let { Text(PaperBook.rupees(it), style = NumStyle, color = if (it >= 0) QuoteUp else QuoteDown) }
-                t.rMultiple?.let { Text(String.format(Locale.US, "%+.1fR", it), style = NumStyle, color = Chalk500) }
+                (t.rMultiple ?: last?.takeIf { !t.pending }?.let(t::rAt))?.let { Text(String.format(Locale.US, "%+.1fR", it), style = NumStyle, color = Chalk500) }
                 if (t.open && last != null) Text(price(last), style = NumStyle, color = Chalk500)
-                if (onClose != null) TextButton(onClick = onClose) { Text("Close") }
-                if (onDelete != null) TextButton(onClick = onDelete) { Text("Delete", color = Chalk500) }
             }
         }
+        Row {
+            if (onClose != null) TextButton(onClick = onClose) { Text("Close") }
+            if (onEdit != null) TextButton(onClick = onEdit) { Text(if (t.open) "Edit" else "Review") }
+            if (onDelete != null) TextButton(onClick = onDelete) { Text(deleteLabel, color = Chalk500) }
+        }
     }
+}
+
+@Composable
+private fun NumberField(value: String, onChange: (String) -> Unit, label: String, modifier: Modifier = Modifier, whole: Boolean = false) {
+    OutlinedTextField(
+        value, { onChange(if (whole) it.filter(Char::isDigit) else it) }, label = { Text(label) }, singleLine = true, modifier = modifier,
+        keyboardOptions = KeyboardOptions(keyboardType = if (whole) KeyboardType.Number else KeyboardType.Decimal),
+    )
+}
+
+/** A blank field means none; anything else has to be a positive number. */
+private fun okOrBlank(text: String) = text.isBlank() || (text.toDoubleOrNull() ?: 0.0) > 0
+
+@Composable
+private fun CloseDialog(t: PaperTrade, last: Double, onDismiss: () -> Unit, onClose: (Int) -> Unit) {
+    var shares by rememberSaveable(t.id) { mutableStateOf("${t.quantity}") }
+    val n = shares.toIntOrNull()?.takeIf { it in 1..t.quantity }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Close ${t.symbol}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                NumberField(shares, { shares = it }, "Shares, of ${t.quantity}", whole = true)
+                ChipStrip {
+                    NfChip("All", selected = n == t.quantity, onClick = { shares = "${t.quantity}" })
+                    if (t.quantity > 1) NfChip("Half", selected = n == t.quantity / 2, onClick = { shares = "${t.quantity / 2}" })
+                }
+                Text("Fills at the market: ${price(PaperBook.slipped(last, buying = !t.long))} after slippage.", style = MaterialTheme.typography.labelSmall, color = Chalk500)
+            }
+        },
+        confirmButton = { TextButton(enabled = n != null, onClick = { n?.let(onClose) }) { Text("Close trade") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun EditDialog(t: PaperTrade, last: Double?, onDismiss: () -> Unit, onSave: ((PaperTrade) -> PaperTrade) -> Unit) {
+    fun text(v: Double?) = v?.let { String.format(Locale.US, "%.2f", it) }.orEmpty()
+    var stop by rememberSaveable(t.id) { mutableStateOf(text(t.stop)) }
+    var target by rememberSaveable(t.id) { mutableStateOf(text(t.target)) }
+    var trail by rememberSaveable(t.id) { mutableStateOf(text(t.trail)) }
+    var note by rememberSaveable(t.id) { mutableStateOf(t.note) }
+    var mistakes by remember(t.id) { mutableStateOf(t.mistakes) }
+    val from = if (t.pending) t.entry else last ?: t.entry
+    val st = stop.toDoubleOrNull()
+    val tg = target.toDoubleOrNull()
+    // On the wrong side of the price either would close the trade the moment it was saved.
+    val valid = !t.open || (
+        okOrBlank(stop) && okOrBlank(target) && okOrBlank(trail) &&
+            (st == null || if (t.long) st < from else st > from) && (tg == null || if (t.long) tg > from else tg < from)
+        )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (t.open) "Edit ${t.symbol}" else "What did ${t.symbol} teach you?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (t.open) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        NumberField(stop, { stop = it }, "Stop", Modifier.weight(1f))
+                        NumberField(target, { target = it }, "Target", Modifier.weight(1f))
+                    }
+                    NumberField(trail, { trail = it }, "Trail the stop by, ₹ (optional)")
+                    if (!t.pending) TextButton(onClick = { stop = text(t.entry) }) { Text("Stop to entry price") }
+                    if (!valid) Text("The stop and target have to sit either side of ${price(from)}.", style = MaterialTheme.typography.labelSmall, color = QuoteDown)
+                }
+                OutlinedTextField(note, { note = it.take(280) }, label = { Text("Note") }, maxLines = 4)
+                if (!t.open) MistakeChips(mistakes) { mistakes = it }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = valid, onClick = {
+                val trailBy = trail.toDoubleOrNull()
+                onSave { now ->
+                    if (!now.open) now.copy(note = note.trim(), mistakes = mistakes)
+                    // Risk is what the first stop allowed; one added late is the first there is.
+                    else now.copy(stop = st, target = tg, trail = trailBy, note = note.trim(), firstStop = if (now.pending) st else now.firstStop ?: st)
+                }
+            }) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 @Composable
@@ -228,9 +433,15 @@ private fun NewTradeDialog(app: AppContainer, cash: Double, startSymbol: String?
     val scope = rememberCoroutineScope()
     var symbol by rememberSaveable { mutableStateOf(startSymbol.orEmpty()) }
     var long by rememberSaveable { mutableStateOf(true) }
-    var entry by rememberSaveable { mutableStateOf("") }
+    var limitOrder by rememberSaveable { mutableStateOf(false) }
+    var intraday by rememberSaveable { mutableStateOf(false) }
+    // The live price, with the symbol it belongs to: a price must never open another stock.
+    var quoted by rememberSaveable { mutableStateOf("") }
+    var ltp by rememberSaveable { mutableStateOf<Double?>(null) }
+    var limit by rememberSaveable { mutableStateOf("") }
     var stop by rememberSaveable { mutableStateOf("") }
     var target by rememberSaveable { mutableStateOf("") }
+    var trail by rememberSaveable { mutableStateOf("") }
     var qty by rememberSaveable { mutableStateOf("") }
     var setup by rememberSaveable { mutableStateOf("") }
     var status by remember { mutableStateOf<String?>(null) }
@@ -243,7 +454,9 @@ private fun NewTradeDialog(app: AppContainer, cash: Double, startSymbol: String?
     fun setSide(isLong: Boolean) {
         if (long == isLong) return
         long = isLong
-        val price = entry.toDoubleOrNull()
+        // Shares cannot be sold short overnight in the cash market.
+        if (!isLong) intraday = true
+        val price = ltp
         if (price != null) {
             setLevels(price)
         } else {
@@ -257,53 +470,73 @@ private fun NewTradeDialog(app: AppContainer, cash: Double, startSymbol: String?
         status = "Getting $s's price…"
         scope.launch {
             val snap = runCatching { app.marketDataRepository.symbolQuote(s) }.getOrNull()
-            val ltp = snap?.ltp ?: app.quoteRepository.quotes().value[s]?.ltp
-            if (ltp == null) {
+            val now = snap?.ltp ?: app.quoteRepository.quotes().value[s]?.ltp
+            if (s != symbol.trim().uppercase()) return@launch
+            if (now == null) {
                 status = "No live price for $s. Check the symbol."
             } else {
-                entry = String.format(Locale.US, "%.2f", ltp)
-                if (stop.isBlank() && target.isBlank()) setLevels(ltp)
+                if (quoted != s || (stop.isBlank() && target.isBlank())) setLevels(now)
+                quoted = s
+                ltp = now
+                limit = String.format(Locale.US, "%.2f", now)
                 status = null
             }
         }
     }
-    LaunchedEffect(Unit) { if (symbol.isNotBlank()) fetch() }
-    val e = entry.toDoubleOrNull()
+    LaunchedEffect(Unit) { if (symbol.isNotBlank() && ltp == null) fetch() }
+    val live = MarketClock.phase(System.currentTimeMillis()) == MarketPhase.OPEN
+    val price = ltp?.takeIf { quoted == symbol.trim().uppercase() }
+    val e = if (limitOrder) limit.toDoubleOrNull()?.takeIf { it > 0 && price != null } else price?.let { PaperBook.slipped(it, buying = long) }
     val st = stop.toDoubleOrNull()
     val tg = target.toDoubleOrNull()
     val suggested = e?.let { PaperBook.sizeFor(it, st, riskRupees(risk), cash) }
-    val q = qty.toIntOrNull() ?: suggested ?: 0
-    val valid = symbol.isNotBlank() && e != null && e > 0 && q > 0 && q * e <= cash &&
+    val q = if (qty.isBlank()) suggested ?: 0 else qty.toIntOrNull() ?: 0
+    val valid = e != null && q > 0 && q * e <= cash && okOrBlank(trail) &&
         (if (st == null) stop.isBlank() else if (long) st < e else st > e) &&
         (if (tg == null) target.isBlank() else if (long) tg > e else tg < e)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("New paper trade") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(symbol, { symbol = it.uppercase().trim() }, label = { Text("Symbol") }, singleLine = true, modifier = Modifier.weight(1f),
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters))
                     TextButton(onClick = ::fetch) { Text("Price") }
                 }
+                price?.let { Text("Last ${price(it)}", style = NumStyle) }
                 ChipStrip {
                     NfChip("Long", selected = long, onClick = { setSide(true) }, accent = QuoteUp)
                     NfChip("Short", selected = !long, onClick = { setSide(false) }, accent = QuoteDown)
+                    NfChip("Intraday", selected = intraday, onClick = { if (long) intraday = !intraday })
                 }
-                OutlinedTextField(entry, { entry = it }, label = { Text("Entry (live price)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                ChipStrip {
+                    NfChip("Market", selected = !limitOrder, onClick = { limitOrder = false })
+                    NfChip("Limit", selected = limitOrder, onClick = { limitOrder = true })
+                }
+                if (limitOrder) NumberField(limit, { limit = it }, if (long) "Buy at or below" else "Sell at or above")
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(stop, { stop = it }, label = { Text("Stop") }, singleLine = true, modifier = Modifier.weight(1f), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
-                    OutlinedTextField(target, { target = it }, label = { Text("Target") }, singleLine = true, modifier = Modifier.weight(1f), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                    NumberField(stop, { stop = it }, "Stop", Modifier.weight(1f))
+                    NumberField(target, { target = it }, "Target", Modifier.weight(1f))
                 }
-                OutlinedTextField(qty, { qty = it.filter(Char::isDigit) }, label = { Text("Quantity" + (suggested?.let { " (risk-sized: $it)" } ?: "")) }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                NumberField(trail, { trail = it }, "Trail the stop by, ₹ (optional)")
+                NumberField(qty, { qty = it }, "Number of shares" + (suggested?.let { " (blank: $it)" } ?: ""), whole = true)
                 OutlinedTextField(setup, { setup = it.take(40) }, label = { Text("Setup (optional)") }, singleLine = true)
                 if (e != null && q > 0) {
                     Text(
-                        "Uses ${PaperBook.rupees(q * e)} of ${PaperBook.rupees(cash)} cash" + (st?.let { " · risks ${PaperBook.rupees(kotlin.math.abs(e - it) * q)}" } ?: ""),
-                        style = MaterialTheme.typography.labelSmall, color = Chalk500,
+                        "Uses ${PaperBook.rupees(q * e)} of ${PaperBook.rupees(cash)} cash" + (st?.let { " · risks ${PaperBook.rupees(kotlin.math.abs(e - it) * q)}" } ?: "") +
+                            if (q * e > cash) ". Not enough cash." else "",
+                        style = MaterialTheme.typography.labelSmall, color = if (q * e > cash) QuoteDown else Chalk500,
                     )
                 }
+                Text(
+                    when {
+                        limitOrder -> "Waits until the price trades through your limit, not just touches it."
+                        live -> "Fills now, with 0.05% slippage."
+                        else -> "The market is shut, so this fills at the next open."
+                    } + if (intraday) " Squares off at 3:20 pm." else "",
+                    style = MaterialTheme.typography.labelSmall, color = Chalk500,
+                )
                 status?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Accent) }
             }
         },
@@ -311,14 +544,17 @@ private fun NewTradeDialog(app: AppContainer, cash: Double, startSymbol: String?
             TextButton(
                 enabled = valid,
                 onClick = {
+                    val now = System.currentTimeMillis()
+                    val waits = limitOrder || !live
                     onOpen(
                         PaperTrade(
-                            id = System.currentTimeMillis(), symbol = symbol.trim().uppercase(), long = long, quantity = q, entry = e!!,
-                            stop = st, target = tg, openedAtMillis = System.currentTimeMillis(), setup = setup.trim(),
+                            id = now, symbol = quoted, long = long, quantity = q, entry = e!!, stop = st, target = tg, openedAtMillis = now, setup = setup.trim(),
+                            pending = waits, limit = if (limitOrder) e else null, trail = trail.toDoubleOrNull(), intraday = intraday,
+                            best = if (waits) null else e, worst = if (waits) null else e,
                         ),
                     )
                 },
-            ) { Text("Open") }
+            ) { Text(if (limitOrder || !live) "Place order" else "Open") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )

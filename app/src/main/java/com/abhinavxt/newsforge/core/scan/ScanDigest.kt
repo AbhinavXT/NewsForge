@@ -1,7 +1,6 @@
 package com.abhinavxt.newsforge.core.scan
 
 import com.abhinavxt.newsforge.core.rank.MarketClock
-import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalTime
 
@@ -21,10 +20,10 @@ object ScanDigest {
 
     const val MAX_LINES = 6
 
-    /** Weekdays only, once a day, any time after the kind's hour. */
+    /** Trading days only, once a day, any time after the kind's hour. */
     fun isDue(kind: Kind, nowMillis: Long, lastSentDay: Long): Boolean {
         val local = Instant.ofEpochMilli(nowMillis).atZone(MarketClock.ZONE)
-        if (local.dayOfWeek == DayOfWeek.SATURDAY || local.dayOfWeek == DayOfWeek.SUNDAY) return false
+        if (!MarketClock.isTradingDay(local.toLocalDate())) return false
         if (local.toLocalTime() < kind.after) return false
         // The morning digest is pointless once the session is under way.
         if (kind == Kind.MORNING && local.toLocalTime() >= MarketClock.OPEN_TIME) return false

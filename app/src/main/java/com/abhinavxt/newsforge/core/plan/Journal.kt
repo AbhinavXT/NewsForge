@@ -16,6 +16,7 @@ data class JournalEntry(
     val exit: Double? = null,
     val closedAtMillis: Long? = null,
     val note: String = "",
+    val mistakes: Set<Mistake> = emptySet(),
 ) {
     val open: Boolean get() = exit == null
 
@@ -73,7 +74,7 @@ object Journal {
         entries.takeLast(MAX_ENTRIES).joinToString("\n") { e ->
             listOf(
                 e.id, clean(e.symbol), clean(e.setup), if (e.long) "L" else "S", e.entry, e.stop, e.quantity,
-                e.openedAtMillis, e.exit ?: "", e.closedAtMillis ?: "", clean(e.note),
+                e.openedAtMillis, e.exit ?: "", e.closedAtMillis ?: "", clean(e.note), Mistake.encode(e.mistakes),
             ).joinToString("|")
         }
 
@@ -92,6 +93,7 @@ object Journal {
             exit = f[8].toDoubleOrNull(),
             closedAtMillis = f[9].toLongOrNull(),
             note = f[10],
+            mistakes = Mistake.decode(f.getOrNull(11)),
         )
     }.toList()
 

@@ -52,6 +52,7 @@ data class JournalReport(
     val curve: List<EquityPoint>,
     val bySide: List<SliceStats>,
     val byWeekday: List<SliceStats>,
+    val byMistake: List<SliceStats> = emptyList(),
 )
 
 object JournalAnalytics {
@@ -121,6 +122,7 @@ object JournalAnalytics {
                     closed.filter { Instant.ofEpochMilli(it.openedAtMillis).atZone(zone).dayOfWeek == day },
                 )
             },
+            byMistake = Mistake.cost(closed),
         )
     }
 
@@ -146,7 +148,7 @@ object JournalAnalytics {
         }
     }
 
-    private fun slice(label: String, trades: List<JournalEntry>): SliceStats? {
+    internal fun slice(label: String, trades: List<JournalEntry>): SliceStats? {
         if (trades.isEmpty()) return null
         val rs = trades.mapNotNull { it.rMultiple }
         if (rs.isEmpty()) return null

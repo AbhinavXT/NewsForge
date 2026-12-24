@@ -89,7 +89,7 @@ internal suspend fun postScanDigests(container: AppContainer) {
     for (kind in com.abhinavxt.newsforge.core.scan.ScanDigest.Kind.entries) {
         val enabled = when (kind) {
             com.abhinavxt.newsforge.core.scan.ScanDigest.Kind.MORNING -> settings.morningDigest
-            com.abhinavxt.newsforge.core.scan.ScanDigest.Kind.CLOSE -> settings.closeDigest
+            com.abhinavxt.newsforge.core.scan.ScanDigest.Kind.CLOSE -> settings.closeDigest || settings.paperTrade
         }
         if (!enabled) continue
         val morning = kind == com.abhinavxt.newsforge.core.scan.ScanDigest.Kind.MORNING
@@ -104,9 +104,15 @@ internal suspend fun postScanDigests(container: AppContainer) {
             )
         }
         if (!morning) trackDigestHits(container, hits, now)
+        if (!morning && settings.paperTrade) {
+            val book = container.scanPaperRepository
+            val (cash, held) = book.book.value
+            val free = com.abhinavxt.newsforge.core.plan.PaperBook.stats(cash, held, emptyMap()).cash
+            com.abhinavxt.newsforge.core.plan.ScanTrades.orders(hits, series, held, free, now).forEach(book::open)
+        }
         val lines = com.abhinavxt.newsforge.core.scan.ScanDigest.lines(hits)
         val day = com.abhinavxt.newsforge.core.scan.ScanDigest.dayOf(now)
-        if (lines.isEmpty() || container.notifier.postScanDigest(kind.title, lines, morning)) {
+        if (lines.isEmpty() || (!morning && !settings.closeDigest) || container.notifier.postScanDigest(kind.title, lines, morning)) {
             if (morning) preferences.lastMorningDay = day else preferences.lastCloseDay = day
         }
     }
@@ -245,7 +251,8 @@ internal suspend fun syncQuotes(container: AppContainer) {
         container.repository.pricedSymbols() +
             container.priceAlertRepository.armed().map { it.symbol } +
             container.indicatorAlertRepository.armedSymbols() +
-            container.paperRepository.openSymbols()
+            container.paperRepository.openSymbols() + container.scanPaperRepository.openSymbols() +
+            container.tradingPreferences.openSymbols()
     } ?: return
     tolerate(TAG_QUOTES, "exchange quotes") { container.quoteRepository.refresh(wanted) }
     tolerate(TAG_QUOTES, "live quotes") { syncLiveQuotes(container) }
@@ -254,14 +261,24 @@ internal suspend fun syncQuotes(container: AppContainer) {
     tolerate(TAG_QUOTES, "paper trades") { checkPaperTrades(container) }
 }
 
-/** Closes paper trades whose stop or target has traded, and says so. */
+/** Fills paper orders and closes trades whose stop or target has traded, and says so. */
 internal suspend fun checkPaperTrades(container: AppContainer) {
     val repo = container.paperRepository
-    val open = repo.book.value.second.filter { it.open }
-    if (open.isEmpty()) return
+    val scans = container.scanPaperRepository
+    if (repo.openSymbols().isEmpty() && scans.openSymbols().isEmpty()) return
     val quotes = container.quoteRepository.quotes().value + container.deskRepository.latestQuotes().first()
-    val exits = com.abhinavxt.newsforge.core.plan.PaperBook.exits(open, quotes, System.currentTimeMillis())
-    for (t in repo.applyExits(exits)) {
+    // Silent: the scans' own trades are a record to read later, not something to act on.
+    scans.advance(quotes, System.currentTimeMillis())
+    for (t in repo.advance(quotes, System.currentTimeMillis())) {
+        if (t.open) {
+            container.notifier.postSetup(
+                key = "paper#${t.id}",
+                symbol = t.symbol,
+                title = "Paper: ${t.symbol} order filled at ${com.abhinavxt.newsforge.core.quote.PriceAlerts.rupees(t.entry)}",
+                detail = "${if (t.long) "Long" else "Short"} ${t.quantity} shares",
+            )
+            continue
+        }
         val pnl = t.realised ?: 0.0
         container.notifier.postSetup(
             key = "paper#${t.id}",
@@ -306,7 +323,8 @@ internal suspend fun syncLiveQuotes(container: AppContainer) {
     val now = System.currentTimeMillis()
     if (com.abhinavxt.newsforge.core.rank.MarketClock.phase(now) != com.abhinavxt.newsforge.core.rank.MarketPhase.OPEN) return
     val alerting = container.priceAlertRepository.armed().map { it.symbol } +
-        container.indicatorAlertRepository.armedSymbols() + container.paperRepository.openSymbols()
+        container.indicatorAlertRepository.armedSymbols() + container.paperRepository.openSymbols() + container.scanPaperRepository.openSymbols() +
+        container.tradingPreferences.openSymbols()
     val followed = container.repository.watchlistSymbols().keys
     // Ask the desk's API first: one request, Kite's real-time prices, filed with the
     // desk's own pushes so every screen and every price alert sees them. Whatever it
@@ -456,6 +474,59 @@ private suspend fun postQuietDigest(
         repository.markNotified(chosen.map { it.candidate.clusterId })
     }
 }
+
+/**
+ * News that reaches a followed company through what it buys or who it deals with: a material
+ * moving more than it usually does, or a partner winning, buying, reporting or in trouble.
+ */
+internal suspend fun checkLinks(container: AppContainer) {
+    val preferences = container.alertPreferences
+    val settings = preferences.settings()
+    val now = System.currentTimeMillis()
+    if (!settings.enabled || !preferences.linkAlerts || preferences.armedAt == 0L || NotificationPolicy.isQuiet(now, settings)) return
+    val repository = container.repository
+    val followed = repository.watchlistSymbols().keys + container.holdingsRepository.symbols()
+    if (followed.isEmpty()) return
+    val store = container.linkRepository
+    store.refreshOldest(followed)
+    val links = store.links().filter { it.symbol in followed }
+    val notified = repository.alreadyNotified(now - LINK_DEDUPE_MS)
+    val sent = ArrayList<String>()
+
+    val today = com.abhinavxt.newsforge.core.scan.ScanDigest.dayOf(now)
+    if (links.isNotEmpty() && store.lastMaterialDay != today) {
+        store.lastMaterialDay = today
+        for (move in store.materialMoves(links)) {
+            val key = "material#${move.material.name}#${move.percent > 0}"
+            if (key in notified) continue
+            val (title, detail, symbol) = com.abhinavxt.newsforge.core.links.LinkAlerts.material(move, links) ?: continue
+            if (container.notifier.postSetup(key, symbol, title, detail)) sent += key
+        }
+    }
+
+    val mutes = repository.muteRulesNow()
+    val stories = repository.alertCandidates(publishedSince = now - settings.maxAgeMinutes * 60_000, fetchedAfter = preferences.armedAt)
+        // One that names a followed company is judged as that company's own news.
+        .filter { it.category in com.abhinavxt.newsforge.core.links.LinkAlerts.PARTNER_NEWS && it.symbols.none { s -> s in followed } }
+        .filterNot { MuteRules.isMuted(it.sourceName, it.title, it.symbols, mutes) }
+        .distinctBy { it.clusterId }
+    var budget = MAX_LINK_STORIES
+    for (story in stories) {
+        if (budget == 0) break
+        val key = "partner#${story.clusterId}"
+        if (key in notified) continue
+        val partner = story.symbols.firstOrNull() ?: continue
+        val why = com.abhinavxt.newsforge.core.links.LinkAlerts.partner(partner, links) ?: continue
+        if (container.notifier.postSetup(key, partner, story.title, why)) {
+            sent += key
+            budget--
+        }
+    }
+    if (sent.isNotEmpty()) repository.markNotified(sent)
+}
+
+private const val LINK_DEDUPE_MS = 7L * 24 * 60 * 60 * 1000
+private const val MAX_LINK_STORIES = 2
 
 /** How far back to look for an existing alert on the same story. */
 private const val STORY_DEDUPE_WINDOW_MS = 48L * 60 * 60 * 1000

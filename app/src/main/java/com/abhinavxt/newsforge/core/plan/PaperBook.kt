@@ -1,6 +1,8 @@
 package com.abhinavxt.newsforge.core.plan
 
 import com.abhinavxt.newsforge.core.desk.DeskPayload
+import com.abhinavxt.newsforge.core.rank.MarketClock
+import com.abhinavxt.newsforge.core.rank.MarketPhase
 import java.util.Locale
 import java.util.TimeZone
 import kotlin.math.abs
@@ -19,17 +21,43 @@ data class PaperTrade(
     val exit: Double? = null,
     val closedAtMillis: Long? = null,
     val exitReason: String? = null,
+    /** Placed but not filled; [entry] is what it is expected to cost until then. */
+    val pending: Boolean = false,
+    /** The most a buyer will pay, or the least a seller will take; null fills at the market. */
+    val limit: Double? = null,
+    /** Rupees the stop follows behind the best price seen; null leaves it where it was put. */
+    val trail: Double? = null,
+    /** Squared off at 3:20, as a broker does. */
+    val intraday: Boolean = false,
+    /** The furthest the price went for the trade, and against it. */
+    val best: Double? = null,
+    val worst: Double? = null,
+    val note: String = "",
+    /** Where the stop started, which is the risk R is counted in; [stop] may have moved since. */
+    val firstStop: Double? = stop,
+    val mistakes: Set<Mistake> = emptySet(),
 ) {
     val open: Boolean get() = exit == null
     fun pnlAt(price: Double): Double = (if (long) price - entry else entry - price) * quantity
-    val realised: Double? get() = exit?.let { pnlAt(it) }
+
+    /** Before charges. */
+    val gross: Double? get() = exit?.let { pnlAt(it) }
+    val charges: Double get() = PaperCosts.of(this)
+
+    /** What the trade made after every charge. */
+    val realised: Double? get() = gross?.let { it - charges }
     val cost: Double get() = entry * quantity
     val rMultiple: Double?
         get() {
-            val out = exit ?: return null
-            val risk = stop?.let { abs(entry - it) }?.takeIf { it > 1e-9 } ?: return null
-            return (if (long) out - entry else entry - out) / risk
+            return rAt(exit ?: return null)
         }
+    val bestR: Double? get() = best?.let(::rAt)
+    val worstR: Double? get() = worst?.let(::rAt)
+
+    fun rAt(price: Double): Double? {
+        val risk = firstStop?.let { abs(entry - it) }?.takeIf { it > 1e-9 } ?: return null
+        return (if (long) price - entry else entry - price) / risk
+    }
 }
 
 data class PaperStats(
@@ -45,6 +73,7 @@ data class PaperStats(
     val maxDrawdown: Double,
     /** Equity after each closed trade, oldest first, starting from [startCash]. */
     val curve: List<Double>,
+    val charges: Double = 0.0,
 ) {
     val returnPercent: Double get() = (equity / startCash - 1) * 100
 }
@@ -52,6 +81,9 @@ data class PaperStats(
 /**
  * The paper book: virtual cash, positions marked to the live price, and stops and targets
  * that close themselves.
+ *
+ * Orders at the market pay [SLIPPAGE], limits fill only when the price trades through them, and
+ * every closed trade pays what a broker and the state would take: see [PaperCosts].
  *
  * An exit is checked against the last price on the day a trade was opened, since the day's
  * high and low may have come before the entry; on later days against the day's range too,
@@ -63,13 +95,21 @@ data class PaperStats(
 object PaperBook {
     const val DEFAULT_CASH = 1_000_000.0
 
+    /** 0.05%: about the spread on a liquid stock; thin ones cost more. */
+    const val SLIPPAGE = 0.0005
+    const val MIN_LESSON_TRADES = 5
+    private const val OPEN_MINUTE = 9 * 60 + 15
+    private const val SQUARE_OFF_MINUTE = 15 * 60 + 20
+
     fun stats(startCash: Double, trades: List<PaperTrade>, prices: Map<String, Double>): PaperStats {
         val closed = trades.filter { !it.open }.sortedBy { it.closedAtMillis }
         val realised = closed.sumOf { it.realised ?: 0.0 }
-        val open = trades.filter { it.open }
+        val open = trades.filter { it.open && !it.pending }
+        // A waiting order holds its cash, or the same rupee could back two of them.
+        val reserved = trades.filter { it.pending }.sumOf { it.cost }
         val openCost = open.sumOf { it.cost }
         val unrealised = open.sumOf { t -> prices[t.symbol]?.let { t.pnlAt(it) } ?: 0.0 }
-        val cash = startCash + realised - openCost
+        val cash = startCash + realised - openCost - reserved
         val curve = closed.runningFold(startCash) { eq, t -> eq + (t.realised ?: 0.0) }
         var peak = startCash
         var dd = 0.0
@@ -82,7 +122,7 @@ object PaperBook {
             startCash = startCash,
             cash = cash,
             openValue = openCost + unrealised,
-            equity = cash + openCost + unrealised,
+            equity = cash + reserved + openCost + unrealised,
             realised = realised,
             unrealised = unrealised,
             closed = closed.size,
@@ -90,33 +130,122 @@ object PaperBook {
             averageR = rs.takeIf { it.isNotEmpty() }?.average(),
             maxDrawdown = dd,
             curve = curve,
+            charges = closed.sumOf { it.charges },
         )
     }
 
-    /** Open trades whose stop or target has traded; each with its exit price and reason. */
-    fun exits(trades: List<PaperTrade>, quotes: Map<String, DeskPayload>, nowMillis: Long): List<PaperTrade> =
-        trades.filter { it.open }.mapNotNull { t ->
-            val q = quotes[t.symbol] ?: return@mapNotNull null
-            val ltp = q.ltp?.takeIf { it > 0 } ?: return@mapNotNull null
-            val stamp = q.timestampMillis ?: nowMillis
-            if (stamp < t.openedAtMillis) return@mapNotNull null
-            val sameDay = istDay(stamp) == istDay(t.openedAtMillis)
-            val low = if (sameDay) ltp else minOf(ltp, q.dayLow ?: ltp)
-            val high = if (sameDay) ltp else maxOf(ltp, q.dayHigh ?: ltp)
-            val stopHit = t.stop?.let { if (t.long) low <= it else high >= it } == true
-            val targetHit = t.target?.let { if (t.long) high >= it else low <= it } == true
-            when {
-                stopHit -> t.copy(exit = if (sameDay) ltp else stopFill(t, q), closedAtMillis = nowMillis, exitReason = "Stop")
-                targetHit -> t.copy(exit = if (sameDay) ltp else t.target, closedAtMillis = nowMillis, exitReason = "Target")
-                else -> null
-            }
+    /**
+     * Every trade carried forward to the latest quotes: waiting orders filled, trailing stops
+     * pulled up, stops and targets closed, intraday positions squared off.
+     */
+    fun advance(trades: List<PaperTrade>, quotes: Map<String, DeskPayload>, nowMillis: Long): List<PaperTrade> = trades.map { t ->
+        val q = quotes[t.symbol]
+        val ltp = q?.ltp?.takeIf { it > 0 }
+        val stamp = q?.timestampMillis ?: nowMillis
+        when {
+            !t.open || q == null || ltp == null || stamp < t.openedAtMillis -> t
+            // A quote read on a shut day is the last session's, which may predate the trade.
+            MarketClock.phase(stamp) == MarketPhase.WEEKEND -> t
+            t.pending -> fill(t, q, ltp, stamp)
+            else -> carry(t, q, ltp, stamp, nowMillis)
         }
+    }
+
+    private fun fill(t: PaperTrade, q: DeskPayload, ltp: Double, stamp: Long): PaperTrade {
+        // Before the open a quote still carries yesterday's range, which came before the order.
+        if (minuteOfDay(stamp) < OPEN_MINUTE) return t
+        val sawOpen = istDay(stamp) > istDay(t.openedAtMillis) || minuteOfDay(t.openedAtMillis) < OPEN_MINUTE
+        val open = q.dayOpen?.takeIf { sawOpen && it > 0 }
+        val price = if (t.limit == null) {
+            if (open == null && MarketClock.phase(stamp) != MarketPhase.OPEN) return t
+            slipped(open ?: ltp, buying = t.long)
+        } else {
+            val reach = if (t.long) (if (sawOpen) minOf(ltp, q.dayLow ?: ltp) else ltp) else (if (sawOpen) maxOf(ltp, q.dayHigh ?: ltp) else ltp)
+            // Through the limit, not merely at it: others were in the queue first.
+            if (if (t.long) reach >= t.limit else reach <= t.limit) return t
+            open?.let { if (t.long) minOf(it, t.limit) else maxOf(it, t.limit) } ?: t.limit
+        }
+        return t.copy(pending = false, entry = price, openedAtMillis = stamp, best = price, worst = price)
+    }
+
+    private fun carry(t: PaperTrade, q: DeskPayload, ltp: Double, stamp: Long, nowMillis: Long): PaperTrade {
+        val sameDay = istDay(stamp) == istDay(t.openedAtMillis)
+        if (t.intraday && !sameDay) {
+            // The app slept through the square-off; the close it missed is the nearest price to it.
+            return t.copy(exit = slipped(q.previousClose?.takeIf { it > 0 } ?: ltp, buying = !t.long), closedAtMillis = squareOffAt(t.openedAtMillis), exitReason = "Square-off")
+        }
+        val ranged = !sameDay && minuteOfDay(stamp) >= OPEN_MINUTE
+        val low = if (ranged) minOf(ltp, q.dayLow ?: ltp) else ltp
+        val high = if (ranged) maxOf(ltp, q.dayHigh ?: ltp) else ltp
+        val stopHit = t.stop?.let { if (t.long) low <= it else high >= it } == true
+        val targetHit = t.target?.let { if (t.long) high >= it else low <= it } == true
+        val best = if (t.long) maxOf(t.best ?: t.entry, high) else minOf(t.best ?: t.entry, low)
+        val worst = if (t.long) minOf(t.worst ?: t.entry, low) else maxOf(t.worst ?: t.entry, high)
+        val seen = t.copy(best = best, worst = worst)
+        return when {
+            stopHit -> {
+                val price = slipped(if (ranged) stopFill(t, q) else ltp, buying = !t.long)
+                seen.copy(exit = price, closedAtMillis = nowMillis, exitReason = if (t.trail != null) "Trailing stop" else "Stop", best = t.best ?: t.entry, worst = price)
+            }
+            targetHit -> seen.copy(exit = if (ranged) t.target else ltp, closedAtMillis = nowMillis, exitReason = "Target")
+            t.intraday && minuteOfDay(stamp) >= SQUARE_OFF_MINUTE -> seen.copy(exit = slipped(ltp, buying = !t.long), closedAtMillis = nowMillis, exitReason = "Square-off")
+            t.trail != null -> {
+                val trailed = if (t.long) best - t.trail else best + t.trail
+                seen.copy(stop = t.stop?.let { if (t.long) maxOf(it, trailed) else minOf(it, trailed) } ?: trailed)
+            }
+            else -> seen
+        }
+    }
 
     /** A stop's fill on a later day: the stop, or the open when the price gapped past it. */
-    private fun stopFill(t: PaperTrade, q: DeskPayload): Double? {
-        val stop = t.stop ?: return null
+    private fun stopFill(t: PaperTrade, q: DeskPayload): Double {
+        val stop = t.stop!!
         val open = q.dayOpen?.takeIf { it > 0 } ?: return stop
         return if (t.long) minOf(stop, open) else maxOf(stop, open)
+    }
+
+    /** A market order's price: a little worse than the last trade, always. */
+    fun slipped(price: Double, buying: Boolean): Double = price * (if (buying) 1 + SLIPPAGE else 1 - SLIPPAGE)
+
+    /** Closes [shares] of an open trade at the market; the rest stays open as it was. */
+    fun close(trades: List<PaperTrade>, id: Long, shares: Int, price: Double, nowMillis: Long): List<PaperTrade> {
+        val t = trades.firstOrNull { it.id == id && it.open && !it.pending } ?: return trades
+        val exit = slipped(price, buying = !t.long)
+        val done = t.copy(exit = exit, closedAtMillis = nowMillis, exitReason = "Closed")
+        if (shares >= t.quantity || shares < 1) return trades.map { if (it.id == id) done else it }
+        val sold = done.copy(id = trades.maxOf { it.id } + 1, quantity = shares)
+        return trades.map { if (it.id == id) it.copy(quantity = t.quantity - shares) else it } + sold
+    }
+
+    /** What the closed trades say about the trader, in plain words; empty until there are enough. */
+    fun lessons(trades: List<PaperTrade>): List<String> {
+        val closed = trades.filter { !it.open }
+        if (closed.size < MIN_LESSON_TRADES) return emptyList()
+        return buildList {
+            val gross = closed.sumOf { it.gross ?: 0.0 }
+            val costs = closed.sumOf { it.charges }
+            if (gross > 0 && costs > gross * 0.2) add(String.format(Locale.US, "Charges took %.0f%% of what you made before them. Fewer, bigger moves would keep more.", costs / gross * 100))
+            val winners = closed.filter { (it.realised ?: 0.0) > 0 }
+            val gave = winners.mapNotNull { t -> t.bestR?.let { best -> t.rMultiple?.let { best to it } } }
+            if (gave.size >= 3 && gave.map { it.first }.average() - gave.map { it.second }.average() >= 0.5) {
+                add(String.format(Locale.US, "Winners reached %+.1fR on average and you kept %+.1fR. A trailing stop may hold on to more.", gave.map { it.first }.average(), gave.map { it.second }.average()))
+            }
+            val turned = closed.filter { (it.realised ?: 0.0) <= 0 && (it.bestR ?: 0.0) >= 1.0 }
+            if (turned.size >= 2) add("${turned.size} losing trades were up 1R or more first. Consider moving the stop to your entry once a trade gets there.")
+            val early = closed.count { it.exitReason == "Closed" && (it.rMultiple ?: 0.0) in 0.0..0.5 }
+            if (early * 3 >= closed.size) add("$early of ${closed.size} trades were closed by hand for half an R or less. Small wins have to be very frequent to pay for full losses.")
+            val noStop = closed.count { it.stop == null }
+            if (noStop * 3 >= closed.size) add("$noStop of ${closed.size} trades had no stop, so nothing capped the loss.")
+        }
+    }
+
+    /** Closed trades as journal entries, so the journal's report reads them. Exits are net of charges. */
+    fun asJournal(trades: List<PaperTrade>): List<JournalEntry> = trades.filter { !it.open }.mapNotNull { t ->
+        val net = (t.realised ?: return@mapNotNull null) / t.quantity
+        JournalEntry(
+            id = t.id, symbol = t.symbol, setup = t.setup, long = t.long, entry = t.entry, stop = t.firstStop ?: return@mapNotNull null,
+            quantity = t.quantity, openedAtMillis = t.openedAtMillis, exit = if (t.long) t.entry + net else t.entry - net, closedAtMillis = t.closedAtMillis, mistakes = t.mistakes,
+        )
     }
 
     /** Shares that risk [riskRupees] between entry and stop, capped by [cash]. */
@@ -134,6 +263,8 @@ object PaperBook {
                 listOf(
                     t.id, t.symbol, if (t.long) "L" else "S", t.quantity, t.entry, t.stop ?: "", t.target ?: "", t.openedAtMillis,
                     t.setup.replace('|', '/').replace('\n', ' '), t.exit ?: "", t.closedAtMillis ?: "", t.exitReason.orEmpty(),
+                    if (t.pending) 1 else 0, t.limit ?: "", t.trail ?: "", if (t.intraday) 1 else 0, t.best ?: "", t.worst ?: "",
+                    t.note.replace('|', '/').replace('\n', ' '), t.firstStop ?: "", Mistake.encode(t.mistakes),
                 ).joinToString("|"),
             ).append('\n')
         }
@@ -162,6 +293,16 @@ object PaperBook {
                 exit = p[9].toDoubleOrNull(),
                 closedAtMillis = p[10].toLongOrNull(),
                 exitReason = p[11].ifBlank { null },
+                // Written since limit orders arrived; an older line ends above.
+                pending = p.getOrNull(12) == "1",
+                limit = p.getOrNull(13)?.toDoubleOrNull(),
+                trail = p.getOrNull(14)?.toDoubleOrNull(),
+                intraday = p.getOrNull(15) == "1",
+                best = p.getOrNull(16)?.toDoubleOrNull(),
+                worst = p.getOrNull(17)?.toDoubleOrNull(),
+                note = p.getOrNull(18).orEmpty(),
+                firstStop = if (p.size > 19) p[19].toDoubleOrNull() else p[5].toDoubleOrNull(),
+                mistakes = Mistake.decode(p.getOrNull(20)),
             )
         }
         return cash to trades
@@ -181,5 +322,9 @@ object PaperBook {
     fun rupees(v: Double): String = (if (v < 0) "−₹" else "₹") + String.format(Locale.US, "%,.0f", abs(v))
 
     private val IST: TimeZone = TimeZone.getTimeZone("Asia/Kolkata")
-    private fun istDay(millis: Long): Long = (millis + IST.getOffset(millis)) / 86_400_000L
+    internal fun istDay(millis: Long): Long = (millis + IST.getOffset(millis)) / 86_400_000L
+    private fun minuteOfDay(millis: Long): Int = ((millis + IST.getOffset(millis)) % 86_400_000L / 60_000L).toInt()
+
+    /** 3:20 in the afternoon of the day [millis] falls on. */
+    private fun squareOffAt(millis: Long): Long = istDay(millis) * 86_400_000L - IST.getOffset(millis) + SQUARE_OFF_MINUTE * 60_000L
 }

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -23,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.plan.JournalEntry
+import com.abhinavxt.newsforge.core.plan.Mistake
 import com.abhinavxt.newsforge.core.plan.SetupStats
 import com.abhinavxt.newsforge.ui.components.Eyebrow
 import com.abhinavxt.newsforge.ui.components.NfCard
@@ -53,11 +55,15 @@ fun JournalScreen(
     comparisons: List<com.abhinavxt.newsforge.core.plan.SetupComparison> = emptyList(),
     onClose: (Long, Double) -> Unit,
     onDelete: (Long) -> Unit,
+    onSetQuantity: (Long, Int) -> Unit = { _, _ -> },
+    onSetMistakes: (Long, Set<Mistake>) -> Unit = { _, _ -> },
     onOpenSymbol: (String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var closing by rememberSaveable { mutableStateOf<Long?>(null) }
+    var reviewing by rememberSaveable { mutableStateOf<Long?>(null) }
+    var resizing by rememberSaveable { mutableStateOf<Long?>(null) }
     val open = entries.filter { it.open }.sortedByDescending { it.openedAtMillis }
     val closed = entries.filter { !it.open }.sortedByDescending { it.closedAtMillis ?: 0L }
 
@@ -114,6 +120,7 @@ fun JournalScreen(
                 val mark = quotes[entry.symbol]?.ltp
                 TradeCard(entry, mark, onOpenSymbol) {
                     TextButton(onClick = { closing = entry.id }) { Text("Close") }
+                    TextButton(onClick = { resizing = entry.id }) { Text("Shares") }
                     TextButton(onClick = { onDelete(entry.id) }) { Text("Delete") }
                 }
             }
@@ -121,10 +128,34 @@ fun JournalScreen(
             item(key = "closed-title") { SectionTitle("Closed", count = closed.size) }
             items(closed.take(100), key = { "closed-${it.id}" }) { entry ->
                 TradeCard(entry, null, onOpenSymbol) {
+                    TextButton(onClick = { reviewing = entry.id }) { Text("Review") }
                     TextButton(onClick = { onDelete(entry.id) }) { Text("Delete") }
                 }
             }
         }
+    }
+
+    entries.firstOrNull { it.id == reviewing }?.let { entry ->
+        AlertDialog(
+            onDismissRequest = { reviewing = null },
+            title = { Text("What did ${entry.symbol} teach you?") },
+            text = { Column { MistakeChips(entry.mistakes) { onSetMistakes(entry.id, it) } } },
+            confirmButton = { TextButton(onClick = { reviewing = null }) { Text("Done") } },
+        )
+    }
+
+    resizing?.let { id ->
+        val entry = entries.firstOrNull { it.id == id }
+        AmountDialog(
+            title = "${entry?.symbol.orEmpty()} shares",
+            hint = "Number of shares",
+            initial = entry?.quantity?.toDouble() ?: 0.0,
+            onDismiss = { resizing = null },
+            onSave = { shares ->
+                if (shares >= 1) onSetQuantity(id, shares.toInt())
+                resizing = null
+            },
+        )
     }
 
     closing?.let { id ->
@@ -157,7 +188,7 @@ private fun TradeCard(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    "${entry.symbol} · ${if (entry.long) "Long" else "Short"} ${entry.quantity}",
+                    "${entry.symbol} · ${if (entry.long) "Long" else "Short"} ${entry.quantity} shares",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                 )
@@ -186,6 +217,20 @@ private fun TradeCard(
             color = Chalk500,
             modifier = Modifier.padding(top = 4.dp),
         )
+        if (entry.mistakes.isNotEmpty()) Text(entry.mistakes.joinToString(" · ") { it.label }, style = MaterialTheme.typography.labelSmall, color = QuoteDown)
+        if (entry.open) {
+            Text(
+                "₹%,.0f invested · ".format(Locale.US, entry.entry * entry.quantity) + (mark?.let { "now %,.2f".format(Locale.US, it) } ?: "no live price yet"),
+                style = NumStyle, color = Chalk500, modifier = Modifier.padding(top = 4.dp),
+            )
+            mark?.let {
+                val profit = entry.pointsAt(it) * entry.quantity
+                Text(
+                    "${if (profit >= 0) "Up" else "Down"} ₹%,.0f (%+.2f%%)".format(Locale.US, kotlin.math.abs(profit), entry.pointsAt(it) / entry.entry * 100),
+                    style = NumStyle, fontWeight = FontWeight.Bold, color = if (profit >= 0) QuoteUp else QuoteDown,
+                )
+            }
+        }
         Row { actions() }
     }
 }

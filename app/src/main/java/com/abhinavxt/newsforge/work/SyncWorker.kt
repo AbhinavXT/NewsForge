@@ -68,6 +68,7 @@ class SyncWorker(
             syncDesk(container)
             // Before the refresh: a company listed this week should be taggable in the
             // articles this very sync is about to store, not in tomorrow's.
+            tolerate(TAG, "holidays") { container.holidayRepository.refresh() }
             tolerate(TAG, "company list") { container.instrumentRepository.refresh() }
             // The world feeds ride along only when due: every run is the market's
             // fifteen minutes, and eighty general-news feeds have no use for that pace.
@@ -88,6 +89,7 @@ class SyncWorker(
             // Tolerated: a notification that fails to post is not a failed sync, and
             // retrying the whole refresh would not help it.
             tolerate(TAG, "story alerts") { postStoryAlerts(container) }
+            tolerate(TAG, "link alerts") { checkLinks(container) }
             tolerate(TAG, "world alerts") {
                 postWorldKeywordAlerts(container, report.worldArrivals, firstSync = lastWorldSync == 0L)
             }

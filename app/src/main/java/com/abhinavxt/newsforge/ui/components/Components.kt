@@ -875,7 +875,7 @@ fun MarketStatusPill(nowMillis: Long, modifier: Modifier = Modifier) {
         MarketPhase.OPEN -> "Live" to QuoteUp
         MarketPhase.PRE_OPEN -> "Pre-open" to CatPolicy
         MarketPhase.POST_CLOSE -> "Closed" to Chalk500
-        MarketPhase.WEEKEND -> "Weekend" to Chalk500
+        MarketPhase.WEEKEND -> "Market shut" to Chalk500
     }
     Row(
         modifier

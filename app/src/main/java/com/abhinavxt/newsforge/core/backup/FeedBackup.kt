@@ -60,19 +60,23 @@ data class FeedMergeResult(
  */
 object FeedBackup {
 
-    const val VERSION: Int = 1
+    /** 2 added [BOOKS_KEY]; a build that reads only 1 refuses the file rather than dropping the trades. */
+    const val VERSION: Int = 2
 
     /** Envelope key, which doubles as the marker that this is one of our files. */
     const val VERSION_KEY: String = "newsforge"
 
     const val FEEDS_KEY: String = "feeds"
+
+    /** Trades and holdings, each as the text its own repository stores. */
+    const val BOOKS_KEY: String = "books"
     const val EXPORTED_AT_KEY: String = "exportedAt"
     const val MIME_TYPE: String = "application/json"
 
     fun fileName(atMillis: Long, zone: ZoneId = ZoneId.systemDefault()): String {
         val day = DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.US)
             .format(Instant.ofEpochMilli(atMillis).atZone(zone))
-        return "newsforge-feeds-$day.json"
+        return "newsforge-backup-$day.json"
     }
 
     fun toRecords(feeds: List<FeedRecord>): List<Map<String, String?>> = feeds.map { feed ->

@@ -581,7 +581,7 @@ internal fun AmountDialog(
     onDismiss: () -> Unit,
     onSave: (Double) -> Unit,
 ) {
-    var text by rememberSaveable { mutableStateOf(if (initial > 0) "%.0f".format(Locale.US, initial) else "") }
+    var text by rememberSaveable { mutableStateOf(if (initial > 0) (if (initial % 1.0 == 0.0) "%.0f" else "%.2f").format(Locale.US, initial) else "") }
     val value = text.trim().replace(",", "").ifEmpty { "0" }.toDoubleOrNull()?.takeIf { it >= 0 }
     AlertDialog(
         onDismissRequest = onDismiss,

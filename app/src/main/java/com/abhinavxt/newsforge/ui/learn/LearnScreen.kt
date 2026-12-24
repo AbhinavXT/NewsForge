@@ -116,6 +116,18 @@ object Lessons {
             "Results pillar: the last result's day and week move, and how often it rose after results.",
         ),
         Lesson(
+            "Materials, deals and partners", "Both",
+            "A company's price is tied to what it buys, what it sells and who it deals with. Company web draws those links for any stock.",
+            listOf(
+                "A cost that jumps squeezes margins until the company can raise its own prices. The profit hit usually shows a quarter or two later, because old stock is used up first.",
+                "The same material helps one stock and hurts another: crude up is good for a producer, bad for paint makers and airlines.",
+                "Size an order against the company. ₹500 crore is a year's work for one firm and a rounding error for another. Lowest bidder (L1) is not yet an order.",
+                "News about a customer can reach its supplier late. Cohen and Frazzini (2008) found buying suppliers after their customers' good news earned about 1.55% a month; a later working paper found the effect gone from large stocks and negative in 2005–2018. Treat it as a lead to check, not a system.",
+                "Compare every reaction with the Nifty's move that day, and look at several deals before calling it a habit.",
+            ),
+            "Not in the score: Company web is for understanding a stock, not ranking it.",
+        ),
+        Lesson(
             "Trend and momentum", "Both",
             "Winners tend to keep winning for a while. Over 3 to 12 months this is one of the best-documented patterns in markets (Jegadeesh and Titman, 1993).",
             listOf(

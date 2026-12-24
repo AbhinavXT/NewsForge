@@ -233,6 +233,8 @@ class ScansViewModel(
 
     fun setMorningDigest(enabled: Boolean) = preferences.setMorningDigest(enabled)
 
+    fun setPaperTrade(enabled: Boolean) = preferences.setPaperTrade(enabled)
+
     fun setCloseDigest(enabled: Boolean) = preferences.setCloseDigest(enabled)
 
     /**

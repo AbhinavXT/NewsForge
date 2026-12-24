@@ -1,6 +1,5 @@
 package com.abhinavxt.newsforge.core.rank
 
-import java.time.DayOfWeek
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalTime
@@ -108,16 +107,7 @@ object MarketSchedule {
     fun millisUntilNextSession(nowMillis: Long, zone: ZoneId = MarketClock.ZONE): Long =
         (nextSessionStartMillis(nowMillis, zone) - nowMillis).coerceAtLeast(0)
 
-    /**
-     * Trading holidays are still not modelled, so a holiday looks like a session.
-     *
-     * The cost is bounded and visible: the watch runs, every feed returns nothing new, and
-     * it stops at 15:45. Shipping a holiday calendar to avoid that would mean maintaining
-     * one, and a stale calendar fails in the worse direction — skipping a day that is
-     * actually trading.
-     */
-    private fun isTradingDay(day: ZonedDateTime): Boolean =
-        day.dayOfWeek != DayOfWeek.SATURDAY && day.dayOfWeek != DayOfWeek.SUNDAY
+    private fun isTradingDay(day: ZonedDateTime): Boolean = MarketClock.isTradingDay(day.toLocalDate())
 
     private const val MAX_LOOKAHEAD_DAYS = 8
 }

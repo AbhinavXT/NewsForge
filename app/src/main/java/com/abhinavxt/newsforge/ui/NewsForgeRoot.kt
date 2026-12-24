@@ -298,6 +298,7 @@ fun NewsForgeRoot(
         repository,
         instrumentRepository,
         context.contentResolver,
+        app.tradeBooks,
     )
 
     Scaffold(
@@ -442,6 +443,13 @@ fun NewsForgeRoot(
                                 if (tickerForgeApi.isConfigured) dossierViewModel.logTrade(plan, setup)
                             },
                             extraItems = {
+                                item(key = "web") {
+                                    com.abhinavxt.newsforge.ui.components.TonalButton(
+                                        "Materials, deals and partners",
+                                        onClick = { nav = Nav.push(nav, Detail.Web(detail.symbol)) },
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                                    )
+                                }
                                 item(key = "indicator-alerts") {
                                     com.abhinavxt.newsforge.ui.symbol.IndicatorAlertsCard(
                                         state = indicatorState,
@@ -599,6 +607,7 @@ fun NewsForgeRoot(
                             onLoadOptions = scansViewModel::loadOptions,
                             onSetMorningDigest = scansViewModel::setMorningDigest,
                             onSetCloseDigest = scansViewModel::setCloseDigest,
+                            onSetPaperTrade = scansViewModel::setPaperTrade,
                             onOpenSymbol = pushSymbol,
                             onBack = { Nav.pop(nav)?.let { nav = it } },
                         )
@@ -763,6 +772,8 @@ fun NewsForgeRoot(
                                     com.abhinavxt.newsforge.ui.tools.Tool.ASK -> Detail.Ask
                                     com.abhinavxt.newsforge.ui.tools.Tool.PORTFOLIO -> Detail.Portfolio
                                     com.abhinavxt.newsforge.ui.tools.Tool.FLOWS -> Detail.Flows
+                                    com.abhinavxt.newsforge.ui.tools.Tool.WEB -> Detail.Web()
+                                    com.abhinavxt.newsforge.ui.tools.Tool.REPLAY -> Detail.Replay
                                     com.abhinavxt.newsforge.ui.tools.Tool.PAPER -> Detail.Paper()
                                 }
                                 nav = Nav.push(nav, next)
@@ -910,6 +921,56 @@ fun NewsForgeRoot(
                         onBack = { Nav.pop(nav)?.let { nav = it } },
                     )
 
+                    is Detail.Web -> if (detail.symbol.isBlank()) {
+                        com.abhinavxt.newsforge.ui.links.StockWebSearchScreen(
+                            search = { symbolDirectory.search(it, 12) },
+                            alerts = app.alertPreferences.linkAlerts,
+                            onSetAlerts = { app.alertPreferences.linkAlerts = it },
+                            onOpenMaterial = { nav = Nav.push(nav, Detail.MaterialUsers(it.name)) },
+                            onOpen = { nav = Nav.push(nav, Detail.Web(it)) },
+                            onBack = { Nav.pop(nav)?.let { nav = it } },
+                        )
+                    } else {
+                        val webViewModel: com.abhinavxt.newsforge.ui.links.StockWebViewModel = viewModel(
+                            key = "web-${detail.symbol}",
+                            factory = com.abhinavxt.newsforge.ui.links.StockWebViewModel.factory(app.stockWebRepository, detail.symbol),
+                        )
+                        val webState by webViewModel.state.collectAsStateWithLifecycle()
+                        com.abhinavxt.newsforge.ui.links.StockWebScreen(
+                            symbol = detail.symbol,
+                            state = webState,
+                            onRefresh = webViewModel::refresh,
+                            onOpenWeb = { nav = Nav.push(nav, Detail.Web(it)) },
+                            onOpenMaterial = { nav = Nav.push(nav, Detail.MaterialUsers(it.name)) },
+                            onOpenPeers = { nav = Nav.push(nav, Detail.Peers(detail.symbol)) },
+                            onOpenSymbol = pushSymbol,
+                            // Google News links are redirects the reader cannot follow.
+                            onOpenLink = { link ->
+                                if (link.contains("news.google.com")) Links.open(context, link) else openLink(link)
+                            },
+                            onBack = { Nav.pop(nav)?.let { nav = it } },
+                        )
+                    }
+
+                    is Detail.MaterialUsers -> {
+                        val material = com.abhinavxt.newsforge.core.links.Material.entries.firstOrNull { it.name == detail.material }
+                        if (material != null) {
+                            com.abhinavxt.newsforge.ui.links.MaterialUsersScreen(
+                                material, app.stockWebRepository,
+                                onOpenWeb = { nav = Nav.push(nav, Detail.Web(it)) },
+                                onBack = { Nav.pop(nav)?.let { nav = it } },
+                            )
+                        }
+                    }
+
+                    is Detail.Peers -> com.abhinavxt.newsforge.ui.links.PeersScreen(
+                        detail.symbol, app.stockWebRepository,
+                        onOpenWeb = { nav = Nav.push(nav, Detail.Web(it)) },
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                    )
+
+                    is Detail.Replay -> com.abhinavxt.newsforge.ui.paper.ReplayScreen(app, onBack = { Nav.pop(nav)?.let { nav = it } })
+
                     is Detail.Flows -> {
                         val flowsViewModel: com.abhinavxt.newsforge.ui.flows.FlowsViewModel = viewModel(
                             factory = com.abhinavxt.newsforge.ui.flows.FlowsViewModel.factory(app.flowsRepository),
@@ -974,6 +1035,13 @@ fun NewsForgeRoot(
                         val journal by tradingPreferences.journal.collectAsStateWithLifecycle()
                         val exchangeQuotes by quoteRepository.quotes().collectAsStateWithLifecycle()
                         val deskQuotes by deskRepository.latestQuotes().collectAsStateWithLifecycle(emptyMap())
+                        val openLogged = remember(journal) { journal.filter { it.open }.map { it.symbol }.toSet() }
+                        LaunchedEffect(openLogged) {
+                            while (openLogged.isNotEmpty()) {
+                                runCatching { quoteRepository.refreshLive(openLogged) }
+                                kotlinx.coroutines.delay(60_000)
+                            }
+                        }
                         val setupStats = remember(journal) { com.abhinavxt.newsforge.core.plan.Journal.stats(journal) }
                         val tracked by tradingPreferences.tracked.collectAsStateWithLifecycle()
                         val liveRecords by remember(tracked) {
@@ -990,6 +1058,8 @@ fun NewsForgeRoot(
                             },
                             onClose = { id, price -> tradingPreferences.closeTrade(id, price, System.currentTimeMillis()) },
                             onDelete = tradingPreferences::deleteTrade,
+                            onSetQuantity = tradingPreferences::setQuantity,
+                            onSetMistakes = tradingPreferences::setMistakes,
                             onOpenSymbol = pushSymbol,
                             onBack = { Nav.pop(nav)?.let { nav = it } },
                         )
@@ -1400,6 +1470,10 @@ private val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, Str
                         is Detail.Ask -> add("${tab.name}:ASK:")
                         is Detail.Portfolio -> add("${tab.name}:PORTFOLIO:")
                         is Detail.Flows -> add("${tab.name}:FLOWS:")
+                        is Detail.Web -> add("${tab.name}:WEB:${detail.symbol}")
+                        is Detail.MaterialUsers -> add("${tab.name}:MATERIAL:${detail.material}")
+                        is Detail.Peers -> add("${tab.name}:PEERS:${detail.symbol}")
+                        is Detail.Replay -> add("${tab.name}:REPLAY:")
                         is Detail.Paper -> add("${tab.name}:PAPER:${detail.symbol.orEmpty()}")
                     }
                 }
@@ -1444,6 +1518,10 @@ private val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, Str
                 "ASK" -> Detail.Ask
                 "PORTFOLIO" -> Detail.Portfolio
                 "FLOWS" -> Detail.Flows
+                "WEB" -> Detail.Web(parts[2])
+                "MATERIAL" -> Detail.MaterialUsers(parts[2])
+                "PEERS" -> Detail.Peers(parts[2])
+                "REPLAY" -> Detail.Replay
                 "PAPER" -> Detail.Paper(parts[2].ifBlank { null })
                 else -> continue
             }

@@ -10,6 +10,9 @@ import com.abhinavxt.newsforge.core.funds.EtfQuote
 import com.abhinavxt.newsforge.core.funds.FundMatch
 import com.abhinavxt.newsforge.core.funds.FundRecord
 import com.abhinavxt.newsforge.core.funds.Funds
+import com.abhinavxt.newsforge.core.feed.FeedDates
+import com.abhinavxt.newsforge.core.links.Filing
+import com.abhinavxt.newsforge.core.links.cnbcCloses
 import com.abhinavxt.newsforge.core.market.GlobalCue
 import com.abhinavxt.newsforge.core.market.GlobalCues
 import com.abhinavxt.newsforge.data.net.ExtraJson
@@ -28,6 +31,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.net.URLEncoder
 import java.time.Instant
+import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
 /** Everything the insider screen shows for the followed list, fetched together. */
@@ -171,12 +175,53 @@ class MarketExtrasRepository(
         }
     }
 
+    // Company web
+
+    private val closesCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Map<LocalDate, Double>>>()
+
+    /** Two years of daily closes for one CNBC code; what it calls 1Y holds two. Null when it will not answer. */
+    suspend fun dailyCloses(code: String): Map<LocalDate, Double>? = withContext(Dispatchers.IO) {
+        closesCache[code]?.let { (at, held) -> if (clock() - at < CLOSES_MAX_AGE_MS) return@withContext held }
+        get("https://ts-api.cnbc.com/harmony/app/charts/1Y.json?symbol=${enc(code)}", nse = false)
+            ?.let { runCatching { cnbcCloses(ExtraJson.cnbcBars(it)) }.getOrNull() }
+            ?.takeIf { it.isNotEmpty() }
+            ?.also { closesCache[code] = clock() to it }
+    }
+
+    /** Everything one company told NSE in the last two years, or null when NSE will not answer. */
+    suspend fun filings(symbol: String): List<Filing>? = withContext(Dispatchers.IO) {
+        val today = Instant.ofEpochMilli(clock()).atZone(IST).toLocalDate()
+        val url = "$NSE_API/corporate-announcements?index=equities&symbol=${enc(symbol)}" +
+            "&from_date=${today.minusYears(2).format(DMY)}&to_date=${today.format(DMY)}"
+        get(url, nse = true)?.let { runCatching { ExtraJson.nseList(it) }.getOrNull() }?.mapNotNull { row ->
+            Filing(
+                atMillis = FeedDates.parse(row["an_dt"]) ?: return@mapNotNull null,
+                subject = row["desc"].orEmpty(),
+                // NSE's own summary of the attachment, on the few filings that have one.
+                text = row["voiceSummary"]?.takeIf { it.isNotBlank() } ?: row["attchmntText"].orEmpty(),
+                link = row["attchmntFile"]?.takeIf { it.startsWith("http") },
+            )
+        }
+    }
+
+    /** A filing's attached PDF, or null when it will not come. */
+    suspend fun document(url: String): ByteArray? = withContext(Dispatchers.IO) { get(url, nse = true, accept = "application/pdf,*/*") }
+
+    /** This year's days without a cash-market session, or null when NSE will not answer. */
+    suspend fun tradingHolidays(): Set<LocalDate>? = withContext(Dispatchers.IO) {
+        get("$NSE_API/holiday-master?type=trading", nse = true)?.let { bytes ->
+            runCatching { com.abhinavxt.newsforge.data.net.NseJson.rowsUnder(bytes, "CM") }.getOrNull()
+        }?.mapNotNull { row ->
+            row["tradingDate"]?.let { runCatching { LocalDate.parse(it, HOLIDAY_DATE) }.getOrNull() }
+        }?.toSet()
+    }
+
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
-    private suspend fun get(url: String, nse: Boolean): ByteArray? {
+    private suspend fun get(url: String, nse: Boolean, accept: String = JSON): ByteArray? {
         val result = try {
-            if (nse) fetcher.fetch(url = url, validators = null, referer = FeedFetcher.NSE_HOME, prime = true, accept = JSON)
-            else fetcher.fetch(url = url, validators = null, accept = JSON)
+            if (nse) fetcher.fetch(url = url, validators = null, referer = FeedFetcher.NSE_HOME, prime = true, accept = accept)
+            else fetcher.fetch(url = url, validators = null, accept = accept)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -198,12 +243,14 @@ class MarketExtrasRepository(
         const val CUE_GAP_MS = 5L * 60 * 1000
         const val ETF_GAP_MS = 5L * 60 * 1000
         const val FUND_MAX_AGE_MS = 6L * 60 * 60 * 1000
+        const val CLOSES_MAX_AGE_MS = 6L * 60 * 60 * 1000
         const val DAY_MS = 24L * 60 * 60 * 1000
         const val MAX_SYMBOLS = 30
         const val PER_SYMBOL = 4
         const val MAX_DISCLOSURES = 30
         const val PARALLEL = 4
         val IST: java.time.ZoneId = java.time.ZoneId.of("Asia/Kolkata")
+        val HOLIDAY_DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("dd-MMM-yyyy", java.util.Locale.ENGLISH)
         val DMY: DateTimeFormatter = DateTimeFormatter.ofPattern("dd-MM-yyyy")
     }
 }

@@ -57,6 +57,7 @@ class FeedManagerViewModel(
      * across a reinstall.
      */
     private val resolver: ContentResolver,
+    private val books: com.abhinavxt.newsforge.data.TradeBooks,
 ) : ViewModel() {
 
     private val testResult = MutableStateFlow<String?>(null)
@@ -168,12 +169,12 @@ class FeedManagerViewModel(
     fun exportTo(uri: Uri) {
         viewModelScope.launch {
             backupMessage.value = try {
-                val text = repository.exportFeeds()
+                val text = repository.exportFeeds(books.export())
                 withContext(Dispatchers.IO) {
                     resolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) }
                         ?: throw IOException("Could not write to the file you chose")
                 }
-                "Feed list backed up"
+                "Feeds, trades and holdings backed up"
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -196,7 +197,9 @@ class FeedManagerViewModel(
                     } ?: throw IOException("Could not read the file you chose")
                     bytes.toString(Charsets.UTF_8)
                 }
-                summarise(repository.importFeeds(text))
+                val feeds = repository.importFeeds(text)
+                val rows = books.restore(com.abhinavxt.newsforge.data.net.BackupJson.books(text))
+                "Feeds: ${summarise(feeds)}" + if (rows > 0) ". $rows trades and holdings added" else ""
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -222,15 +225,16 @@ class FeedManagerViewModel(
     }
 
     companion object {
-        /** Generous for a feed list, small enough that a mis-picked video fails fast. */
-        private const val MAX_BACKUP_BYTES = 2L * 1024 * 1024
+        /** Generous for feeds and years of trades, small enough that a mis-picked video fails fast. */
+        private const val MAX_BACKUP_BYTES = 8L * 1024 * 1024
 
         fun factory(
             repository: NewsRepository,
             instruments: InstrumentRepository,
             resolver: ContentResolver,
+            books: com.abhinavxt.newsforge.data.TradeBooks,
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { FeedManagerViewModel(repository, instruments, resolver) }
+            initializer { FeedManagerViewModel(repository, instruments, resolver, books) }
         }
     }
 
