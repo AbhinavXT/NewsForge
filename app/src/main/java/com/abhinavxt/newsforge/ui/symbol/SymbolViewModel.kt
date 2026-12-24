@@ -12,6 +12,7 @@ import com.abhinavxt.newsforge.core.notify.CompanyAlertLevel
 import com.abhinavxt.newsforge.core.notify.WatchTier
 import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.quote.Candle
+import com.abhinavxt.newsforge.core.quote.CandleInterval
 import com.abhinavxt.newsforge.core.quote.EventStudy
 import com.abhinavxt.newsforge.core.quote.EventStudyResult
 import com.abhinavxt.newsforge.core.quote.MarketBreadth
@@ -41,6 +42,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.catch
@@ -485,7 +487,7 @@ class SymbolViewModel(
         // Asked for on open rather than on first draw. The reply arrives on the desk's
         // next poll, which may be a minute away, so the request has to go out before the
         // reader has decided they want it.
-        requestHistory(ChartRange.Default)
+        requestHistory(ChartRange.Default.interval)
         // The exchange's full quote while the screen is open: VWAP, book and delivery
         // without the desk. Every half minute in the session, once otherwise.
         viewModelScope.launch {
@@ -525,8 +527,28 @@ class SymbolViewModel(
 
     fun setRange(selected: ChartRange) {
         range.value = selected
-        requestHistory(selected)
-        compareSymbol.value?.let { requestHistory(selected, it) }
+        requestHistory(selected.interval)
+        compareSymbol.value?.let { requestHistory(selected.interval, it) }
+    }
+
+    /** Every bar held at [interval], for the full-screen chart. */
+    fun allBars(interval: CandleInterval): kotlinx.coroutines.flow.Flow<List<Candle>> =
+        candleRepository.series(symbol, interval, candleRepository.keepMillis(interval))
+
+    /** Tops up [interval] for the full-screen chart; daily bars go back two years. */
+    fun loadBars(interval: CandleInterval) {
+        requestHistory(interval, backfill = true)
+        if (interval == CandleInterval.DAY) {
+            viewModelScope.launch {
+                try {
+                    candleRepository.deepDailyBars(symbol)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // The chart draws what is stored.
+                }
+            }
+        }
     }
 
     fun searchCompare(query: String) {
@@ -537,7 +559,7 @@ class SymbolViewModel(
     fun setCompare(other: String?) {
         compareSymbol.value = other
         compareQuery.value = ""
-        other?.let { requestHistory(range.value, it) }
+        other?.let { requestHistory(range.value.interval, it) }
     }
 
     fun addPriceAlert(kind: PriceAlertKind, threshold: Double) {
@@ -589,11 +611,13 @@ class SymbolViewModel(
      * [CandleRepository.request] is a no-op when the history on hand is already fresh, so
      * a second visit costs nothing.
      */
-    private fun requestHistory(selected: ChartRange, which: String = symbol) {
+    private fun requestHistory(interval: CandleInterval, which: String = symbol, backfill: Boolean = false) {
         viewModelScope.launch {
             try {
-                var asked = candleRepository.request(which, selected.interval)
-                if (selected.interval != ChartRange.YEAR.interval) {
+                // A month of five-minute bars once; the usual top-up when they are held.
+                val month = backfill && interval == CandleInterval.FIVE_MINUTE && allBars(interval).first().size < MONTH_BARS / 2
+                var asked = if (month) candleRepository.request(which, interval, MONTH_BARS) else candleRepository.request(which, interval)
+                if (interval != ChartRange.YEAR.interval) {
                     asked = candleRepository.request(which, ChartRange.YEAR.interval) || asked
                 }
                 if (asked) awaitReply()
@@ -687,6 +711,9 @@ class SymbolViewModel(
          * times over a couple of hundred peers.
          */
         private const val MAX_STUDIES = 20
+
+        /** Twenty sessions of five-minute bars; the desk sends up to 2,000. */
+        private const val MONTH_BARS = 1_500
 
         /**
          * How long to keep looking for the desk's reply, in steps.

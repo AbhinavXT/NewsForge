@@ -171,10 +171,11 @@ class FeedManagerViewModel(
             backupMessage.value = try {
                 val text = repository.exportFeeds(books.export())
                 withContext(Dispatchers.IO) {
-                    resolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) }
+                    // "wt": writing over a longer file must not leave its tail behind.
+                    resolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray()) }
                         ?: throw IOException("Could not write to the file you chose")
                 }
-                "Feeds, trades and holdings backed up"
+                "Feeds, trades, holdings and chart lines backed up"
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -199,7 +200,7 @@ class FeedManagerViewModel(
                 }
                 val feeds = repository.importFeeds(text)
                 val rows = books.restore(com.abhinavxt.newsforge.data.net.BackupJson.books(text))
-                "Feeds: ${summarise(feeds)}" + if (rows > 0) ". $rows trades and holdings added" else ""
+                "Feeds: ${summarise(feeds)}" + if (rows > 0) ". $rows trades, holdings and chart lines added" else ""
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

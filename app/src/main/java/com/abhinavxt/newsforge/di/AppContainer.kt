@@ -187,7 +187,7 @@ class AppContainer(context: Context) {
     }
 
     val tradeBooks: com.abhinavxt.newsforge.data.TradeBooks by lazy {
-        com.abhinavxt.newsforge.data.TradeBooks(paperRepository, scanPaperRepository, tradingPreferences, portfolioRepository, holdingsRepository)
+        com.abhinavxt.newsforge.data.TradeBooks(paperRepository, scanPaperRepository, tradingPreferences, portfolioRepository, holdingsRepository, chartPreferences)
     }
 
     val holidayRepository: com.abhinavxt.newsforge.data.HolidayRepository by lazy {

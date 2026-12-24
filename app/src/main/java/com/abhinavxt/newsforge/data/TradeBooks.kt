@@ -1,12 +1,13 @@
 package com.abhinavxt.newsforge.data
 
-/** Everything the reader has recorded about their own trades, for the backup file. */
+/** Everything the reader has recorded about their own trades, and their chart lines, for the backup file. */
 class TradeBooks(
     private val paper: PaperRepository,
     private val scanPaper: PaperRepository,
     private val trading: TradingPreferences,
     private val portfolio: PortfolioRepository,
     private val holdings: HoldingsRepository,
+    private val charts: ChartPreferences,
 ) {
     fun export(): Map<String, String> = mapOf(
         "paper" to paper.export(),
@@ -14,6 +15,7 @@ class TradeBooks(
         "journal" to trading.exportJournal(),
         "portfolio" to portfolio.export(),
         "holdings" to holdings.export(),
+        "chartLines" to charts.exportDrawings(),
     )
 
     /** Merges, never replaces, like the feeds; returns how many rows were new. */
@@ -24,6 +26,7 @@ class TradeBooks(
             "journal" -> trading.restoreJournal(raw)
             "portfolio" -> portfolio.restore(raw)
             "holdings" -> holdings.restore(raw)
+            "chartLines" -> charts.restoreDrawings(raw)
             else -> 0
         }
     }

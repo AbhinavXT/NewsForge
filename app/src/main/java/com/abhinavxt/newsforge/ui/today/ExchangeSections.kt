@@ -273,7 +273,8 @@ internal fun LazyListScope.dealItems(state: TodayUiState, onOpenSymbol: (String)
             if (mine.isNotEmpty()) "${mine.size} in your list, shown first. Then the largest by value." else "Largest by value. Over 0.5 % of a company's shares in a day is a bulk deal.",
         )
     }
-    items(shown, key = { "bulk-${it.symbol}-${it.client}-${it.buy}-${it.quantity}" }) { deal ->
+    // No key: a client can report the same quantity twice, and a repeated key crashes the list.
+    items(shown) { deal ->
         DealRow(deal) { onOpenSymbol(deal.symbol) }
     }
 }

@@ -198,7 +198,8 @@ private fun TradesList(book: InsiderBook?, noneFollowed: Boolean, onOpenSymbol: 
             }
         }
         item(key = "trades-title") { SectionTitle("Disclosures", count = trades.size) }
-        items(trades, key = { "t-${it.symbol}-${it.person}-${it.filedAtMillis}-${it.shares}" }) { t -> TradeCard(t, onOpenSymbol, onOpenLink) }
+        // No keys on filings: one can list the same person and share count twice, and a repeated key crashes the list.
+        items(trades) { t -> TradeCard(t, onOpenSymbol, onOpenLink) }
         val unread = book?.unread.orEmpty()
         if (unread.isNotEmpty()) {
             item(key = "unread-title") { SectionTitle("Not opened", count = unread.size) }
@@ -210,7 +211,7 @@ private fun TradesList(book: InsiderBook?, noneFollowed: Boolean, onOpenSymbol: 
                     modifier = Modifier.padding(horizontal = ScreenGutter),
                 )
             }
-            items(unread.take(40), key = { "u-${it.symbol}-${it.filedAtMillis}-${it.xmlUrl}" }) { f ->
+            items(unread.take(40)) { f ->
                 NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 3.dp), onClick = { f.htmlUrl?.let(onOpenLink) }) {
                     Text("${f.symbol} · ${f.regulation}", style = MaterialTheme.typography.bodyMedium)
                     Eyebrow(when_(f.filedAtMillis))
@@ -286,7 +287,7 @@ private fun SastList(
                 )
             }
         }
-        items(deals.take(150), key = { "s-${it.symbol}-${it.acquirer}-${it.filedAtMillis}-${it.shares}" }) { d -> SastCard(d, onOpenSymbol, onOpenLink) }
+        items(deals.take(150)) { d -> SastCard(d, onOpenSymbol, onOpenLink) }
     }
 }
 

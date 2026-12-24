@@ -364,7 +364,7 @@ internal fun DeskSignalsCard(
     showSymbol: Boolean = false,
     onOpenSymbol: ((String) -> Unit)? = null,
 ) {
-    val time = SimpleDateFormat("EEE HH:mm", Locale.getDefault())
+    val time = SimpleDateFormat("EEE HH:mm", androidx.compose.ui.platform.LocalConfiguration.current.locales[0])
     NfCard(modifier = modifier, rail = CatPolicy) {
         Eyebrow(if (showSymbol) "Desk signals" else "What the desk noticed")
         signals.forEach { s ->

@@ -871,7 +871,7 @@ private fun BackupRow(
             color = MaterialTheme.colorScheme.onSurface,
         )
         Text(
-            text = "Save your feeds, journal, paper trades and holdings to a file, or merge one back in. Anyone with the file can read them. " +
+            text = "Save your feeds, journal, paper trades, holdings and chart lines to a file, or merge one back in. Anyone with the file can read them. " +
                 "Restoring adds and updates; it never deletes.",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

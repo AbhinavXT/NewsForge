@@ -96,6 +96,7 @@ fun SymbolScreen(
     state: SymbolUiState,
     chart: SymbolChartState,
     onSetRange: (ChartRange) -> Unit,
+    onOpenChart: () -> Unit,
     /** The chart's indicators; null draws the default set, not editable. */
     chartSettings: com.abhinavxt.newsforge.data.ChartPreferences? = null,
     onSetTier: (WatchTier?) -> Unit,
@@ -191,6 +192,7 @@ fun SymbolScreen(
                             symbol = state.symbol,
                             settings = chartSettings,
                             onSetRange = onSetRange,
+                            onOpenChart = onOpenChart,
                             compareRow = {
                                 CompareRow(
                                     symbol = state.symbol,
@@ -412,6 +414,7 @@ private fun ChartSection(
     symbol: String,
     settings: com.abhinavxt.newsforge.data.ChartPreferences?,
     onSetRange: (ChartRange) -> Unit,
+    onOpenChart: () -> Unit,
     compareRow: @Composable () -> Unit = {},
 ) {
     Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
@@ -430,6 +433,7 @@ private fun ChartSection(
         var editing by remember { mutableStateOf<com.abhinavxt.newsforge.core.ta.StudyInstance?>(null) }
 
         ChipStrip {
+            NfChip(label = "Full screen", selected = false, onClick = onOpenChart)
             if (settings != null) {
                 NfChip(label = "ƒx Indicators", selected = false, onClick = { picking = true }, count = studies.size)
             }

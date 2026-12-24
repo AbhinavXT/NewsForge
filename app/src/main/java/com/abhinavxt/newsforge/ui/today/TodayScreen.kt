@@ -250,7 +250,7 @@ fun TodayScreen(
             if (state.blockDeals.isEmpty()) {
                 item(key = "block-empty") { Note("None reported. The block windows are 08:45–09:00 and 14:05–14:20.") }
             }
-            items(state.blockDeals.take(10), key = { "block-${it.symbol}-${it.price}" }) { deal ->
+            items(state.blockDeals.take(10)) { deal ->
                 SymbolLine(
                     symbol = deal.symbol,
                     middle = "₹%,.1f cr".format(Locale.US, deal.valueRupees / 1e7),

@@ -1,8 +1,8 @@
 # Build and test every push to main and every pull request.
 #
 # Runs the same checks as a local pre-commit pass: the exhaustive-when guard, the JVM
-# unit tests (which include the migration-chain and schema-export checks), and a debug
-# build. The debug APK is kept as an artifact so a PR can be installed and tried.
+# unit tests (which include the migration-chain and schema-export checks), Android lint,
+# and a debug build. The debug APK is kept as an artifact so a PR can be installed and tried.
 name: CI
 
 on:
@@ -42,8 +42,8 @@ jobs:
       - name: Check exhaustive whens
         run: python3 tools/check_exhaustive_when.py
 
-      - name: Unit tests and debug build
-        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --stacktrace
+      - name: Unit tests, lint and debug build
+        run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --stacktrace
 
       - name: Upload test reports
         if: failure()

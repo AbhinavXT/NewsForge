@@ -10,3 +10,6 @@
 #-keepclassmembers class fqcn.of.javascript.interface.for.webview {
 #   public *;
 #}
+
+# OpenTelemetry, which the Anthropic SDK brings in, is marked with this build-time annotation; nothing loads it.
+-dontwarn com.google.auto.value.AutoValue

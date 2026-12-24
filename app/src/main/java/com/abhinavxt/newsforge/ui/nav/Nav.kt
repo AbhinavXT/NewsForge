@@ -17,6 +17,9 @@ enum class Tab(val label: String) {
 sealed interface Detail {
     data class Symbol(val symbol: String) : Detail
 
+    /** One company's chart over the whole screen, with drawing tools. */
+    data class Chart(val symbol: String) : Detail
+
     /** The sector rollup. Carries nothing: it summarises the whole stored window. */
     data object Sectors : Detail
 

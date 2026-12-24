@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,6 +40,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextMeasurer
@@ -52,8 +54,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.abhinavxt.newsforge.core.plan.ChartMark
 import com.abhinavxt.newsforge.core.quote.Candle
+import com.abhinavxt.newsforge.core.ta.ChartBars
+import com.abhinavxt.newsforge.core.ta.ChartDrawing
+import com.abhinavxt.newsforge.core.ta.ChartPoint
 import com.abhinavxt.newsforge.core.ta.ChartStudies
+import com.abhinavxt.newsforge.core.ta.ChartType
 import com.abhinavxt.newsforge.core.ta.Placement
 import com.abhinavxt.newsforge.core.ta.SeriesStyle
 import com.abhinavxt.newsforge.core.ta.StudyContext
@@ -76,11 +83,13 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.roundToInt
 
 /** One study as drawn: its definition, inputs, output and colour shift. */
 private class Drawn(
@@ -95,6 +104,24 @@ private class Drawn(
 
 /** A value on the right-hand scale; only the last price is drawn solid, the rest tinted. */
 private data class Tag(val y: Float, val label: String, val color: Color, val solid: Boolean = false)
+
+/**
+ * What the full-screen chart adds: it fills its space, takes a [type] and the reader's
+ * lines, and lets the price scale be dragged. [onTap] gets the spot tapped and the line
+ * there, if any.
+ */
+class FullChart(
+    val type: ChartType,
+    val drawings: List<ChartDrawing>,
+    val selected: ChartDrawing?,
+    /** The first point of a trend line still waiting for its second. */
+    val pending: ChartPoint?,
+    /** Open trades' prices. */
+    val marks: List<ChartMark> = emptyList(),
+    /** The selected line, dragged to somewhere new. */
+    val onMove: (ChartDrawing) -> Unit = {},
+    val onTap: (ChartPoint, ChartDrawing?) -> Unit,
+)
 
 /** A pane's vertical extent on the canvas, in pixels. */
 private data class Band(val top: Float, val bottom: Float) {
@@ -143,6 +170,8 @@ fun StudyChart(
     overlayStart: Int = 0,
     priceHeight: Dp = 300.dp,
     paneHeight: Dp = 112.dp,
+    /** Set on the full-screen chart; [modifier] must then bound the height. */
+    full: FullChart? = null,
     onStudyClick: (StudyInstance) -> Unit = {},
 ) {
     if (candles.size < 2) return
@@ -160,7 +189,7 @@ fun StudyChart(
     }
     val overlays = drawn.filter { it.def.placement == Placement.OVERLAY }
     val foot = drawn.firstOrNull { it.def.placement == Placement.PRICE_FOOT }
-    val panes = drawn.filter { it.def.placement == Placement.PANE }
+    val allPanes = drawn.filter { it.def.placement == Placement.PANE }
     val maxOffset = drawn.flatMap { d -> d.result.series.map { it.offset } }.maxOrNull() ?: 0
 
     // Viewport: how many bars span the plot, and how far back from the newest it has
@@ -172,9 +201,13 @@ fun StudyChart(
 
     val density = LocalDensity.current
     val axisW = with(density) { 62.dp.toPx() }
-    val priceH = with(density) { priceHeight.toPx() }
-    val paneH = with(density) { paneHeight.toPx() }
     val dateH = with(density) { 24.dp.toPx() }
+    // Full screen, the panes share the lower half and the price takes the rest; the ones
+    // that would be too short to read (a phone on its side) are left out.
+    var boxH by remember { mutableFloatStateOf(0f) }
+    val panes = if (full == null) allPanes else allPanes.take(((boxH - dateH) / 2 / with(density) { 56.dp.toPx() }).toInt().coerceAtLeast(0))
+    val paneH = with(density) { paneHeight.toPx() }.let { if (full == null || panes.isEmpty()) it else min(it, (boxH - dateH) / 2 / panes.size) }
+    val priceH = if (full == null) with(density) { priceHeight.toPx() } else boxH - dateH - paneH * panes.size
     val totalH = priceH + paneH * panes.size + dateH
 
     val measurer = rememberTextMeasurer()
@@ -203,10 +236,66 @@ fun StudyChart(
     val first = floor(end - span).toInt().coerceAtLeast(0)
     val last = ceil(end).toInt().coerceAtMost(lastIdx)
 
+    // The bars as drawn. Studies, tags and the header keep the real prices.
+    val shown = remember(candles, full?.type) { if (full?.type == ChartType.HEIKIN_ASHI) ChartBars.heikinAshi(candles) else candles }
+    // The price scale as last drawn (top, bottom), and the one the reader dragged it to.
+    val scale = remember { DoubleArray(2) }
+    var manual by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+
     var widthPx by remember { mutableFloatStateOf(1f) }
     val slot = (widthPx - axisW).coerceAtLeast(1f) / span
     fun xAt(i: Float): Float = (widthPx - axisW) - (end - i + 0.5f) * slot
     fun indexAt(x: Float): Int = (end - ((widthPx - axisW) - x) / slot + 0.5f).let { floor(it).toInt() }.coerceIn(0, lastIdx)
+
+    fun yOf(v: Double): Float = ((scale[0] - v) / (scale[0] - scale[1]) * priceH).toFloat()
+    /** Where a drawing's ends fall on screen, null when it is older than the bars; a level spans the plot. */
+    fun ends(drawing: ChartDrawing): Pair<Offset, Offset>? {
+        val d = drawing.from(candles.first().openTimeMillis) ?: return null
+        val b = d.b ?: return Offset(0f, yOf(d.a.price)) to Offset(widthPx - axisW, yOf(d.a.price))
+        fun spot(p: ChartPoint): Offset {
+            val i = candles.binarySearchBy(p.atMillis) { it.openTimeMillis }
+            return Offset(xAt((if (i >= 0) i else (-i - 2).coerceAtLeast(0)).toFloat()), yOf(p.price))
+        }
+        return spot(d.a) to spot(b)
+    }
+    val grab = with(density) { 20.dp.toPx() }
+    /** The selected line while a finger is moving it; saved when the finger lifts. */
+    var moving by remember { mutableStateOf<ChartDrawing?>(null) }
+    val lines = full?.drawings.orEmpty().map { d -> moving?.takeIf { d == full?.selected } ?: d }
+    fun barOf(p: ChartPoint): Int = candles.binarySearchBy(p.atMillis) { it.openTimeMillis }.let { if (it >= 0) it else (-it - 2).coerceAtLeast(0) }
+    /** What a drag from this spot would move: the selected line by one end, or all of it. */
+    val grabbed by rememberUpdatedState { at: Offset ->
+        full?.selected?.from(candles.first().openTimeMillis)?.let { d ->
+            val (a, b) = ends(d) ?: return@let null
+            when {
+                d.b != null && (at - b).getDistance() <= grab -> { by: Offset -> d.copy(b = shifted(d.b, by, candles, barOf(d.b), slot, scale, priceH)) }
+                d.b != null && (at - a).getDistance() <= grab -> { by: Offset -> d.copy(a = shifted(d.a, by, candles, barOf(d.a), slot, scale, priceH)) }
+                distanceToLine(at, d, a, b, ::yOf, widthPx - axisW) <= grab -> { by: Offset ->
+                    // Stopped at the first and last bar as one, so the line keeps its slope.
+                    val bars = listOfNotNull(d.a, d.b).map { barOf(it) }
+                    val x = by.x.coerceIn(-bars.min() * slot, (lastIdx - bars.max()) * slot)
+                    d.copy(
+                        a = shifted(d.a, Offset(x, by.y), candles, barOf(d.a), slot, scale, priceH),
+                        b = d.b?.let { shifted(it, Offset(x, by.y), candles, barOf(it), slot, scale, priceH) },
+                    )
+                }
+                else -> null
+            }
+        }
+    }
+    val onMoved by rememberUpdatedState { moving?.let { full?.onMove?.invoke(it) }; moving = null }
+    val onTap by rememberUpdatedState { at: Offset ->
+        when {
+            full == null || at.y >= priceH -> cross = null
+            at.x > widthPx - axisW -> manual = null
+            else -> {
+                cross = null
+                val spot = ChartPoint(candles[indexAt(at.x)].openTimeMillis, scale[0] - at.y / priceH * (scale[0] - scale[1]))
+                val near = full.drawings.mapNotNull { d -> ends(d)?.let { (a, b) -> d to distanceToLine(at, d, a, b, ::yOf, widthPx - axisW) } }.minByOrNull { it.second }
+                full.onTap(spot, near?.takeIf { it.second <= grab }?.first)
+            }
+        }
+    }
 
     val focus = cross?.let { indexAt(it.x) } ?: last.coerceAtLeast(0)
 
@@ -224,13 +313,17 @@ fun StudyChart(
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(with(density) { totalH.toDp() })
-                .pointerInput(candles.size, panes.size) {
+                .then(
+                    if (full == null) Modifier.height(with(density) { totalH.toDp() })
+                    else Modifier.weight(1f).onSizeChanged { boxH = it.height.toFloat() },
+                )
+                .pointerInput(candles.size, panes.size, full != null, priceH) {
                     val slop = viewConfiguration.touchSlop
                     awaitEachGesture {
                         val down0 = awaitFirstDown(requireUnconsumed = false)
-                        var mode = 0 // 1 pan, 2 crosshair, 3 zoom
+                        var mode = 0 // 1 pan, 2 crosshair, 3 zoom, 4 price scale, 5 a drawn line
                         var tapped = false
+                        val move = grabbed(down0.position)
                         // Until the finger moves, lifts or a second one lands; holding still past
                         // the long-press timeout is the crosshair.
                         val decided = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
@@ -242,7 +335,15 @@ fun StudyChart(
                                 when {
                                     ev.changes.count { it.pressed } >= 2 -> { mode = 3; settled = true }
                                     !c.pressed -> { tapped = true; settled = true }
-                                    d.getDistance() > slop -> { mode = if (abs(d.x) > abs(d.y)) 1 else -1; settled = true }
+                                    d.getDistance() > slop -> {
+                                        mode = when {
+                                            full != null && down0.position.x > size.width - axisW -> 4
+                                            move != null -> 5
+                                            full != null || abs(d.x) > abs(d.y) -> 1
+                                            else -> -1
+                                        }
+                                        settled = true
+                                    }
                                 }
                             }
                             true
@@ -251,7 +352,7 @@ fun StudyChart(
                             mode = 2
                             cross = down0.position
                         }
-                        if (tapped) { cross = null; return@awaitEachGesture }
+                        if (tapped) { onTap(down0.position); return@awaitEachGesture }
                         if (mode == -1) return@awaitEachGesture
                         var lastDist = 0f
                         while (true) {
@@ -274,16 +375,30 @@ fun StudyChart(
                                     val dx = c.positionChange().x
                                     val w = (size.width - axisW).coerceAtLeast(1f)
                                     back = (back + dx / (w / span)).coerceIn(-span * 0.5f, max(0f, lastIdx - MIN_BARS / 2f))
+                                    // A scale the reader set stays put, so it can be moved up and down too.
+                                    manual?.let { (top, bottom) ->
+                                        val dy = c.positionChange().y / priceH * (top - bottom)
+                                        manual = top + dy to bottom + dy
+                                    }
+                                }
+                                4 -> {
+                                    val (top, bottom) = manual ?: (scale[0] to scale[1])
+                                    val mid = (top + bottom) / 2
+                                    val half = (top - bottom) / 2 * exp(c.positionChange().y / priceH * 2.0)
+                                    manual = mid + half to mid - half
                                 }
                                 2 -> cross = c.position
+                                5 -> moving = move?.invoke(c.position - down0.position)
                             }
                             c.consume()
                         }
+                        if (mode == 5) onMoved()
                     }
                 },
         ) {
             Canvas(Modifier.fillMaxWidth().height(with(density) { totalH.toDp() })) {
                 widthPx = size.width
+                if (priceH <= 0f) return@Canvas // Not measured yet.
                 val plotW = size.width - axisW
                 val priceBand = Band(0f, priceH)
                 val paneBands = panes.indices.map { Band(priceH + it * paneH, priceH + (it + 1) * paneH) }
@@ -292,7 +407,7 @@ fun StudyChart(
                 // ---- price scale ----
                 var hi = Double.NEGATIVE_INFINITY
                 var lo = Double.POSITIVE_INFINITY
-                for (i in first..last) { hi = max(hi, candles[i].high); lo = min(lo, candles[i].low) }
+                for (i in first..last) { hi = max(hi, shown[i].high); lo = min(lo, shown[i].low) }
                 // Overlays may widen the scale, but by at most half the candles' own range
                 // each way: a band still settling from a volatile stretch would otherwise
                 // squash the bars into a strip.
@@ -305,6 +420,7 @@ fun StudyChart(
                         hi = max(hi, min(v, capHi)); lo = min(lo, max(v, capLo))
                     }
                 }
+                full?.marks?.forEach { m -> if (m.price in capLo..capHi) { hi = max(hi, m.price); lo = min(lo, m.price) } }
                 // The comparison, anchored to the first bar on screen it has a price for.
                 var compareScale = 0.0
                 if (compare.isNotEmpty()) {
@@ -321,8 +437,10 @@ fun StudyChart(
                 val padV = ((hi - lo) * 0.08).takeIf { it > 0 } ?: (hi * 0.01)
                 // Room under the candles for the volume bars, as terminals leave it.
                 val footShare = if (foot != null) 0.2 else 0.0
-                val pTop = hi + padV
-                val pBottom = lo - padV - (hi - lo + 2 * padV) * footShare / (1 - footShare)
+                val pTop = manual?.first ?: (hi + padV)
+                val pBottom = manual?.second ?: (lo - padV - (hi - lo + 2 * padV) * footShare / (1 - footShare))
+                scale[0] = pTop
+                scale[1] = pBottom
                 fun py(v: Double): Float = (priceBand.top + (pTop - v) / (pTop - pBottom) * priceBand.height).toFloat()
 
                 // ---- grids ----
@@ -330,7 +448,7 @@ fun StudyChart(
                 for (band in listOf(priceBand) + paneBands) {
                     for ((i, _) in dateTicks) drawLine(grid, Offset(xAt(i.toFloat()), band.top), Offset(xAt(i.toFloat()), band.bottom), 1f)
                 }
-                val priceTicks = niceTicks(pBottom.coerceAtLeast(lo - padV), pTop, 6)
+                val priceTicks = niceTicks(if (manual == null) pBottom.coerceAtLeast(lo - padV) else pBottom, pTop, 6)
                 for (t in priceTicks) drawLine(grid, Offset(0f, py(t)), Offset(plotW, py(t)), 1f)
                 for (b in paneBands) drawLine(grid.copy(alpha = 1f), Offset(0f, b.top), Offset(size.width, b.top), 1.5f)
                 drawLine(grid, Offset(plotW, 0f), Offset(plotW, dateTop), 1f)
@@ -356,7 +474,7 @@ fun StudyChart(
                     for (d in overlays) {
                         d.result.fills.forEach { fill -> drawFill(d.result.series[fill.upper], d.result.series[fill.lower], first, last, ::xAt, ::py, tone(fill.toneAbove, d.shift), tone(fill.toneBelow, d.shift)) }
                     }
-                    drawCandlesIn(candles, first, last, slot, ::xAt, ::py, up, down)
+                    drawCandlesIn(shown, first, last, slot, ::xAt, ::py, up, down, full?.type ?: ChartType.CANDLES, palette[0])
                     for (d in overlays) for (s in d.result.series) drawSeries(s, first, last, slot, ::xAt, ::py, tone(s.tone, d.shift))
                     if (compareScale > 0) {
                         val path = Path()
@@ -382,6 +500,30 @@ fun StudyChart(
                             }
                         }
                     }
+                    full?.marks?.forEach { m ->
+                        val color = markColor(m, up, down, palette[1])
+                        drawLine(color, Offset(0f, py(m.price)), Offset(plotW, py(m.price)), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 8f)))
+                        val label = measurer.measure(m.label, axisStyle.copy(color = color, fontWeight = FontWeight.Bold))
+                        drawText(label, topLeft = Offset(4.dp.toPx(), py(m.price) - label.size.height))
+                    }
+                    lines.forEach { d ->
+                        val (a, b) = ends(d) ?: return@forEach
+                        val on = d == full?.selected || d == moving
+                        val width = (if (on) 2.5f else 1.5f).dp.toPx()
+                        if (d.fib) {
+                            val left = min(a.x, b.x)
+                            drawLine(palette[0].copy(alpha = 0.5f), a, b, 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f)))
+                            for ((ratio, price) in d.fibLevels()) {
+                                drawLine(palette[0], Offset(left, py(price)), Offset(plotW, py(price)), width / 1.5f)
+                                val label = measurer.measure("$ratio  ${formatPrice(price)}", axisStyle.copy(fontSize = 9.sp, color = palette[0]))
+                                drawText(label, topLeft = Offset(max(left, 0f) + 4f, py(price) - label.size.height))
+                            }
+                        } else {
+                            drawLine(palette[0], a, b, width)
+                        }
+                        if (on && d.b != null) for (p in listOf(a, b)) drawCircle(palette[0], 5.dp.toPx(), p)
+                    }
+                    full?.pending?.let { p -> ends(ChartDrawing(p, p))?.let { drawCircle(palette[0], 5.dp.toPx(), it.first) } }
                     // Last price rule.
                     val lastBar = candles[lastIdx]
                     val lastColor = if (lastBar.close >= lastBar.open) up else down
@@ -450,6 +592,12 @@ fun StudyChart(
                 foot?.let { f ->
                     val v = f.result.series.first().values.getOrNull(last)
                     if (v != null) tags += Tag(priceBand.bottom - 8.dp.toPx(), formatVolume(v), tone(f.result.series.first().tones?.getOrNull(last) ?: Tone.UP).copy(alpha = 1f))
+                }
+                full?.marks?.forEach { m ->
+                    if (py(m.price) in priceBand.top..priceBand.bottom) tags += Tag(py(m.price), formatPrice(m.price), markColor(m, up, down, palette[1]))
+                }
+                lines.forEach { d ->
+                    if (d.b == null && py(d.a.price) in priceBand.top..priceBand.bottom) tags += Tag(py(d.a.price), formatPrice(d.a.price), palette[0])
                 }
                 val taken = drawTags(measurer, tagStyle, tags, plotW, size.width, priceBand)
                 for (t in priceTicks) {
@@ -629,6 +777,30 @@ private fun studyPalette(): List<Color> {
 
 private const val MIN_BARS = 10
 
+private fun markColor(m: ChartMark, up: Color, down: Color, entry: Color): Color = when (m.kind) {
+    ChartMark.Kind.ENTRY -> entry
+    ChartMark.Kind.STOP -> down
+    ChartMark.Kind.TARGET -> up
+}
+
+/** [p], which sits on bar [bar], moved [by] pixels: whole bars sideways, any price up or down. */
+private fun shifted(p: ChartPoint, by: Offset, candles: List<Candle>, bar: Int, slot: Float, scale: DoubleArray, priceH: Float) = ChartPoint(
+    candles[(bar + (by.x / slot).roundToInt()).coerceIn(0, candles.lastIndex)].openTimeMillis,
+    p.price - by.y / priceH * (scale[0] - scale[1]),
+)
+
+/** How far [at] is from a drawing with ends [a] and [b]; a retracement counts by its nearest level. */
+private fun distanceToLine(at: Offset, d: ChartDrawing, a: Offset, b: Offset, y: (Double) -> Float, right: Float): Float =
+    if (!d.fib) distanceToSegment(at, a, b)
+    else d.fibLevels().minOf { (_, price) -> distanceToSegment(at, Offset(min(a.x, b.x), y(price)), Offset(right, y(price))) }
+
+private fun distanceToSegment(p: Offset, a: Offset, b: Offset): Float {
+    val ab = b - a
+    val len = ab.getDistanceSquared()
+    val t = if (len == 0f) 0f else (((p.x - a.x) * ab.x + (p.y - a.y) * ab.y) / len).coerceIn(0f, 1f)
+    return (p - (a + ab * t)).getDistance()
+}
+
 private fun lastDefined(s: StudySeries, last: Int): Double? {
     for (i in (last - s.offset) downTo max(0, last - s.offset - 3)) s.values.getOrNull(i)?.let { return it }
     return null
@@ -637,14 +809,24 @@ private fun lastDefined(s: StudySeries, last: Int): Double? {
 private fun DrawScope.drawCandlesIn(
     candles: List<Candle>, first: Int, last: Int, slot: Float,
     x: (Float) -> Float, y: (Double) -> Float, up: Color, down: Color,
+    type: ChartType, lineColor: Color,
 ) {
-    if (slot < 2.5f) {
+    if (last < first) return
+    val asLine = type == ChartType.LINE || type == ChartType.AREA
+    if (slot < 2.5f || asLine) {
         val path = Path()
         for (i in first..last) {
             val px = x(i.toFloat()); val py = y(candles[i].close)
             if (i == first) path.moveTo(px, py) else path.lineTo(px, py)
         }
-        drawPath(path, if (candles[last].close >= candles[first].close) up else down, style = Stroke(1.5f))
+        val color = if (asLine) lineColor else if (candles[last].close >= candles[first].close) up else down
+        drawPath(path, color, style = Stroke(if (asLine) 1.5.dp.toPx() else 1.5f))
+        if (type == ChartType.AREA) {
+            path.lineTo(x(last.toFloat()), size.height)
+            path.lineTo(x(first.toFloat()), size.height)
+            path.close()
+            drawPath(path, lineColor.copy(alpha = 0.12f))
+        }
         return
     }
     val body = (slot * 0.7f).coerceAtLeast(1f)
@@ -652,8 +834,22 @@ private fun DrawScope.drawCandlesIn(
         val c = candles[i]
         val color = if (c.close >= c.open) up else down
         val cx = x(i.toFloat())
-        drawLine(color, Offset(cx, y(c.high)), Offset(cx, y(c.low)), max(1f, slot * 0.1f))
+        val wick = max(1f, slot * 0.1f)
         val top = min(y(c.open), y(c.close))
+        if (type == ChartType.BARS) {
+            drawLine(color, Offset(cx, y(c.high)), Offset(cx, y(c.low)), wick)
+            drawLine(color, Offset(cx - body / 2f, y(c.open)), Offset(cx, y(c.open)), wick)
+            drawLine(color, Offset(cx, y(c.close)), Offset(cx + body / 2f, y(c.close)), wick)
+            continue
+        }
+        if (type == ChartType.HOLLOW && c.close >= c.open) {
+            val bottom = max(y(c.open), y(c.close))
+            drawLine(color, Offset(cx, y(c.high)), Offset(cx, top), wick)
+            drawLine(color, Offset(cx, bottom), Offset(cx, y(c.low)), wick)
+            drawRect(color, Offset(cx - body / 2f, top), Size(body, (bottom - top).coerceAtLeast(1f)), style = Stroke(wick))
+            continue
+        }
+        drawLine(color, Offset(cx, y(c.high)), Offset(cx, y(c.low)), wick)
         drawRect(color, Offset(cx - body / 2f, top), Size(body, abs(y(c.close) - y(c.open)).coerceAtLeast(1f)))
     }
 }

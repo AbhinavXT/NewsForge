@@ -242,6 +242,26 @@ fun NewsForgeRoot(
         Nav.pop(nav)?.let { nav = it }
     }
 
+    // Shared by a company's page and its full-screen chart: one key, so one instance.
+    val symbolModel: @Composable (String) -> SymbolViewModel = { symbol ->
+        viewModel(
+            key = "symbol-$symbol",
+            factory = SymbolViewModel.factory(
+                repository = repository,
+                deskRepository = deskRepository,
+                quoteRepository = quoteRepository,
+                candleRepository = candleRepository,
+                volumeHistoryRepository = volumeHistoryRepository,
+                priceHistoryRepository = priceHistoryRepository,
+                priceAlertRepository = priceAlertRepository,
+                directory = symbolDirectory,
+                symbol = symbol,
+                flags = marketDataRepository.tradeFlags(),
+                snapshots = marketDataRepository.snapshots(),
+            ),
+        )
+    }
+
     val pushSymbol: (String) -> Unit = { symbol -> nav = Nav.push(nav, Detail.Symbol(symbol)) }
     // The catch-up queue, as cluster ids, fixed when it starts. Saveable so a rotation
     // mid-session keeps the reader on the same card of the same pile.
@@ -312,10 +332,12 @@ fun NewsForgeRoot(
                     onPrevious = narrator::previous,
                     onStop = narrator::stop,
                 )
-                NavDock(
-                    selected = nav.tab,
-                    onSelect = { tab -> nav = Nav.selectTab(nav, tab) },
-                )
+                if (nav.current !is Detail.Chart) {
+                    NavDock(
+                        selected = nav.tab,
+                        onSelect = { tab -> nav = Nav.selectTab(nav, tab) },
+                    )
+                }
             }
         },
     ) { padding ->
@@ -341,22 +363,7 @@ fun NewsForgeRoot(
             Column(Modifier.fillMaxSize()) {
                 when (val detail = screen.detail) {
                     is Detail.Symbol -> {
-                        val symbolViewModel: SymbolViewModel = viewModel(
-                            key = "symbol-${detail.symbol}",
-                            factory = SymbolViewModel.factory(
-                                repository = repository,
-                                deskRepository = deskRepository,
-                                quoteRepository = quoteRepository,
-                                candleRepository = candleRepository,
-                                volumeHistoryRepository = volumeHistoryRepository,
-                                priceHistoryRepository = priceHistoryRepository,
-                                priceAlertRepository = priceAlertRepository,
-                                directory = symbolDirectory,
-                                symbol = detail.symbol,
-                                flags = marketDataRepository.tradeFlags(),
-                                snapshots = marketDataRepository.snapshots(),
-                            ),
-                        )
+                        val symbolViewModel = symbolModel(detail.symbol)
                         val exchangeLive by symbolViewModel.snapshotState.collectAsStateWithLifecycle()
                         val plannerLevels by symbolViewModel.plannerState.collectAsStateWithLifecycle()
                         val tradingSettings by tradingPreferences.settings.collectAsStateWithLifecycle()
@@ -401,6 +408,7 @@ fun NewsForgeRoot(
                             chartSettings = chartPreferences,
                             studies = symbolStudies,
                             onSetRange = symbolViewModel::setRange,
+                            onOpenChart = { nav = Nav.push(nav, Detail.Chart(detail.symbol)) },
                             onSetTier = symbolViewModel::setTier,
                             onSetAlertLevel = symbolViewModel::setAlertLevel,
                             onOpenStory = openStory,
@@ -969,6 +977,16 @@ fun NewsForgeRoot(
                         onBack = { Nav.pop(nav)?.let { nav = it } },
                     )
 
+                    is Detail.Chart -> com.abhinavxt.newsforge.ui.chart.FullChartScreen(
+                        detail.symbol, symbolModel(detail.symbol), chartPreferences,
+                        marks = com.abhinavxt.newsforge.core.plan.ChartMark.of(
+                            detail.symbol,
+                            tradingPreferences.journal.collectAsStateWithLifecycle().value,
+                            app.paperRepository.book.collectAsStateWithLifecycle().value.second,
+                        ),
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                    )
+
                     is Detail.Replay -> com.abhinavxt.newsforge.ui.paper.ReplayScreen(app, onBack = { Nav.pop(nav)?.let { nav = it } })
 
                     is Detail.Flows -> {
@@ -1443,6 +1461,7 @@ private val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, Str
                     // a symbol screen for a company with an empty name.
                     when (detail) {
                         is Detail.Symbol -> add("${tab.name}:SYMBOL:${detail.symbol}")
+                        is Detail.Chart -> add("${tab.name}:CHART:${detail.symbol}")
                         is Detail.Sectors -> add("${tab.name}:SECTORS:")
                         is Detail.Board -> add("${tab.name}:BOARD:")
                         is Detail.Scans -> add("${tab.name}:SCANS:")
@@ -1492,6 +1511,7 @@ private val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, Str
             // on a screen they never opened.
             val detail = when (parts[1]) {
                 "SYMBOL" -> Detail.Symbol(parts[2])
+                "CHART" -> Detail.Chart(parts[2])
                 "SECTORS" -> Detail.Sectors
                 "BOARD" -> Detail.Board
                 "SCANS" -> Detail.Scans

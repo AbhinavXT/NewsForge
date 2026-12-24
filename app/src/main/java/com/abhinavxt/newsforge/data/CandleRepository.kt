@@ -7,6 +7,7 @@ import com.abhinavxt.newsforge.core.desk.Candles
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.quote.CandleBatch
 import com.abhinavxt.newsforge.core.quote.CandleInterval
+import com.abhinavxt.newsforge.data.db.CANDLE_LIMIT
 import com.abhinavxt.newsforge.data.db.CandleDao
 import com.abhinavxt.newsforge.data.db.CandleEntity
 import kotlinx.coroutines.CoroutineDispatcher
@@ -85,15 +86,24 @@ class CandleRepository(
      * Bounded by [CandleInterval] rather than by a single window: a year of daily bars is
      * the point of the daily chart, and a year of one-minute bars is several hundred
      * thousand rows nobody will scroll.
+     *
+     * @param windowMillis how far back to read. The full-screen chart asks for all that is
+     *   kept; everyone else reads a few sessions of intraday bars.
      */
-    fun series(symbol: String, interval: CandleInterval): Flow<List<Candle>> {
+    fun series(
+        symbol: String,
+        interval: CandleInterval,
+        windowMillis: Long = if (interval.isIntraday) INTRADAY_KEEP_MS else DAILY_KEEP_MS,
+    ): Flow<List<Candle>> {
         val wanted = symbol.trim().uppercase()
         return ticks(WINDOW_TICK_MS, clock)
             .flatMapLatest { now ->
                 dao.observeSeries(
                     symbol = wanted,
                     interval = interval.wireName,
-                    since = now - keepMillis(interval),
+                    since = now - windowMillis,
+                    // The query reads oldest first, so a limit below the window drops today.
+                    limit = if (interval.isIntraday) INTRADAY_LIMIT else CANDLE_LIMIT,
                 )
             }
             .map { rows -> rows.map { it.toDomain() } }
@@ -340,12 +350,15 @@ class CandleRepository(
      * How much history is worth keeping, by bar size.
      *
      * Two years of daily bars so the 52-week range has a full window either side of
-     * today, and three sessions of intraday so yesterday's shape is still there to
-     * compare this morning against. Intraday bars are the ones that accumulate — a single
+     * today, a month of five-minute bars for the hourly chart, and three days of
+     * one-minute. Intraday bars are the ones that accumulate — a single
      * name at one-minute resolution is 375 rows a day — so they get the short lease.
      */
-    private fun keepMillis(interval: CandleInterval): Long =
-        if (interval.isIntraday) INTRADAY_KEEP_MS else DAILY_KEEP_MS
+    fun keepMillis(interval: CandleInterval): Long = when (interval) {
+        CandleInterval.DAY -> DAILY_KEEP_MS
+        CandleInterval.FIVE_MINUTE -> FIVE_MINUTE_KEEP_MS
+        CandleInterval.MINUTE -> INTRADAY_KEEP_MS
+    }
 
     /**
      * How stale the newest bar may be before a top-up is worth asking for.
@@ -362,6 +375,12 @@ class CandleRepository(
 
         const val DAILY_KEEP_MS = 2L * 365 * 24 * 60 * 60 * 1000
         const val INTRADAY_KEEP_MS = 3L * 24 * 60 * 60 * 1000
+
+        /** A month, so the 15-minute to hourly charts merged from these have a past. */
+        const val FIVE_MINUTE_KEEP_MS = 30L * 24 * 60 * 60 * 1000
+
+        /** Above a month of five-minute bars (about 1,700) and three days of one-minute (1,125). */
+        const val INTRADAY_LIMIT = 3_000
 
         /** A desk that has sent no intraday bars for this long is treated as off. */
         const val DESK_SILENT_MS = 30L * 60 * 1000
