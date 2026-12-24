@@ -13,9 +13,14 @@ class ScoreLedgerTest {
 
     @Test
     fun encodeDecodeRoundTripsAndSkipsJunk() {
-        val marks = listOf(ScoreMark("TCS", "2026-12-01", 72, Verdict.STRONG, 3500.5))
+        val marks = listOf(
+            ScoreMark("TCS", "2026-12-01", 72, Verdict.STRONG, 3500.5, mapOf(Pillar.TREND to 80, Pillar.NEWS to 40)),
+            ScoreMark("INFY", "2026-12-01", 50, Verdict.NEUTRAL, 1500.0),
+        )
         val text = ScoreLedger.encode(marks) + "\nbroken|line\nX|2026-12-01|50|NOPE|10"
         assertEquals(marks, ScoreLedger.decode(text))
+        // A line kept before pillars were recorded.
+        assertEquals(listOf(marks[1]), ScoreLedger.decode("INFY|2026-12-01|50|NEUTRAL|1500.00"))
     }
 
     @Test

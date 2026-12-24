@@ -8,10 +8,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -19,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -30,8 +33,14 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.abhinavxt.newsforge.R
 import com.abhinavxt.newsforge.core.research.BandOutcome
+import com.abhinavxt.newsforge.core.research.JudgedCall
 import com.abhinavxt.newsforge.core.research.LedgerReport
+import com.abhinavxt.newsforge.core.research.NewsLearning
+import com.abhinavxt.newsforge.core.research.NewsLesson
+import com.abhinavxt.newsforge.core.research.PredictionReport
+import com.abhinavxt.newsforge.core.research.PredictionReview
 import com.abhinavxt.newsforge.core.research.Verdict
+import com.abhinavxt.newsforge.data.BacktestRepository
 import com.abhinavxt.newsforge.data.StrengthRepository
 import com.abhinavxt.newsforge.ui.components.EmptyState
 import com.abhinavxt.newsforge.ui.components.Eyebrow
@@ -55,11 +64,14 @@ import java.util.Locale
 data class ScoreCheckUiState(
     val loading: Boolean = true,
     val report: LedgerReport? = null,
+    /** Each call right or wrong, and what they taught; null when the Nifty could not be read. */
+    val review: PredictionReport? = null,
+    val learning: Boolean = true,
     val error: String? = null,
 )
 
-class ScoreCheckViewModel(private val strengths: StrengthRepository) : ViewModel() {
-    private val state = MutableStateFlow(ScoreCheckUiState())
+class ScoreCheckViewModel(private val strengths: StrengthRepository, private val backtests: BacktestRepository) : ViewModel() {
+    private val state = MutableStateFlow(ScoreCheckUiState(learning = backtests.tuning.value.learning))
     val uiState: StateFlow<ScoreCheckUiState> = state.asStateFlow()
 
     init {
@@ -70,7 +82,10 @@ class ScoreCheckViewModel(private val strengths: StrengthRepository) : ViewModel
         state.update { it.copy(loading = true, error = null) }
         viewModelScope.launch {
             try {
-                state.value = ScoreCheckUiState(loading = false, report = strengths.report())
+                val report = strengths.report()
+                val review = strengths.review()
+                review?.let(backtests::learn)
+                state.update { it.copy(loading = false, report = report, review = review) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -82,13 +97,19 @@ class ScoreCheckViewModel(private val strengths: StrengthRepository) : ViewModel
     fun clear() {
         viewModelScope.launch {
             strengths.clearLedger()
+            backtests.forget()
             refresh()
         }
     }
 
+    fun setLearning(on: Boolean) {
+        backtests.setLearning(on)
+        state.update { it.copy(learning = on) }
+    }
+
     companion object {
-        fun factory(strengths: StrengthRepository): ViewModelProvider.Factory = viewModelFactory {
-            initializer { ScoreCheckViewModel(strengths) }
+        fun factory(strengths: StrengthRepository, backtests: BacktestRepository): ViewModelProvider.Factory = viewModelFactory {
+            initializer { ScoreCheckViewModel(strengths, backtests) }
         }
     }
 }
@@ -106,6 +127,7 @@ fun ScoreCheckScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     onOpenBacktest: () -> Unit = {},
+    onSetLearning: (Boolean) -> Unit = {},
 ) {
     var confirm by remember { mutableStateOf(false) }
     Scaffold(
@@ -164,6 +186,27 @@ fun ScoreCheckScreen(
                     }
                 }
                 item("verdict") { VerdictCard(r) }
+                if (state.review == null && !state.loading) {
+                    item("no-nifty") {
+                        Text(
+                            "Could not read the Nifty's closes, so calls cannot be judged right or wrong. Check again later.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Chalk500,
+                            modifier = Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+            }
+            state.review?.takeIf { it.news.isNotEmpty() }?.let { review ->
+                item("news-title") { SectionTitle("What news led to") }
+                item("news") { NewsCard(review.news) }
+            }
+            state.review?.takeIf { it.calls.isNotEmpty() }?.let { review ->
+                item("calls-title") { SectionTitle("Right or wrong") }
+                item("calls-summary") { CallsCard(review) }
+                items(review.calls.filter { it.call != 0 }.take(20)) { CallRow(it) }
+                item("learned-title") { SectionTitle("What it learned") }
+                item("learned") { LearnedCard(review, state.learning, onSetLearning) }
             }
             if (r != null && r.total > 0) {
                 item("clear") {
@@ -181,6 +224,133 @@ fun ScoreCheckScreen(
             text = { Text("The check starts again from nothing. This cannot be undone.") },
             confirmButton = { TextButton(onClick = { confirm = false; onClear() }) { Text("Clear", color = QuoteDown) } },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text("Keep") } },
+        )
+    }
+}
+
+@Composable
+private fun CallsCard(r: PredictionReport) {
+    val decided = r.right + r.wrong
+    NfCard(Modifier.padding(horizontal = ScreenGutter)) {
+        Text(
+            if (decided == 0) "No clear calls yet" else "%d right, %d wrong (%.0f%% right)".format(Locale.US, r.right, r.wrong, r.right * 100.0 / decided),
+            style = MaterialTheme.typography.titleSmall,
+        )
+        if (r.wrong > 0) {
+            Text(
+                "Later news explains ${r.wrongByNews} of the ${r.wrong} wrong ones.",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+        Text(
+            "Strong and Favourable should beat the Nifty over five sessions, Weak and Avoid should trail it. Within 1 point is too close to call.",
+            style = MaterialTheme.typography.bodySmall,
+            color = Chalk500,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun NewsCard(news: List<NewsLesson>) {
+    NfCard(Modifier.padding(horizontal = ScreenGutter)) {
+        for (n in news.take(8)) {
+            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
+                    Text(n.category.label, style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "%d cases, %.0f%% kept going".format(Locale.US, n.events, n.followRate * 100),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Chalk500,
+                    )
+                }
+                androidx.compose.foundation.layout.Column(horizontalAlignment = Alignment.End) {
+                    Text("%+.1f pts".format(Locale.US, n.follow), style = NumStyle)
+                    Text(
+                        when {
+                            n.multiplier != 1.0 -> "trust %+.0f%%".format(Locale.US, (n.multiplier - 1) * 100)
+                            n.events < NewsLearning.MIN_EVENTS -> "too few to learn"
+                            else -> "no clear pattern"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (n.multiplier > 1) QuoteUp else if (n.multiplier < 1) QuoteDown else Chalk500,
+                    )
+                }
+            }
+        }
+        Text(
+            "How far stocks kept moving the way the news pointed, against the Nifty, from the first close after it to five sessions later. " +
+                "Below zero, the move reversed. Kinds with a clear pattern count for more or less in the News part of the score.",
+            style = MaterialTheme.typography.bodySmall,
+            color = Chalk500,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+    }
+}
+
+@Composable
+private fun CallRow(c: JudgedCall) {
+    NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 3.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
+                Text("${c.mark.symbol} · ${c.mark.verdict.label} ${c.mark.score}", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "${c.why} · ${c.mark.day}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = when (c.correct) {
+                        true -> QuoteUp
+                        false -> QuoteDown
+                        null -> Chalk500
+                    },
+                )
+                c.headline?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Chalk500, maxLines = 2) }
+            }
+            androidx.compose.foundation.layout.Column(horizontalAlignment = Alignment.End) {
+                Text("%+.1f pts".format(Locale.US, c.excessPercent), style = NumStyle)
+                Text("against Nifty", style = MaterialTheme.typography.labelSmall, color = Chalk500)
+            }
+        }
+    }
+}
+
+@Composable
+private fun LearnedCard(r: PredictionReport, learning: Boolean, onSetLearning: (Boolean) -> Unit) {
+    val moved = r.lessons.filter { it.multiplier != 1.0 }.sortedByDescending { it.multiplier }
+    NfCard(Modifier.padding(horizontal = ScreenGutter)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Let results adjust the score", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            Switch(checked = learning, onCheckedChange = onSetLearning)
+        }
+        for (l in moved) {
+            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                Text(l.pillar.label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                Text(
+                    "weight %+.0f%% · %d checks".format(Locale.US, (l.multiplier - 1) * 100, l.checked),
+                    style = NumStyle,
+                    color = if (l.multiplier > 1) QuoteUp else QuoteDown,
+                )
+            }
+        }
+        if (moved.isEmpty()) {
+            val checked = r.lessons.maxOf { it.checked }
+            Text(
+                when {
+                    r.passedTest == false ->
+                        "New weights were tried but did no better on later scores, so they were turned down."
+                    checked < PredictionReview.MIN_CHECKS || r.days < PredictionReview.MIN_DAYS ->
+                        "Nothing yet. It needs ${PredictionReview.MIN_CHECKS} checked scores over ${PredictionReview.MIN_DAYS} days, then newer ones to test on; so far $checked usable scores, ${r.days} days."
+                    else -> "No part of the score has been clearly right or wrong and tested on newer scores yet, so every weight stays as it is."
+                },
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        Text(
+            "Parts of the score that matched what stocks did count for more, those that ran against it for less, by at most half, and only if that also works on newer scores it did not learn from. " +
+                "A window with fresh company news teaches half as much, because the score could not have seen it.",
+            style = MaterialTheme.typography.bodySmall,
+            color = Chalk500,
+            modifier = Modifier.padding(top = 6.dp),
         )
     }
 }

@@ -10,6 +10,8 @@
             it belongs to has been forgotten.
         -->
         <exclude domain="sharedpref" path="desk.xml"/>
+        <!-- The reader's Anthropic API key. -->
+        <exclude domain="sharedpref" path="assistant.xml"/>
     </cloud-backup>
     <device-transfer>
         <!--

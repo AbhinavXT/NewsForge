@@ -9,6 +9,8 @@ import com.abhinavxt.newsforge.core.quote.ResultsStory
 import com.abhinavxt.newsforge.core.quote.SymbolSnapshot
 import com.abhinavxt.newsforge.core.research.BuyStrength
 import com.abhinavxt.newsforge.core.research.Fundamentals
+import com.abhinavxt.newsforge.core.research.PredictionReport
+import com.abhinavxt.newsforge.core.research.PredictionReview
 import com.abhinavxt.newsforge.core.research.LedgerReport
 import com.abhinavxt.newsforge.core.research.ScoreLedger
 import com.abhinavxt.newsforge.core.research.ScoreMark
@@ -179,7 +181,7 @@ class StrengthRepository(
     suspend fun record(scores: List<Pair<BuyStrength, Double?>>) = withContext(Dispatchers.IO) {
         val day = ScoreLedger.dayOf(clock())
         val fresh = scores.mapNotNull { (s, price) ->
-            price?.takeIf { it > 0 }?.let { ScoreMark(s.symbol, day, s.score, s.verdict, it) }
+            price?.takeIf { it > 0 }?.let { ScoreMark(s.symbol, day, s.score, s.verdict, it, StrengthSnapshot.of(s, day).pillars) }
         }
         if (fresh.isEmpty()) return@withContext
         ledgerLock.withLock {
@@ -194,17 +196,38 @@ class StrengthRepository(
 
     /**
      * The ledger checked against daily bars. Bars come from the phone first and NSE after,
-     * a few at a time, for at most [MAX_CHECK_SYMBOLS] names with marks old enough to judge.
+     * a few at a time, for at most [MAX_CHECK_SYMBOLS] names.
      */
-    suspend fun report(): LedgerReport = coroutineScope {
+    suspend fun report(): LedgerReport {
         val marks = marks()
+        // Only marks old enough to judge need prices.
         val cutoff = ScoreLedger.dayOf(clock() - 6 * DAY_MS)
-        val symbols = marks.filter { it.day <= cutoff }.groupingBy { it.symbol }.eachCount()
+        return ScoreLedger.report(marks, barsFor(marks.filter { it.day <= cutoff }))
+    }
+
+    /**
+     * Each kept score judged against the Nifty and the news since, with what that teaches
+     * about the pillars; null when the Nifty's closes could not be read.
+     */
+    suspend fun review(): PredictionReport? {
+        val marks = marks()
+        val nifty = guard { market.indexYear("NIFTY 50") }.orEmpty()
+        if (nifty.isEmpty()) return null
+        // Every scored stock, however recent: old news about it can teach before its scores can.
+        val bars = barsFor(marks)
+        val stories = bars.keys.associateWith { s ->
+            guard { news.storiesForSymbol(s).first() }.orEmpty()
+                .map { StoryFact(it.article.publishedAt, it.article.title, it.article.category, it.article.outletCount) }
+        }
+        return withContext(Dispatchers.Default) { PredictionReview.report(marks, bars, nifty, stories, clock()) }
+    }
+
+    private suspend fun barsFor(marks: List<ScoreMark>): Map<String, List<Candle>> = coroutineScope {
+        val symbols = marks.groupingBy { it.symbol }.eachCount()
             .entries.sortedByDescending { it.value }.take(MAX_CHECK_SYMBOLS).map { it.key }
         val gate = Semaphore(PARALLEL)
-        val bars = symbols.map { s -> async { s to gate.withPermit { guard { candles.dailyBars(s) }.orEmpty() } } }
+        symbols.map { s -> async { s to gate.withPermit { guard { candles.dailyBars(s) }.orEmpty() } } }
             .awaitAll().toMap()
-        ScoreLedger.report(marks, bars)
     }
 
     private suspend fun <T> guard(block: suspend () -> T?): T? = try {

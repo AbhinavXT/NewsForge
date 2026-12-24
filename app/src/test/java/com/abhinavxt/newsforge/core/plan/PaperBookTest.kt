@@ -34,6 +34,16 @@ class PaperBookTest {
     }
 
     @Test
+    fun aGapPastTheStopFillsAtTheOpen() {
+        val nextDay = opened + 86_400_000L
+        val long = PaperBook.exits(listOf(trade), mapOf("INFY" to quote(91.0, 89.0, 92.0, nextDay).copy(dayOpen = 90.0)), nextDay).single()
+        assertEquals(90.0, long.exit!!, 1e-9)
+        val short = trade.copy(long = false, stop = 105.0, target = 90.0)
+        val covered = PaperBook.exits(listOf(short), mapOf("INFY" to quote(111.0, 109.0, 112.0, nextDay).copy(dayOpen = 110.0)), nextDay).single()
+        assertEquals(110.0, covered.exit!!, 1e-9)
+    }
+
+    @Test
     fun statsCountCashEquityAndR() {
         val closed = trade.copy(exit = 110.0, closedAtMillis = opened + 1)
         val open = trade.copy(id = 2, symbol = "TCS", entry = 200.0, stop = null)

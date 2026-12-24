@@ -73,6 +73,9 @@ class CandleRepository(
     /** Per symbol and size, when the exchange's line was last fetched. */
     private val intradayAskedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
+    /** Per symbol, when an alert last asked for a missing daily bar. */
+    private val dailyAskedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
     /** Whether the bars in hand are the desk's or the exchange's stand-ins. */
     val deskSilent: Boolean get() = clock() - deskIntradayAt > DESK_SILENT_MS
 
@@ -108,19 +111,33 @@ class CandleRepository(
      * Daily bars for one company now, fetching from [fallback] first when the phone holds
      * too few or they have gone stale. For research and ranking, which need an answer in
      * this call rather than a chart that fills in when the desk replies.
+     *
+     * @param upToLastClose also fetch when the last finished session is missing, at most
+     *   once an hour per symbol: for alerts, which compare today with the session before.
      */
-    suspend fun dailyBars(symbol: String, wanted: Int = 250): List<Candle> {
+    suspend fun dailyBars(symbol: String, wanted: Int = 250, upToLastClose: Boolean = false): List<Candle> {
         val key = symbol.trim().uppercase()
         val held = series(key, CandleInterval.DAY).first()
-        val stale = held.isEmpty() || clock() - held.last().openTimeMillis > HISTORY_STALE_MS
-        if (held.size >= wanted * 3 / 4 && !stale) return held
+        val oldest = if (upToLastClose) {
+            com.abhinavxt.newsforge.core.rank.MarketClock.lastCloseMillis(clock()) - DAY_MS
+        } else {
+            clock() - HISTORY_STALE_MS
+        }
+        fun enough(bars: List<Candle>) =
+            bars.isNotEmpty() && bars.size >= wanted * 3 / 4 && bars.last().openTimeMillis >= oldest
+        if (enough(held)) return held
+        if (upToLastClose) {
+            val now = clock()
+            if (now - (dailyAskedAt[key] ?: 0L) < DAILY_ASK_GAP_MS) return held
+            dailyAskedAt[key] = now
+        }
         // The desk first, as everywhere else: Kite's adjusted bars are the better ones.
         // Its answer arrives on the bridge, so give it a few seconds before asking NSE.
         if (request(key, CandleInterval.DAY)) {
             repeat(DESK_WAIT_STEPS) {
                 kotlinx.coroutines.delay(DESK_WAIT_STEP_MS)
                 val now = series(key, CandleInterval.DAY).first()
-                if (now.size >= wanted * 3 / 4 && clock() - now.last().openTimeMillis <= HISTORY_STALE_MS) return now
+                if (enough(now)) return now
             }
             withContext(ioDispatcher) { fetchFallback(key, defaultBars(CandleInterval.DAY)) }
         }
@@ -353,6 +370,8 @@ class CandleRepository(
 
         /** Daily bars this old (a long weekend plus a holiday) need topping up. */
         const val HISTORY_STALE_MS = 4L * 24 * 60 * 60 * 1000
+        private const val DAY_MS = 24L * 60 * 60 * 1000
+        private const val DAILY_ASK_GAP_MS = 60L * 60 * 1000
 
         /** Two years of sessions, less holidays. */
         const val DEEP_BARS = 480

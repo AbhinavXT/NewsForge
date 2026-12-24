@@ -74,13 +74,13 @@ class EarningsAndComparisonTest {
     }
 
     @Test
-    fun comparisonIsRebasedToStartTogetherAndHoldsThroughGaps() {
+    fun comparisonHoldsTheLastPriceThroughGaps() {
         val main = listOf(bar("2026-07-20", 200.0), bar("2026-07-21", 210.0), bar("2026-07-22", 220.0))
         val other = listOf(bar("2026-07-20", 50.0), bar("2026-07-22", 55.0)) // no bar on the 21st
 
-        val line = Comparison.rebased(main, other)
+        val line = Comparison.aligned(main, other)
 
-        assertEquals(listOf(200.0, 200.0, 220.0), line)
+        assertEquals(listOf(50.0, 50.0, 55.0), line)
         assertEquals(10.0, Comparison.lineChangePercent(line)!!, 1e-9)
         assertEquals(10.0, Comparison.changePercent(main)!!, 1e-9)
     }
@@ -90,7 +90,7 @@ class EarningsAndComparisonTest {
         val main = listOf(bar("2026-07-20", 200.0), bar("2026-07-21", 210.0), bar("2026-07-22", 231.0))
         val other = listOf(bar("2026-07-21", 50.0), bar("2026-07-22", 60.0))
 
-        assertEquals(listOf(null, 210.0, 252.0), Comparison.rebased(main, other))
-        assertEquals(main.map { null }, Comparison.rebased(main, emptyList()))
+        assertEquals(listOf(null, 50.0, 60.0), Comparison.aligned(main, other))
+        assertEquals(main.map { null }, Comparison.aligned(main, emptyList()))
     }
 }

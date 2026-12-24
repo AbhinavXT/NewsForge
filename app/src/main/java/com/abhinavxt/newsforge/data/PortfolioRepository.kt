@@ -28,6 +28,7 @@ class PortfolioRepository(context: Context) {
         return added
     }
 
+    @Synchronized
     fun clear() = write(emptyList())
 
     private fun write(trades: List<Trade>) {

@@ -104,6 +104,8 @@ class SyncWorker(
                 if (container.alertPreferences.strengthAlerts && container.alertPreferences.enabled) {
                     container.notifier.postStrengthChanges(sweep.changes)
                 }
+                // Once a day, with the sweep: judge the older scores and learn from them.
+                if (sweep.scored > 0) container.strengthRepository.review()?.let { container.backtestRepository.learn(it) }
             }
             tolerate(TAG, "widget") { com.abhinavxt.newsforge.widget.MarketWidget.refreshAll(applicationContext) }
             Log.i(

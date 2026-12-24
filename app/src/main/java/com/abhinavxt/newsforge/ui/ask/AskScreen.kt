@@ -73,7 +73,6 @@ data class AskUiState(
     val model: AssistantModel = AssistantModel.OPUS,
     /** Characters of data the assistant was given; shown so the reader knows what it sees. */
     val dataSize: Int = 0,
-    val dataAtMillis: Long? = null,
 )
 
 /**
@@ -97,7 +96,7 @@ class AskViewModel(private val app: AppContainer, private val clock: () -> Long 
 
     fun newChat() {
         data = null
-        state.update { it.copy(turns = emptyList(), error = null, dataSize = 0, dataAtMillis = null) }
+        state.update { it.copy(turns = emptyList(), error = null, dataSize = 0) }
     }
 
     fun ask(question: String) {
@@ -109,7 +108,7 @@ class AskViewModel(private val app: AppContainer, private val clock: () -> Long 
             try {
                 val base = data ?: snapshot().also {
                     data = it
-                    state.update { s -> s.copy(dataSize = it.length, dataAtMillis = clock()) }
+                    state.update { s -> s.copy(dataSize = it.length) }
                 }
                 // A stock named in the question gets its own detail, after the cached part.
                 val detail = stockDetail(q)
@@ -241,7 +240,7 @@ class AskViewModel(private val app: AppContainer, private val clock: () -> Long 
                     append("; RSI ${t.rsi?.let { String.format(Locale.US, "%.1f", it) } ?: "?"}; ATR ${t.atrPercent?.let { String.format(Locale.US, "%.1f%%", it) } ?: "?"}")
                     t.belowHighPercent?.let { append("; ${String.format(Locale.US, "%.1f", it)}% below 52-week high") }
                     append('\n')
-                    append("- Indicators now: ").append(IndicatorAlerts.context(bars)).append('\n')
+                    append("- Indicators now: ").append(IndicatorAlerts.context(IndicatorAlerts.withLive(bars, quote, clock()))).append('\n')
                 }
                 app.researchRepository.cachedFundamentals(symbol)?.let { f ->
                     append("- Fundamentals: m-cap ${f.marketCapCrore?.let { String.format(Locale.US, "₹%,.0f cr", it) } ?: "?"}, P/E ${f.pe ?: "?"}, ROE ${f.roe ?: "?"}%, ROCE ${f.roce ?: "?"}%")
@@ -287,7 +286,7 @@ fun AskScreen(state: AskUiState, vm: AskViewModel, onBack: () -> Unit, modifier:
                 subtitle = if (state.dataSize > 0) "Reading ${state.dataSize / 1000}k characters of your data" else "Answers from your market, holdings and news",
                 onBack = onBack,
                 actions = {
-                    if (state.turns.isNotEmpty()) IconCircleButton(R.drawable.ic_refresh, "New chat", onClick = vm::newChat)
+                    if (state.turns.isNotEmpty() && !state.thinking) IconCircleButton(R.drawable.ic_refresh, "New chat", onClick = vm::newChat)
                     IconCircleButton(R.drawable.ic_settings, "Assistant settings", onClick = { settings = !settings })
                 },
             )

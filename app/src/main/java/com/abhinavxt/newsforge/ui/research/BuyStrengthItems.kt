@@ -274,6 +274,17 @@ internal fun LazyListScope.strengthRecordItems(
                     color = Chalk500,
                 )
             }
+            val calls = tuning.record[s.verdict]
+            val confidence = tuning.confidence(s.verdict)
+            if (calls != null && confidence != null) {
+                Text(
+                    "The app's own %s calls were right %d of %d times against the Nifty over five sessions. Allowing for luck, about %.0f%% likely to be right.".format(
+                        Locale.US, s.verdict.label, calls.first, calls.first + calls.second, confidence * 100,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
             if (bucket != null) {
                 Text(
                     "In the %s backtest, scores of %d–%d went on to %s over %d sessions on average, rising %.0f%% of the time (%s against the whole list; %d cases).".format(

@@ -56,7 +56,8 @@ data class PaperStats(
  * An exit is checked against the last price on the day a trade was opened, since the day's
  * high and low may have come before the entry; on later days against the day's range too,
  * so a stop touched while the app slept still counts. When both stop and target sit inside
- * one day's range, the stop is assumed first: a paper book that flatters itself teaches the
+ * one day's range, the stop is assumed first, and a stop the market opened beyond fills at
+ * the open: a paper book that flatters itself teaches the
  * wrong lesson.
  */
 object PaperBook {
@@ -105,11 +106,18 @@ object PaperBook {
             val stopHit = t.stop?.let { if (t.long) low <= it else high >= it } == true
             val targetHit = t.target?.let { if (t.long) high >= it else low <= it } == true
             when {
-                stopHit -> t.copy(exit = if (sameDay) ltp else t.stop, closedAtMillis = nowMillis, exitReason = "Stop")
+                stopHit -> t.copy(exit = if (sameDay) ltp else stopFill(t, q), closedAtMillis = nowMillis, exitReason = "Stop")
                 targetHit -> t.copy(exit = if (sameDay) ltp else t.target, closedAtMillis = nowMillis, exitReason = "Target")
                 else -> null
             }
         }
+
+    /** A stop's fill on a later day: the stop, or the open when the price gapped past it. */
+    private fun stopFill(t: PaperTrade, q: DeskPayload): Double? {
+        val stop = t.stop ?: return null
+        val open = q.dayOpen?.takeIf { it > 0 } ?: return stop
+        return if (t.long) minOf(stop, open) else maxOf(stop, open)
+    }
 
     /** Shares that risk [riskRupees] between entry and stop, capped by [cash]. */
     fun sizeFor(entry: Double, stop: Double?, riskRupees: Double, cash: Double): Int {

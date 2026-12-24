@@ -4,10 +4,11 @@
     instead, so the two have to be kept in step.
 
     Everything is backed up except the desk preferences, which hold the ntfy access
-    token. Restoring a watchlist, mute list and feed configuration onto a new device is
+    token, and the assistant's, which hold the reader's Anthropic API key. Restoring a watchlist, mute list and feed configuration onto a new device is
     the whole value of having backup on; shipping a bearer token to Google Drive is not,
     and the app can ask for it again in one screen.
 -->
 <full-backup-content>
     <exclude domain="sharedpref" path="desk.xml"/>
+    <exclude domain="sharedpref" path="assistant.xml"/>
 </full-backup-content>

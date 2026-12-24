@@ -95,29 +95,41 @@ class FormulaTest {
     fun indicatorAlertFiresOnceWhenItTurnsTrue() {
         val flat = (0 until 30).map { bar(it, 100.0) }
         val alert = IndicatorAlert("a", "ABC", "Breakout", "close > high(20)", repeat = true, lastHeld = false)
-        val (quiet, none) = IndicatorAlerts.check(listOf(alert), mapOf("ABC" to flat), emptyMap(), 31 * day)
+        val (quiet, none) = IndicatorAlerts.check(listOf(alert), mapOf("ABC" to flat), emptyMap(), 30 * day)
         assertTrue(none.isEmpty())
         assertEquals(false, quiet.single().lastHeld)
 
         val broke = flat + bar(30, 110.0)
-        val (after, hits) = IndicatorAlerts.check(quiet, mapOf("ABC" to broke), emptyMap(), 31 * day)
+        val (after, hits) = IndicatorAlerts.check(quiet, mapOf("ABC" to broke), emptyMap(), 30 * day)
         assertEquals(1, hits.size)
         assertTrue(hits.single().readings.single().leftValue!! > 100)
         assertEquals(true, after.single().lastHeld)
         // Still true on the next check: no second ring.
-        val (_, again) = IndicatorAlerts.check(after, mapOf("ABC" to broke), emptyMap(), 31 * day)
+        val (_, again) = IndicatorAlerts.check(after, mapOf("ABC" to broke), emptyMap(), 30 * day)
         assertTrue(again.isEmpty())
+    }
+
+    @Test
+    fun aHeldLevelDoesNotRingAgainAfterANightWithoutTodaysBar() {
+        val bars = (0 until 30).map { bar(it, 100.0) }
+        val alert = IndicatorAlert("a", "ABC", "Breakout", "close > high(20)", lastHeld = true)
+        fun quote(at: Long) = mapOf("ABC" to DeskPayload(symbol = "ABC", kind = "quote", timestampMillis = at, ltp = 120.0))
+        // Evening: the quote is hours old and today's bar is not stored yet.
+        val (evening, _) = IndicatorAlerts.check(listOf(alert), mapOf("ABC" to bars), quote(30 * day), 30 * day + day / 4)
+        assertEquals(true, evening.single().lastHeld)
+        val (_, rings) = IndicatorAlerts.check(evening, mapOf("ABC" to bars), quote(31 * day), 31 * day)
+        assertTrue(rings.isEmpty())
     }
 
     @Test
     fun oneShotAlertDisarmsAndUnknownFirstStateDoesNotRing() {
         val bars = (0 until 30).map { bar(it, 100.0) } + bar(30, 110.0)
         val fresh = IndicatorAlert("b", "ABC", "x", "close > high(20)", repeat = false)
-        val (first, hits) = IndicatorAlerts.check(listOf(fresh), mapOf("ABC" to bars), emptyMap(), 31 * day)
+        val (first, hits) = IndicatorAlerts.check(listOf(fresh), mapOf("ABC" to bars), emptyMap(), 30 * day)
         assertTrue(hits.isEmpty())
         assertEquals(true, first.single().lastHeld)
         val armed = fresh.copy(lastHeld = false)
-        val (after, fired) = IndicatorAlerts.check(listOf(armed), mapOf("ABC" to bars), emptyMap(), 31 * day)
+        val (after, fired) = IndicatorAlerts.check(listOf(armed), mapOf("ABC" to bars), emptyMap(), 30 * day)
         assertEquals(1, fired.size)
         assertFalse(after.single().armed)
     }

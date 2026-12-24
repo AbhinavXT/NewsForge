@@ -17,8 +17,10 @@ class PaperRepository(context: Context) {
 
     fun openSymbols(): Set<String> = state.value.second.filter { it.open }.map { it.symbol }.toSet()
 
+    @Synchronized
     fun open(trade: PaperTrade) = write(state.value.first, state.value.second + trade)
 
+    @Synchronized
     fun close(id: Long, price: Double, atMillis: Long, reason: String = "Closed") = write(
         state.value.first,
         state.value.second.map { if (it.id == id && it.open) it.copy(exit = price, closedAtMillis = atMillis, exitReason = reason) else it },
@@ -35,8 +37,10 @@ class PaperRepository(context: Context) {
         return fresh
     }
 
+    @Synchronized
     fun delete(id: Long) = write(state.value.first, state.value.second.filterNot { it.id == id })
 
+    @Synchronized
     fun reset(startCash: Double) = write(startCash, emptyList())
 
     @Synchronized

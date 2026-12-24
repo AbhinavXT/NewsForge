@@ -287,7 +287,7 @@ internal suspend fun checkIndicatorAlerts(container: AppContainer) {
     val quotes = container.quoteRepository.quotes().value +
         container.deskRepository.latestQuotes().first()
     val bars = alerts.map { it.symbol }.distinct().associateWith { symbol ->
-        tolerate(TAG_QUOTES, "bars for $symbol") { container.candleRepository.dailyBars(symbol, 300) }.orEmpty()
+        tolerate(TAG_QUOTES, "bars for $symbol") { container.candleRepository.dailyBars(symbol, 300, upToLastClose = true) }.orEmpty()
     }
     val (next, hits) = com.abhinavxt.newsforge.core.scan.IndicatorAlerts.check(alerts, bars, quotes, System.currentTimeMillis())
     repo.applyCheck(next)
@@ -341,13 +341,15 @@ internal suspend fun checkPriceAlerts(container: AppContainer) {
         container.deskRepository.latestQuotes().first()
     val now = System.currentTimeMillis()
     val hits = PriceAlerts.check(rules, quotes, now)
-        .filter { alerts.markTriggered(it.rule.id, it.price) }
         .map { hit ->
             // RSI, MACD and the averages beside the price, so the buzz says what kind of move it is.
             val bars = tolerate(TAG_QUOTES, "alert context") { container.candleRepository.dailyBars(hit.rule.symbol, 300) }.orEmpty()
             val live = com.abhinavxt.newsforge.core.scan.IndicatorAlerts.withLive(bars, quotes[hit.rule.symbol], now)
             hit.copy(context = com.abhinavxt.newsforge.core.scan.IndicatorAlerts.context(live).ifEmpty { null })
         }
+        // Marked last: the bars above can take seconds, and a job stopped meanwhile would
+        // leave the alert spent without ever having rung.
+        .filter { alerts.markTriggered(it.rule.id, it.price) }
     container.notifier.postPriceAlerts(hits)
 }
 

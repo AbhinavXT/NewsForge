@@ -124,6 +124,9 @@ object IndicatorAlerts {
             val own = bars[alert.symbol] ?: return@map alert
             val quote = quotes[alert.symbol]
             val series = withLive(own, quote, nowMillis)
+            // Without a bar for today the formula would be judged on an older session, turn
+            // false overnight and ring again in the morning for the same event.
+            if (series.isEmpty() || istDay(series.last().openTimeMillis) < istDay(nowMillis)) return@map alert
             val now = holds(alert.formula, series) ?: return@map alert
             val rising = now && alert.lastHeld == false
             if (!rising) return@map alert.copy(lastHeld = now)

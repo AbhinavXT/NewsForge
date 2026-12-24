@@ -27,6 +27,8 @@ data class TaxYear(
     val longTermGain: Double,
     val shortTermTax: Double,
     val longTermTax: Double,
+    /** False when some of the year's sales fell under the rates before 23 July 2024. */
+    val currentRates: Boolean = true,
 ) {
     val tax: Double get() = shortTermTax + longTermTax
 }
@@ -57,6 +59,7 @@ object Portfolio {
     const val STCG_RATE = 0.20
     const val LTCG_RATE = 0.125
     const val LTCG_EXEMPT = 125_000.0
+    private val RATES_FROM: LocalDate = LocalDate.of(2024, 7, 23)
 
     // ---- Import ----
 
@@ -81,7 +84,7 @@ object Portfolio {
             val f = split(line)
             fun at(i: Int) = f.getOrNull(i)?.trim()?.trim('"').orEmpty()
             if (segment != null && at(segment).isNotEmpty() && !at(segment).equals("EQ", true)) return@mapNotNull null
-            val s = at(sym).uppercase(Locale.US).substringBefore('-').trim().takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val s = at(sym).uppercase(Locale.US).replace(SERIES_SUFFIX, "").trim().takeIf { it.isNotEmpty() } ?: return@mapNotNull null
             val d = parseDate(at(date)) ?: return@mapNotNull null
             val t = at(type).lowercase(Locale.US)
             val buy = when {
@@ -94,6 +97,9 @@ object Portfolio {
             Trade(s, d, buy, q, p)
         }.sortedWith(compareBy({ it.date }, { !it.buy }))
     }
+
+    /** NSE's series after a symbol, as in "INFY-EQ"; not the hyphen in BAJAJ-AUTO. */
+    private val SERIES_SUFFIX = Regex("-(EQ|BE|BZ|SM|ST)$")
 
     private fun split(line: String): List<String> {
         val out = ArrayList<String>()
@@ -163,6 +169,7 @@ object Portfolio {
 
     fun taxYears(realised: List<Realised>): List<TaxYear> = realised.groupBy { fyOf(it.sold) }.toSortedMap().map { (fy, rows) ->
         tax(fyLabel(fy), rows.filter { !it.longTerm }.sumOf { it.gain }, rows.filter { it.longTerm }.sumOf { it.gain })
+            .copy(currentRates = rows.none { it.sold.isBefore(RATES_FROM) })
     }
 
     /** Tax on one year's net gains, with set-off and the long-term exemption. */

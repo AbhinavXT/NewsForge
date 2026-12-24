@@ -20,12 +20,16 @@ class IndicatorAlertRepository(context: Context) {
 
     fun armedSymbols(): Set<String> = state.value.filter { it.armed }.map { it.symbol }.toSet()
 
+    @Synchronized
     fun add(alert: IndicatorAlert) = write(state.value.filterNot { it.id == alert.id } + alert)
 
+    @Synchronized
     fun remove(id: String) = write(state.value.filterNot { it.id == id })
 
+    @Synchronized
     fun rearm(id: String) = write(state.value.map { if (it.id == id) it.copy(armed = true, lastHeld = null) else it })
 
+    @Synchronized
     fun setRepeat(id: String, repeat: Boolean) = write(state.value.map { if (it.id == id) it.copy(repeat = repeat) else it })
 
     /**

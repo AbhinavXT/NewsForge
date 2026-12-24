@@ -865,13 +865,14 @@ fun NewsForgeRoot(
 
                     is Detail.ScoreCheck -> {
                         val scoreCheckViewModel: com.abhinavxt.newsforge.ui.research.ScoreCheckViewModel = viewModel(
-                            factory = com.abhinavxt.newsforge.ui.research.ScoreCheckViewModel.factory(strengthRepository),
+                            factory = com.abhinavxt.newsforge.ui.research.ScoreCheckViewModel.factory(strengthRepository, backtestRepository),
                         )
                         val check by scoreCheckViewModel.uiState.collectAsStateWithLifecycle()
                         com.abhinavxt.newsforge.ui.research.ScoreCheckScreen(
                             state = check,
                             onRefresh = scoreCheckViewModel::refresh,
                             onClear = scoreCheckViewModel::clear,
+                            onSetLearning = scoreCheckViewModel::setLearning,
                             onOpenRankings = { nav = Nav.push(nav, Detail.Rankings) },
                             onOpenBacktest = { nav = Nav.push(nav, Detail.Backtest) },
                             onBack = { Nav.pop(nav)?.let { nav = it } },

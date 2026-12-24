@@ -181,7 +181,8 @@ fun PortfolioScreen(app: AppContainer, onOpenSymbol: (String) -> Unit, onBack: (
                 if (x.harvest.isEmpty()) {
                     item(key = "harvest-none") { Text("No open lot is under water.", style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(horizontal = ScreenGutter + 2.dp)) }
                 }
-                items(x.harvest.take(12), key = { "h${it.lot.symbol}${it.lot.bought}${it.lot.price}" }) { h -> HarvestRow(h, onOpenSymbol) }
+                // No key: one order filled in parts gives identical lots, and duplicate keys crash.
+                items(x.harvest.take(12)) { h -> HarvestRow(h, onOpenSymbol) }
                 item(key = "clear") { TextButton(onClick = { app.portfolioRepository.clear(); note = "Tradebook cleared." }, modifier = Modifier.padding(horizontal = ScreenGutter)) { Text("Clear imported trades") } }
             }
             item(key = "disclaim") {
@@ -353,7 +354,8 @@ private fun TaxCard(years: List<TaxYear>) {
             Column(Modifier.padding(vertical = 4.dp)) {
                 Text(y.label, style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "Short-term ${rupees(y.shortTermGain)} · long-term ${rupees(y.longTermGain)} · tax about ${rupees(y.tax)}",
+                    "Short-term ${rupees(y.shortTermGain)} · long-term ${rupees(y.longTermGain)} · " +
+                        if (y.currentRates) "tax about ${rupees(y.tax)}" else "older tax rates, no estimate",
                     style = MaterialTheme.typography.bodySmall, color = Chalk500,
                 )
             }

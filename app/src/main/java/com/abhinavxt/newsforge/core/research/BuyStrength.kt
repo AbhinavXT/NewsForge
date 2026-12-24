@@ -234,11 +234,18 @@ object BuyStrengthScorer {
     }
 
     /**
-     * Pillar weights tuned by the backtest and switched on by the reader, or null for the
-     * shipped ones. Read by every caller that does not pass weights of its own.
+     * Pillar weights tuned by the backtest and switched on by the reader, adjusted by what
+     * past scores got right, or null for the shipped ones. Read by every caller that does not pass weights of its own.
      */
     @Volatile
     var activeWeights: Map<Pillar, Double>? = null
+
+    /**
+     * How much each kind of news is trusted, learned from what stocks did after it; null
+     * or missing means the shipped 1.
+     */
+    @Volatile
+    var newsTrust: Map<Category, Double>? = null
 
     /** The weight [p] carries under [weights], the shipped one where they say nothing. */
     fun weightOf(p: Pillar, weights: Map<Pillar, Double>?): Double = weights?.get(p) ?: p.weight
@@ -522,6 +529,8 @@ object BuyStrengthScorer {
 
     private val HEAVY = setOf(Category.ORDER_WIN, Category.MERGER, Category.RESULTS, Category.REGULATORY, Category.RATING, Category.BLOCK_DEAL)
 
+    private fun trust(category: Category): Double = newsTrust?.get(category) ?: 1.0
+
     private fun newsRules(i: StrengthInputs): List<Rule> {
         val week = i.stories.filter { i.nowMillis - it.publishedAt in 0..7 * DAY_MS }
         var net = 0.0
@@ -536,9 +545,10 @@ object BuyStrengthScorer {
             val w = recency(i.nowMillis - s.publishedAt) *
                 (if (s.category in HEAVY) 2.0 else 1.0) *
                 (1.0 + 0.25 * (s.outlets - 1).coerceIn(0, 4))
-            net += sign * w
+            net += sign * w * trust(s.category)
             mass += w
         }
+        // Trust scales the reading, not the mass, so it counts even when all the news is of one kind.
         val tone = if (mass > 0) net / mass else 0.0
         return listOf(
             rule("Tone", 2.0) {
@@ -568,7 +578,7 @@ object BuyStrengthScorer {
                     Tone.NEGATIVE -> -0.8
                     Tone.NEUTRAL -> 0.0
                 }
-                p to "${heavy.category.label}: ${heavy.title.take(80)}"
+                p * trust(heavy.category) to "${heavy.category.label}: ${heavy.title.take(80)}"
             },
         )
     }

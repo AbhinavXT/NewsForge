@@ -35,6 +35,19 @@ class PortfolioTest {
     }
 
     @Test
+    fun dropsTheSeriesButKeepsAHyphenInTheSymbol() {
+        val csv = "symbol,date,type,qty,price\nBAJAJ-AUTO,2025-01-10,buy,1,9000\nINFY-EQ,2025-01-10,buy,1,1500\n"
+        assertEquals(setOf("BAJAJ-AUTO", "INFY"), Portfolio.parseTradebook(csv).map { it.symbol }.toSet())
+    }
+
+    @Test
+    fun yearsWithSalesUnderTheOldRatesAreMarked() {
+        fun sale(on: LocalDate) = Realised("A", on.minusDays(30), on, 1.0, 100.0, 200.0)
+        val years = Portfolio.taxYears(listOf(sale(LocalDate.of(2024, 5, 1)), sale(LocalDate.of(2025, 5, 1))))
+        assertEquals(listOf(false, true), years.map { it.currentRates })
+    }
+
+    @Test
     fun matchesFirstInFirstOut() {
         val (lots, realised) = Portfolio.match(Portfolio.parseTradebook(zerodha))
         // Sold 15: all 10 of the first lot (long-term, held > 1 year) and 5 of the second (short-term).

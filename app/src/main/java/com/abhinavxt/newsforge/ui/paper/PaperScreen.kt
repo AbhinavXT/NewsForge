@@ -235,6 +235,22 @@ private fun NewTradeDialog(app: AppContainer, cash: Double, startSymbol: String?
     var setup by rememberSaveable { mutableStateOf("") }
     var status by remember { mutableStateOf<String?>(null) }
     val risk = app.tradingPreferences.current()
+    fun setLevels(price: Double) {
+        stop = String.format(Locale.US, "%.2f", if (long) price * 0.97 else price * 1.03)
+        target = String.format(Locale.US, "%.2f", if (long) price * 1.06 else price * 0.94)
+    }
+    // The levels belong to a side: a long's target would close a short at once.
+    fun setSide(isLong: Boolean) {
+        if (long == isLong) return
+        long = isLong
+        val price = entry.toDoubleOrNull()
+        if (price != null) {
+            setLevels(price)
+        } else {
+            stop = ""
+            target = ""
+        }
+    }
     fun fetch() {
         val s = symbol.trim().uppercase()
         if (s.isEmpty()) return
@@ -246,8 +262,7 @@ private fun NewTradeDialog(app: AppContainer, cash: Double, startSymbol: String?
                 status = "No live price for $s. Check the symbol."
             } else {
                 entry = String.format(Locale.US, "%.2f", ltp)
-                if (stop.isBlank()) stop = String.format(Locale.US, "%.2f", if (long) ltp * 0.97 else ltp * 1.03)
-                if (target.isBlank()) target = String.format(Locale.US, "%.2f", if (long) ltp * 1.06 else ltp * 0.94)
+                if (stop.isBlank() && target.isBlank()) setLevels(ltp)
                 status = null
             }
         }
@@ -255,10 +270,12 @@ private fun NewTradeDialog(app: AppContainer, cash: Double, startSymbol: String?
     LaunchedEffect(Unit) { if (symbol.isNotBlank()) fetch() }
     val e = entry.toDoubleOrNull()
     val st = stop.toDoubleOrNull()
+    val tg = target.toDoubleOrNull()
     val suggested = e?.let { PaperBook.sizeFor(it, st, riskRupees(risk), cash) }
     val q = qty.toIntOrNull() ?: suggested ?: 0
     val valid = symbol.isNotBlank() && e != null && e > 0 && q > 0 && q * e <= cash &&
-        (st == null || (if (long) st < e else st > e))
+        (if (st == null) stop.isBlank() else if (long) st < e else st > e) &&
+        (if (tg == null) target.isBlank() else if (long) tg > e else tg < e)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("New paper trade") },
@@ -270,8 +287,8 @@ private fun NewTradeDialog(app: AppContainer, cash: Double, startSymbol: String?
                     TextButton(onClick = ::fetch) { Text("Price") }
                 }
                 ChipStrip {
-                    NfChip("Long", selected = long, onClick = { long = true }, accent = QuoteUp)
-                    NfChip("Short", selected = !long, onClick = { long = false }, accent = QuoteDown)
+                    NfChip("Long", selected = long, onClick = { setSide(true) }, accent = QuoteUp)
+                    NfChip("Short", selected = !long, onClick = { setSide(false) }, accent = QuoteDown)
                 }
                 OutlinedTextField(entry, { entry = it }, label = { Text("Entry (live price)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -297,7 +314,7 @@ private fun NewTradeDialog(app: AppContainer, cash: Double, startSymbol: String?
                     onOpen(
                         PaperTrade(
                             id = System.currentTimeMillis(), symbol = symbol.trim().uppercase(), long = long, quantity = q, entry = e!!,
-                            stop = st, target = target.toDoubleOrNull(), openedAtMillis = System.currentTimeMillis(), setup = setup.trim(),
+                            stop = st, target = tg, openedAtMillis = System.currentTimeMillis(), setup = setup.trim(),
                         ),
                     )
                 },

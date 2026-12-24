@@ -14,6 +14,8 @@ data class ScoreMark(
     val score: Int,
     val verdict: Verdict,
     val price: Double,
+    /** What each pillar said that day, for learning which to trust; empty on older marks. */
+    val pillars: Map<Pillar, Int> = emptyMap(),
 )
 
 /** How marks in one verdict band did afterwards. */
@@ -49,16 +51,23 @@ object ScoreLedger {
     const val MAX_MARKS = 4000
 
     fun encode(marks: List<ScoreMark>): String = marks.joinToString("\n") { m ->
-        listOf(m.symbol, m.day, m.score.toString(), m.verdict.name, String.format(Locale.US, "%.2f", m.price)).joinToString("|")
+        listOf(m.symbol, m.day, m.score.toString(), m.verdict.name, String.format(Locale.US, "%.2f", m.price),
+            m.pillars.entries.joinToString(",") { (p, v) -> "${p.name}=$v" },
+        ).joinToString("|")
     }
 
     fun decode(text: String?): List<ScoreMark> = text.orEmpty().lineSequence().mapNotNull { line ->
         val p = line.split('|')
-        if (p.size != 5) return@mapNotNull null
+        // Marks kept before pillars were recorded have five fields.
+        if (p.size !in 5..6) return@mapNotNull null
         val verdict = runCatching { Verdict.valueOf(p[3]) }.getOrNull() ?: return@mapNotNull null
         val score = p[2].toIntOrNull() ?: return@mapNotNull null
         val price = p[4].toDoubleOrNull()?.takeIf { it > 0 } ?: return@mapNotNull null
-        ScoreMark(p[0], p[1], score, verdict, price)
+        val pillars = p.getOrNull(5).orEmpty().split(',').mapNotNull { kv ->
+            val pillar = Pillar.entries.firstOrNull { it.name == kv.substringBefore('=') } ?: return@mapNotNull null
+            kv.substringAfter('=', "").toIntOrNull()?.let { pillar to it }
+        }.toMap()
+        ScoreMark(p[0], p[1], score, verdict, price, pillars)
     }.toList()
 
     fun dayOf(millis: Long): String = Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate().toString()

@@ -1,12 +1,15 @@
 package com.abhinavxt.newsforge.data
 
 import android.content.Context
+import com.abhinavxt.newsforge.core.model.Category
 import com.abhinavxt.newsforge.core.research.BacktestConfig
 import com.abhinavxt.newsforge.core.research.BacktestReport
 import com.abhinavxt.newsforge.core.research.BuyStrengthScorer
 import com.abhinavxt.newsforge.core.research.CalibrationBucket
 import com.abhinavxt.newsforge.core.research.Pillar
+import com.abhinavxt.newsforge.core.research.PredictionReport
 import com.abhinavxt.newsforge.core.research.StrengthBacktest
+import com.abhinavxt.newsforge.core.research.Verdict
 import com.abhinavxt.newsforge.core.tag.SeedSymbols
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -37,13 +40,44 @@ data class StrengthTuning(
     val calibrationSessions: Int = 10,
     val calibrationUniverse: String? = null,
     val lastRunMillis: Long? = null,
+    /** Per pillar, what the live scores' own record multiplies its weight by. */
+    val learned: Map<Pillar, Double> = emptyMap(),
+    /** Per kind of news, how far to trust it, learned from what followed. */
+    val newsTrust: Map<Category, Double> = emptyMap(),
+    /** Clear live calls per verdict, right to wrong, for the stock report. */
+    val record: Map<Verdict, Pair<Int, Int>> = emptyMap(),
+    /** Whether [learned] and [newsTrust] count; the reader can switch them off. */
+    val learning: Boolean = true,
 ) {
+    /** The weights live scores use, or null for the shipped ones. */
+    val active: Map<Pillar, Double>?
+        get() = (applied + if (learning) learned.mapValues { (p, m) -> BuyStrengthScorer.weightOf(p, applied) * m } else emptyMap())
+            .takeIf { it.isNotEmpty() }
+
+    /** Makes live scores use what this holds. */
+    internal fun switchOn() {
+        BuyStrengthScorer.activeWeights = active
+        BuyStrengthScorer.newsTrust = newsTrust.takeIf { learning && it.isNotEmpty() }
+    }
+
+    /**
+     * How likely a call like [verdict] is to be right, 0–1, from the live record: pulled
+     * toward a coin toss by [PRIOR] imaginary calls, so a lucky start does not read as skill.
+     */
+    fun confidence(verdict: Verdict): Double? {
+        val (right, wrong) = record[verdict] ?: return null
+        if (right + wrong < MIN_CALLS) return null
+        return (right + PRIOR / 2.0) / (right + wrong + PRIOR)
+    }
+
     /** The historical record of scores near [score], when the last backtest has one worth quoting. */
     fun near(score: Int): CalibrationBucket? =
         calibration.firstOrNull { score in it.from..it.to }?.takeIf { it.count >= MIN_BUCKET }
 
     companion object {
         const val MIN_BUCKET = 40
+        const val MIN_CALLS = 10
+        private const val PRIOR = 20
     }
 }
 
@@ -67,7 +101,7 @@ class BacktestRepository(
     val tuning: StateFlow<StrengthTuning> = state.asStateFlow()
 
     init {
-        BuyStrengthScorer.activeWeights = state.value.applied.takeIf { it.isNotEmpty() }
+        state.value.switchOn()
     }
 
     enum class Phase { MEMBERS, BARS, SCORING }
@@ -112,6 +146,7 @@ class BacktestRepository(
     }
 
     /** Keeps the calibration and the suggested weights; leaves the applied ones alone. */
+    @Synchronized
     private fun save(report: BacktestReport, universe: ScanUniverse) {
         val next = state.value.copy(
             suggested = report.tuned?.weights.orEmpty(),
@@ -124,10 +159,24 @@ class BacktestRepository(
         write(next)
     }
 
-    fun apply(weights: Map<Pillar, Double>) {
-        write(state.value.copy(applied = weights))
-        BuyStrengthScorer.activeWeights = weights.takeIf { it.isNotEmpty() }
-    }
+    @Synchronized
+    fun apply(weights: Map<Pillar, Double>) = write(state.value.copy(applied = weights))
+
+    /** Takes what the checked scores taught. Always relative to the base weights, so repeating it does not compound. */
+    @Synchronized
+    fun learn(report: PredictionReport) = write(
+        state.value.copy(
+            learned = report.lessons.filter { it.multiplier != 1.0 }.associate { it.pillar to it.multiplier },
+            newsTrust = report.news.filter { it.multiplier != 1.0 }.associate { it.category to it.multiplier },
+            record = report.record,
+        ),
+    )
+
+    @Synchronized
+    fun forget() = write(state.value.copy(learned = emptyMap(), newsTrust = emptyMap(), record = emptyMap()))
+
+    @Synchronized
+    fun setLearning(on: Boolean) = write(state.value.copy(learning = on))
 
     fun resetWeights() = apply(emptyMap())
 
@@ -142,8 +191,13 @@ class BacktestRepository(
             .putInt(SESSIONS, t.calibrationSessions)
             .putString(UNIVERSE, t.calibrationUniverse)
             .putLong(LAST_RUN, t.lastRunMillis ?: 0L)
+            .putString(LEARNED, encodeWeights(t.learned))
+            .putBoolean(LEARNING, t.learning)
+            .putString(NEWS_TRUST, encodeTrust(t.newsTrust))
+            .putString(RECORD, encodeRecord(t.record))
             .apply()
         state.value = t
+        t.switchOn()
     }
 
     private fun read(): StrengthTuning = StrengthTuning(
@@ -154,6 +208,10 @@ class BacktestRepository(
         calibrationSessions = prefs.getInt(SESSIONS, 10),
         calibrationUniverse = prefs.getString(UNIVERSE, null),
         lastRunMillis = prefs.getLong(LAST_RUN, 0L).takeIf { it > 0 },
+        learned = decodeWeights(prefs.getString(LEARNED, null)),
+        learning = prefs.getBoolean(LEARNING, true),
+        newsTrust = decodeTrust(prefs.getString(NEWS_TRUST, null)),
+        record = decodeRecord(prefs.getString(RECORD, null)),
     )
 
     private suspend fun <T> guard(block: suspend () -> T?): T? = try {
@@ -172,18 +230,27 @@ class BacktestRepository(
         private const val SESSIONS = "sessions"
         private const val UNIVERSE = "universe"
         private const val LAST_RUN = "last_run"
+        private const val LEARNED = "learned"
+        private const val LEARNING = "learning"
+        private const val NEWS_TRUST = "news_trust"
+        private const val RECORD = "record"
         private const val PARALLEL = 3
         const val MAX_SYMBOLS = 100
         private const val MIN_OBSERVATIONS = 2_000
 
         /**
-         * Switches on the weights the reader applied, without building the repository's
+         * Switches on the applied and learned weights, without building the repository's
          * network dependencies. Called once at process start, so a background sweep scores
          * the way the screens do.
          */
         fun loadApplied(context: Context) {
-            val raw = context.applicationContext.getSharedPreferences("strength_backtest", Context.MODE_PRIVATE).getString(APPLIED, null)
-            BuyStrengthScorer.activeWeights = decodeWeights(raw).takeIf { it.isNotEmpty() }
+            val prefs = context.applicationContext.getSharedPreferences("strength_backtest", Context.MODE_PRIVATE)
+            StrengthTuning(
+                applied = decodeWeights(prefs.getString(APPLIED, null)),
+                learned = decodeWeights(prefs.getString(LEARNED, null)),
+                learning = prefs.getBoolean(LEARNING, true),
+                newsTrust = decodeTrust(prefs.getString(NEWS_TRUST, null)),
+            ).switchOn()
         }
 
         fun encodeWeights(w: Map<Pillar, Double>): String =
@@ -197,6 +264,23 @@ class BacktestRepository(
                 val v = parts[1].trim().toDoubleOrNull()?.takeIf { it >= 0 } ?: return@mapNotNull null
                 p to v
             }.toMap()
+
+        fun encodeTrust(t: Map<Category, Double>): String =
+            t.entries.joinToString(",") { (c, v) -> "${c.name}=${String.format(Locale.US, "%.2f", v)}" }
+
+        fun decodeTrust(raw: String?): Map<Category, Double> = raw.orEmpty().split(',').mapNotNull { kv ->
+            val c = Category.entries.firstOrNull { it.name == kv.substringBefore('=') } ?: return@mapNotNull null
+            kv.substringAfter('=', "").toDoubleOrNull()?.let { c to it }
+        }.toMap()
+
+        fun encodeRecord(r: Map<Verdict, Pair<Int, Int>>): String =
+            r.entries.joinToString(",") { (v, n) -> "${v.name}=${n.first}/${n.second}" }
+
+        fun decodeRecord(raw: String?): Map<Verdict, Pair<Int, Int>> = raw.orEmpty().split(',').mapNotNull { kv ->
+            val v = Verdict.entries.firstOrNull { it.name == kv.substringBefore('=') } ?: return@mapNotNull null
+            val n = kv.substringAfter('=', "").split('/').mapNotNull { it.toIntOrNull() }
+            if (n.size == 2) v to (n[0] to n[1]) else null
+        }.toMap()
 
         fun encodeCalibration(c: List<CalibrationBucket>): String = c.joinToString("\n") { b ->
             listOf(b.from, b.to, b.count, b.mean ?: "", b.hitRate ?: "", b.excess ?: "").joinToString("|")
