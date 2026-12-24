@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
@@ -39,8 +38,6 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -61,6 +58,7 @@ import com.abhinavxt.newsforge.ui.components.SectionTitle
 import com.abhinavxt.newsforge.ui.components.SegmentedControl
 import com.abhinavxt.newsforge.ui.components.Stat
 import com.abhinavxt.newsforge.ui.components.StatStrip
+import com.abhinavxt.newsforge.ui.components.SymbolField
 import com.abhinavxt.newsforge.ui.components.TonalButton
 import com.abhinavxt.newsforge.ui.theme.Accent
 import com.abhinavxt.newsforge.ui.theme.Chalk500
@@ -173,7 +171,6 @@ fun OptionsScreen(
     }
     if (typing) {
         SymbolDialog(
-            initial = state.symbol,
             onDone = {
                 typing = false
                 onSetSymbol(it)
@@ -507,22 +504,15 @@ private fun LegChoice(label: String, price: Double?, iv: Double?, onBuy: () -> U
 }
 
 @Composable
-private fun SymbolDialog(initial: String, onDone: (String) -> Unit, onDismiss: () -> Unit) {
-    var text by rememberSaveable { mutableStateOf(initial) }
+private fun SymbolDialog(onDone: (String) -> Unit, onDismiss: () -> Unit) {
+    var text by rememberSaveable { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Option chain for") },
         text = {
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it.uppercase(Locale.US).filter { c -> c.isLetterOrDigit() || c == '&' || c == '-' } },
-                singleLine = true,
-                label = { Text("NSE symbol, e.g. RELIANCE") },
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, imeAction = ImeAction.Go),
-                keyboardActions = KeyboardActions(onGo = { onDone(text) }),
-            )
+            SymbolField(text, { text = it }, "Company, ticker or index", extra = QUICK_SYMBOLS, onDone = { onDone(text.trim()) }, onPick = onDone)
         },
-        confirmButton = { TextButton(onClick = { onDone(text) }) { Text("Open") } },
+        confirmButton = { TextButton(onClick = { onDone(text.trim()) }) { Text("Open") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

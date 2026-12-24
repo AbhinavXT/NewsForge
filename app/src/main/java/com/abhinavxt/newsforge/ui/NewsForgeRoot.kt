@@ -170,6 +170,8 @@ fun NewsForgeRoot(
     onSymbolConsumed: () -> Unit = {},
     openDesk: Boolean = false,
     onDeskConsumed: () -> Unit = {},
+    openBrief: Boolean = false,
+    onBriefConsumed: () -> Unit = {},
     openWorld: Boolean = false,
     onWorldConsumed: () -> Unit = {},
     openStoryLink: String? = null,
@@ -291,6 +293,13 @@ fun NewsForgeRoot(
             if (Links.isFile(it)) Links.open(context, it)
             else nav = Nav.pushOn(nav, Tab.NEWS, Detail.Reader(it))
             onStoryLinkConsumed()
+        }
+    }
+
+    LaunchedEffect(openBrief) {
+        if (openBrief) {
+            nav = Nav.pushOn(nav, Tab.NEWS, Detail.MorningBrief)
+            onBriefConsumed()
         }
     }
 
@@ -653,6 +662,13 @@ fun NewsForgeRoot(
                             onSetPreOpenAlert = todayViewModel::setPreOpenAlert,
                             onBack = { Nav.pop(nav)?.let { nav = it } },
                             extraItems = {
+                                item(key = "morning-brief") {
+                                    com.abhinavxt.newsforge.ui.components.TonalButton(
+                                        "Morning brief: what to focus on", { nav = Nav.push(nav, Detail.MorningBrief) },
+                                        Modifier.fillMaxWidth().padding(horizontal = com.abhinavxt.newsforge.ui.components.ScreenGutter, vertical = 4.dp),
+                                        icon = R.drawable.ic_today,
+                                    )
+                                }
                                 globalCueItems(globalCues)
                                 deskBriefItems(deskBrief, pushSymbol)
                             },
@@ -689,6 +705,8 @@ fun NewsForgeRoot(
                                 if (link.contains("news.google.com")) Links.open(context, link) else openLink(link)
                             },
                             onOpenRankings = { nav = Nav.push(nav, Detail.Rankings) },
+                            onOpenChart = { nav = Nav.push(nav, Detail.Chart(it)) },
+                            onScoreMarket = researchViewModel::scoreMarket,
                             onBack = { Nav.pop(nav)?.let { nav = it } },
                             onOpenLearn = { nav = Nav.push(nav, Detail.Learn) },
                         )
@@ -778,6 +796,9 @@ fun NewsForgeRoot(
                                     com.abhinavxt.newsforge.ui.tools.Tool.LEARN -> Detail.Learn
                                     com.abhinavxt.newsforge.ui.tools.Tool.IPOS -> Detail.Ipos
                                     com.abhinavxt.newsforge.ui.tools.Tool.ASK -> Detail.Ask
+                                    com.abhinavxt.newsforge.ui.tools.Tool.TICKERFORGE -> Detail.TickerForge
+                                    com.abhinavxt.newsforge.ui.tools.Tool.SWINGS -> Detail.Swings
+                                    com.abhinavxt.newsforge.ui.tools.Tool.BRIEF -> Detail.MorningBrief
                                     com.abhinavxt.newsforge.ui.tools.Tool.PORTFOLIO -> Detail.Portfolio
                                     com.abhinavxt.newsforge.ui.tools.Tool.FLOWS -> Detail.Flows
                                     com.abhinavxt.newsforge.ui.tools.Tool.WEB -> Detail.Web()
@@ -985,6 +1006,33 @@ fun NewsForgeRoot(
                             app.paperRepository.book.collectAsStateWithLifecycle().value.second,
                         ),
                         onBack = { Nav.pop(nav)?.let { nav = it } },
+                    )
+
+                    is Detail.MorningBrief -> com.abhinavxt.newsforge.ui.brief.MorningBriefScreen(
+                        model = viewModel(
+                            factory = com.abhinavxt.newsforge.ui.brief.MorningBriefViewModel.factory(app.morningBriefRepository, app.assistantRepository),
+                        ),
+                        onOpenResearch = { nav = Nav.push(nav, Detail.Research(it)) },
+                        onOpenLink = { link -> if (link.contains("news.google.com")) Links.open(context, link) else openLink(link) },
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                    )
+
+                    is Detail.Swings -> {
+                        val swingsViewModel: com.abhinavxt.newsforge.ui.scan.SwingsViewModel = viewModel(
+                            factory = com.abhinavxt.newsforge.ui.scan.SwingsViewModel.factory(app),
+                        )
+                        val swings by swingsViewModel.state.collectAsStateWithLifecycle()
+                        com.abhinavxt.newsforge.ui.scan.SwingsScreen(
+                            state = swings,
+                            onRefresh = swingsViewModel::refresh,
+                            onOpenResearch = { nav = Nav.push(nav, Detail.Research(it)) },
+                            onOpenLink = { link -> if (link.contains("news.google.com")) Links.open(context, link) else openLink(link) },
+                            onBack = { Nav.pop(nav)?.let { nav = it } },
+                        )
+                    }
+
+                    is Detail.TickerForge -> com.abhinavxt.newsforge.ui.tickerforge.TickerForgeScreen(
+                        app.tickerForge, onBack = { Nav.pop(nav)?.let { nav = it } },
                     )
 
                     is Detail.Replay -> com.abhinavxt.newsforge.ui.paper.ReplayScreen(app, onBack = { Nav.pop(nav)?.let { nav = it } })
@@ -1487,6 +1535,9 @@ private val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, Str
                         is Detail.Backtest -> add("${tab.name}:BACKTEST:")
                         is Detail.Holdings -> add("${tab.name}:HOLDINGS:")
                         is Detail.Ask -> add("${tab.name}:ASK:")
+                        is Detail.TickerForge -> add("${tab.name}:TICKERFORGE:")
+                        is Detail.Swings -> add("${tab.name}:SWINGS:")
+                        is Detail.MorningBrief -> add("${tab.name}:BRIEF:")
                         is Detail.Portfolio -> add("${tab.name}:PORTFOLIO:")
                         is Detail.Flows -> add("${tab.name}:FLOWS:")
                         is Detail.Web -> add("${tab.name}:WEB:${detail.symbol}")
@@ -1536,6 +1587,9 @@ private val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, Str
                 "BACKTEST" -> Detail.Backtest
                 "HOLDINGS" -> Detail.Holdings
                 "ASK" -> Detail.Ask
+                "TICKERFORGE" -> Detail.TickerForge
+                "SWINGS" -> Detail.Swings
+                "BRIEF" -> Detail.MorningBrief
                 "PORTFOLIO" -> Detail.Portfolio
                 "FLOWS" -> Detail.Flows
                 "WEB" -> Detail.Web(parts[2])

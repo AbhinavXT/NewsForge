@@ -189,6 +189,8 @@ data class StrengthInputs(
     val market: MarketBreadth? = null,
     /** NIFTY 50's move, for when the constituent breadth has not been read. */
     val indexChangePercent: Double? = null,
+    /** The Nifty's own return over the five months ending a month ago, per cent. */
+    val indexEarlierReturn: Double? = null,
     val sector: SectorBreadth? = null,
     val insiderTrades: List<InsiderTrade> = emptyList(),
     val sast: List<SastDeal> = emptyList(),
@@ -622,7 +624,13 @@ object BuyStrengthScorer {
                 val prev = bars[bars.size - 2].close.takeIf { it > 0 } ?: return@rule null
                 val last = i.quote?.ltp ?: t?.last ?: bars.last().close
                 val day = (last - prev) / prev * 100
+                // Falls the whole market shared came back far more than ones the stock had to itself.
+                val marketMove = i.market?.medianChangePercent ?: i.indexChangePercent
                 when {
+                    day <= -4 && marketMove != null && marketMove <= -1 ->
+                        0.6 to "Down %.1f%% with the whole market (%+.1f%%): shared falls bounce most often".format(US, -day, marketMove)
+                    day <= -4 && marketMove != null && marketMove > 0 ->
+                        -0.3 to "Down %.1f%% while the market rose: lone falls tend to drift lower".format(US, -day)
                     day >= 5 -> -0.6 to "Up %.1f%% today: big days tend to give some back".format(US, day)
                     day >= 3 -> -0.3 to "Up %.1f%% today: a little stretched".format(US, day)
                     day <= -5 -> 0.4 to "Down %.1f%% today: big falls tend to bounce a little".format(US, -day)
@@ -798,7 +806,28 @@ object BuyStrengthScorer {
                 pts to (if (s != null) "Quarter: sales %+.0f%%, profit %+.0f%% on a year ago".format(US, s, p)
                 else "Quarter: profit %+.0f%% on a year ago".format(US, p))
             },
+            rule("Profit streak", 1.0) {
+                val q = f?.quarters?.map { it.netProfit }.orEmpty()
+                // Each of the last four quarters against the same one a year before.
+                val up = (q.size - 4 until q.size).map { n ->
+                    val then = q.getOrNull(n - 4) ?: return@rule null
+                    (q[n] ?: return@rule null) > then
+                }.count { it }
+                val points = when (up) {
+                    4 -> 1.0
+                    3 -> 0.4
+                    2 -> 0.0
+                    else -> -0.6
+                }
+                points to "Profit grew on the year in %d of the last 4 quarters".format(US, up)
+            },
         )
+    }
+
+    /** The return over the five months ending a month ago: the last month tends to reverse, so it is left out. */
+    fun earlierReturn(closes: List<Double>): Double? {
+        val from = closes.getOrNull(closes.size - 127)?.takeIf { it > 0 } ?: return null
+        return (closes[closes.size - 22] / from - 1) * 100
     }
 
     private fun stepped(v: Double, good: Double, fair: Double): Double = when {
@@ -820,6 +849,11 @@ object BuyStrengthScorer {
                 val m = t.returns["1M"] ?: 0.0
                 val r = (1 + y / 100) / (1 + m / 100) * 100 - 100
                 (r / 40.0) to "%+.0f%% over the year before last month".format(US, r)
+            },
+            rule("Lead over the Nifty", 1.5) {
+                val nifty = i.indexEarlierReturn ?: return@rule null
+                val lead = (earlierReturn(i.bars.map { it.close }) ?: return@rule null) - nifty
+                (lead / 25.0) to "%+.0f points against the Nifty over five months, before the last one".format(US, lead)
             },
             rule("200-day average", 1.5) {
                 val s = t?.sma200 ?: return@rule null

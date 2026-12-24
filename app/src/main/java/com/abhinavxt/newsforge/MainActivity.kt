@@ -28,6 +28,7 @@ class MainActivity : ComponentActivity() {
     private val pendingSymbol = mutableStateOf<String?>(null)
     private val pendingDesk = mutableStateOf(false)
     private val pendingWorld = mutableStateOf(false)
+    private val pendingBrief = mutableStateOf(false)
     private val pendingStoryLink = mutableStateOf<String?>(null)
 
     /**
@@ -99,6 +100,8 @@ class MainActivity : ComponentActivity() {
                         onSymbolConsumed = { pendingSymbol.value = null },
                         openDesk = pendingDesk.value,
                         onDeskConsumed = { pendingDesk.value = false },
+                        openBrief = pendingBrief.value,
+                        onBriefConsumed = { pendingBrief.value = false },
                         openWorld = pendingWorld.value,
                         onWorldConsumed = { pendingWorld.value = false },
                         openStoryLink = pendingStoryLink.value,
@@ -134,6 +137,10 @@ class MainActivity : ComponentActivity() {
             // after they have navigated away from it.
             intent.removeExtra(EXTRA_OPEN_DESK)
             pendingDesk.value = true
+        }
+        if (intent?.getBooleanExtra(EXTRA_OPEN_BRIEF, false) == true) {
+            intent.removeExtra(EXTRA_OPEN_BRIEF)
+            pendingBrief.value = true
         }
         if (intent?.getBooleanExtra(EXTRA_OPEN_WORLD, false) == true) {
             intent.removeExtra(EXTRA_OPEN_WORLD)
@@ -188,5 +195,8 @@ class MainActivity : ComponentActivity() {
 
         /** Set by the world digest: it is about the day's news, not one story. */
         const val EXTRA_OPEN_WORLD = "open_world"
+
+        /** Set by the morning brief's notification. */
+        const val EXTRA_OPEN_BRIEF = "open_brief"
     }
 }

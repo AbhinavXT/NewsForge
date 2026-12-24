@@ -152,6 +152,14 @@ class AppContainer(context: Context) {
         com.abhinavxt.newsforge.data.LinkRepository(appContext, stockWebRepository, marketExtrasRepository)
     }
 
+    /** Which stocks to look at this morning, what happened to them, why, and what could follow. */
+    val morningBriefRepository: com.abhinavxt.newsforge.data.MorningBriefRepository by lazy {
+        com.abhinavxt.newsforge.data.MorningBriefRepository(
+            appContext, repository, marketDataRepository, marketExtrasRepository, candleRepository, researchRepository,
+            strengthRepository, holdingsRepository, linkRepository, symbolDirectory, ::lexicon,
+        )
+    }
+
     /** The buy-strength backtest, its calibration table and any weights it tuned. */
     val backtestRepository: com.abhinavxt.newsforge.data.BacktestRepository by lazy {
         com.abhinavxt.newsforge.data.BacktestRepository(appContext, marketDataRepository, candleRepository, repository)
@@ -228,9 +236,12 @@ class AppContainer(context: Context) {
         )
     }
 
+    /** TickerForge itself, running in this app. */
+    val tickerForge: com.abhinavxt.newsforge.data.TickerForge by lazy { com.abhinavxt.newsforge.data.TickerForge(appContext) }
+
     /** The desk's HTTP API, for questions; ntfy stays the push channel. */
     val tickerForgeApi: com.abhinavxt.newsforge.data.TickerForgeApi by lazy {
-        com.abhinavxt.newsforge.data.TickerForgeApi(deskPreferences)
+        com.abhinavxt.newsforge.data.TickerForgeApi(deskPreferences, tickerForge)
     }
 
     val deskRepository: DeskRepository by lazy {

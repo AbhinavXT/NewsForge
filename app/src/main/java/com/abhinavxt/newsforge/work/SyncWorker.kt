@@ -94,6 +94,7 @@ class SyncWorker(
                 postWorldKeywordAlerts(container, report.worldArrivals, firstSync = lastWorldSync == 0L)
             }
             tolerate(TAG, "world digest") { postWorldDigest(container) }
+            tolerate(TAG, "morning brief") { postMorningBrief(container) }
             tolerate(TAG, "scan digests") { postScanDigests(container) }
             postEventReminders(container)
             // Last: copies of saved stories for offline reading are the least urgent
@@ -106,8 +107,11 @@ class SyncWorker(
                 if (container.alertPreferences.strengthAlerts && container.alertPreferences.enabled) {
                     container.notifier.postStrengthChanges(sweep.changes)
                 }
-                // Once a day, with the sweep: judge the older scores and learn from them.
-                if (sweep.scored > 0) container.strengthRepository.review()?.let { container.backtestRepository.learn(it) }
+                if (com.abhinavxt.newsforge.core.rank.MarketClock.phase(System.currentTimeMillis()) == com.abhinavxt.newsforge.core.rank.MarketPhase.POST_CLOSE) {
+                    val left = container.strengthRepository.sweepMarket()
+                    // Once a day, when the last of the market is scored: judge the older scores and learn from them.
+                    if (left == 0) container.strengthRepository.reviewDaily()?.let { container.backtestRepository.learn(it) }
+                }
             }
             tolerate(TAG, "widget") { com.abhinavxt.newsforge.widget.MarketWidget.refreshAll(applicationContext) }
             Log.i(

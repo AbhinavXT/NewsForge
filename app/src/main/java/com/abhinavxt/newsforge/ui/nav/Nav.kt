@@ -90,6 +90,15 @@ sealed interface Detail {
     /** Trading a stock's past one day at a time. */
     data object Replay : Detail
 
+    /** What fell hard today and why, and which stocks swing enough in a day to matter. */
+    data object Swings : Detail
+
+    /** What to focus on this morning, and why. */
+    data object MorningBrief : Detail
+
+    /** TickerForge's own pages. */
+    data object TickerForge : Detail
+
     /** Ask NewsForge: Claude over the app's own data. */
     data object Ask : Detail
 

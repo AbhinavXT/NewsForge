@@ -176,6 +176,40 @@ class Notifier(private val context: Context) {
         }
     }
 
+    /** The morning brief: the stocks to look at, one a line. It sounds, because it is timed for the open. */
+    fun postMorningBrief(lines: List<String>): Boolean {
+        if (lines.isEmpty() || !canPost()) return false
+        ensureChannels()
+        val title = if (lines.size == 1) "1 stock to focus on today" else "${lines.size} stocks to focus on today"
+        val style = NotificationCompat.InboxStyle().setBigContentTitle(title)
+        // The shade shows no more than this many.
+        for (line in lines.take(6)) style.addLine(line)
+        val intent = Intent(context, MainActivity::class.java).apply {
+            putExtra(MainActivity.EXTRA_OPEN_BRIEF, true)
+            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        val notification = NotificationCompat.Builder(context, CHANNEL_SCANS)
+            .setSmallIcon(R.drawable.ic_stat_newsforge)
+            .setContentTitle(title)
+            .setContentText(lines.first())
+            .setStyle(style)
+            .setContentIntent(
+                PendingIntent.getActivity(
+                    context, "morning-brief".hashCode(), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                ),
+            )
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+            .build()
+        return try {
+            NotificationManagerCompat.from(context).notify(MORNING_BRIEF_ID, notification)
+            true
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Morning brief refused", e)
+            false
+        }
+    }
+
     /**
      * One scan digest: a line per symbol, in the shade's inbox style.
      *
@@ -950,6 +984,7 @@ class Notifier(private val context: Context) {
         private const val WORLD_DIGEST_ID = 4302
         private const val SCAN_MORNING_ID = 4303
         private const val SCAN_CLOSE_ID = 4304
+        private const val MORNING_BRIEF_ID = 4305
         private const val STRENGTH_ID = 4310
         private const val MAX_STRENGTH_LINES = 6
         const val CHANNEL_SCANS = "scan_digests"

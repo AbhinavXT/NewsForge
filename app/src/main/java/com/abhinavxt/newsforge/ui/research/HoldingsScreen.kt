@@ -27,7 +27,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -70,6 +69,7 @@ import com.abhinavxt.newsforge.ui.components.SectionTitle
 import com.abhinavxt.newsforge.ui.components.SegmentedControl
 import com.abhinavxt.newsforge.ui.components.Stat
 import com.abhinavxt.newsforge.ui.components.StatStrip
+import com.abhinavxt.newsforge.ui.components.SymbolField
 import com.abhinavxt.newsforge.ui.theme.Accent
 import com.abhinavxt.newsforge.ui.theme.Chalk500
 import com.abhinavxt.newsforge.ui.theme.NumStyle
@@ -384,14 +384,7 @@ private fun HoldingDialog(initial: Holding, onDismiss: () -> Unit, onSave: (Hold
         title = { Text(if (initial.symbol.isEmpty()) "Add a holding" else "Edit ${initial.symbol}") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = symbol,
-                    onValueChange = { symbol = it.uppercase(Locale.US) },
-                    label = { Text("NSE symbol") },
-                    singleLine = true,
-                    enabled = initial.symbol.isEmpty(),
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
-                )
+                SymbolField(symbol, { symbol = it }, "Company or ticker", enabled = initial.symbol.isEmpty())
                 OutlinedTextField(
                     value = qty,
                     onValueChange = { qty = it.filter { c -> c.isDigit() || c == '.' } },

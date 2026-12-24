@@ -12,7 +12,15 @@ data class Mover(
     val yearHigh: Double?,
     val yearLow: Double?,
     val volume: Long?,
-)
+) {
+    /** Where the price sits in the day's range: 0 at the low, 1 at the high. */
+    val placeInDay: Double?
+        get() {
+            val low = dayLow ?: return null
+            val high = dayHigh?.takeIf { it > low } ?: return null
+            return (last - low) / (high - low)
+        }
+}
 
 /**
  * The whole index's day in lists: super gainers and losers, new 52-week highs and lows.
@@ -63,8 +71,7 @@ object MarketMoversBuilder {
         if (movers.size < MIN_ROWS) return null
 
         fun List<Mover>.top(by: (Mover) -> Double) = sortedByDescending(by).take(MAX_PER_LIST)
-        val indexChange = rows.firstOrNull { it["symbol"]?.trim().equals(index.trim(), ignoreCase = true) }
-            ?.let { number(it["pChange"]) }
+        val indexChange = indexChange(rows, index)
 
         return MarketMovers(
             index = index,
@@ -97,6 +104,13 @@ object MarketMoversBuilder {
             laggards = movers.top { -it.changePercent }.take(LEADERS),
         )
     }
+
+    /** Every constituent's day, unsorted. */
+    fun all(rows: List<Map<String, String?>>, index: String): List<Mover> = rows.mapNotNull { mover(it, index) }
+
+    /** The index's own move, from its row among the constituents. */
+    fun indexChange(rows: List<Map<String, String?>>, index: String): Double? =
+        rows.firstOrNull { it["symbol"]?.trim().equals(index.trim(), ignoreCase = true) }?.let { number(it["pChange"]) }
 
     private fun mover(row: Map<String, String?>, index: String): Mover? {
         val symbol = row["symbol"]?.trim()?.uppercase(Locale.US)?.takeIf { it.isNotEmpty() } ?: return null

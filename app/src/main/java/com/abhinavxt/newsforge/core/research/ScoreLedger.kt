@@ -48,7 +48,8 @@ data class LedgerReport(
  */
 object ScoreLedger {
 
-    const val MAX_MARKS = 4000
+    /** About half a year of the weekly market-wide marks beside the daily ones. */
+    const val MAX_MARKS = 8000
 
     fun encode(marks: List<ScoreMark>): String = marks.joinToString("\n") { m ->
         listOf(m.symbol, m.day, m.score.toString(), m.verdict.name, String.format(Locale.US, "%.2f", m.price),

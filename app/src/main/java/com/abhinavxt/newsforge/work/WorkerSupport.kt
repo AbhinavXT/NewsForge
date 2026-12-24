@@ -118,6 +118,20 @@ internal suspend fun postScanDigests(container: AppContainer) {
     }
 }
 
+/**
+ * Sends the morning brief once, before the open of each trading day. An empty brief is not
+ * marked as sent: unlike a quiet scan it can mean the sources had not answered yet.
+ */
+internal suspend fun postMorningBrief(container: AppContainer) {
+    val briefs = container.morningBriefRepository
+    if (!briefs.notify.value) return
+    val now = System.currentTimeMillis()
+    val digest = com.abhinavxt.newsforge.core.scan.ScanDigest
+    if (!digest.isDue(com.abhinavxt.newsforge.core.scan.ScanDigest.Kind.MORNING, now, briefs.lastSentDay)) return
+    val brief = briefs.build(force = true) ?: return
+    if (container.notifier.postMorningBrief(com.abhinavxt.newsforge.core.market.MorningBriefs.lines(brief))) briefs.lastSentDay = digest.dayOf(now)
+}
+
 /** The rules a digest reports: the reader's choice, else the presets, plus their own pipes. */
 internal fun digestRules(settings: com.abhinavxt.newsforge.data.ScanSettings): List<com.abhinavxt.newsforge.core.scan.ScanRule> {
     val all = settings.custom + com.abhinavxt.newsforge.core.scan.ScanRule.BUILT_IN

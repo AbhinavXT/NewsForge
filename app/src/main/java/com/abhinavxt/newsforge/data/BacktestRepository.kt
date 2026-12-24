@@ -134,9 +134,11 @@ class BacktestRepository(
         }.awaitAll().filter { it.second.isNotEmpty() }.toMap()
 
         val sectors = symbols.mapNotNull { s -> SeedSymbols.SECTORS.sectorOf(s)?.let { s to it } }.toMap()
+        val nifty = guard { market.indexYear("NIFTY 50", "5Y") }.orEmpty()
+            .associate { (at, close) -> java.time.Instant.ofEpochMilli(at).atZone(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE).toLocalDate() to close }
         val job = currentCoroutineContext().job
         val report = withContext(Dispatchers.Default) {
-            StrengthBacktest.run(series, config.copy(sectors = sectors)) { done, total ->
+            StrengthBacktest.run(series, config.copy(sectors = sectors, indexCloses = nifty)) { done, total ->
                 if (!job.isActive) throw CancellationException("backtest cancelled")
                 progress(Phase.SCORING, done, total)
             }

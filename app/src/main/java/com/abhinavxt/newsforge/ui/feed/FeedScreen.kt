@@ -981,6 +981,7 @@ internal fun SearchField(
     query: String,
     onQueryChange: (String) -> Unit,
     placeholder: String = "Search headlines, tickers, companies",
+    autoFocus: Boolean = true,
 ) {
     var text by rememberSaveable { mutableStateOf(query) }
     var lastSent by rememberSaveable { mutableStateOf(query) }
@@ -993,7 +994,7 @@ internal fun SearchField(
     val focus = remember { FocusRequester() }
     // Opening search is a request to type; making the reader tap the field a second time
     // to get a keyboard is a step that exists only because nobody asked for focus.
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    LaunchedEffect(Unit) { if (autoFocus) focus.requestFocus() }
     val update: (String) -> Unit = {
         text = it
         lastSent = it

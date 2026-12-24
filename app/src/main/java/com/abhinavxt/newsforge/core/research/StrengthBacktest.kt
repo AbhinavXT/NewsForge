@@ -44,6 +44,8 @@ data class BacktestConfig(
     val weights: Map<Pillar, Double>? = null,
     val fundamentals: Map<String, Fundamentals> = emptyMap(),
     val sectors: Map<String, Sector> = emptyMap(),
+    /** The Nifty's closes, for the rules that compare a stock with it. */
+    val indexCloses: Map<LocalDate, Double> = emptyMap(),
 )
 
 /** One replayed score: a stock on a past day, and what it did next. */
@@ -294,6 +296,10 @@ object StrengthBacktest {
             }
         }
 
+        // As of each day's close, so no replayed score sees the index's future.
+        val indexDays = config.indexCloses.toSortedMap()
+        val indexEarlier = days.map { d -> BuyStrengthScorer.earlierReturn(indexDays.headMap(d.plusDays(1)).values.toList()) }
+
         val observations = ArrayList<Observation>()
         val rules = ScanRule.BUILT_IN
         var done = 0
@@ -327,6 +333,7 @@ object StrengthBacktest {
                     fundamentals = config.fundamentals[symbol],
                     scanHits = hits,
                     market = markets[d],
+                    indexEarlierReturn = indexEarlier[d],
                     sector = config.sectors[symbol]?.let { sectorsByDay[d][it] },
                 )
                 val s = BuyStrengthScorer.score(inputs, config.horizon, config.weights)

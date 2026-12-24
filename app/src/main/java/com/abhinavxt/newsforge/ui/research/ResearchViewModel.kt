@@ -17,9 +17,12 @@ import com.abhinavxt.newsforge.core.research.CompanyMatch
 import com.abhinavxt.newsforge.core.research.Fundamentals
 import com.abhinavxt.newsforge.core.research.Horizon
 import com.abhinavxt.newsforge.core.research.ScoreInputs
+import com.abhinavxt.newsforge.core.research.ScoreLedger
 import com.abhinavxt.newsforge.core.research.StockScore
 import com.abhinavxt.newsforge.core.research.StockScorer
+import com.abhinavxt.newsforge.core.research.StrengthSnapshot
 import com.abhinavxt.newsforge.core.research.Technicals
+import com.abhinavxt.newsforge.core.research.Verdict
 import com.abhinavxt.newsforge.core.scan.ScanEngine
 import com.abhinavxt.newsforge.core.scan.ScanHit
 import com.abhinavxt.newsforge.core.scan.ScanRule
@@ -65,6 +68,8 @@ data class StockReport(
     /** True once insider filings and pledges were read into [strength]. */
     val strengthComplete: Boolean = false,
     val hits: List<ScanHit> = emptyList(),
+    /** Half a year of closes, for the small chart at the top. */
+    val recent: List<Candle> = emptyList(),
     val webNews: List<WebStory> = emptyList(),
     val appStories: List<ScoredArticle> = emptyList(),
     /** Swing scores kept for this stock, oldest first. */
@@ -78,6 +83,15 @@ data class ResearchUiState(
     val searching: Boolean = false,
     val report: StockReport? = null,
     val followed: Set<String> = emptySet(),
+    val finds: Finds = Finds(),
+)
+
+/** Stocks the app scored by itself: the ones worth recommending, and how far the scoring has got. */
+data class Finds(
+    val picks: List<StrengthSnapshot> = emptyList(),
+    val scored: Int = 0,
+    /** Stocks still to score in a run the reader started; null when none is going. */
+    val left: Int? = null,
 )
 
 /**
@@ -99,6 +113,7 @@ class ResearchViewModel(
     private val query = MutableStateFlow("")
     private val report = MutableStateFlow<StockReport?>(null)
     private val searching = MutableStateFlow(false)
+    private val scoring = MutableStateFlow<Int?>(null)
     private var loadJob: Job? = null
 
     private val matches = query
@@ -120,8 +135,10 @@ class ResearchViewModel(
         matches,
         searching,
         report,
-        news.watchlist().map { it.toSet() },
-    ) { q, m, s, r, f -> ResearchUiState(q, if (q.isBlank()) emptyList() else m, s, r, f) }
+        combine(news.watchlist(), strength.marketScores, scoring, ::Triple),
+    ) { q, m, s, r, (f, scores, left) ->
+        ResearchUiState(q, if (q.isBlank()) emptyList() else m, s, r, f.toSet(), finds(scores, left))
+    }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ResearchUiState())
 
     init {
@@ -148,6 +165,32 @@ class ResearchViewModel(
     fun close() {
         loadJob?.cancel()
         report.value = null
+    }
+
+    /** Scores the whole Nifty 200 now instead of waiting for the after-close run. */
+    fun scoreMarket() {
+        if (scoring.value != null) return
+        scoring.value = 0
+        viewModelScope.launch {
+            try {
+                do {
+                    val left = strength.sweepMarket(limit = 12)
+                    scoring.value = left
+                } while (left > 0)
+            } finally {
+                scoring.value = null
+            }
+        }
+    }
+
+    private fun finds(scores: List<StrengthSnapshot>, left: Int?): Finds {
+        // A stock the sweep has not reached for days would be recommended on old prices.
+        val oldest = java.time.LocalDate.parse(ScoreLedger.dayOf(clock())).minusDays(4).toString()
+        val fresh = scores.filter { it.day >= oldest }
+        return Finds(
+            fresh.filter { it.verdict == Verdict.STRONG || it.verdict == Verdict.FAVOURABLE }.sortedByDescending { it.score }.take(MAX_FINDS),
+            fresh.size, left,
+        )
     }
 
     fun toggleFollow() {
@@ -177,7 +220,7 @@ class ResearchViewModel(
         } else {
             ScanEngine.run(symbol, bars, ScanRule.BUILT_IN, newerThanMillis = clock() - FRESH_BAR_MS)
         }
-        patch { it.copy(snapshot = snapshot, quote = quote, technicals = technicals, hits = hits) }
+        patch { it.copy(snapshot = snapshot, quote = quote, technicals = technicals, hits = hits, recent = bars.takeLast(126)) }
         rescore(symbol)
         restrength(symbol, bars, deep = false)
 
@@ -247,6 +290,7 @@ class ResearchViewModel(
     companion object {
         private const val SEARCH_DEBOUNCE_MS = 300L
         private const val MAX_APP_STORIES = 6
+        private const val MAX_FINDS = 10
         private const val FRESH_BAR_MS = 5L * 24 * 60 * 60 * 1000
 
         fun factory(

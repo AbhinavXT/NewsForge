@@ -90,6 +90,17 @@ class StrengthBacktestTest {
     }
 
     @Test
+    fun `the lead over the Nifty is replayed only when its closes are given`() {
+        val data = trending(symbols = 6, bars = 200)
+        val nifty = data.values.first().associate {
+            java.time.Instant.ofEpochMilli(it.openTimeMillis).atZone(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE).toLocalDate() to 100.0
+        }
+        fun replayed(c: BacktestConfig) = StrengthBacktest.run(data, c).rules.any { "Lead over the Nifty" in it.toString() }
+        assertFalse(replayed(BacktestConfig()))
+        assertTrue(replayed(BacktestConfig(indexCloses = nifty)))
+    }
+
+    @Test
     fun `too little history scores nothing and says so`() {
         val report = StrengthBacktest.run(trending(symbols = 4, bars = 60))
         assertEquals(0, report.observations)

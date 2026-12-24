@@ -34,6 +34,11 @@ jobs:
           distribution: temurin
           java-version: 25
 
+      # Chaquopy compiles the bundled TickerForge with the Python it ships, 3.13.
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
       # Accepts the SDK licences, so AGP can fetch the compileSdk platform it needs.
       - uses: android-actions/setup-android@v4
 
@@ -41,6 +46,12 @@ jobs:
 
       - name: Check exhaustive whens
         run: python3 tools/check_exhaustive_when.py
+
+      # The same versions the app bundles, read from the build file.
+      - name: TickerForge tests
+        run: |
+          pip install pytest httpx $(grep -oP 'install\("\K[^"]+' app/build.gradle.kts)
+          python -m pytest -q app/src/test/python
 
       - name: Unit tests, lint and debug build
         run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --stacktrace

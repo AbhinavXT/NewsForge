@@ -34,7 +34,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.abhinavxt.newsforge.R
@@ -56,6 +55,7 @@ import com.abhinavxt.newsforge.ui.components.SectionTitle
 import com.abhinavxt.newsforge.ui.components.Stat
 import com.abhinavxt.newsforge.ui.components.StatStrip
 import com.abhinavxt.newsforge.ui.components.ChipStrip
+import com.abhinavxt.newsforge.ui.components.SymbolField
 import com.abhinavxt.newsforge.ui.theme.Accent
 import com.abhinavxt.newsforge.ui.theme.Chalk500
 import com.abhinavxt.newsforge.ui.theme.NumStyle
@@ -500,8 +500,7 @@ private fun NewTradeDialog(app: AppContainer, cash: Double, startSymbol: String?
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(symbol, { symbol = it.uppercase().trim() }, label = { Text("Symbol") }, singleLine = true, modifier = Modifier.weight(1f),
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters))
+                    SymbolField(symbol, { symbol = it }, "Company or ticker", Modifier.weight(1f), onPick = { symbol = it; fetch() })
                     TextButton(onClick = ::fetch) { Text("Price") }
                 }
                 price?.let { Text("Last ${price(it)}", style = NumStyle) }

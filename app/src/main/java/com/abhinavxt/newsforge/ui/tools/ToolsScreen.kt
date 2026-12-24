@@ -32,12 +32,15 @@ import com.abhinavxt.newsforge.ui.today.globalCueItems
 /** Every market tool that is not a feed, in one list. */
 enum class Tool(val title: String, val blurb: String, @DrawableRes val icon: Int) {
     ASK("Ask NewsForge", "Ask Claude about your stocks, the market and the news; it reads the app's own data", R.drawable.ic_send),
+    BRIEF("Morning brief", "Which stocks to focus on today: what happened, why, and what it could lead to", R.drawable.ic_today),
+    TICKERFORGE("TickerForge", "Backtester, scanner, journal, valuation and Kite charts, running on this phone", R.drawable.ic_chart),
     PORTFOLIO("Portfolio X-ray", "Import a tradebook: XIRR against the Nifty, concentration, beta, tax and loss harvesting", R.drawable.ic_bookmark),
     WEB("Company web", "A graph of what a company uses, who it deals with, its results, and what each did to the price", R.drawable.ic_globe),
     FLOWS("Money flows", "FII and DII buying streaks, and which sectors are rotating in or out", R.drawable.ic_globe),
     PAPER("Paper trading", "Virtual cash with real charges: limit orders, trailing stops, and what your trades teach you", R.drawable.ic_chart),
     REPLAY("Replay the past", "Trade a hidden stock's history one day at a time, then see if you beat holding it", R.drawable.ic_chart),
     STRENGTH("Buy strength rankings", "Every signal in one score per stock, ranked, with red flags marked", R.drawable.ic_rank),
+    SWINGS("Falls and big swings", "Why today's biggest losers fell, how often they bounce, and stocks that can run 5% in a day", R.drawable.ic_chart),
     HOLDINGS("Holdings", "What you hold, each with its buy strength, the weakest first; alerts when one changes band", R.drawable.ic_bookmark),
     BACKTEST("Backtest the score", "Two years replayed: did high scores beat low ones, which pillars worked, and tuned weights", R.drawable.ic_chart),
     SCORE_CHECK("Score check", "How each score band actually did 5 and 20 sessions later", R.drawable.ic_research),

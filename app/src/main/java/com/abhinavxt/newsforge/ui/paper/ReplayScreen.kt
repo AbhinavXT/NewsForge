@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -20,8 +19,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -40,6 +37,7 @@ import com.abhinavxt.newsforge.ui.components.ScreenGutter
 import com.abhinavxt.newsforge.ui.components.ScreenHeader
 import com.abhinavxt.newsforge.ui.components.Stat
 import com.abhinavxt.newsforge.ui.components.StatStrip
+import com.abhinavxt.newsforge.ui.components.SymbolField
 import com.abhinavxt.newsforge.ui.components.TonalButton
 import com.abhinavxt.newsforge.ui.theme.Chalk500
 import com.abhinavxt.newsforge.ui.theme.QuoteDown
@@ -164,11 +162,8 @@ fun ReplayScreen(app: AppContainer, onBack: () -> Unit, model: ReplayViewModel =
                 item(key = "new") {
                     Column(Modifier.padding(horizontal = ScreenGutter, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         PrimaryButton("Deal a mystery stock", { model.deal(app, "") }, Modifier.fillMaxWidth(), enabled = !model.loading)
-                        OutlinedTextField(
-                            typed, { typed = it.uppercase().trim() }, label = { Text("Or a ticker you choose") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
-                        )
-                        TonalButton("Replay it", { model.deal(app, typed) }, Modifier.fillMaxWidth(), enabled = typed.isNotBlank() && !model.loading)
+                        SymbolField(typed, { typed = it }, "Or a company you choose", Modifier.fillMaxWidth())
+                        TonalButton("Replay it", { model.deal(app, typed.trim()) }, Modifier.fillMaxWidth(), enabled = typed.isNotBlank() && !model.loading)
                         Text(
                             "You get 60 trading days from somewhere in the last two years. Name and dates stay hidden on a mystery stock until the end. Same slippage and charges as paper trading; shorts are held as a future would be.",
                             style = MaterialTheme.typography.labelSmall, color = Chalk500,

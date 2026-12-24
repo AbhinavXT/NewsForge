@@ -10,11 +10,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -30,8 +27,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -50,6 +45,7 @@ import com.abhinavxt.newsforge.ui.components.NfChip
 import com.abhinavxt.newsforge.ui.components.ScreenGutter
 import com.abhinavxt.newsforge.ui.components.ScreenHeader
 import com.abhinavxt.newsforge.ui.components.SectionTitle
+import com.abhinavxt.newsforge.ui.components.SymbolField
 import com.abhinavxt.newsforge.ui.theme.Accent
 import com.abhinavxt.newsforge.ui.theme.CatDeal
 import com.abhinavxt.newsforge.ui.theme.CatGlobal
@@ -187,14 +183,9 @@ fun CompareScreen(
             item(key = "add") {
                 if (state.symbols.size < CompareViewModel.MAX) {
                     Row(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
-                            value = text,
-                            onValueChange = { text = it.uppercase(Locale.US).filter { c -> c.isLetterOrDigit() || c == '&' || c == '-' || c == ' ' } },
-                            singleLine = true,
-                            label = { Text("Add an NSE symbol") },
-                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, imeAction = ImeAction.Done),
-                            keyboardActions = KeyboardActions(onDone = { onAdd(text); text = "" }),
-                            modifier = Modifier.weight(1f),
+                        SymbolField(
+                            text, { text = it }, "Add a company or ticker", Modifier.weight(1f),
+                            onDone = { onAdd(text); text = "" }, onPick = { onAdd(it); text = "" },
                         )
                         TextButton(onClick = { onAdd(text); text = "" }) { Text("Add") }
                     }

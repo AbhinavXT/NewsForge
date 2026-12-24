@@ -82,6 +82,11 @@ jobs:
           distribution: temurin
           java-version: 25
 
+      # Chaquopy compiles the bundled TickerForge with the Python it ships, 3.13.
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
       - uses: android-actions/setup-android@v4
 
       - uses: gradle/actions/setup-gradle@v6

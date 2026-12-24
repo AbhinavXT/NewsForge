@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.ui.research
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +27,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -38,12 +41,12 @@ import com.abhinavxt.newsforge.core.research.Technicals
 import com.abhinavxt.newsforge.core.research.Verdict
 import com.abhinavxt.newsforge.data.WebStory
 import com.abhinavxt.newsforge.ui.components.ChangePill
-import com.abhinavxt.newsforge.ui.components.EmptyState
 import com.abhinavxt.newsforge.ui.components.Eyebrow
 import com.abhinavxt.newsforge.ui.components.IconCircleButton
 import com.abhinavxt.newsforge.ui.components.KeyValue
 import com.abhinavxt.newsforge.ui.components.NfCard
 import com.abhinavxt.newsforge.ui.components.Pill
+import com.abhinavxt.newsforge.ui.components.PrimaryButton
 import com.abhinavxt.newsforge.ui.components.ScoreBar
 import com.abhinavxt.newsforge.ui.components.ScreenGutter
 import com.abhinavxt.newsforge.ui.components.ScreenHeader
@@ -80,6 +83,8 @@ fun ResearchScreen(
     onOpenLearn: () -> Unit = {},
     tuning: com.abhinavxt.newsforge.data.StrengthTuning = com.abhinavxt.newsforge.data.StrengthTuning(),
     onOpenBacktest: () -> Unit = {},
+    onOpenChart: (String) -> Unit = {},
+    onScoreMarket: () -> Unit = {},
 ) {
     val report = state.report
     Column(Modifier.fillMaxSize()) {
@@ -102,9 +107,9 @@ fun ResearchScreen(
             },
         )
         if (report == null) {
-            SearchPane(state, onQueryChange, onOpenCompany, onOpenRankings)
+            SearchPane(state, onQueryChange, onOpenCompany, onOpenRankings, tuning, onScoreMarket)
         } else {
-            ReportPane(report, onOpenSymbol, onOpenLink, onOpenLearn, tuning, onOpenBacktest)
+            ReportPane(report, onOpenSymbol, onOpenChart, onOpenLink, onOpenLearn, tuning, onOpenBacktest)
         }
     }
 }
@@ -115,10 +120,12 @@ private fun SearchPane(
     onQueryChange: (String) -> Unit,
     onOpen: (String, String?) -> Unit,
     onOpenRankings: () -> Unit,
+    tuning: com.abhinavxt.newsforge.data.StrengthTuning,
+    onScoreMarket: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.padding(horizontal = ScreenGutter)) {
-            SearchField(state.query, onQueryChange, placeholder = "Search a company or ticker")
+            SearchField(state.query, onQueryChange, placeholder = "Search a company or ticker", autoFocus = false)
         }
         // A fixed slot, so the bar coming and going between keystrokes never shifts the
         // results under the reader's finger.
@@ -126,15 +133,7 @@ private fun SearchPane(
             if (state.searching) LinearProgressIndicator(Modifier.fillMaxWidth())
         }
         if (state.query.isBlank()) {
-            EmptyState(
-                icon = R.drawable.ic_research,
-                title = "Research a stock",
-                body = "Type a name or ticker. The report gathers the live NSE quote, a year of price " +
-                    "history, Screener.in's fundamentals and the latest news, and scores the stock " +
-                    "for intraday, swing and long-term trades.",
-                actionLabel = "Rank stocks instead",
-                onAction = onOpenRankings,
-            )
+            FindsPane(state.finds, tuning, { onOpen(it, null) }, onScoreMarket, onOpenRankings)
             return
         }
         LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
@@ -170,10 +169,71 @@ private fun SearchPane(
     }
 }
 
+/** What the app found by itself: the best scores in the Nifty 200, and how such calls have done. */
+@Composable
+private fun FindsPane(
+    finds: Finds,
+    tuning: com.abhinavxt.newsforge.data.StrengthTuning,
+    onOpen: (String) -> Unit,
+    onScoreMarket: () -> Unit,
+    onOpenRankings: () -> Unit,
+) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
+        item("title") { SectionTitle("Good scores right now", count = finds.picks.size.takeIf { it > 0 }, accent = QuoteUp) }
+        item("about") {
+            Column(Modifier.padding(horizontal = ScreenGutter + 2.dp)) {
+                Text(
+                    when {
+                        finds.scored == 0 -> "After each close the app scores the Nifty 200 by itself and lists the best here. Nothing is scored yet."
+                        finds.picks.isEmpty() -> "None of the ${finds.scored} stocks scored clears a favourable score. Waiting is a position too."
+                        else -> "The best of ${finds.scored} stocks scored from the Nifty 200. A shortlist to research, not advice."
+                    },
+                    style = MaterialTheme.typography.bodySmall, color = Chalk500,
+                )
+                val (right, wrong) = listOf(Verdict.STRONG, Verdict.FAVOURABLE).mapNotNull { tuning.record[it] }
+                    .fold(0 to 0) { sum, r -> sum.first + r.first to sum.second + r.second }
+                Text(
+                    if (right + wrong > 0) {
+                        "Track record: %d of %d earlier good scores beat the Nifty over the next five sessions.".format(Locale.US, right, right + wrong)
+                    } else {
+                        "Track record: none yet. Each score is checked against the Nifty five sessions later, and the weights learn from it."
+                    },
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
+                )
+            }
+        }
+        items(finds.picks, key = { it.symbol }) { s ->
+            NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp), onClick = { onOpen(s.symbol) }, rail = verdictColor(s.verdict)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(s.symbol, style = NumStyle, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text("${s.score} ${s.verdict.label}", style = NumStyle, fontWeight = FontWeight.Bold, color = verdictColor(s.verdict))
+                }
+                s.topFor?.let { Text("▲ $it", style = MaterialTheme.typography.bodySmall) }
+                s.topAgainst?.let { Text("▼ $it", style = MaterialTheme.typography.bodySmall, color = Chalk500) }
+            }
+        }
+        item("actions") {
+            Column(Modifier.padding(horizontal = ScreenGutter, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (finds.left != null) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Text(
+                        if (finds.left > 0) "Scoring the Nifty 200: ${finds.left} to go" else "Scoring the Nifty 200…",
+                        style = MaterialTheme.typography.labelSmall, color = Chalk500,
+                    )
+                } else {
+                    TonalButton("Score the Nifty 200 now", onScoreMarket, Modifier.fillMaxWidth(), icon = R.drawable.ic_refresh)
+                }
+                TonalButton("Full rankings", onOpenRankings, Modifier.fillMaxWidth(), icon = R.drawable.ic_rank)
+            }
+        }
+    }
+}
+
 @Composable
 private fun ReportPane(
     report: StockReport,
     onOpenSymbol: (String) -> Unit,
+    onOpenChart: (String) -> Unit,
     onOpenLink: (String) -> Unit,
     onOpenLearn: () -> Unit,
     tuning: com.abhinavxt.newsforge.data.StrengthTuning,
@@ -181,7 +241,7 @@ private fun ReportPane(
 ) {
     var horizon by rememberSaveable { mutableStateOf(Horizon.SWING) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
-        item("price") { PriceCard(report) }
+        item("price") { PriceCard(report, { onOpenChart(report.symbol) }, { onOpenSymbol(report.symbol) }) }
         if (report.loading) {
             item("loading") {
                 Row(
@@ -261,14 +321,6 @@ private fun ReportPane(
                 )
             }
         }
-        item("open") {
-            TonalButton(
-                "Open chart, alerts and planner",
-                onClick = { onOpenSymbol(report.symbol) },
-                icon = R.drawable.ic_chart,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 16.dp),
-            )
-        }
         item("disclaimer") {
             Text(
                 "Scores are rules applied to public data, not advice. Check the numbers, size the " +
@@ -283,7 +335,7 @@ private fun ReportPane(
 }
 
 @Composable
-private fun PriceCard(report: StockReport) {
+private fun PriceCard(report: StockReport, onOpenChart: () -> Unit, onOpenSymbol: () -> Unit) {
     val last = report.snapshot?.ltp ?: report.quote?.ltp ?: report.technicals?.last
     val change = report.quote?.changePercent
     NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 6.dp)) {
@@ -298,6 +350,33 @@ private fun PriceCard(report: StockReport) {
         if (sector != null) {
             Text(sector, style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(top = 4.dp))
         }
+        if (report.recent.size >= 2) {
+            CloseLine(
+                report.recent.map { it.close },
+                Modifier.fillMaxWidth().height(72.dp).padding(top = 10.dp).clickable(onClickLabel = "Open the full chart", onClick = onOpenChart),
+            )
+            Text("Six months", style = MaterialTheme.typography.labelSmall, color = Chalk500)
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PrimaryButton("Open chart", onOpenChart, Modifier.weight(1f), icon = R.drawable.ic_chart)
+            TonalButton("Alerts & plan", onOpenSymbol, Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun CloseLine(closes: List<Double>, modifier: Modifier) {
+    val color = if (closes.last() >= closes.first()) QuoteUp else QuoteDown
+    Canvas(modifier) {
+        val low = closes.min()
+        val span = (closes.max() - low).takeIf { it > 0 } ?: 1.0
+        val line = Path()
+        closes.forEachIndexed { i, c ->
+            val x = size.width * i / (closes.size - 1)
+            val y = (size.height * (1 - (c - low) / span)).toFloat()
+            if (i == 0) line.moveTo(x, y) else line.lineTo(x, y)
+        }
+        drawPath(line, color, style = Stroke(2.dp.toPx()))
     }
 }
 
