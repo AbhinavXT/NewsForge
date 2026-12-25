@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.ui.brief
 
+import com.abhinavxt.newsforge.ui.components.AlertHealthLine
 import com.abhinavxt.newsforge.ui.components.UpdatedAgo
 import com.abhinavxt.newsforge.ui.components.PullFill
 import com.abhinavxt.newsforge.ui.components.NfPullToRefresh
@@ -179,6 +180,7 @@ fun MorningBriefScreen(
                     }
                 }
                 item(key = "notify") {
+                    AlertHealthLine()
                     NotifyRow("Notify me around 08:30 on trading days", notify, model.briefs::setNotify)
                     NotifyRow("And after 17:00 with how the day went", wrapNotify, model.briefs::setWrapNotify)
                 }

@@ -2,6 +2,7 @@
 
 package com.abhinavxt.newsforge.ui.desk
 
+import com.abhinavxt.newsforge.ui.components.AlertHealthLine
 import com.abhinavxt.newsforge.ui.theme.Mono
 import com.abhinavxt.newsforge.ui.theme.NumStyle
 import com.abhinavxt.newsforge.ui.components.ControlShape
@@ -119,6 +120,7 @@ fun DeskScreen(
         },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
+            AlertHealthLine()
             // Scrolls past a few, so that many at once cannot push the log off screen.
             Column(Modifier.heightIn(max = 144.dp).verticalScroll(rememberScrollState())) {
                 for (job in state.running) RunningRow(job, onCancel)

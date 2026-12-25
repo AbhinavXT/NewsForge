@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.ui.research
 
+import com.abhinavxt.newsforge.ui.components.AlertHealthLine
 import com.abhinavxt.newsforge.ui.components.NfPullToRefresh
 import com.abhinavxt.newsforge.ui.components.UndoHost
 import com.abhinavxt.newsforge.ui.components.rememberUndo
@@ -263,6 +264,7 @@ fun HoldingsScreen(
                 }
                 state.health?.let { h -> item("health") { HealthStrip(h) } }
                 item("alerts") {
+                    AlertHealthLine()
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = ScreenGutter + 2.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,

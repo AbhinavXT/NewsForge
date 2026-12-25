@@ -1463,7 +1463,6 @@ fun NewsForgeRoot(
                                     digestEnabled = quiet.digest
                                 },
                                 watchEnabled = watchEnabled,
-                                watchLastRefusedAt = watchPreferences.lastRefusedAt,
                                 onToggleWatch = { enabled ->
                                     watchPreferences.enabled = enabled
                                     watchEnabled = enabled

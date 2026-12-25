@@ -5,6 +5,7 @@
 
 package com.abhinavxt.newsforge.ui.settings
 
+import com.abhinavxt.newsforge.ui.components.AlertHealthLine
 import kotlinx.coroutines.launch
 import com.abhinavxt.newsforge.ui.theme.Mono
 import androidx.compose.material3.AlertDialog
@@ -89,7 +90,6 @@ import com.abhinavxt.newsforge.ui.theme.CatRegulatory
 import com.abhinavxt.newsforge.ui.theme.Chalk500
 import com.abhinavxt.newsforge.ui.theme.QuoteUp
 import com.abhinavxt.newsforge.ui.util.BackgroundStart
-import com.abhinavxt.newsforge.ui.util.RelativeTime
 
 /**
  * Everything that configures the app, in one place.
@@ -121,8 +121,6 @@ fun SettingsScreen(
     quietHours: QuietHours,
     onSetQuietHours: (QuietHours) -> Unit,
     watchEnabled: Boolean,
-    /** When the system last refused a watch segment, or 0. */
-    watchLastRefusedAt: Long,
     onToggleWatch: (Boolean) -> Unit,
     /** Lines the Desk tab has kept as shortcuts. */
     recentCommands: Int,
@@ -187,6 +185,7 @@ fun SettingsScreen(
 
             item(key = "notifications") {
                 SectionTitle("Notifications")
+                AlertHealthLine(key = watchEnabled, onTurnOn = { onToggleWatch(true) })
                 GroupCard(Modifier.padding(horizontal = ScreenGutter)) {
                     AlertToggle(alertsEnabled, quietHours, onToggleAlerts)
                     if (alertsEnabled) {
@@ -208,31 +207,23 @@ fun SettingsScreen(
                     SettingToggle(
                         title = "Live watch",
                         subtitle = "Poll every minute from 09:00 to 12:00 and 13:30 to 15:45 " +
-                            "on weekdays. " +
+                            "on trading days, and about every 5 minutes in between. " +
                             "Shows a permanent notification while it runs.",
                         enabled = watchEnabled,
                         onToggle = onToggleWatch,
                     )
                     // Alerts need it too, not only the watch: an app that is rarely opened
                     // drops into a standby bucket where its fifteen-minute sync can be held
-                    // back for hours, and a watchlist alert that arrives at lunch is late.
-                    if ((watchEnabled || alertsEnabled) && !backgroundExempt) {
+                    // back for hours. With the watch on, the line above says so instead.
+                    if (!watchEnabled && alertsEnabled && !backgroundExempt) {
                         GroupDivider()
                         SettingAction(
                             title = "Allow background start",
-                            subtitle = if (watchEnabled) {
-                                "Android will not start the watch while the app is " +
-                                    "closed unless battery optimisation is off for NewsForge."
-                            } else {
-                                "Android can hold back background checks for hours when the " +
-                                    "app is rarely opened. Turn battery optimisation off for " +
-                                    "NewsForge so alerts arrive on time."
-                            },
+                            subtitle = "Android can hold back background checks for hours when the " +
+                                "app is rarely opened. Turn battery optimisation off for " +
+                                "NewsForge so alerts arrive on time.",
                             action = "Allow",
-                            message = watchLastRefusedAt.takeIf { it > 0L }?.let {
-                                "Last start was blocked (${RelativeTime.format(it, nowMillis)}) — " +
-                                    "allow it to run while the app is closed."
-                            },
+                            message = null,
                             onClick = { BackgroundStart.request(context) },
                         )
                     }

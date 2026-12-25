@@ -1,0 +1,23 @@
+package com.abhinavxt.newsforge.core.notify
+
+/** The one thing most in the way of alerts arriving, worst first. */
+enum class AlertHealth(val line: String, val action: String) {
+    BLOCKED("Notifications are blocked, so no alert can reach you.", "Open settings"),
+    WATCH_OFF("Live watch is off: alerts are checked only about every 15 minutes.", "Turn on"),
+    REFUSED("Android refused to start the live watch: alerts are checked only about every 15 minutes.", "Allow"),
+    REFUSED_ALLOWED("Android refused to start the live watch this session.", "Try again"),
+    BATTERY_LIMITED("Battery optimisation can stop the live watch starting and delay alerts.", "Allow");
+
+    companion object {
+        /** Null when nothing is in the way. */
+        fun of(canPost: Boolean, watchOn: Boolean, refused: Boolean, batteryExempt: Boolean, sessionActive: Boolean): AlertHealth? =
+            when {
+                !canPost -> BLOCKED
+                !watchOn -> WATCH_OFF
+                !batteryExempt -> if (refused) REFUSED else BATTERY_LIMITED
+                // Exempt now: an old refusal only matters while the session it cost is still on.
+                refused && sessionActive -> REFUSED_ALLOWED
+                else -> null
+            }
+    }
+}
