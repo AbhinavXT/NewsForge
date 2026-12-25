@@ -281,6 +281,8 @@ class AutoTraderRepositoryTest {
         val repo = repo(store, sources)
         assertTrue("nothing is read on the thread that builds it", repo.page.value.loading)
         repo.tick()
+        assertFalse("a page with no trader yet must offer the start", repo.page.value.loading)
+        repo.tick()
         repo.setPaused(true)
         assertEquals("auto=1\nmoney=12", store.text)
         assertEquals(listOf("auto=1\nmoney=12"), store.aside)

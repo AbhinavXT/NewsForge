@@ -474,7 +474,7 @@ class AutoTraderRepository(
                 else -> null
             }
             pageState.update {
-                it.copy(state = state, learning = learning, problem = unreadable ?: it.problem, canUndo = state == null && undo != null)
+                it.copy(state = state, loading = false, learning = learning, problem = unreadable ?: it.problem, canUndo = state == null && undo != null)
             }
         }
     }
