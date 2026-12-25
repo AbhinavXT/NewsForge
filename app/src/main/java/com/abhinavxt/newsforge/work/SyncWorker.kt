@@ -59,27 +59,19 @@ class SyncWorker(
 
     override suspend fun doWork(): Result {
         val container = (applicationContext as NewsForgeApp).container
-        val repository = container.repository
         return try {
-            tolerate(TAG, "login reminder") { remindZerodhaLogin(container) }
-            // Before the refresh, so alerts are judged against current exposure rather
-            // than the last poll's.
-            syncPositions(container)
-            warmCandles(container)
             // Before the refresh: a company listed this week should be taggable in the
             // articles this very sync is about to store, not in tomorrow's.
             tolerate(TAG, "holidays") { container.holidayRepository.refresh() }
             tolerate(TAG, "company list") { container.instrumentRepository.refresh() }
-            val report = repository.refresh()
-            syncQuotes(container)
-            // After quotes, so the sweep sees the prices this sync just sampled; before
-            // alerts, only because it is cheap and ordering it last would change nothing.
+            // The same checks the live watch makes, so none of them depends on it being on.
+            val report = runWatchTick(container)
+            // After quotes, so the sweep sees the prices this sync just sampled.
             // Tolerated like the others: a model that fails to learn this cycle is a
             // model that learns next cycle, not a failed sync.
             tolerate(TAG, "importance") { container.importanceRepository.train() }
             // Tolerated: a notification that fails to post is not a failed sync, and
             // retrying the whole refresh would not help it.
-            tolerate(TAG, "story alerts") { postStoryAlerts(container) }
             tolerate(TAG, "link alerts") { checkLinks(container) }
             tolerate(TAG, "morning brief") { postMorningBrief(container) }
             tolerate(TAG, "zerodha trades") { container.kiteRepository.importAfterClose() }
@@ -113,12 +105,12 @@ class SyncWorker(
             tolerate(TAG, "widget") { com.abhinavxt.newsforge.widget.MarketWidget.refreshAll(applicationContext) }
             Log.i(
                 TAG,
-                "sync: ${report.newArticles} new, ${report.failedFeeds.size} feeds failed, " +
-                    "${report.prunedArticles} pruned",
+                "sync: ${report?.newArticles} new, ${report?.failedFeeds?.size} feeds failed, " +
+                    "${report?.prunedArticles} pruned",
             )
             // Every feed failing almost always means no usable network rather than dead
             // feeds, and that is worth a backed-off retry. A few failures are not.
-            if (report.allFailed) outcome(recoverable = true) else Result.success()
+            if (report == null || report.allFailed) outcome(recoverable = true) else Result.success()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

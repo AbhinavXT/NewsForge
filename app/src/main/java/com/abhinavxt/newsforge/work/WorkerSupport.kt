@@ -21,6 +21,9 @@ import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.rank.MarketPhase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import com.abhinavxt.newsforge.data.model.SyncReport
 
 /**
  * Runs a step that is allowed to fail without taking the worker down with it.
@@ -44,6 +47,33 @@ internal inline fun <T> tolerate(tag: String, what: String, block: () -> T): T? 
         Log.w(tag, "$what failed", e)
         null
     }
+
+private val tickTurn = Mutex()
+
+/**
+ * The checks both the live watch and the background sync make, one caller at a time: most of
+ * them read what was already sent, post, then record it, so two at once would ring twice.
+ *
+ * @return the refresh's report, or null when it failed.
+ */
+internal suspend fun runWatchTick(container: AppContainer): SyncReport? = tickTurn.withLock {
+    // Exposure first. The tiers decide who gets alerted and how loudly, so positions
+    // read after the refresh would judge this poll's headlines against the previous
+    // ones. They are read at most every quarter hour (sooner after a failure), so
+    // something just opened or closed can take that long to count.
+    tolerate(TAG_TICK, "login reminder") { remindZerodhaLogin(container) }
+    syncPositions(container)
+    warmCandles(container)
+    scanFollowedBoard(container)
+    val report = tolerate(TAG_TICK, "refresh") { container.repository.refresh() }
+    syncQuotes(container)
+    tolerate(TAG_TICK, "alerts") { postStoryAlerts(container) }
+    tolerate(TAG_TICK, "pre-open") { checkPreOpen(container) }
+    tolerate(TAG_TICK, "set-ups") { postLiveSetups(container) }
+    report
+}
+
+private const val TAG_TICK = "Tick"
 
 /** Brings exposure up to date from the broker, so this pass's alerts are judged against it. */
 internal suspend fun syncPositions(container: AppContainer) {
@@ -719,7 +749,7 @@ internal suspend fun checkPreOpen(container: AppContainer) {
     val now = System.currentTimeMillis()
     val time = java.time.Instant.ofEpochMilli(now).atZone(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE)
     val minutes = time.hour * 60 + time.minute
-    if (time.dayOfWeek.value > 5 || minutes < 9 * 60 + 8 || minutes > 9 * 60 + 30) return
+    if (!MarketClock.isTradingDay(time.toLocalDate()) || minutes < 9 * 60 + 8 || minutes > 9 * 60 + 30) return
     val snapshot = container.marketDataRepository.refreshPreOpen() ?: return
     val trading = container.tradingPreferences
     val day = time.toLocalDate().toEpochDay()

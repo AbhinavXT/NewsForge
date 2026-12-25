@@ -105,24 +105,7 @@ class MarketWatchWorker(
             val now = System.currentTimeMillis()
             if (!MarketSchedule.isSessionActive(now)) return
 
-            // Exposure first. The tiers decide who gets alerted and how loudly, so positions
-            // read after the refresh would judge this poll's headlines against the previous
-            // ones. They are read at most every quarter hour (sooner after a failure), so
-            // something just opened or closed can take that long to count.
-            tolerate(TAG, "login reminder") { remindZerodhaLogin(container) }
-            syncPositions(container)
-            warmCandles(container)
-            scanFollowedBoard(container)
-            val report = tolerate(TAG, "refresh") {
-                container.repository.refresh()
-            }
-            syncQuotes(container)
-            // Every tick, not only the periodic sync's: this is the stretch of the day an
-            // alert is worth most, and the watch used to store the session's news without
-            // ever ringing for any of it.
-            tolerate(TAG, "alerts") { postStoryAlerts(container) }
-            tolerate(TAG, "pre-open") { checkPreOpen(container) }
-            tolerate(TAG, "set-ups") { postLiveSetups(container) }
+            val report = runWatchTick(container)
 
             report?.let {
                 setForeground(
