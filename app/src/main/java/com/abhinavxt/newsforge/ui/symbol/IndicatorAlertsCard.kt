@@ -41,6 +41,8 @@ import com.abhinavxt.newsforge.core.scan.IndicatorAlerts
 import com.abhinavxt.newsforge.core.ta.Timeframe
 import com.abhinavxt.newsforge.data.CandleRepository
 import com.abhinavxt.newsforge.data.IndicatorAlertRepository
+import com.abhinavxt.newsforge.data.indicatorHolds
+import com.abhinavxt.newsforge.data.newIndicatorAlert
 import com.abhinavxt.newsforge.ui.components.GroupDivider
 import com.abhinavxt.newsforge.ui.components.IconCircleButton
 import com.abhinavxt.newsforge.ui.components.NfCard
@@ -93,14 +95,9 @@ class IndicatorAlertsViewModel(
     private val minute: StateFlow<List<Candle>> = candles.series(symbol, CandleInterval.MINUTE)
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    /** What [formula] says now on [frame] bars, live for daily ones. */
-    private fun holds(formula: String, frame: Timeframe, daily: List<Candle>, five: List<Candle>, one: List<Candle>): Boolean? =
-        if (frame != Timeframe.DAY) IndicatorAlerts.holds(formula, IndicatorAlerts.finishedBars(if (frame.source == CandleInterval.MINUTE) one else five, frame, clock()))
-        else IndicatorAlerts.holds(formula, daily, if (IndicatorAlerts.needsAgreement(formula)) IndicatorAlerts.agreement(five, daily) else emptyMap())
-
     val state: StateFlow<IndicatorAlertsState> = combine(repo.alertsFor(symbol), live, fiveMinute, minute, bars) { alerts, series, five, one, daily ->
         IndicatorAlertsState(
-            rows = alerts.map { IndicatorAlertRow(it, holds(it.formula, it.frame, series, five, one)) },
+            rows = alerts.map { IndicatorAlertRow(it, indicatorHolds(it.formula, it.frame, series, five, one, clock())) },
             context = IndicatorAlerts.context(series),
             anchored = IndicatorAlerts.anchored(daily),
         )
@@ -108,27 +105,14 @@ class IndicatorAlertsViewModel(
 
     /** Adds an alert; its first state is today's, so it rings on the next change, not now. */
     fun add(label: String, formula: String, repeat: Boolean, frame: Timeframe) {
-        val parsed = Formula.parse(formula) as? Formula.Parsed.Ok ?: return
-        if (IndicatorAlerts.problem(parsed.query, frame) != null) return
-        val canonical = Formula.format(parsed.query)
+        val alert = newIndicatorAlert(symbol, label, formula, repeat, frame, live.value, fiveMinute.value, minute.value, clock())
+            .getOrNull() ?: return
         val intraday = frame != Timeframe.DAY
-        val finished = if (intraday) IndicatorAlerts.finishedBars((if (frame.source == CandleInterval.MINUTE) minute else fiveMinute).value, frame, clock()) else emptyList()
-        val agreement = IndicatorAlerts.needsAgreement(canonical)
         // So the bars start arriving now, not at the next check.
-        if (intraday || agreement) viewModelScope.launch { runCatching { candles.request(symbol, if (intraday) frame.source else CandleInterval.FIVE_MINUTE) } }
-        repo.add(
-            IndicatorAlert(
-                id = "ind-${clock()}",
-                symbol = symbol,
-                label = label.trim().ifBlank { canonical }.take(60),
-                formula = canonical,
-                repeat = repeat,
-                // Unknown until the shorter bars arrive; a plain daily alert starts from "no".
-                lastHeld = holds(canonical, frame, live.value, fiveMinute.value, minute.value) ?: if (intraday || agreement) null else false,
-                frame = frame,
-                lastBarMillis = finished.lastOrNull()?.openTimeMillis,
-            ),
-        )
+        if (intraday || IndicatorAlerts.needsAgreement(alert.formula)) {
+            viewModelScope.launch { runCatching { candles.request(symbol, if (intraday) frame.source else CandleInterval.FIVE_MINUTE) } }
+        }
+        repo.add(alert)
     }
 
     fun remove(id: String) = repo.remove(id)
