@@ -1,6 +1,6 @@
 package com.abhinavxt.newsforge.data
 
-import com.abhinavxt.newsforge.core.desk.DeskCommands
+import com.abhinavxt.newsforge.core.desk.DeskAnswer
 import com.abhinavxt.newsforge.core.desk.DeskNotice
 import com.abhinavxt.newsforge.data.db.DeskDao
 import com.abhinavxt.newsforge.data.db.DeskMessageEntity
@@ -13,17 +13,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DeskRepositoryTest {
-
-    private class FakeDao : DeskDao {
-        val rows = LinkedHashMap<String, DeskMessageEntity>()
-        override fun observeRecent(limit: Int): Flow<List<DeskMessageEntity>> =
-            flowOf(rows.values.sortedByDescending { it.receivedAt }.take(limit))
-        override fun observeUnreadCount(): Flow<Int> = flowOf(rows.values.count { !it.read })
-        override suspend fun insertAll(messages: List<DeskMessageEntity>) =
-            messages.map { if (rows.putIfAbsent(it.id, it) == null) 1L else -1L }
-        override suspend fun markAllRead() = Unit
-        override suspend fun pruneOlderThan(cutoff: Long) = 0
-    }
 
     private val dao = FakeDao()
     private val log = DeskRepository(dao, clock = { 1_000L })
@@ -45,16 +34,30 @@ class DeskRepositoryTest {
     }
 
     @Test
-    fun `a command files the line and its answer, answer first`() = runBlocking {
-        log.command("help")
+    fun `an answer is filed above its question, with its names`() = runBlocking {
+        val key = log.question("price BEL")
+        log.answer(key, "price BEL", DeskAnswer("BEL 410", listOf("BEL"), "BEL"))
         val shown = log.recent().first()
-        assertEquals(listOf(DeskCommands.answer("help"), "help"), shown.map { it.body })
+        assertEquals(listOf("app:answer#1000", "app:command#1000"), shown.map { it.id })
+        assertEquals(listOf("BEL"), shown.first().symbols)
+        assertEquals("BEL", shown.first().chart)
         assertTrue(dao.rows.values.all { it.read })
     }
 
     @Test
-    fun `only help is known so far`() {
-        assertTrue(DeskCommands.answer(" /HELP ").startsWith("help:"))
-        assertEquals("Unknown command \"price BEL\". Only help works so far.", DeskCommands.answer(" price BEL "))
+    fun `two questions in one millisecond get their own keys`() = runBlocking {
+        assertEquals(listOf("1000", "1001"), listOf(log.question("help"), log.question("help")))
+        assertEquals(2, dao.rows.size)
     }
+}
+
+internal class FakeDao : DeskDao {
+    val rows: MutableMap<String, DeskMessageEntity> = java.util.Collections.synchronizedMap(LinkedHashMap())
+    override fun observeRecent(limit: Int): Flow<List<DeskMessageEntity>> =
+        flowOf(rows.values.sortedByDescending { it.receivedAt }.take(limit))
+    override fun observeUnreadCount(): Flow<Int> = flowOf(rows.values.count { !it.read })
+    override suspend fun insertAll(messages: List<DeskMessageEntity>) =
+        messages.map { if (rows.putIfAbsent(it.id, it) == null) 1L else -1L }
+    override suspend fun markAllRead() = Unit
+    override suspend fun pruneOlderThan(cutoff: Long) = 0
 }

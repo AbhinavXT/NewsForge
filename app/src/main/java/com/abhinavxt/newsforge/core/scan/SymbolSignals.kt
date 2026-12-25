@@ -73,7 +73,7 @@ object SymbolSignalsBuilder {
      * The newest session that has finished: the newest bar, unless it is today's and the
      * market is still open — a forming bar's high and low are not yet the day's.
      */
-    internal fun completedSession(daily: List<Candle>, nowMillis: Long): Candle? {
+    fun completedSession(daily: List<Candle>, nowMillis: Long): Candle? {
         val newest = daily.lastOrNull() ?: return null
         val zone = MarketClock.ZONE
         val now = Instant.ofEpochMilli(nowMillis).atZone(zone)

@@ -99,7 +99,7 @@ class QuoteRepository(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    Log.w(TAG, "live quote for $symbol failed", e)
+                    Log.w(TAG, "live quote failed: ${e.javaClass.simpleName}")
                     null
                 } ?: continue
                 put(quote)

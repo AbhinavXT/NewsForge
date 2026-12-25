@@ -26,6 +26,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -36,6 +41,15 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.material3.TextButton
+import com.abhinavxt.newsforge.core.desk.DeskSpans
+import com.abhinavxt.newsforge.data.desk.DeskJob
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -57,6 +71,9 @@ fun DeskScreen(
     state: DeskUiState,
     onMarkAllRead: () -> Unit,
     onSend: (String) -> Unit,
+    onCancel: (key: String) -> Unit,
+    onOpenSymbol: (String) -> Unit,
+    onOpenChart: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var command by rememberSaveable { mutableStateOf("") }
@@ -89,7 +106,7 @@ fun DeskScreen(
         topBar = {
             ScreenHeader(
                 title = "Desk",
-                subtitle = "What the app noticed on your stocks",
+                subtitle = "What the app noticed. Type help to ask.",
                 actions = {
                     IconCircleButton(
                         icon = R.drawable.ic_done_all,
@@ -101,12 +118,16 @@ fun DeskScreen(
         },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
+            // Scrolls past a few, so that many at once cannot push the log off screen.
+            Column(Modifier.heightIn(max = 144.dp).verticalScroll(rememberScrollState())) {
+                for (job in state.running) RunningRow(job, onCancel)
+            }
             if (state.messages.isEmpty()) {
                 EmptyState(
                     icon = R.drawable.ic_desk,
                     title = "Nothing noticed yet",
                     body = "Price alerts, strategy flips, scans, Board set-ups, pre-open gaps, " +
-                        "insider trades and delivery spikes land here.",
+                        "insider trades and delivery spikes land here. Type help to see what you can ask.",
                 )
             } else {
                 LazyColumn(
@@ -121,7 +142,7 @@ fun DeskScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(state.messages, key = { it.id }) { message ->
-                        MessageRow(message, state.nowMillis)
+                        MessageRow(message, state.nowMillis, state.lost[message.id], onOpenSymbol, onOpenChart)
                     }
                 }
             }
@@ -129,9 +150,35 @@ fun DeskScreen(
     }
 }
 
+/** A command still being answered. */
+@Composable
+private fun RunningRow(job: DeskJob, onCancel: (String) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(job.line, style = MaterialTheme.typography.bodySmall, fontFamily = Mono, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("Working…", style = MaterialTheme.typography.labelSmall, color = Chalk500)
+        }
+        if (!job.changing) {
+            TextButton(
+                onClick = { onCancel(job.key) },
+                modifier = Modifier.semantics { contentDescription = "Cancel ${job.line}" },
+            ) { Text("Cancel") }
+        }
+    }
+}
+
 /** One row of the log, as a card. */
 @Composable
-private fun MessageRow(message: DeskMessage, nowMillis: Long) {
+private fun MessageRow(
+    message: DeskMessage,
+    nowMillis: Long,
+    lost: String?,
+    onOpenSymbol: (String) -> Unit,
+    onOpenChart: (String) -> Unit,
+) {
     NfCard(contentPadding = PaddingValues(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 12.dp)) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -153,12 +200,29 @@ private fun MessageRow(message: DeskMessage, nowMillis: Long) {
                 modifier = Modifier.padding(top = 6.dp),
             )
         }
+        val link = TextLinkStyles(SpanStyle(color = MaterialTheme.colorScheme.primary))
         Text(
-            text = message.body,
+            text = buildAnnotatedString {
+                append(message.body)
+                for (span in DeskSpans.find(message.body, message.symbols)) {
+                    addLink(LinkAnnotation.Clickable(span.symbol, link) { onOpenSymbol(span.symbol) }, span.start, span.end)
+                }
+            },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 4.dp),
         )
+        lost?.let {
+            Text(
+                text = it,
+                style = MaterialTheme.typography.bodySmall,
+                color = Chalk500,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+        message.chart?.let { symbol ->
+            TextButton(onClick = { onOpenChart(symbol) }) { Text("Open chart") }
+        }
     }
 }
 
@@ -228,7 +292,11 @@ private fun CommandBar(
                     unfocusedBorderColor = Color.Transparent,
                     focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
                 ),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.None,
+                    autoCorrectEnabled = false,
+                    imeAction = ImeAction.Send,
+                ),
                 keyboardActions = KeyboardActions(onSend = { onSend() }),
             )
             val canSend = value.isNotBlank()

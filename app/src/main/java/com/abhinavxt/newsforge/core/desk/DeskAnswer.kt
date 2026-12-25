@@ -1,0 +1,43 @@
+package com.abhinavxt.newsforge.core.desk
+
+/** [symbols] are the words in [text] that name a stock; [chart] offers that stock's chart. */
+data class DeskAnswer(val text: String, val symbols: List<String> = emptyList(), val chart: String? = null)
+
+/** What a handler returns. A change is handed back, not made, so waiting can be cancelled and changing cannot. */
+sealed interface DeskReply {
+    data class Say(val answer: DeskAnswer) : DeskReply
+    /** Throw [DeskProblem] from [make] only before it writes: it is shown as a refusal. */
+    class Change(val make: suspend () -> DeskAnswer) : DeskReply
+}
+
+data class DeskSpan(val start: Int, val end: Int, val symbol: String)
+
+object DeskSpans {
+    private const val MAX_SYMBOLS = 60
+    private const val CHART = ";chart="
+
+    /** Whole, case-sensitive uses of [symbols] in [text], in order; the longest wins where two overlap. */
+    fun find(text: String, symbols: List<String>): List<DeskSpan> {
+        fun partOfWord(i: Int) = i in text.indices && (text[i].isLetterOrDigit() || text[i] == '&' || text[i] == '-')
+        val spans = ArrayList<DeskSpan>()
+        for (symbol in symbols.filter { it.isNotEmpty() }.distinct().take(MAX_SYMBOLS).sortedByDescending { it.length }) {
+            var at = text.indexOf(symbol)
+            while (at >= 0) {
+                val end = at + symbol.length
+                if (!partOfWord(at - 1) && !partOfWord(end) && spans.none { at < it.end && end > it.start }) {
+                    spans += DeskSpan(at, end, symbol)
+                }
+                at = text.indexOf(symbol, at + 1)
+            }
+        }
+        return spans.sortedBy { it.start }
+    }
+
+    /** "BEL,M&M;chart=BEL", for the log's unused tags column. */
+    fun encode(answer: DeskAnswer): String =
+        answer.symbols.distinct().take(MAX_SYMBOLS).joinToString(",") + answer.chart?.let { CHART + it }.orEmpty()
+
+    fun decode(tags: String): Pair<List<String>, String?> =
+        tags.substringBefore(CHART).split(',').filter { it.isNotEmpty() } to
+            tags.substringAfter(CHART, "").ifEmpty { null }
+}

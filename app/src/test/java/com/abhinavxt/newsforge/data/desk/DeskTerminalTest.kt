@@ -1,0 +1,227 @@
+package com.abhinavxt.newsforge.data.desk
+
+import com.abhinavxt.newsforge.core.desk.DeskAnswer
+import com.abhinavxt.newsforge.core.desk.DeskCommand
+import com.abhinavxt.newsforge.core.desk.DeskProblem
+import com.abhinavxt.newsforge.core.desk.DeskReply
+import com.abhinavxt.newsforge.data.DeskRepository
+import com.abhinavxt.newsforge.data.FakeDao
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.concurrent.atomic.AtomicInteger
+
+class DeskTerminalTest {
+
+    private val dao = FakeDao()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val handlers = HashMap<DeskCommand, DeskHandler>()
+    private val warnings = ArrayList<String>()
+    private var limitMillis = 5_000L
+    private val terminal = DeskTerminal(
+        DeskRepository(dao, clock = { 1_000L }), scope, { handlers }, { 1_000L }, { warnings += it }, { limitMillis },
+    )
+
+    @After
+    fun stop() = scope.cancel()
+
+    private suspend fun settle(millis: Long = 5_000) =
+        withTimeout(millis) { scope.coroutineContext.job.children.toList().joinAll() }
+
+    private fun answers() = synchronized(dao.rows) { dao.rows.values.filter { it.topic == "Answer" }.map { it.body } }
+
+    private fun ask(line: String): String = runBlocking {
+        terminal.send(line)
+        settle()
+        answers().last()
+    }
+
+    @Test
+    fun `an answer is filed under its line with its names`() {
+        handlers[DeskCommand.PRICE] = { DeskReply.Say(DeskAnswer("BEL 410", listOf("BEL"), "BEL")) }
+        assertEquals("BEL 410", ask(" price BEL "))
+        val answer = dao.rows.values.single { it.topic == "Answer" }
+        assertEquals("price BEL", answer.title)
+        assertEquals("BEL;chart=BEL", answer.tags)
+        assertTrue(terminal.running.value.isEmpty())
+    }
+
+    @Test
+    fun `help, unfinished, unknown and refused lines are answered`() {
+        assertTrue(ask("help").startsWith("The app: help"))
+        assertEquals("`price` is not ready yet.", ask("price BEL"))
+        assertTrue(ask("pric BEL").contains("Did you mean `price`?"))
+        assertTrue(ask("buy BEL").startsWith("NewsForge cannot place"))
+    }
+
+    @Test
+    fun `a handler's own words are shown, any other error is general and names no argument`() {
+        handlers[DeskCommand.PRICE] = { throw DeskProblem("Which stock?") }
+        assertEquals("Which stock?", ask("price"))
+        handlers[DeskCommand.PRICE] = { error("secret BEL") }
+        assertEquals("`price` did not work. Try again.", ask("price BEL"))
+        assertEquals(listOf("price failed: IllegalStateException"), warnings)
+    }
+
+    @Test
+    fun `a slow command is stopped and changes nothing`() {
+        limitMillis = 1_000
+        var made = false
+        handlers[DeskCommand.FOLLOW] = { delay(60_000); DeskReply.Change { made = true; DeskAnswer("done") } }
+        assertEquals("`follow`: no answer after 1 seconds, so it was stopped. Nothing was changed.", ask("follow BEL"))
+        assertFalse(made)
+    }
+
+    @Test
+    fun `cancel stops a command that is reading`() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        var made = false
+        handlers[DeskCommand.FOLLOW] = {
+            // Swallowed as some repositories do: the change must still not happen.
+            runCatching { started.complete(Unit); delay(60_000) }
+            DeskReply.Change { made = true; DeskAnswer("done") }
+        }
+        terminal.send("follow BEL")
+        started.await()
+        terminal.cancel(terminal.running.value.single().key)
+        settle()
+        assertEquals(listOf("Stopped. Nothing was changed."), answers())
+        assertFalse(made)
+        assertTrue(terminal.running.value.isEmpty())
+    }
+
+    @Test
+    fun `a change under way ignores cancel and is answered`() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        handlers[DeskCommand.FOLLOW] = { DeskReply.Change { started.complete(Unit); finish.await(); DeskAnswer("done") } }
+        terminal.send("follow BEL")
+        started.await()
+        val job = terminal.running.value.single()
+        assertTrue(job.changing)
+        terminal.cancel(job.key)
+        finish.complete(Unit)
+        settle()
+        assertEquals(listOf("done"), answers())
+    }
+
+    @Test
+    fun `changes never overlap, and one still queued can be cancelled`() = runBlocking {
+        var inside = 0
+        var most = 0
+        var made = 0
+        val first = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        handlers[DeskCommand.FOLLOW] = {
+            DeskReply.Change {
+                most = maxOf(most, ++inside)
+                first.complete(Unit)
+                finish.await()
+                inside--
+                made++
+                DeskAnswer("done")
+            }
+        }
+        terminal.send("follow BEL")
+        first.await()
+        terminal.send("follow TCS")
+        terminal.send("follow ITC")
+        withTimeout(5_000) { while (terminal.running.value.size < 3) delay(5) }
+        delay(50)
+        terminal.cancel(terminal.running.value.single { it.line == "follow ITC" }.key)
+        finish.complete(Unit)
+        settle()
+        assertEquals(1, most)
+        assertEquals(2, made)
+        assertEquals(1, answers().count { it.startsWith("Stopped") })
+    }
+
+    @Test
+    fun `two lines in the same millisecond are both kept`() = runBlocking {
+        terminal.send("help")
+        terminal.send("help")
+        settle()
+        assertEquals(4, dao.rows.size)
+    }
+
+    @Test
+    fun `a private answer is shown but not stored`() {
+        handlers[DeskCommand.PORTFOLIO] = { DeskReply.Say(DeskAnswer("Value 12 lakh")) }
+        assertTrue(ask("portfolio").startsWith("Shown while the app was open"))
+        assertEquals("Value 12 lakh", terminal.unstored.value.values.single().text)
+        assertTrue(dao.rows.values.none { "lakh" in it.body })
+    }
+
+    @Test
+    fun `a failure after a change began says it may have happened`() {
+        var written = false
+        handlers[DeskCommand.FOLLOW] = { DeskReply.Change { written = true; error("secret") } }
+        assertEquals(
+            "`follow` failed partway, so the change may have been made. " +
+                "Check `alerts`, `journal`, `paper` or `watchlist` before sending it again.",
+            ask("follow BEL"),
+        )
+        assertTrue(written)
+        assertEquals(listOf("follow failed while changing: IllegalStateException"), warnings)
+    }
+
+    @Test
+    fun `a change's own refusal is shown as it is`() {
+        handlers[DeskCommand.FOLLOW] = { DeskReply.Change { throw DeskProblem("Already followed.") } }
+        assertEquals("Already followed.", ask("follow BEL"))
+    }
+
+    @Test
+    fun `a cancel or an error that is not ours is still answered`() {
+        handlers[DeskCommand.PRICE] = { throw CancellationException() }
+        assertEquals("`price` did not work. Try again.", ask("price BEL"))
+        handlers[DeskCommand.PRICE] = { withTimeout(1) { delay(60_000) }; DeskReply.Say(DeskAnswer("no")) }
+        assertEquals("`price` did not work. Try again.", ask("price BEL"))
+        handlers[DeskCommand.PRICE] = { throw OutOfMemoryError() }
+        assertEquals("`price` did not work. Try again.", ask("price BEL"))
+        assertEquals(3, answers().size)
+    }
+
+    @Test
+    fun `a cancel racing a change always leaves one true answer`() = runBlocking {
+        val made = AtomicInteger()
+        handlers[DeskCommand.FOLLOW] = { DeskReply.Change { made.incrementAndGet(); DeskAnswer("done") } }
+        repeat(300) {
+            terminal.send("follow BEL")
+            while (terminal.running.value.isEmpty() && answers().size <= it) Thread.onSpinWait()
+            terminal.running.value.firstOrNull()?.let { job -> terminal.cancel(job.key) }
+            settle()
+        }
+        assertEquals(300, answers().size)
+        assertEquals(made.get(), answers().count { it == "done" })
+        assertEquals(300 - made.get(), answers().count { it.startsWith("Stopped") })
+    }
+
+    @Test
+    fun `changes are logged and made in the order they were sent`() = runBlocking {
+        val made = java.util.Collections.synchronizedList(ArrayList<String>())
+        handlers[DeskCommand.FOLLOW] = { line ->
+            // The first is the slowest to read.
+            if (line.rest == "A") delay(200)
+            DeskReply.Change { made += line.rest; DeskAnswer(line.rest) }
+        }
+        listOf("A", "B", "C").forEach { terminal.send("follow $it") }
+        settle()
+        assertEquals(listOf("A", "B", "C"), made.toList())
+        val asked = synchronized(dao.rows) { dao.rows.values.filter { it.topic == "You" }.sortedBy { it.receivedAt }.map { it.body } }
+        assertEquals(listOf("follow A", "follow B", "follow C"), asked)
+    }
+}
