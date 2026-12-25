@@ -1213,6 +1213,7 @@ fun NewsForgeRoot(
                             },
                             onClose = { id, price -> tradingPreferences.closeTrade(id, price, System.currentTimeMillis()) },
                             onDelete = tradingPreferences::deleteTrade,
+                            onRestore = tradingPreferences::putBackTrade,
                             onSetQuantity = tradingPreferences::setQuantity,
                             onSetMistakes = tradingPreferences::setMistakes,
                             onSetPlan = tradingPreferences::setPlan,

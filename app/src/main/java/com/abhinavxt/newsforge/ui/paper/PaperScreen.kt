@@ -1,5 +1,7 @@
 package com.abhinavxt.newsforge.ui.paper
 
+import com.abhinavxt.newsforge.ui.components.UndoHost
+import com.abhinavxt.newsforge.ui.components.rememberUndo
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -136,8 +138,18 @@ fun PaperScreen(app: AppContainer, onOpenSymbol: (String) -> Unit, onBack: () ->
     }
     val autoTrade = app.scanPreferences.settings.collectAsStateWithLifecycle().value.paperTrade
 
+    val undo = rememberUndo()
+    val delete = { t: PaperTrade ->
+        // Held here: the shelf may have changed by the time Undo is tapped.
+        val from = repo
+        val index = trades.indexOf(t)
+        from.delete(t.id)
+        undo.offer(if (t.pending) "${t.symbol} order cancelled" else "${t.symbol} trade deleted") { from.putBack(t, index) }
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { UndoHost(undo) },
         topBar = {
             ScreenHeader(
                 title = "Paper trading",
@@ -203,7 +215,7 @@ fun PaperScreen(app: AppContainer, onOpenSymbol: (String) -> Unit, onBack: () ->
             val waiting = trades.filter { it.pending }.sortedByDescending { it.openedAtMillis }
             if (waiting.isNotEmpty()) item(key = "waiting-title") { SectionTitle("Waiting orders", count = waiting.size) }
             items(waiting, key = { "w${it.id}" }) { t ->
-                TradeRow(t, prices[t.symbol], onOpen = { onOpenSymbol(t.symbol) }, onEdit = { editing = t.id }, onDelete = { repo.delete(t.id) }, deleteLabel = "Cancel order")
+                TradeRow(t, prices[t.symbol], onOpen = { onOpenSymbol(t.symbol) }, onEdit = { editing = t.id }, onDelete = { delete(t) }, deleteLabel = "Cancel order")
             }
             val open = trades.filter { it.open && !it.pending }.sortedByDescending { it.openedAtMillis }
             item(key = "open-title") { SectionTitle("Open", count = open.size) }
@@ -222,7 +234,7 @@ fun PaperScreen(app: AppContainer, onOpenSymbol: (String) -> Unit, onBack: () ->
             }
             val closed = trades.filter { !it.open }.sortedByDescending { it.closedAtMillis }
             item(key = "closed-title") { SectionTitle("Closed", count = closed.size) }
-            items(closed, key = { "c${it.id}" }) { t -> TradeRow(t, null, onOpen = { onOpenSymbol(t.symbol) }, onEdit = { editing = t.id }, onDelete = { repo.delete(t.id) }) }
+            items(closed, key = { "c${it.id}" }) { t -> TradeRow(t, null, onOpen = { onOpenSymbol(t.symbol) }, onEdit = { editing = t.id }, onDelete = { delete(t) }) }
             if (report != null) journalReportItems(report, emptyList())
             item(key = "reset") {
                 TextButton(onClick = { resetting = true }, modifier = Modifier.padding(horizontal = ScreenGutter)) { Text("Start the book again") }
@@ -270,7 +282,7 @@ fun PaperScreen(app: AppContainer, onOpenSymbol: (String) -> Unit, onBack: () ->
                 }
             },
             confirmButton = {
-                TextButton(onClick = { repo.reset(cashText.toDoubleOrNull()?.takeIf { it > 0 } ?: PaperBook.DEFAULT_CASH); resetting = false }) { Text("Reset") }
+                TextButton(onClick = { undo.dismiss(); repo.reset(cashText.toDoubleOrNull()?.takeIf { it > 0 } ?: PaperBook.DEFAULT_CASH); resetting = false }) { Text("Reset") }
             },
             dismissButton = { TextButton(onClick = { resetting = false }) { Text("Cancel") } },
         )
