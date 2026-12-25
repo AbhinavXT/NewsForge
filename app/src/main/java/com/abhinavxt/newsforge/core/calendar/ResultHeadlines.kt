@@ -1,5 +1,7 @@
 package com.abhinavxt.newsforge.core.calendar
 
+import com.abhinavxt.newsforge.core.model.Category
+
 /** Tells a company's actual results from everything else filed under the word: dates announced, previews and price pages. */
 object ResultHeadlines {
     private val NOTICE = Regex(
@@ -14,6 +16,10 @@ object ResultHeadlines {
             "\\bq[1-4]\\b.{0,25}\\b(profit|revenue|sales|loss|income|earnings)",
         RegexOption.IGNORE_CASE,
     )
+
+    /** What a story counts as: one filed under results that reports none is ordinary news. */
+    fun category(category: Category, title: String, summary: String?): Category =
+        if (category == Category.RESULTS && !isReport(title, summary)) Category.OTHER else category
 
     /** [summary] matters for exchange notices, whose title is only "Financial Results". */
     fun isReport(title: String, summary: String? = null): Boolean =

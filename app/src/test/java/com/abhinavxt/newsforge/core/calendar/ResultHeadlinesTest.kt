@@ -1,5 +1,7 @@
 package com.abhinavxt.newsforge.core.calendar
 
+import com.abhinavxt.newsforge.core.model.Category
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -33,5 +35,12 @@ class ResultHeadlinesTest {
         assertFalse(ResultHeadlines.isReport("ARE&M — Financial Results", "To consider and approve the financial results for the period ended December 31, 2026"))
         assertFalse(ResultHeadlines.isReport("MEDPLUS — Financial Results", "Intimation of Board Meeting under Regulation 29 of SEBI"))
         assertTrue(ResultHeadlines.isReport("ARE&M — Financial Results", "Submission of unaudited financial results for the quarter ended December 31, 2026"))
+    }
+
+    @Test
+    fun aNoticeOfAMeetingIsOrdinaryNews() {
+        assertEquals(Category.OTHER, ResultHeadlines.category(Category.RESULTS, "ENDURANCE — Board Meeting Intimation", null))
+        assertEquals(Category.RESULTS, ResultHeadlines.category(Category.RESULTS, "SBC Exports Q4 PAT surges 105% YoY to ₹8.20 Cr", null))
+        assertEquals(Category.DIVIDEND, ResultHeadlines.category(Category.DIVIDEND, "Board Meeting Intimation", null))
     }
 }
