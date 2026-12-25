@@ -1,5 +1,13 @@
 package com.abhinavxt.newsforge.ui.research
 
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -66,7 +74,8 @@ fun StockInsights(symbol: String, f: Fundamentals?, app: AppContainer) {
     Column {
         TrendCard(trends)
         if (f != null) {
-            ValuationCard(f, pe)
+            ValuationCard(f)
+            pe?.let { PeHistoryCard(it) }
             QualityCard(f)
         }
     }
@@ -104,7 +113,7 @@ private fun TrendCard(t: Trends) {
 }
 
 @Composable
-private fun ValuationCard(f: Fundamentals, pe: PeRange?) {
+private fun ValuationCard(f: Fundamentals) {
     var growthText by rememberSaveable(f.symbol) { mutableStateOf("") }
     var requiredText by rememberSaveable(f.symbol) { mutableStateOf("") }
     // Past these the sums stop meaning anything: a return must beat the 5% growth assumed for ever after.
@@ -129,7 +138,6 @@ private fun ValuationCard(f: Fundamentals, pe: PeRange?) {
                 KeyValue("Growth the price needs, 10 years", "%.0f%% a year".format(Locale.US, g * 100), valueColor = if (g > v.growth + 0.03) QuoteDown else if (g < v.growth) QuoteUp else MaterialTheme.colorScheme.onSurface)
                 KeyValue(if (growth == null) "Growth used, from its record" else "Growth used, yours", "%.0f%% a year".format(Locale.US, v.growth * 100))
             }
-            pe?.let { p -> KeyValue("P/E now, and usual", "%.0f, %.0f: ${p.read}".format(Locale.US, p.now, p.median)) }
             KeyValue("Return asked for", "%.1f%% a year".format(Locale.US, v.required * 100))
             TextButton(onClick = { guesses = !guesses }) { Text(if (guesses) "Hide other guesses" else "Try other guesses") }
             if (guesses) {
@@ -151,6 +159,34 @@ private fun ValuationCard(f: Fundamentals, pe: PeRange?) {
             }
             Text("A sum on past accounts, not a forecast. Loss-makers, banks and fast growers fit it badly.", style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(top = 6.dp))
         }
+    }
+}
+
+@Composable
+private fun PeHistoryCard(p: PeRange) {
+    fun x(v: Double) = "%.1f".format(Locale.US, v)
+    val line = MaterialTheme.colorScheme.primary
+    SectionTitle("Cheap or dear for itself?")
+    NfCard(Modifier.padding(horizontal = ScreenGutter)) {
+        KeyValue("P/E now", "${x(p.now)}, ${p.read}", valueColor = tone(p.median * 100 / p.now - 100, 15.0))
+        KeyValue("Usual (middle of ${p.years} years)", x(p.median))
+        KeyValue("Lowest and highest", "${x(p.low)} to ${x(p.high)}")
+        Text("It was cheaper than today in ${p.cheaperPercent}% of those months.", style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(vertical = 6.dp))
+        val top = maxOf(p.high, p.now)
+        val bottom = minOf(p.low, p.now)
+        if (p.history.size > 1 && top > bottom) {
+            Canvas(Modifier.fillMaxWidth().height(96.dp).semantics { contentDescription = "P/E from ${p.history.first().first} to ${p.history.last().first}, between ${x(p.low)} and ${x(p.high)}" }) {
+                fun y(v: Double) = ((top - v) / (top - bottom) * size.height).toFloat()
+                val path = Path()
+                p.history.forEachIndexed { i, (_, v) -> (size.width * i / (p.history.size - 1)).let { if (i == 0) path.moveTo(it, y(v)) else path.lineTo(it, y(v)) } }
+                drawLine(Chalk500, Offset(0f, y(p.median)), Offset(size.width, y(p.median)), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f)))
+                drawPath(path, line, style = Stroke(2.dp.toPx()))
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                for (at in listOf(p.history.first().first, p.history.last().first)) Text("${at.monthValue}/${at.year}", style = MaterialTheme.typography.labelSmall, color = Chalk500)
+            }
+        }
+        Text("Dashed line: the usual P/E. Profit between year-ends is estimated on a straight line. Cheap for itself can also mean the business has got worse.", style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(top = 6.dp))
     }
 }
 

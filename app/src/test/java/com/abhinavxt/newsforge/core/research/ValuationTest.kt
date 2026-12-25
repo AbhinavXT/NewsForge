@@ -57,6 +57,24 @@ class ValuationTest {
     }
 
     @Test
+    fun `the P E history runs monthly and skips losses`() {
+        val f = tcs.copy(
+            pe = 30.0, quarters = emptyList(),
+            statements = mapOf(
+                "Net Profit" to mapOf("Mar 2020" to 1.0, "Mar 2021" to 1.0, "Mar 2022" to 1.0, "Mar 2023" to 1.0, "Mar 2024" to 1.0),
+                "EPS in Rs" to mapOf("Mar 2020" to 10.0, "Mar 2021" to 22.0, "Mar 2022" to -5.0, "Mar 2023" to 20.0, "Mar 2024" to 20.0),
+            ),
+        )
+        val closes = mapOf("Feb 2020" to 200.0, "Mar 2020" to 200.0, "Sep 2020" to 320.0, "Mar 2021" to 440.0, "Sep 2021" to 440.0, "Mar 2023" to 400.0, "Mar 2024" to 800.0, "Jun 2024" to 400.0)
+        val r = Valuations.peRange(f, closes)!!
+        // Before the first year and in the run-up to a loss there is no figure; half way between 10 and 22 is 16.
+        assertEquals(listOf("2020-03" to 20.0, "2020-09" to 20.0, "2021-03" to 20.0, "2023-03" to 20.0, "2024-03" to 40.0, "2024-06" to 20.0), r.history.map { it.first.toString() to it.second })
+        assertEquals(20.0, r.median, 1e-9)
+        assertEquals(83, r.cheaperPercent)
+        assertEquals("dear for itself", r.read)
+    }
+
+    @Test
     fun `the reader's own growth and return replace the guesses`() {
         val base = Valuations.of(tcs)!!
         val own = Valuations.of(tcs, ownGrowth = 0.20, ownRequired = 0.10)!!

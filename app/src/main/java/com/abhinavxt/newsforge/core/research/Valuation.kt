@@ -1,5 +1,7 @@
 package com.abhinavxt.newsforge.core.research
 
+import java.time.YearMonth
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlin.math.pow
 import kotlin.math.sqrt
@@ -43,8 +45,11 @@ data class BusinessQuality(
     val zone: String? get() = altmanZ?.let { if (it > 2.99) "safe" else if (it > 1.81) "grey area" else "distress" }
 }
 
-/** Today's P/E against the company's own past year-ends. */
-data class PeRange(val now: Double, val low: Double, val median: Double, val high: Double, val years: Int) {
+/** Today's P/E against the company's own past, month by month in [history], oldest first. */
+data class PeRange(val now: Double, val low: Double, val median: Double, val high: Double, val years: Int, val history: List<Pair<YearMonth, Double>>) {
+    /** Share of the past months when it was cheaper than today, in per cent. */
+    val cheaperPercent: Int get() = history.count { it.second < now } * 100 / history.size
+
     val read: String get() = if (now < median * 0.85) "cheap for itself" else if (now > median * 1.15) "dear for itself" else "near its usual"
 }
 
@@ -175,14 +180,37 @@ object Valuations {
     /** @param closes a price a share near each period's end, by its label ("Mar 2025"). */
     fun peRange(f: Fundamentals, closes: Map<String, Double>): PeRange? {
         val now = f.pe?.takeIf { it > 0 } ?: return null
-        val past = f.yearly("EPS in Rs").mapNotNull { (period, eps) -> closes[period]?.takeIf { eps > 0 }?.let { it / eps } }.sorted()
-        if (past.size < 3) return null
-        return PeRange(now, past.first(), median(past)!!, past.last(), past.size)
+        val ends = f.yearly("EPS in Rs")
+        val years = ends.count { (period, eps) -> eps > 0 && period in closes }
+        if (years < 3) return null
+        val latest = f.quarters.lastOrNull()?.let { month(it.period) }?.let { m -> f.statements["EPS in Rs"]?.get("TTM")?.let { m to it } }
+        val earned = (ends.mapNotNull { (period, eps) -> month(period)?.let { it to eps } } + listOfNotNull(latest)).toMap().toSortedMap()
+        val history = closes.mapNotNull { (label, close) ->
+            val at = month(label) ?: return@mapNotNull null
+            earnedBy(at, earned)?.takeIf { it > 0 }?.let { at to close / it }
+        }.sortedBy { it.first }
+        val past = history.map { it.second }.sorted()
+        return PeRange(now, past.first(), median(past)!!, past.last(), years, history)
     }
+
+    /** A year's profit per share as of [at]: on a straight line between two reported years, and unknown where either was a loss. */
+    private fun earnedBy(at: YearMonth, earned: java.util.SortedMap<YearMonth, Double>): Double? {
+        earned[at]?.let { return it }
+        val before = earned.headMap(at).takeIf { it.isNotEmpty() }?.lastKey() ?: return null
+        val from = earned.getValue(before)
+        val after = earned.tailMap(at).takeIf { it.isNotEmpty() }?.firstKey() ?: return from
+        val to = earned.getValue(after)
+        if (from <= 0 || to <= 0) return null
+        return from + (to - from) * before.until(at, ChronoUnit.MONTHS) / before.until(after, ChronoUnit.MONTHS)
+    }
+
+    private val MONTH = java.time.format.DateTimeFormatter.ofPattern("MMM yyyy", Locale.US)
+
+    private fun month(label: String): YearMonth? = runCatching { YearMonth.parse(label, MONTH) }.getOrNull()
 
     /** The last close of each month, labelled as the accounts label theirs. */
     fun monthEnds(bars: List<com.abhinavxt.newsforge.core.quote.Candle>): Map<String, Double> {
-        val label = java.time.format.DateTimeFormatter.ofPattern("MMM yyyy", Locale.US).withZone(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE)
+        val label = MONTH.withZone(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE)
         return bars.associate { label.format(java.time.Instant.ofEpochMilli(it.openTimeMillis)) to it.close }
     }
 
