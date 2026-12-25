@@ -25,7 +25,7 @@ class StrategyTradesTest {
         val ordered = StrategyTrades.apply(emptyList(), 1_000_000.0, listOf(flip(true)), evening)
         assertEquals(250, ordered.single().quantity)
         assertTrue("told twice, bought once", StrategyTrades.apply(ordered, 1_000_000.0, listOf(flip(true)), evening).size == 1)
-        val held = PaperBook.advance(ordered, quote(102.0, morning(1)), morning(1))
+        val held = PaperBook.advance(ordered, quote(102.0, morning(1)), morning(1), shares = mapOf("ABC" to emptyList()))
         assertEquals(PaperBook.slipped(102.0, buying = true), held.single().entry, 1e-9)
 
         val leaving = StrategyTrades.apply(held, 1_000_000.0, listOf(flip(false)), evening + day)

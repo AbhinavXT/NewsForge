@@ -13,6 +13,14 @@ import java.time.LocalDate
 
 /** CNBC, NSE and mfapi.in responses as they were on 23 Dec 2026. */
 class MarketExtrasLiveTest {
+    @Test
+    fun anErrorAnswerIsNotAnEmptyList() {
+        org.junit.Assert.assertThrows(com.abhinavxt.newsforge.core.feed.FeedParseException::class.java) {
+            ExtraJson.nseList("""{"error":true,"msg":"Resource not found"}""".toByteArray())
+        }
+        assertEquals(0, ExtraJson.nseList("""{"data":[]}""".toByteArray()).size)
+    }
+
 
     private fun fixture(name: String): ByteArray =
         requireNotNull(javaClass.classLoader!!.getResourceAsStream(name)) { "missing fixture $name" }.readBytes()

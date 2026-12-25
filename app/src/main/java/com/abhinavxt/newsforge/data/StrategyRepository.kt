@@ -2,6 +2,7 @@ package com.abhinavxt.newsforge.data
 
 import android.content.Context
 import com.abhinavxt.newsforge.core.quote.Candle
+import com.abhinavxt.newsforge.core.quote.askedRecently
 import com.abhinavxt.newsforge.core.quote.replacesHistory
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.strategy.Flip
@@ -35,7 +36,7 @@ class StrategyRepository(
         val held = if (file.exists()) runCatching { decode(file.readText()) }.getOrDefault(emptyList()) else emptyList()
         if (held.isNotEmpty() && file.lastModified() >= MarketClock.lastCloseMillis(clock())) return@withContext finished(held)
         // An answer that was not kept leaves the file old, so without this every call would ask again.
-        if (held.isNotEmpty() && clock() - (askedAt[key] ?: 0L) < ASK_GAP_MS) return@withContext finished(held)
+        if (held.isNotEmpty() && askedRecently(askedAt[key] ?: 0L, clock(), ASK_GAP_MS)) return@withContext finished(held)
         val fresh = broker(key, BROKER_DAYS) ?: market.history(key, LONG_BARS).orEmpty()
         askedAt[key] = clock()
         if (!replacesHistory(held, fresh)) return@withContext finished(held.ifEmpty { candles.dailyBars(key) })

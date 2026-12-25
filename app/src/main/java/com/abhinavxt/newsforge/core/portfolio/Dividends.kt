@@ -25,7 +25,8 @@ object Dividends {
 
     fun parse(rows: List<Map<String, String?>>): ShareEvents {
         val payouts = ArrayList<Payout>()
-        val factors = ArrayList<Pair<LocalDate, Double>>()
+        // Kept by kind, so a bonus and a split of the same size on one day both count.
+        val factors = ArrayList<Triple<LocalDate, Regex, Double>>()
         for (row in rows) {
             val symbol = row["symbol"]?.trim()?.uppercase()?.takeIf { it.isNotEmpty() } ?: continue
             val subject = row["subject"] ?: row["purpose"] ?: continue
@@ -35,14 +36,14 @@ object Dividends {
             AMOUNT.findAll(subject).sumOf { it.groupValues[1].toDouble() }.takeIf { it > 0 }?.let { payouts += Payout(symbol, date, it) }
             BONUS.find(subject)?.let { m ->
                 val (extra, per) = m.groupValues.drop(1).map { it.toDouble() }
-                if (per > 0) factors += date to (extra + per) / per
+                if (per > 0) factors += Triple(date, BONUS, (extra + per) / per)
             }
             SPLIT.find(subject)?.let { m ->
                 val (from, to) = m.groupValues.drop(1).map { it.toDouble() }
-                if (to > 0 && from > to) factors += date to from / to
+                if (to > 0 && from > to) factors += Triple(date, SPLIT, from / to)
             }
         }
-        return ShareEvents(payouts.distinct().sortedBy { it.exDate }, factors.distinct().sortedBy { it.first })
+        return ShareEvents(payouts.distinct().sortedBy { it.exDate }, factors.distinct().sortedBy { it.first }.map { it.first to it.third })
     }
 
     /**

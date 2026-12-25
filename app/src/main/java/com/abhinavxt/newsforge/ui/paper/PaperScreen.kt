@@ -252,7 +252,7 @@ fun PaperScreen(app: AppContainer, onOpenSymbol: (String) -> Unit, onBack: () ->
     }
     trades.firstOrNull { it.id == editing }?.let { t ->
         EditDialog(t, prices[t.symbol], onDismiss = { editing = null }, onSave = { change ->
-            repo.update(t.id, change)
+            repo.update(t.id) { PaperBook.stopMoved(it, change(it), quotes[t.symbol], System.currentTimeMillis()) }
             editing = null
         })
     }

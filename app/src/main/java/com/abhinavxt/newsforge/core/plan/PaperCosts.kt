@@ -17,6 +17,8 @@ object PaperCosts {
     /** Each charge on a closed trade by name; empty while it is open. */
     fun parts(t: PaperTrade): List<Pair<String, Double>> {
         val exit = t.exit ?: return emptyList()
+        // Nothing was sold: the money only came back.
+        if (t.exitReason == PaperBook.TOO_FEW_SHARES) return emptyList()
         val buy = (if (t.long) t.entry else exit) * t.quantity
         val sell = (if (t.long) exit else t.entry) * t.quantity
         // In and out on one day is intraday whatever it was meant to be, and is taxed as such.

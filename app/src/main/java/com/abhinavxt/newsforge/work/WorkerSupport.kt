@@ -413,8 +413,8 @@ internal suspend fun checkPaperTrades(container: AppContainer) {
 }
 
 /**
- * Splits and bonuses for the open trades that have reached a new session: at most one answered
- * request a stock a session. A stock NSE will not answer for is left out, and asked again later.
+ * Splits and bonuses for the open trades that have reached a new session, a few stocks a pass:
+ * see [com.abhinavxt.newsforge.core.plan.PaperBook.readShares]. A stock left out is asked later.
  */
 private suspend fun shareChanges(
     container: AppContainer,
@@ -422,25 +422,23 @@ private suspend fun shareChanges(
     quotes: Map<String, com.abhinavxt.newsforge.core.desk.DeskPayload>,
 ): Map<String, List<Pair<java.time.LocalDate, Double>>> {
     val due = HashMap<String, Long>()
+    val gapped = HashSet<String>()
     for (book in books) {
-        for ((symbol, since) in com.abhinavxt.newsforge.core.plan.PaperBook.sharesDue(book.book.value.second, quotes)) {
+        val trades = book.book.value.second
+        for ((symbol, since) in com.abhinavxt.newsforge.core.plan.PaperBook.sharesDue(trades, quotes)) {
             due[symbol] = minOf(since, due[symbol] ?: since)
         }
+        trades.filter { t -> t.open && quotes[t.symbol]?.let { com.abhinavxt.newsforge.core.plan.PaperBook.gapped(t, it) } == true }.forEach { gapped += it.symbol }
     }
-    val now = System.currentTimeMillis()
-    val read = HashMap<String, List<Pair<java.time.LocalDate, Double>>>()
-    for ((symbol, since) in due) {
-        if (now - (shareFailedAt[symbol] ?: 0L) < SHARE_RETRY_MS) continue
-        val events = tolerate(TAG_QUOTES, "share events for $symbol") {
-            container.marketExtrasRepository.shareEvents(symbol, java.time.LocalDate.ofEpochDay(since + 1))
-        }
-        if (events == null) shareFailedAt[symbol] = now else read[symbol] = events.factors
+    return com.abhinavxt.newsforge.core.plan.PaperBook.readShares(due.keys, gapped, shareAskedAt, shareFailedAt, System.currentTimeMillis()) { symbol ->
+        tolerate(TAG_QUOTES, "share events for $symbol") {
+            container.marketExtrasRepository.shareEvents(symbol, java.time.LocalDate.ofEpochDay(due.getValue(symbol) + 1))
+        }?.factors
     }
-    return read
 }
 
+private val shareAskedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
 private val shareFailedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
-private const val SHARE_RETRY_MS = 30L * 60 * 1000
 
 /**
  * Indicator alerts against daily bars with the live price folded in as today's bar, or

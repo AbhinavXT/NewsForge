@@ -12,6 +12,8 @@ class PaperBookTest {
     private fun quote(ltp: Double, low: Double, high: Double, at: Long) =
         DeskPayload(symbol = "INFY", kind = "quote", timestampMillis = at, ltp = ltp, dayLow = low, dayHigh = high)
 
+    private val noEvents = mapOf("INFY" to emptyList<Pair<java.time.LocalDate, Double>>())
+
     @Test
     fun sameDayUsesOnlyTheLastPrice() {
         // The day's low of 90 may have come before the entry, so it must not stop the trade out.
@@ -86,10 +88,10 @@ class PaperBookTest {
     fun anOrderPlacedOvernightFillsAtTheNextOpen() {
         val placed = opened + 8 * 3_600_000L
         val order = trade.copy(openedAtMillis = placed, pending = true)
-        val evening = PaperBook.advance(listOf(order), mapOf("INFY" to quote(101.0, 99.0, 103.0, placed + 60_000)), placed + 60_000).single()
+        val evening = PaperBook.advance(listOf(order), mapOf("INFY" to quote(101.0, 99.0, 103.0, placed + 60_000)), placed + 60_000, shares = noEvents).single()
         assertTrue(evening.pending)
         val morning = opened + 86_400_000L
-        val filled = PaperBook.advance(listOf(order), mapOf("INFY" to quote(104.0, 101.0, 105.0, morning).copy(dayOpen = 102.0)), morning).single()
+        val filled = PaperBook.advance(listOf(order), mapOf("INFY" to quote(104.0, 101.0, 105.0, morning).copy(dayOpen = 102.0)), morning, shares = noEvents).single()
         assertEquals(PaperBook.slipped(102.0, buying = true), filled.entry, 1e-9)
     }
 
@@ -147,14 +149,14 @@ class PaperBookTest {
         val order = trade.copy(openedAtMillis = opened + 8 * 3_600_000L, pending = true, target = null)
         val morning = opened + 86_400_000L
         val quotes = mapOf("INFY" to quote(101.0, 90.0, 105.0, morning).copy(dayOpen = 100.0))
-        assertTrue(PaperBook.advance(listOf(order), quotes, morning).single().open)
-        val stopped = PaperBook.advance(listOf(order), quotes, morning, wholeDay = true).single()
+        assertTrue(PaperBook.advance(listOf(order), quotes, morning, shares = noEvents).single().open)
+        val stopped = PaperBook.advance(listOf(order), quotes, morning, wholeDay = true, shares = noEvents).single()
         assertEquals("Stop", stopped.exitReason)
         assertEquals(PaperBook.slipped(95.0, buying = false), stopped.exit!!, 1e-9)
     }
 
     @Test
-    fun aRescaledTradeKeepsItsCost() {
+    fun aRescaledTradeSplitsItsPriceByTheFactor() {
         val split = PaperBook.rescaled(trade.copy(trail = 5.0, best = 104.0), 5.0)
         assertEquals(50, split.quantity)
         assertEquals(20.0, split.entry, 1e-9)
@@ -163,10 +165,23 @@ class PaperBookTest {
         assertEquals(1.0, split.trail!!, 1e-9)
         assertEquals(20.8, split.best!!, 1e-9)
         assertEquals(1000.0, split.cost, 1e-9)
-        // 1 bonus for 2 on 25 shares is 37.5: 37 are kept and the money stays.
+        // 1 bonus for 2 on 25 shares is 37.5: 37 at 66.67 are kept, and the half share's 33.33 returns to cash.
         val bonus = PaperBook.rescaled(trade.copy(quantity = 25), 1.5)
         assertEquals(37, bonus.quantity)
-        assertEquals(2500.0, bonus.cost, 1e-9)
+        assertEquals(200.0 / 3, bonus.entry, 1e-9)
+        assertEquals(37 * 200.0 / 3, bonus.cost, 1e-9)
+        assertEquals(10_000 - 37 * 200.0 / 3, PaperBook.stats(10_000.0, listOf(bonus), emptyMap()).cash, 1e-9)
+        // R is the same before and after: 105 on the old scale is 70 on the new, one R either way.
+        assertEquals(1.0, bonus.rAt(70.0)!!, 1e-9)
+    }
+
+    @Test
+    fun aTradeWithNoWholeShareLeftIsClosedAtItsEntry() {
+        val gone = PaperBook.rescaled(trade.copy(quantity = 1), 0.5, nextDay)
+        assertEquals(false, gone.open)
+        assertEquals(1, gone.quantity)
+        assertEquals(0.0, gone.realised!!, 1e-9)
+        assertEquals(PaperBook.TOO_FEW_SHARES, gone.exitReason)
     }
 
     @Test
@@ -286,4 +301,124 @@ class PaperBookTest {
         assertEquals(listOf(full), PaperBook.decode(PaperBook.encode(1.0, listOf(full))).second)
     }
 
+    /** 10 shares at 100, stop 90, and a 1 for 4 bonus opening at 80. */
+    private val held = trade.copy(stop = 90.0, target = null)
+
+    @Test
+    fun aOneForFourBonusWaitsForItsEventsThenRestates() {
+        assertEquals(listOf(held), PaperBook.advance(listOf(held), exQuote(80.0), nextDay))
+        val after = PaperBook.advance(listOf(held), exQuote(80.0), nextDay, shares = mapOf("INFY" to listOf(exDate to 1.25))).single()
+        assertTrue(after.open)
+        assertEquals(12, after.quantity)
+        assertEquals(80.0, after.entry, 1e-9)
+        assertEquals(72.0, after.stop!!, 1e-9)
+    }
+
+    @Test
+    fun aOneForTwoBonusIsNotSoldWhileUnread() {
+        assertEquals(listOf(held), PaperBook.advance(listOf(held), exQuote(69.4), nextDay))
+        val after = PaperBook.advance(listOf(held), exQuote(69.4), nextDay, shares = mapOf("INFY" to listOf(exDate to 1.5))).single()
+        assertTrue(after.open)
+        assertEquals(15, after.quantity)
+        assertEquals(60.0, after.stop!!, 1e-9)
+    }
+
+    @Test
+    fun aRealFallIsActedOnOnceTheEventsAreRead() {
+        assertEquals(listOf(held), PaperBook.advance(listOf(held), exQuote(80.0), nextDay))
+        val out = PaperBook.advance(listOf(held), exQuote(80.0), nextDay, shares = noEvents).single()
+        assertEquals("Stop", out.exitReason)
+        assertEquals(80.0 * 0.9995, out.exit!!, 1e-9)
+    }
+
+    @Test
+    fun aWaitingOrderDoesNotFillWhileUnread() {
+        // A 1 for 10 bonus is only 1.1 times, under the gap: still no fill that would skip it for good.
+        val order = trade.copy(openedAtMillis = opened + 8 * 3_600_000L, pending = true, stop = 90.0, target = null)
+        assertEquals(listOf(order), PaperBook.advance(listOf(order), exQuote(91.0), nextDay))
+        val filled = PaperBook.advance(listOf(order), exQuote(91.0), nextDay, shares = mapOf("INFY" to listOf(exDate to 1.1))).single()
+        assertEquals(11, filled.quantity)
+        assertEquals(90.0 / 1.1, filled.stop!!, 1e-9)
+    }
+
+    @Test
+    fun nothingHappensBeforeTheOpenOfANewDay() {
+        // 08:50 the next morning.
+        val early = nextDay - 3_600_000L
+        assertEquals(listOf(held), PaperBook.advance(listOf(held), exQuote(85.0, early), early, shares = noEvents))
+    }
+
+    @Test
+    fun oneExpensiveShareShowsNoFalseLoss() {
+        val one = trade.copy(quantity = 1, entry = 20_000.0, stop = 18_000.0, target = null)
+        val quotes = mapOf("INFY" to quote(13_333.33, 13_300.0, 13_400.0, nextDay).copy(dayOpen = 13_333.33, previousClose = 20_000.0))
+        val after = PaperBook.advance(listOf(one), quotes, nextDay, shares = mapOf("INFY" to listOf(exDate to 1.5))).single()
+        assertEquals(1, after.quantity)
+        assertEquals(40_000.0 / 3, after.entry, 1e-9)
+        assertEquals(0.0, after.pnlAt(13_333.33), 0.01)
+    }
+
+    @Test
+    fun aStopRaisedPastThePriceSellsAtOnce() {
+        val out = PaperBook.advance(
+            listOf(trade.copy(target = null, trail = 5.0)),
+            mapOf("INFY" to quote(105.0, 99.0, 112.0, nextDay).copy(dayOpen = 100.0)), nextDay,
+        ).single()
+        assertEquals("Trailing stop", out.exitReason)
+        assertEquals(107.0, out.stop!!, 1e-9)
+        assertEquals(105.0 * 0.9995, out.exit!!, 1e-9)
+    }
+
+    @Test
+    fun aStopRaisedByHandIgnoresTheEarlierLow() {
+        val quotes = mapOf("INFY" to quote(105.0, 99.0, 106.0, nextDay).copy(dayOpen = 100.0))
+        val before = trade.copy(target = null)
+        val raised = PaperBook.stopMoved(before, before.copy(stop = 102.0), quotes.getValue("INFY"), nextDay)
+        assertTrue(PaperBook.advance(listOf(raised), quotes, nextDay).single().open)
+        val at = nextDay + 60_000
+        val out = PaperBook.advance(listOf(raised), mapOf("INFY" to quote(101.0, 99.0, 106.0, at).copy(dayOpen = 100.0)), at).single()
+        assertEquals(101.0 * 0.9995, out.exit!!, 1e-9)
+    }
+
+    @Test
+    fun aMissedSquareOffIsRestatedOnOneScale() {
+        val day = trade.copy(intraday = true, stop = null, target = null)
+        val events = mapOf("INFY" to listOf(exDate to 1.25))
+        // The close may come on the old scale (100) or already restated (80): either way it is 80 for 12 shares.
+        for (close in listOf(100.0, 80.0)) {
+            val quotes = mapOf("INFY" to quote(80.0, 79.0, 81.0, nextDay).copy(dayOpen = 80.0, previousClose = close))
+            val out = PaperBook.advance(listOf(day), quotes, nextDay, shares = events).single()
+            assertEquals(12, out.quantity)
+            assertEquals("Square-off", out.exitReason)
+            assertEquals(80.0 * 0.9995, out.exit!!, 1e-9)
+        }
+        assertEquals(setOf("INFY"), PaperBook.sharesDue(listOf(day), exQuote(80.0)).keys)
+        assertEquals(listOf(day), PaperBook.advance(listOf(day), exQuote(80.0), nextDay))
+    }
+
+    @Test
+    fun aQuoteOlderThanTheRestatementTriggersNothing() {
+        val events = mapOf("INFY" to listOf(exDate to 2.0))
+        val once = PaperBook.advance(listOf(trade), exQuote(50.0), nextDay, shares = events)
+        // 08:50 on the ex-date, and the afternoon before: both still on the old price, far above the new target of 55.
+        for (at in listOf(nextDay - 3_600_000L, opened + 3_600_000L)) {
+            assertEquals(once, PaperBook.advance(once, mapOf("INFY" to quote(100.0, 99.0, 101.0, at)), nextDay, shares = events))
+        }
+    }
+
+    @Test
+    fun sharesAreReadGappedFirstTwelveAPassUntilOneFails() = kotlinx.coroutines.runBlocking {
+        val due = (1..30).map { "S$it" }
+        val asked = HashMap<String, Long>()
+        val failed = HashMap<String, Long>()
+        val first = PaperBook.readShares(due, setOf("S30"), asked, failed, 1_000) { it }
+        assertEquals(12, first.size)
+        assertTrue("S30" in first)
+        val second = PaperBook.readShares(due, emptySet(), asked, failed, 2_000) { it }
+        val third = PaperBook.readShares(due, emptySet(), asked, failed, 3_000) { it }
+        assertEquals(due.toSet(), first.keys + second.keys + third.keys)
+        var calls = 0
+        assertTrue(PaperBook.readShares<String>(due, emptySet(), asked, failed, 4_000) { calls++; null }.isEmpty())
+        assertEquals(1, calls)
+    }
 }

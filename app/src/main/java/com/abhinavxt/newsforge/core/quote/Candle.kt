@@ -62,3 +62,7 @@ fun replacesHistory(held: List<Candle>, fresh: List<Candle>): Boolean {
     fun day(c: Candle) = java.time.Instant.ofEpochMilli(c.openTimeMillis).atZone(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE).toLocalDate()
     return day(fresh.last()) >= day(held.last()) && fresh.size >= held.size * 9 / 10
 }
+
+/** Whether a history asked for at [askedAt] need not be asked for again: within [gapMillis], and no session has closed since. */
+fun askedRecently(askedAt: Long, nowMillis: Long, gapMillis: Long): Boolean =
+    nowMillis - askedAt < gapMillis && askedAt >= com.abhinavxt.newsforge.core.rank.MarketClock.lastCloseMillis(nowMillis)
