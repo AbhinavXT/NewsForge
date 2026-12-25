@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?><!--SHP V1.2 (28-08-2026)--><xbrli:xbrl xmlns:xbrli="http://www.xbrl.org/2003/instance" xmlns:in-bse-shp="http://www.bseindia.com/xbrl/shp/2025-10-31/in-bse-shp" xmlns:in-bse-shp-types="http://www.bseindia.com/xbrl/shp/2025-10-31/in-bse-shp-types" xmlns:iso4217="http://www.xbrl.org/2003/iso4217" xmlns:link="http://www.xbrl.org/2003/linkbase" xmlns:negated="http://www.xbrl.org/2009/role/negated" xmlns:net="http://www.xbrl.org/2009/role/net" xmlns:nonnum="http://www.xbrl.org/dtr/type/non-numeric" xmlns:num="http://www.xbrl.org/dtr/type/numeric" xmlns:xbrldi="http://xbrl.org/2006/xbrldi" xmlns:xbrldt="http://xbrl.org/2005/xbrldt" xmlns:xl="http://www.xbrl.org/2003/XLink" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<in-bse-shp:NumberOfShares contextRef="Indian_ContextI" decimals="INF" unitRef="shares">469601920</in-bse-shp:NumberOfShares>
+<in-bse-shp:ShareholdingAsAPercentageOfTotalNumberOfShares contextRef="Indian_ContextI" decimals="INF" unitRef="pure">0.529</in-bse-shp:ShareholdingAsAPercentageOfTotalNumberOfShares>
+<in-bse-shp:PercentageOfTotalVotingRights contextRef="Indian_ContextI" decimals="INF" unitRef="pure">0.5295</in-bse-shp:PercentageOfTotalVotingRights>
+<in-bse-shp:NumberOfShares contextRef="ShareholdingOfPromoterAndPromoterGroup_ContextI" decimals="INF" unitRef="shares">469601920</in-bse-shp:NumberOfShares>
+<in-bse-shp:ShareholdingAsAPercentageOfTotalNumberOfShares contextRef="ShareholdingOfPromoterAndPromoterGroup_ContextI" decimals="INF" unitRef="pure">0.529</in-bse-shp:ShareholdingAsAPercentageOfTotalNumberOfShares>
+<in-bse-shp:PercentageOfTotalVotingRights contextRef="ShareholdingOfPromoterAndPromoterGroup_ContextI" decimals="INF" unitRef="pure">0.5295</in-bse-shp:PercentageOfTotalVotingRights>
+<in-bse-shp:NumberOfShares contextRef="PublicShareholding_ContextI" decimals="INF" unitRef="shares">417257664</in-bse-shp:NumberOfShares>
+<in-bse-shp:ShareholdingAsAPercentageOfTotalNumberOfShares contextRef="PublicShareholding_ContextI" decimals="INF" unitRef="pure">0.47</in-bse-shp:ShareholdingAsAPercentageOfTotalNumberOfShares>
+<in-bse-shp:PercentageOfTotalVotingRights contextRef="PublicShareholding_ContextI" decimals="INF" unitRef="pure">0.4705</in-bse-shp:PercentageOfTotalVotingRights>
+<in-bse-shp:NumberOfShares contextRef="ShareholdingPattern_ContextI" decimals="INF" unitRef="shares">887786160</in-bse-shp:NumberOfShares>
+<in-bse-shp:ShareholdingAsAPercentageOfTotalNumberOfShares contextRef="ShareholdingPattern_ContextI" decimals="INF" unitRef="pure">1</in-bse-shp:ShareholdingAsAPercentageOfTotalNumberOfShares>
+<in-bse-shp:PercentageOfTotalVotingRights contextRef="ShareholdingPattern_ContextI" decimals="INF" unitRef="pure">1</in-bse-shp:PercentageOfTotalVotingRights>
+<in-bse-shp:NameOfTheShareholder contextRef="D_CentralGovernmentOrStateGovernments_Context15">Tamilnadu Industrial Development Corporation Ltd</in-bse-shp:NameOfTheShareholder>
+<in-bse-shp:NumberOfShares contextRef="CentralGovernmentOrStateGovernments_Context15" decimals="INF" unitRef="shares">247476720</in-bse-shp:NumberOfShares>
+<in-bse-shp:ShareholdingAsAPercentageOfTotalNumberOfShares contextRef="CentralGovernmentOrStateGovernments_Context15" decimals="INF" unitRef="pure">0.2788</in-bse-shp:ShareholdingAsAPercentageOfTotalNumberOfShares>
+<in-bse-shp:PercentageOfTotalVotingRights contextRef="CentralGovernmentOrStateGovernments_Context15" decimals="INF" unitRef="pure">0.279</in-bse-shp:PercentageOfTotalVotingRights>
+<in-bse-shp:TypeOfPromoterShareholding contextRef="D_CentralGovernmentOrStateGovernments_Context15">******</in-bse-shp:TypeOfPromoterShareholding>
+<in-bse-shp:NameOfTheShareholder contextRef="D_CentralGovernmentOrStateGovernments_Context16">Chennai Aerospace Park Limited</in-bse-shp:NameOfTheShareholder>
+<in-bse-shp:NumberOfShares contextRef="CentralGovernmentOrStateGovernments_Context16" decimals="INF" unitRef="shares">0</in-bse-shp:NumberOfShares>
+<in-bse-shp:ShareholdingAsAPercentageOfTotalNumberOfShares contextRef="CentralGovernmentOrStateGovernments_Context16" decimals="INF" unitRef="pure">0</in-bse-shp:ShareholdingAsAPercentageOfTotalNumberOfShares>
+<in-bse-shp:PercentageOfTotalVotingRights contextRef="CentralGovernmentOrStateGovernments_Context16" decimals="INF" unitRef="pure">0</in-bse-shp:PercentageOfTotalVotingRights>
+<in-bse-shp:TypeOfPromoterShareholding contextRef="D_CentralGovernmentOrStateGovernments_Context16">******</in-bse-shp:TypeOfPromoterShareholding>
+<in-bse-shp:NameOfTheShareholder contextRef="D_CentralGovernmentOrStateGovernments_Context17">Tamil Nadu Centre of Excellence for Advanced Manufacturing
+(Section 8 Company)</in-bse-shp:NameOfTheShareholder>
+<in-bse-shp:NumberOfShares contextRef="CentralGovernmentOrStateGovernments_Context17" decimals="INF" unitRef="shares">0</in-bse-shp:NumberOfShares>
+<in-bse-shp:ShareholdingAsAPercentageOfTotalNumberOfShares contextRef="CentralGovernmentOrStateGovernments_Context17" decimals="INF" unitRef="pure">0</in-bse-shp:ShareholdingAsAPercentageOfTotalNumberOfShares>
+<in-bse-shp:PercentageOfTotalVotingRights contextRef="CentralGovernmentOrStateGovernments_Context17" decimals="INF" unitRef="pure">0</in-bse-shp:PercentageOfTotalVotingRights>
+<in-bse-shp:TypeOfPromoterShareholding contextRef="D_CentralGovernmentOrStateGovernments_Context17">******</in-bse-shp:TypeOfPromoterShareholding>
+<in-bse-shp:NameOfTheShareholder contextRef="D_OthersIndianShareholders_Context15">Tata Sons Private Limited</in-bse-shp:NameOfTheShareholder>
+<in-bse-shp:NumberOfShares contextRef="OthersIndianShareholders_Context15" decimals="INF" unitRef="shares">185058900</in-bse-shp:NumberOfShares>
+<in-bse-shp:ShareholdingAsAPercentageOfTotalNumberOfShares contextRef="OthersIndianShareholders_Context15" decimals="INF" unitRef="pure">0.2084</in-bse-shp:ShareholdingAsAPercentageOfTotalNumberOfShares>
+<in-bse-shp:PercentageOfTotalVotingRights contextRef="OthersIndianShareholders_Context15" decimals="INF" unitRef="pure">0.2087</in-bse-shp:PercentageOfTotalVotingRights>
+<in-bse-shp:TypeOfPromoterShareholding contextRef="D_OthersIndianShareholders_Context15">******</in-bse-shp:TypeOfPromoterShareholding>
+<in-bse-shp:NameOfTheShareholder contextRef="D_OthersIndianShareholders_Context16">Tata Investment Corporation Ltd</in-bse-shp:NameOfTheShareholder>
+<in-bse-shp:NumberOfShares contextRef="OthersIndianShareholders_Context16" decimals="INF" unitRef="shares">17875640</in-bse-shp:NumberOfShares>
+<in-bse-shp:ShareholdingAsAPercentageOfTotalNumberOfShares contextRef="OthersIndianShareholders_Context16" decimals="INF" unitRef="pure">0.0201</in-bse-shp:ShareholdingAsAPercentageOfTotalNumberOfShares>
+<in-bse-shp:PercentageOfTotalVotingRights contextRef="OthersIndianShareholders_Context16" decimals="INF" unitRef="pure">0.0202</in-bse-shp:PercentageOfTotalVotingRights>
+<in-bse-shp:TypeOfPromoterShareholding contextRef="D_OthersIndianShareholders_Context16">******</in-bse-shp:TypeOfPromoterShareholding>
+<in-bse-shp:NameOfTheShareholder contextRef="D_OthersIndianShareholders_Context17">Tata Chemicals Limited</in-bse-shp:NameOfTheShareholder>
+<in-bse-shp:NumberOfShares contextRef="OthersIndianShareholders_Context17" decimals="INF" unitRef="shares">13826180</in-bse-shp:NumberOfShares>
+<in-bse-shp:ShareholdingAsAPercentageOfTotalNumberOfShares contextRef="OthersIndianShareholders_Context17" decimals="INF" unitRef="pure">0.0156</in-bse-shp:ShareholdingAsAPercentageOfTotalNumberOfShares>
+<in-bse-shp:PercentageOfTotalVotingRights contextRef="OthersIndianShareholders_Context17" decimals="INF" unitRef="pure">0.0156</in-bse-shp:PercentageOfTotalVotingRights>
+<in-bse-shp:TypeOfPromoterShareholding contextRef="D_OthersIndianShareholders_Context17">******</in-bse-shp:TypeOfPromoterShareholding>
+<in-bse-shp:NameOfTheShareholder contextRef="D_OthersIndianShareholders_Context18">Ewart Investments Limited</in-bse-shp:NameOfTheShareholder>
+<in-bse-shp:NumberOfShares contextRef="OthersIndianShareholders_Context18" decimals="INF" unitRef="shares">4964480</in-bse-shp:NumberOfShares>
+<in-bse-shp:ShareholdingAsAPercentageOfTotalNumberOfShares contextRef="OthersIndianShareholders_Context18" decimals="INF" unitRef="pure">0.0056</in-bse-shp:ShareholdingAsAPercentageOfTotalNumberOfShares>
+<in-bse-shp:PercentageOfTotalVotingRights contextRef="OthersIndianShareholders_Context18" decimals="INF" unitRef="pure">0.0056</in-bse-shp:PercentageOfTotalVotingRights>
+<in-bse-shp:TypeOfPromoterShareholding contextRef="D_OthersIndianShareholders_Context18">******</in-bse-shp:TypeOfPromoterShareholding>
+<in-bse-shp:NameOfTheShareholder contextRef="D_MutualFundsOrUTI_Context15">UTI-FLEXI CAP FUND</in-bse-shp:NameOfTheShareholder>
+<in-bse-shp:NumberOfShares contextRef="MutualFundsOrUTI_Context15" decimals="INF" unitRef="shares">9549187</in-bse-shp:NumberOfShares>
+<in-bse-shp:ShareholdingAsAPercentageOfTotalNumberOfShares contextRef="MutualFundsOrUTI_Context15" decimals="INF" unitRef="pure">0.0108</in-bse-shp:ShareholdingAsAPercentageOfTotalNumberOfShares>
+<in-bse-shp:PercentageOfTotalVotingRights contextRef="MutualFundsOrUTI_Context15" decimals="INF" unitRef="pure">0.0108</in-bse-shp:PercentageOfTotalVotingRights>
+<in-bse-shp:NameOfTheShareholder contextRef="D_MutualFundsOrUTI_Context16">Sbi Nifty 50 Etf</in-bse-shp:NameOfTheShareholder>
+<in-bse-shp:NumberOfShares contextRef="MutualFundsOrUTI_Context16" decimals="INF" unitRef="shares">16405430</in-bse-shp:NumberOfShares>
+<in-bse-shp:ShareholdingAsAPercentageOfTotalNumberOfShares contextRef="MutualFundsOrUTI_Context16" decimals="INF" unitRef="pure">0.0185</in-bse-shp:ShareholdingAsAPercentageOfTotalNumberOfShares>
+<in-bse-shp:PercentageOfTotalVotingRights contextRef="MutualFundsOrUTI_Context16" decimals="INF" unitRef="pure">0.0185</in-bse-shp:PercentageOfTotalVotingRights>
+<in-bse-shp:NameOfTheShareholder contextRef="D_InsuranceCompanies_Context15">Life Insurance Corporation of India</in-bse-shp:NameOfTheShareholder>
+<in-bse-shp:NumberOfShares contextRef="InsuranceCompanies_Context15" decimals="INF" unitRef="shares">19177264</in-bse-shp:NumberOfShares>
+<in-bse-shp:ShareholdingAsAPercentageOfTotalNumberOfShares contextRef="InsuranceCompanies_Context15" decimals="INF" unitRef="pure">0.0216</in-bse-shp:ShareholdingAsAPercentageOfTotalNumberOfShares>
+<in-bse-shp:PercentageOfTotalVotingRights contextRef="InsuranceCompanies_Context15" decimals="INF" unitRef="pure">0.0216</in-bse-shp:PercentageOfTotalVotingRights>
+<in-bse-shp:NameOfTheShareholder contextRef="D_ProvidentFundsOrPensionFunds_Context15">NPS TRUST A/C - LIC PENSION FUND LIMITED - NPS LITE SCHEME - GOVT. PATTERN</in-bse-shp:NameOfTheShareholder>
+<in-bse-shp:NumberOfShares contextRef="ProvidentFundsOrPensionFunds_Context15" decimals="INF" unitRef="shares">15850348</in-bse-shp:NumberOfShares>
+<in-bse-shp:ShareholdingAsAPercentageOfTotalNumberOfShares contextRef="ProvidentFundsOrPensionFunds_Context15" decimals="INF" unitRef="pure">0.0179</in-bse-shp:ShareholdingAsAPercentageOfTotalNumberOfShares>
+<in-bse-shp:PercentageOfTotalVotingRights contextRef="ProvidentFundsOrPensionFunds_Context15" decimals="INF" unitRef="pure">0.0179</in-bse-shp:PercentageOfTotalVotingRights>
+<in-bse-shp:NameOfTheShareholder contextRef="D_DetailsOfSharesHeldByResidentIndividualShareholdersHoldingNominalShareCapitalInExcessOfRsTwoLakh_Context15">REKHA JHUNJHUNWALA</in-bse-shp:NameOfTheShareholder>
+<in-bse-shp:NumberOfShares contextRef="DetailsOfSharesHeldByResidentIndividualShareholdersHoldingNominalShareCapitalInExcessOfRsTwoLakh_Context15" decimals="INF" unitRef="shares">37643895</in-bse-shp:NumberOfShares>
+<in-bse-shp:ShareholdingAsAPercentageOfTotalNumberOfShares contextRef="DetailsOfSharesHeldByResidentIndividualShareholdersHoldingNominalShareCapitalInExcessOfRsTwoLakh_Context15" decimals="INF" unitRef="pure">0.0424</in-bse-shp:ShareholdingAsAPercentageOfTotalNumberOfShares>
+<in-bse-shp:PercentageOfTotalVotingRights contextRef="DetailsOfSharesHeldByResidentIndividualShareholdersHoldingNominalShareCapitalInExcessOfRsTwoLakh_Context15" decimals="INF" unitRef="pure">0.0424</in-bse-shp:PercentageOfTotalVotingRights>
+<in-bse-shp:NameOfTheShareholder contextRef="D_DetailsOfSharesHeldByResidentIndividualShareholdersHoldingNominalShareCapitalInExcessOfRsTwoLakh_Context16">REKHA JHUNJHUNWALA</in-bse-shp:NameOfTheShareholder>
+<in-bse-shp:NumberOfShares contextRef="DetailsOfSharesHeldByResidentIndividualShareholdersHoldingNominalShareCapitalInExcessOfRsTwoLakh_Context16" decimals="INF" unitRef="shares">9540575</in-bse-shp:NumberOfShares>
+<in-bse-shp:ShareholdingAsAPercentageOfTotalNumberOfShares contextRef="DetailsOfSharesHeldByResidentIndividualShareholdersHoldingNominalShareCapitalInExcessOfRsTwoLakh_Context16" decimals="INF" unitRef="pure">0.0107</in-bse-shp:ShareholdingAsAPercentageOfTotalNumberOfShares>
+<in-bse-shp:PercentageOfTotalVotingRights contextRef="DetailsOfSharesHeldByResidentIndividualShareholdersHoldingNominalShareCapitalInExcessOfRsTwoLakh_Context16" decimals="INF" unitRef="pure">0.0108</in-bse-shp:PercentageOfTotalVotingRights>
+</xbrli:xbrl>

@@ -1,0 +1,26 @@
+[
+ {
+  "symbol": "TITAN",
+  "name": "Titan Company Limited",
+  "date": "30-SEP-2026",
+  "broadcastDate": "15-OCT-2026 15:59:39",
+  "revisedData": "N",
+  "xbrl": "https://nsearchives.nseindia.in/corporate/xbrl/SHP_1738880_15102026035926_WEB.xml"
+ },
+ {
+  "symbol": "TITAN",
+  "name": "Titan Company Limited",
+  "date": "30-JUN-2026",
+  "broadcastDate": "16-JUL-2026 16:38:55",
+  "revisedData": "N",
+  "xbrl": "https://nsearchives.nseindia.in/corporate/xbrl/SHP_1694281_16072026043845_WEB.xml"
+ },
+ {
+  "symbol": "TITAN",
+  "name": "Titan Company Limited",
+  "date": "31-MAR-2026",
+  "broadcastDate": "15-APR-2026 15:11:33",
+  "revisedData": "N",
+  "xbrl": "https://nsearchives.nseindia.in/corporate/xbrl/SHP_1651245_15042026031123_WEB.xml"
+ }
+]

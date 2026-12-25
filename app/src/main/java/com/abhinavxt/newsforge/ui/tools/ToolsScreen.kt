@@ -65,6 +65,7 @@ enum class Tool(val group: ToolGroup, val title: String, val blurb: String, @Dra
     COMPARE(ToolGroup.RESEARCH, "Compare", "Up to five stocks rebased to 100 on one chart, with their drawdowns", R.drawable.ic_rank),
     WEB(ToolGroup.RESEARCH, "Company web", "A graph of what a company uses, who it deals with, its results, and what each did to the price", R.drawable.ic_graph),
     INSIDERS(ToolGroup.RESEARCH, "Insiders & actions", "Promoter trades, big-holder filings, pledges, dividends and splits", R.drawable.ic_research),
+    INVESTORS(ToolGroup.RESEARCH, "Big investors", "What well-known investors own, and what they bought or sold in the quarter", R.drawable.ic_briefcase),
     SCORE_CHECK(ToolGroup.RESEARCH, "Score check", "How each score band actually did 5 and 20 sessions later", R.drawable.ic_check),
     BACKTEST(ToolGroup.RESEARCH, "Backtest the score", "Two years replayed: did high scores beat low ones, which pillars worked, and tuned weights", R.drawable.ic_chart),
     LEARN(ToolGroup.RESEARCH, "Learn the market", "Glossary of every term, from RSI, MACD and P/E to EBIT, options and IPOs, and what moves a stock", R.drawable.ic_bookmark),

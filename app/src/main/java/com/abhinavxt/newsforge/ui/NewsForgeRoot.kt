@@ -117,6 +117,7 @@ import com.abhinavxt.newsforge.ui.research.accountItems
 import com.abhinavxt.newsforge.ui.research.scoreItems
 import com.abhinavxt.newsforge.ui.research.webNewsItems
 import com.abhinavxt.newsforge.ui.symbol.SymbolScreen
+import com.abhinavxt.newsforge.ui.investors.namedHolderItems
 import com.abhinavxt.newsforge.ui.symbol.ownerItems
 import com.abhinavxt.newsforge.ui.symbol.yourTradeItems
 import com.abhinavxt.newsforge.ui.symbol.SymbolViewModel
@@ -471,6 +472,7 @@ fun NewsForgeRoot(
                         val journal by tradingPreferences.journal.collectAsStateWithLifecycle()
                         val paperBook by app.paperRepository.book.collectAsStateWithLifecycle()
                         val funds by app.fundHoldingsRepository.funds.collectAsStateWithLifecycle()
+                        val holderBook by app.shareholderRepository.book.collectAsStateWithLifecycle()
                         // Google News links are redirects the reader cannot follow.
                         val openStoryLink: (String) -> Unit = { link -> if (link.contains("news.google.com")) Links.open(context, link) else openLink(link) }
                         SymbolScreen(
@@ -538,6 +540,7 @@ fun NewsForgeRoot(
                                 }
                             },
                             ownerItems = {
+                                namedHolderItems(holderBook[detail.symbol].orEmpty()) { app.shareholderRepository.ensure(detail.symbol) }
                                 ownerItems(
                                     report,
                                     (report?.name ?: symbolMeta?.companyName)?.let { com.abhinavxt.newsforge.core.funds.FundHoldings.holding(funds.keys, it) }.orEmpty(),
@@ -880,6 +883,7 @@ fun NewsForgeRoot(
                                     com.abhinavxt.newsforge.ui.tools.Tool.COMPARE -> Detail.Compare()
                                     com.abhinavxt.newsforge.ui.tools.Tool.EARNINGS -> Detail.Earnings
                                     com.abhinavxt.newsforge.ui.tools.Tool.INSIDERS -> Detail.Insiders
+                                    com.abhinavxt.newsforge.ui.tools.Tool.INVESTORS -> Detail.Investors
                                     com.abhinavxt.newsforge.ui.tools.Tool.FUNDS -> Detail.Funds
                                     com.abhinavxt.newsforge.ui.tools.Tool.STRENGTH -> Detail.Rankings
                                     com.abhinavxt.newsforge.ui.tools.Tool.SCORE_CHECK -> Detail.ScoreCheck
@@ -978,6 +982,13 @@ fun NewsForgeRoot(
                             onBack = { Nav.pop(nav)?.let { nav = it } },
                         )
                     }
+
+                    is Detail.Investors -> com.abhinavxt.newsforge.ui.investors.BigInvestorsScreen(
+                        repository = app.shareholderRepository,
+                        nifty500 = { marketDataRepository.members("NIFTY 500") },
+                        onOpenSymbol = pushSymbol,
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                    )
 
                     is Detail.Insiders -> {
                         val insidersViewModel: com.abhinavxt.newsforge.ui.insiders.InsidersViewModel = viewModel(
@@ -1616,6 +1627,7 @@ internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, St
                         is Detail.Compare -> add("${tab.name}:COMPARE:${detail.symbols.joinToString(",")}")
                         is Detail.Earnings -> add("${tab.name}:EARNINGS:")
                         is Detail.Insiders -> add("${tab.name}:INSIDERS:")
+                        is Detail.Investors -> add("${tab.name}:INVESTORS:")
                         is Detail.Funds -> add("${tab.name}:FUNDS:")
                         is Detail.Learn -> add("${tab.name}:LEARN:")
                         is Detail.ScoreCheck -> add("${tab.name}:SCORECHECK:")
@@ -1676,6 +1688,7 @@ internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, St
                 "COMPARE" -> Detail.Compare(parts[2].split(',').filter(String::isNotBlank))
                 "EARNINGS" -> Detail.Earnings
                 "INSIDERS" -> Detail.Insiders
+                "INVESTORS" -> Detail.Investors
                 "FUNDS" -> Detail.Funds
                 "LEARN" -> Detail.Learn
                 "SCORECHECK" -> Detail.ScoreCheck

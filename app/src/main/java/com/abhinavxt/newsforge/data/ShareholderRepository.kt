@@ -1,0 +1,199 @@
+package com.abhinavxt.newsforge.data
+
+import android.util.Log
+import com.abhinavxt.newsforge.core.research.HoldingFiling
+import com.abhinavxt.newsforge.core.research.QuarterHolders
+import com.abhinavxt.newsforge.core.research.Shareholders
+import com.abhinavxt.newsforge.data.net.ExtraJson
+import com.abhinavxt.newsforge.data.net.FeedFetcher
+import com.abhinavxt.newsforge.data.net.FetchResult
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.net.URLEncoder
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+/** How far a reading of many companies' filings has got. */
+data class HolderScan(val done: Int = 0, val total: Int = 0, val running: Boolean = false, val problem: String? = null)
+
+/**
+ * Who owns more than 1% of each company, from the quarterly shareholding filings on NSE.
+ *
+ * A filing never changes, so each is read once and kept in [folder]. Requests go one at a time,
+ * [GAP_MS] apart.
+ */
+class ShareholderRepository(
+    private val fetcher: FeedFetcher,
+    private val folder: File,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val file = File(folder, "holders.jsonl")
+    private val bookState = MutableStateFlow<Map<String, List<QuarterHolders>>>(emptyMap())
+    private val scanState = MutableStateFlow(HolderScan())
+    private val loading = Mutex()
+    private val asking = Mutex()
+    private var loaded = false
+    private var job: Job? = null
+
+    @Volatile private var lastAt = 0L
+    private var latest: Pair<Long, List<HoldingFiling>> = 0L to emptyList()
+
+    /** Every quarter read so far, by symbol. */
+    val book: StateFlow<Map<String, List<QuarterHolders>>> = bookState.asStateFlow()
+    val scan: StateFlow<HolderScan> = scanState.asStateFlow()
+
+    suspend fun load() = withContext(Dispatchers.IO) {
+        loading.withLock {
+            if (loaded) return@withLock
+            val held = if (file.exists()) file.readLines().mapNotNull(Shareholders::decode) else emptyList()
+            bookState.value = held.distinctBy { it.symbol to it.quarter }.groupBy { it.symbol }
+            loaded = true
+        }
+    }
+
+    private val asked = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** For a company's page: asks NSE at most once while the app runs, and not at all when both quarters due are held. */
+    suspend fun ensure(symbol: String) {
+        load()
+        val due = Shareholders.due(Instant.ofEpochMilli(clock()).atZone(IST).toLocalDate())
+        val quarters = bookState.value[symbol].orEmpty().map { it.quarter }
+        if (due in quarters && Shareholders.before(due) in quarters || !asked.add(symbol)) return
+        if (!refresh(symbol)) asked.remove(symbol)
+    }
+
+    /** Reads [symbol]'s newest two quarters if they are not held. False when NSE did not answer. */
+    suspend fun refresh(symbol: String): Boolean = withContext(Dispatchers.IO) {
+        load()
+        val key = symbol.trim().uppercase()
+        val filings = Shareholders.filings(list("symbol=${URLEncoder.encode(key, "UTF-8")}") ?: return@withContext false).filter { it.symbol == key }
+        val newest = filings.maxByOrNull { it.quarter } ?: return@withContext true
+        listOfNotNull(newest, filings.firstOrNull { it.quarter == Shareholders.before(newest.quarter) }).all { read(it) }
+    }
+
+    /** Reads the newest filing of every one of [symbols], or of every company when null, that is not held, and the one before it wherever a known investor turns up. */
+    fun start(symbols: (suspend () -> Collection<String>)?) {
+        if (job?.isActive == true) return
+        scanState.value = HolderScan(running = true)
+        job = scope.launch {
+            val problem = try {
+                read(symbols?.invoke())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "scan failed: ${e.javaClass.simpleName}")
+                "Something went wrong. What was read is kept; start again to go on."
+            }
+            scanState.update { it.copy(running = false, problem = problem) }
+        }
+    }
+
+    fun stop() {
+        job?.cancel()
+        scanState.update { it.copy(running = false) }
+    }
+
+    private suspend fun read(symbols: Collection<String>?): String? {
+        load()
+        if (symbols?.isEmpty() == true) return "The list of companies did not arrive. Try again in a minute."
+        val wanted = symbols?.toSet()
+        val filings = latest().filter { wanted == null || it.symbol in wanted }
+        if (filings.isEmpty()) return "NSE did not answer. Try again in a few minutes."
+        scanState.update { it.copy(done = filings.count(::held), total = filings.size) }
+        var failures = 0
+        for (filing in filings) {
+            val isNew = !held(filing)
+            if (read(filing)) {
+                failures = 0
+                // Held ones too: the last run may have been stopped between a filing and the one before it.
+                if (wantsPrevious(filing) && asked.add(filing.symbol) && !refresh(filing.symbol)) asked.remove(filing.symbol)
+                if (isNew) scanState.update { it.copy(done = it.done + 1) }
+            } else if (++failures >= MAX_FAILURES) {
+                return "NSE stopped answering. What was read is kept; start again in a few minutes."
+            }
+        }
+        return null
+    }
+
+    private fun wantsPrevious(filing: HoldingFiling): Boolean {
+        val quarters = bookState.value[filing.symbol].orEmpty()
+        val latest = quarters.firstOrNull { it.quarter == filing.quarter } ?: return false
+        return Shareholders.previous(quarters, latest) == null && latest.holders.any { h -> Shareholders.KNOWN.any { it.owns(h.name) } }
+    }
+
+    private fun held(filing: HoldingFiling) = bookState.value[filing.symbol].orEmpty().any { it.quarter == filing.quarter }
+
+    /** The newest filing of every company. Filed within three weeks of a quarter's end, so four months always hold one. */
+    private suspend fun latest(): List<HoldingFiling> {
+        if (clock() - latest.first < LIST_MAX_AGE_MS && latest.second.isNotEmpty()) return latest.second
+        val today = Instant.ofEpochMilli(clock()).atZone(IST).toLocalDate()
+        val rows = list("from_date=${today.minusDays(120).format(DMY)}&to_date=${today.format(DMY)}") ?: return emptyList()
+        val newest = Shareholders.filings(rows).groupBy { it.symbol }.map { (_, all) -> all.maxBy { it.quarter } }
+        latest = clock() to newest
+        return newest
+    }
+
+    private suspend fun list(query: String): List<Map<String, String?>>? =
+        get("$NSE_API/corporate-share-holdings-master?index=equities&$query")?.let { runCatching { ExtraJson.nseList(it) }.getOrNull() }
+
+    /** True when the filing is held, just now or before. One that cannot be understood counts as read, or it would be asked for each time. */
+    private suspend fun read(filing: HoldingFiling): Boolean {
+        if (held(filing)) return true
+        val bytes = get(filing.url) ?: return false
+        val holders = try {
+            Shareholders.parse(bytes)
+        } catch (e: Exception) {
+            Log.w(TAG, "unreadable filing for ${filing.symbol} ${filing.quarter}")
+            return true
+        }
+        val entry = QuarterHolders(filing.symbol, filing.quarter, holders)
+        loading.withLock {
+            if (held(filing)) return true
+            folder.mkdirs()
+            // A leading newline closes any line the app was stopped in the middle of.
+            file.appendText("\n" + Shareholders.encode(entry))
+            bookState.update { it + (filing.symbol to it[filing.symbol].orEmpty() + entry) }
+        }
+        return true
+    }
+
+    private suspend fun get(url: String): ByteArray? = asking.withLock {
+        val wait = lastAt + GAP_MS - clock()
+        if (wait > 0) delay(wait.coerceAtMost(GAP_MS))
+        try {
+            val first = ask(url, prime = lastAt == 0L)
+            (first as? FetchResult.Success ?: ask(url, prime = true) as? FetchResult.Success)?.bytes
+        } finally {
+            lastAt = clock()
+        }
+    }
+
+    private suspend fun ask(url: String, prime: Boolean): FetchResult =
+        fetcher.fetch(url = url, validators = null, referer = FeedFetcher.NSE_HOME, prime = prime, accept = "application/json,application/xml,*/*")
+
+    private companion object {
+        const val TAG = "Shareholders"
+        const val NSE_API = "https://www.nseindia.com/api"
+        const val GAP_MS = 1_000L
+        const val MAX_FAILURES = 4
+        const val LIST_MAX_AGE_MS = 6L * 60 * 60 * 1000
+        val IST: ZoneId = ZoneId.of("Asia/Kolkata")
+        val DMY: DateTimeFormatter = DateTimeFormatter.ofPattern("dd-MM-yyyy")
+    }
+}

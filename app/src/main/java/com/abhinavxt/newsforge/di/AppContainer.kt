@@ -151,6 +151,11 @@ class AppContainer(context: Context) {
         com.abhinavxt.newsforge.data.MarketExtrasRepository(fetcher)
     }
 
+    /** Who owns more than 1% of each company. Not backed up: it can be read again. */
+    val shareholderRepository: com.abhinavxt.newsforge.data.ShareholderRepository by lazy {
+        com.abhinavxt.newsforge.data.ShareholderRepository(fetcher, java.io.File(appContext.noBackupFilesDir, "holders"))
+    }
+
     val strengthRepository: com.abhinavxt.newsforge.data.StrengthRepository by lazy {
         com.abhinavxt.newsforge.data.StrengthRepository(
             appContext, marketDataRepository, quoteRepository, candleRepository, repository, marketExtrasRepository,

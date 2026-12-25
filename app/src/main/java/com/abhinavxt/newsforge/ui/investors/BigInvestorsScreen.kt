@@ -1,0 +1,187 @@
+package com.abhinavxt.newsforge.ui.investors
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.abhinavxt.newsforge.core.research.HolderChange
+import com.abhinavxt.newsforge.core.research.Position
+import com.abhinavxt.newsforge.core.research.QuarterHolders
+import com.abhinavxt.newsforge.core.research.Shareholders
+import com.abhinavxt.newsforge.data.HolderScan
+import com.abhinavxt.newsforge.data.ShareholderRepository
+import com.abhinavxt.newsforge.ui.components.ChipStrip
+import com.abhinavxt.newsforge.ui.components.NfCard
+import com.abhinavxt.newsforge.ui.components.NfChip
+import com.abhinavxt.newsforge.ui.components.Pill
+import com.abhinavxt.newsforge.ui.components.ScreenGutter
+import com.abhinavxt.newsforge.ui.components.ScreenHeader
+import com.abhinavxt.newsforge.ui.components.SectionTitle
+import com.abhinavxt.newsforge.ui.components.TonalButton
+import com.abhinavxt.newsforge.ui.theme.Chalk500
+import com.abhinavxt.newsforge.ui.theme.NumStyle
+import com.abhinavxt.newsforge.ui.theme.QuoteDown
+import com.abhinavxt.newsforge.ui.theme.QuoteUp
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+/** What well-known investors own, from the filings that name every holder of 1% or more, and what each changed in the quarter. */
+@Composable
+fun BigInvestorsScreen(
+    repository: ShareholderRepository,
+    nifty500: suspend () -> Collection<String>,
+    onOpenSymbol: (String) -> Unit,
+    onBack: () -> Unit,
+) {
+    val book by repository.book.collectAsStateWithLifecycle()
+    val scan by repository.scan.collectAsStateWithLifecycle()
+    var all by rememberSaveable { mutableStateOf(false) }
+    var changedOnly by rememberSaveable { mutableStateOf(false) }
+    var open by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) { repository.load() }
+    val held = remember(book) { Shareholders.KNOWN.map { it to Shareholders.positions(it, book) }.sortedByDescending { it.second.size } }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = { ScreenHeader(title = "Big investors", subtitle = "What they own, and what changed in the quarter", onBack = onBack) },
+    ) { padding ->
+        LazyColumn(Modifier.padding(padding).fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+            item(key = "scan") { ScanCard(scan, book.size, all, { all = it }, { repository.start(if (all) null else nifty500) }, repository::stop) }
+            if (book.isEmpty()) return@LazyColumn
+            item(key = "filter") {
+                ChipStrip {
+                    NfChip("All holdings", selected = !changedOnly, onClick = { changedOnly = false })
+                    NfChip("Changed this quarter", selected = changedOnly, onClick = { changedOnly = true })
+                }
+            }
+            items(held, key = { it.first.name }) { (investor, positions) ->
+                val shown = if (changedOnly) positions.filter { it.change.direction != 0 } else positions
+                InvestorCard(investor.name, positions, shown, open == investor.name, { open = if (open == investor.name) null else investor.name }, onOpenSymbol)
+            }
+            item(key = "note") {
+                Text(
+                    "Filings name only holders of 1% or more, once a quarter, so smaller stakes and trades since then are not here. They give a name and nothing else: someone who shares the name would be counted too.",
+                    style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 10.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScanCard(scan: HolderScan, read: Int, all: Boolean, onAll: (Boolean) -> Unit, onStart: () -> Unit, onStop: () -> Unit) {
+    NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 6.dp)) {
+        when {
+            scan.running && scan.total == 0 -> Text("Asking NSE for the list of filings…", style = MaterialTheme.typography.bodyMedium)
+            scan.running -> {
+                Text("Read ${scan.done} of ${scan.total} companies", style = MaterialTheme.typography.titleSmall)
+                LinearProgressIndicator(progress = { scan.done.toFloat() / scan.total }, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), trackColor = MaterialTheme.colorScheme.surfaceVariant)
+                Text("Holdings appear below as they are found. You can leave this page; closing the app pauses it.", style = MaterialTheme.typography.bodySmall, color = Chalk500)
+            }
+            else -> {
+                Text(if (read == 0) "Read the shareholding filings" else "$read companies read", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    if (all) "Every listed company: about 120 MB and an hour or more the first time." else "The Nifty 500: about 25 MB and a quarter of an hour the first time.",
+                    style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(top = 2.dp),
+                )
+                Text("Each filing is read once and kept; after that only new quarters are fetched.", style = MaterialTheme.typography.bodySmall, color = Chalk500)
+            }
+        }
+        scan.problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = QuoteDown, modifier = Modifier.padding(top = 6.dp)) }
+        if (scan.running) {
+            TonalButton("Pause", onStop, Modifier.fillMaxWidth().padding(top = 8.dp))
+        } else {
+            Row(Modifier.padding(top = 8.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                NfChip("Nifty 500", selected = !all, onClick = { onAll(false) })
+                NfChip("Every company", selected = all, onClick = { onAll(true) })
+            }
+            TonalButton(if (read == 0) "Start reading" else "Check for new filings", onStart, Modifier.fillMaxWidth().padding(top = 8.dp))
+        }
+    }
+}
+
+@Composable
+private fun InvestorCard(name: String, all: List<Position>, shown: List<Position>, open: Boolean, onToggle: () -> Unit, onOpenSymbol: (String) -> Unit) {
+    NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp), onClick = onToggle.takeIf { all.isNotEmpty() }) {
+        val holding = all.count { it.change.now != null }
+        val newest = all.maxOfOrNull { it.quarter }
+        Text(name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        Text(
+            if (all.isEmpty()) "Not named in the companies read so far" else listOfNotNull(
+                if (holding == 1) "1 company" else "$holding companies",
+                all.count { it.change.direction > 0 }.takeIf { it > 0 }?.let { "$it bought" },
+                all.count { it.change.direction < 0 }.takeIf { it > 0 }?.let { "$it sold" },
+            ).joinToString(" · ") + if (open) " · quarter to ${QUARTER.format(newest)}" else " · tap to see",
+            style = MaterialTheme.typography.bodySmall, color = Chalk500,
+        )
+        if (!open) return@NfCard
+        if (shown.isEmpty()) Text("Nothing changed in the quarter.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+        shown.forEach { p -> HolderRow(p.symbol, if (p.quarter == newest) null else "Quarter to ${QUARTER.format(p.quarter)}", p.change) { onOpenSymbol(p.symbol) } }
+    }
+}
+
+@Composable
+private fun HolderRow(title: String, note: String?, change: HolderChange, onClick: (() -> Unit)? = null) {
+    Row(
+        Modifier.fillMaxWidth().then(if (onClick == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onClick)).heightIn(min = 48.dp).padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+            note?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Chalk500) }
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            Text(change.now?.let { "%.2f%%".format(Locale.US, it) } ?: "was %.2f%%".format(Locale.US, change.before), style = NumStyle)
+            Text(
+                change.word ?: if (change.beforeKnown) "No change" else "No earlier quarter",
+                style = MaterialTheme.typography.labelSmall, color = when (change.direction) { 1 -> QuoteUp; -1 -> QuoteDown; else -> Chalk500 },
+            )
+        }
+    }
+}
+
+/** On a company's page: everyone its filing names, against the quarter before. */
+internal fun LazyListScope.namedHolderItems(quarters: List<QuarterHolders>, onNeeded: suspend () -> Unit) {
+    item(key = "named-load") { LaunchedEffect(Unit) { onNeeded() } }
+    val latest = quarters.maxByOrNull { it.quarter } ?: return
+    val rows = Shareholders.changes(latest, Shareholders.previous(quarters, latest))
+    if (rows.isEmpty()) return
+    item(key = "named-title") { SectionTitle("Holders above 1%", count = rows.size, trailing = { Pill(QUARTER.format(latest.quarter), Chalk500) }) }
+    item(key = "named") {
+        var all by rememberSaveable { mutableStateOf(false) }
+        NfCard(Modifier.padding(horizontal = ScreenGutter)) {
+            (if (all) rows else rows.take(FIRST)).forEach { r ->
+                val known = Shareholders.KNOWN.any { it.owns(r.name) }
+                HolderRow(r.name, if (known) "Well-known investor" else if (r.promoter) "Promoter" else null, r)
+            }
+            if (rows.size > FIRST) androidx.compose.material3.TextButton(onClick = { all = !all }) { Text(if (all) "Show fewer" else "Show all ${rows.size}") }
+        }
+    }
+}
+
+private const val FIRST = 8
+private val QUARTER: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM yyyy", Locale.US)
