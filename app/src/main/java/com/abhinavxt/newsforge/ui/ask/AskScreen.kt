@@ -135,7 +135,7 @@ class AskViewModel(private val app: AppContainer, private val clock: () -> Long 
 
     private suspend fun snapshot(): String {
         val now = clock()
-        val quotes = app.quoteRepository.quotes().value + (guard { app.deskRepository.latestQuotes().first() } ?: emptyMap())
+        val quotes = app.quoteRepository.quotes().value
         val followed = guard { app.repository.watchlistSymbols() }.orEmpty()
         val held = app.holdingsRepository.holdings.value
         val strengths = guard { app.strengthRepository.latest() }.orEmpty()

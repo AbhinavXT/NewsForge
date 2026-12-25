@@ -5,7 +5,7 @@ import com.abhinavxt.newsforge.core.desk.BoardSnapshot
 import com.abhinavxt.newsforge.core.rank.MarketClock
 
 /**
- * Which order-block setups on the desk's board are worth interrupting for.
+ * Which order-block setups on the board are worth interrupting for.
  *
  * The board ranks forty names a minute. Ringing for any of them would be a ticker tape on
  * the lock screen, so this rings only for the two flags that mean "act now, or decide not
@@ -50,11 +50,12 @@ object BoardAlerts {
         nowMillis: Long,
         quiet: Boolean,
         enabled: Boolean,
+        max: Int = MAX_PER_BOARD,
     ): List<Alert> {
         if (!enabled || quiet || followed.isEmpty()) return emptyList()
-        // Only a board built during the session. A cached or closing board repeats flags
+        // Only a board built during the session. A closing board repeats flags
         // that were true hours ago, and announcing one now would be announcing the past.
-        if (!board.live || board.stale) return emptyList()
+        if (!board.live) return emptyList()
         val taken = board.takenAtMillis ?: return emptyList()
         if (nowMillis - taken > MAX_AGE_MS) return emptyList()
 
@@ -73,7 +74,7 @@ object BoardAlerts {
                 if (key !in alreadyNotified) out += Alert(row, Kind.REVERSAL, key)
             }
         }
-        return out.take(MAX_PER_BOARD)
+        return out.take(max)
     }
 
     /** Keyed apart from cluster ids and desk messages, which share the notified table. */

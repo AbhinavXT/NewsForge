@@ -30,6 +30,13 @@ class DividendsTest {
     }
 
     @Test
+    fun `a bonus and a split of one size on one day both count`() {
+        val split = row("Face Value Split - From Rs 10/- Per Share To Rs 5/- Per Share", "01-Jan-2026")
+        val bonus = row("Bonus 1:1", "01-Jan-2026")
+        assertEquals(listOf(2.0, 2.0), Dividends.parse(listOf(bonus, split, bonus)).factors.map { it.second })
+    }
+
+    @Test
     fun `pays the shares held before the ex-date, counted as they stood`() {
         val events = mapOf(
             "X" to Dividends.parse(

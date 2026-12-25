@@ -56,7 +56,7 @@ internal fun LazyListScope.yourTradeItems(journal: List<JournalEntry>, paper: Li
                     KeyValue(
                         "${if (t.long) "Bought" else "Sold"} ${t.quantity} at %,.2f".format(Locale.US, t.entry),
                         when {
-                            t.pending -> "waiting to fill"
+                            t.pending -> if (t.open) "waiting to fill" else "not filled"
                             profit == null -> "open"
                             else -> "₹%+,.0f".format(Locale.US, profit) + if (t.exit == null) " so far" else ""
                         },

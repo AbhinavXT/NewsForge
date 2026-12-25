@@ -112,6 +112,7 @@ class NewsRepository(
     private val notifiedDao: NotifiedDao,
     private val calendarDao: CalendarDao,
     private val screenDao: ScreenResultDao,
+    private val positionRows: PositionRows,
     private val muteDao: MuteDao,
     private val symbolAlertDao: SymbolAlertDao,
     private val feedPreferences: FeedPreferences,
@@ -659,7 +660,7 @@ class NewsRepository(
         associate { it.symbol to CompanyAlertLevel.parse(it.level) }
 
     /**
-     * Screens the desk has reported, as name to symbols.
+     * Lists the scans picked out, as name to symbols.
      *
      * Each run replaces its own screen and touches no other: one message need not know
      * about every screen there is, so a momentum run must not clear a breakdown list it
@@ -670,11 +671,12 @@ class NewsRepository(
     fun screens(): Flow<Map<String, List<String>>> = screenDao.observeAll().map { rows ->
         rows.associate { row ->
             row.name to row.symbols.split(',').filter { it.isNotBlank() }
-        }
+        }.filterValues { it.isNotEmpty() } // a scan with no hits gets no chip
     }
 
     suspend fun applyScreens(screens: List<ScreenResult>) = withContext(ioDispatcher) {
         if (screens.isEmpty()) return@withContext
+        positionRows.adoptOld()
         screenDao.upsertAll(
             screens.map { screen ->
                 ScreenResultEntity(
@@ -684,8 +686,8 @@ class NewsRepository(
                 )
             }
         )
-        // A screen nobody has refreshed in a fortnight is a filter the desk has stopped
-        // producing, and a stale chip is worse than a missing one.
+        // A screen nobody has refreshed in a fortnight is a filter no longer
+        // produced, and a stale chip is worse than a missing one.
         screenDao.pruneOlderThan(clock() - SCREEN_KEEP_MS)
         Log.i(TAG, "screens: ${screens.joinToString { "${it.name}=${it.symbols.size}" }}")
     }
@@ -703,8 +705,11 @@ class NewsRepository(
             .toMap()
     }
 
+    /** See [PositionRows.adoptOld]. */
+    suspend fun adoptOldDeskRows() = withContext(ioDispatcher) { positionRows.adoptOld() }
+
     /**
-     * Replaces everything the desk contributed with one snapshot.
+     * Replaces everything the broker account contributed with one snapshot.
      *
      * Wholesale rather than a merge, because the snapshot is the complete truth about
      * your exposure at that moment — a position missing from it is one you no longer
@@ -715,20 +720,8 @@ class NewsRepository(
      * delete a name you chose to follow.
      */
     suspend fun applyPositions(snapshot: PositionSnapshot) = withContext(ioDispatcher) {
-        val at = snapshot.takenAtMillis ?: clock()
-        watchlistDao.replaceSource(
-            source = WatchSource.DESK.name,
-            entries = snapshot.tiers.map { (symbol, tier) ->
-                WatchlistEntity(
-                    symbol = symbol,
-                    source = WatchSource.DESK.name,
-                    addedAt = at,
-                    tier = tier.name,
-                    weight = snapshot.weights[symbol],
-                )
-            },
-        )
-        Log.i(TAG, "positions: ${snapshot.tiers.size} from desk")
+        positionRows.replace(snapshot)
+        Log.i(TAG, "positions: ${snapshot.tiers.size} from the broker")
     }
 
     /**

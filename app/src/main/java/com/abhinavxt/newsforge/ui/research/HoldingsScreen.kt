@@ -105,7 +105,7 @@ data class HoldingsUiState(
 )
 
 /**
- * Your holdings, each with today's buy strength: typed in here, plus whatever the desk's
+ * Your holdings, each with today's buy strength: typed in here, plus whatever the broker account's
  * position snapshot says you hold. The weakest come first, since they are the ones to act on.
  */
 class HoldingsViewModel(
@@ -345,7 +345,7 @@ private fun HoldingRow(v: HoldingView, onOpen: (String) -> Unit, onEdit: () -> U
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(v.symbol, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    if (v.fromDesk) Eyebrow("desk")
+                    if (v.fromDesk) Eyebrow("position")
                 }
                 val qty = v.holding.quantity
                 val avg = v.holding.averagePrice

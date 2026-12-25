@@ -2,13 +2,19 @@ package com.abhinavxt.newsforge.data
 
 import android.content.Context
 import android.util.Log
+import android.webkit.CookieManager
+import android.webkit.WebStorage
 import com.abhinavxt.newsforge.core.desk.DeskPayload
+import com.abhinavxt.newsforge.core.desk.PositionSnapshot
+import com.abhinavxt.newsforge.core.desk.PositionSnapshots
 import com.abhinavxt.newsforge.core.kite.Kite
 import com.abhinavxt.newsforge.core.kite.KiteAlert
 import com.abhinavxt.newsforge.core.kite.KiteCost
 import com.abhinavxt.newsforge.core.kite.KiteFund
 import com.abhinavxt.newsforge.core.kite.KitePosition
+import com.abhinavxt.newsforge.core.kite.KiteQuote
 import com.abhinavxt.newsforge.core.kite.KiteSip
+import com.abhinavxt.newsforge.core.kite.LoginPrompt
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.quote.CandleInterval
 import com.abhinavxt.newsforge.core.rank.MarketClock
@@ -70,9 +76,11 @@ class KiteRepository(
     private val trading: TradingPreferences,
     /** Everything whose live price is worth streaming. */
     private val symbols: () -> Flow<Set<String>>,
-    private val client: OkHttpClient = TickerForgeApi.defaultClient(),
+    /** Told what the account is exposed to, after each successful read of it. */
+    private val onPositions: suspend (PositionSnapshot) -> Unit,
+    private val client: OkHttpClient = defaultClient(),
 ) {
-    // The file the embedded TickerForge kept the same keys in, so nobody has to type them again.
+    // Named for the program that first kept these keys here, so nobody has to type them again.
     private val prefs = context.applicationContext.getSharedPreferences("tickerforge", Context.MODE_PRIVATE)
     private val tokenFile = File(context.cacheDir, "kite-instruments.csv")
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -102,6 +110,34 @@ class KiteRepository(
     /** Whether price history has been arriving from Zerodha, which is quick enough to fill a whole index. */
     val hasHistory: Boolean get() = historyWorked && historyRefused != today() && token() != null
 
+    /** Whether today's login still holds; a day rolling over ends it without any request saying so. */
+    fun checkLogin(): Boolean = (token() != null).also { loginState.value = it }
+
+    val historyRefusedToday: Boolean get() = historyRefused == today()
+
+    private val quoteTurn = Mutex()
+
+    /** Last price, previous close and open interest for any number of "EXCHANGE:SYMBOL" keys; what went wrong, or null. Read-only. */
+    suspend fun quotes(keys: List<String>, into: MutableMap<String, KiteQuote>): String? = attempt {
+        for (batch in keys.chunked(QUOTE_KEYS)) {
+            val path = "quote?" + batch.joinToString("&") { "i=" + java.net.URLEncoder.encode(it, "UTF-8") }
+            // Zerodha answers one quote request a second.
+            into += Kite.quotes(quoteTurn.withLock { delay(QUOTE_GAP_MS); get(path) })
+        }
+    }
+
+    @Volatile private var futuresDay = -1L
+    @Volatile private var futuresList = emptyMap<String, Map<String, String>>()
+
+    /** Futures contracts by underlying and expiry, from Kite's public list, read once a day; empty when it could not be. */
+    suspend fun futures(): Map<String, Map<String, String>> {
+        if (futuresDay != today()) attempt {
+            val read = Kite.futures(send(Request.Builder().url("$API/instruments/NFO")))
+            if (read.isNotEmpty()) { futuresList = read; futuresDay = today() }
+        }
+        return futuresList
+    }
+
     fun setKeys(key: String, secret: String) = prefs.edit().putString(API_KEY, key.filterNot(Char::isWhitespace)).putString(API_SECRET, secret.filterNot(Char::isWhitespace)).remove(TOKEN).apply().also { loginState.value = false; streamRefused = -1L; historyRefused = -1L; historyWorked = false }
 
     fun forget() {
@@ -111,27 +147,33 @@ class KiteRepository(
         accountState.value = null
         alertState.value = null
         importState.value = null
+        // Zerodha's own login cookies, or the next login could carry on as the same account.
+        CookieManager.getInstance().removeAllCookies(null)
+        WebStorage.getInstance().deleteAllData()
+        positionsReadAt = 0L
+        scope.launch { onPositions(PositionSnapshot(System.currentTimeMillis(), emptyMap())) }
     }
 
-    val loginUrl: String get() = "https://kite.zerodha.com/connect/login?v=3&api_key=$apiKey"
-
-    /** Zerodha ends every login early each morning, so one counts only for its own day. */
-    private fun token(): String? = prefs.getString(TOKEN, null)?.takeIf { prefs.getLong(TOKEN_DAY, -1L) == today() }
+    /** Zerodha ends every login early each morning, so one counts only until then. */
+    private fun token(): String? = prefs.getString(TOKEN, null)?.takeIf { prefs.getLong(TOKEN_DAY, -1L) == loginDay() }
 
     /** Swaps the login page's one-time token for today's. Returns what went wrong, or null. */
     suspend fun finishLogin(requestToken: String): String? = attempt {
         val body = FormBody.Builder().add("api_key", apiKey).add("request_token", requestToken)
             .add("checksum", Kite.checksum(apiKey, requestToken, prefs.getString(API_SECRET, "").orEmpty())).build()
         val token = JSONObject(send(Request.Builder().url("$API/session/token").post(body))).getJSONObject("data").getString("access_token")
-        prefs.edit().putString(TOKEN, token).putLong(TOKEN_DAY, today()).apply()
+        prefs.edit().putString(TOKEN, token).putLong(TOKEN_DAY, loginDay()).apply()
         loginState.value = true
         goLive()
     }
 
     /** Reads the account again and copies the shares into the app's Holdings. Returns what went wrong, or null. */
     suspend fun refresh(): String? = attempt {
-        val held = Kite.holdings(get("portfolio/holdings"))
-        val positions = Kite.positions(get("portfolio/positions"))
+        val heldJson = get("portfolio/holdings")
+        val positionsJson = get("portfolio/positions")
+        val held = Kite.holdings(heldJson)
+        val positions = Kite.positions(positionsJson)
+        report(heldJson, positionsJson)
         // Funds are a separate permission at Zerodha; an account without it still has shares to show.
         val funds = optional { Kite.funds(get("mf/holdings")) }
         val sips = optional { Kite.sips(get("mf/sips")) }
@@ -139,6 +181,42 @@ class KiteRepository(
         accountState.value = KiteAccount(held, positions, funds, sips, free, System.currentTimeMillis())
         copyToHoldings(held)
         readTrades()
+    }
+
+    @Volatile private var positionsReadAt = 0L
+
+    /** The holdings and positions alone, for the background checks: at most every quarter hour while signed in. */
+    suspend fun refreshPositions() {
+        val now = System.currentTimeMillis()
+        if (token() == null || now - positionsReadAt < POSITIONS_GAP_MS) return
+        // A failed read is tried again sooner; [report] starts the full gap on success.
+        positionsReadAt = now - POSITIONS_GAP_MS + POSITIONS_RETRY_MS
+        attempt { report(get("portfolio/holdings"), get("portfolio/positions")) }?.let { Log.w(TAG, "positions were not read: $it") }
+    }
+
+    private suspend fun report(holdingsJson: String, positionsJson: String) {
+        // Kite's own names say where a contract's underlying ends; its list is only fetched when one is held.
+        val underlyings = if ("\"NFO\"" in positionsJson) futures().keys else emptySet()
+        val snapshot = PositionSnapshots.fromKite(holdingsJson, positionsJson, System.currentTimeMillis(), underlyings) ?: return
+        // Keys removed while this read was in flight: nothing of that account is stored again.
+        if (!hasKeys) return
+        try {
+            onPositions(snapshot)
+            positionsReadAt = System.currentTimeMillis()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "positions were not stored", e)
+        }
+    }
+
+    /** Live quotes for [symbols] on NSE; those Zerodha will not price are left out, and all of them when it refuses. */
+    suspend fun liveQuotes(symbols: List<String>, averageDailyVolume: suspend (String) -> Double?): List<DeskPayload> {
+        if (token() == null || symbols.isEmpty()) return emptyList()
+        val answered = HashMap<String, KiteQuote>()
+        quotes(symbols.map { "NSE:$it" }, answered)?.let { Log.w(TAG, "quotes were not read: $it") }
+        val now = System.currentTimeMillis()
+        return answered.map { (key, q) -> key.removePrefix("NSE:").let { Kite.live(it, q, averageDailyVolume(it), now) } }
     }
 
     /** Once after each close, while the day's login lasts: Zerodha only ever lists the current day's trades. */
@@ -214,7 +292,7 @@ class KiteRepository(
             val open = interval == CandleInterval.DAY && MarketClock.phase(now.toInstant().toEpochMilli()) == MarketPhase.OPEN
             bars = Kite.candles(json).filterNot { open && Instant.ofEpochMilli(it.openTimeMillis).atZone(MarketClock.ZONE).toLocalDate() == now.toLocalDate() }
         }
-        problem?.let { Log.w(TAG, "no history for $symbol: $it") }
+        problem?.let { Log.w(TAG, "no history from Zerodha: $it") }
         return bars?.takeIf { it.isNotEmpty() }
     }
 
@@ -349,6 +427,8 @@ class KiteRepository(
         }
     }
 
+    private fun loginDay() = LoginPrompt.loginDay(System.currentTimeMillis())
+
     private fun today() = Instant.now().atZone(MarketClock.ZONE).toLocalDate().toEpochDay()
 
     private companion object {
@@ -365,9 +445,19 @@ class KiteRepository(
 
         /** Zerodha answers three history requests a second. */
         const val HISTORY_GAP_MS = 350L
-        const val WRONG_SECRET = "Zerodha says the API secret does not match this API key. Tap “Remove my Kite keys” below, then copy both again from the same app on developers.kite.trade."
+        const val QUOTE_GAP_MS = 1_000L
+        const val QUOTE_KEYS = 500
+        const val WRONG_SECRET = "Zerodha says the API secret does not match this API key. On the Zerodha screen, tap “Remove my Kite keys”, then copy both again from the same app on developers.kite.trade."
         const val LOGIN_AGAIN = "Zerodha signed you out. Log in again."
         const val MAX_STREAMED = 500
+        const val POSITIONS_GAP_MS = 15L * 60 * 1000
+        const val POSITIONS_RETRY_MS = 2L * 60 * 1000
         const val WEEK_MS = 7L * 24 * 60 * 60 * 1000
+
+        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(18, TimeUnit.SECONDS)
+            .callTimeout(25, TimeUnit.SECONDS)
+            .build()
     }
 }

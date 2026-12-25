@@ -17,7 +17,6 @@ import androidx.core.content.ContextCompat
 import com.abhinavxt.newsforge.MainActivity
 import com.abhinavxt.newsforge.R
 import com.abhinavxt.newsforge.core.notify.Alert
-import com.abhinavxt.newsforge.core.desk.DeskMessage
 import com.abhinavxt.newsforge.core.notify.AlertAction
 import com.abhinavxt.newsforge.core.notify.AlertActionButton
 import com.abhinavxt.newsforge.core.notify.AlertReasons
@@ -53,10 +52,10 @@ class Notifier(private val context: Context) {
         manager.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_DESK,
-                "Desk signals",
+                "Board set-ups",
                 NotificationManager.IMPORTANCE_HIGH,
             ).apply {
-                description = "Urgent messages pushed from TickerForge"
+                description = "Traps and reversals the Board flags on stocks you follow"
             }
         )
         manager.createNotificationChannel(
@@ -128,6 +127,36 @@ class Notifier(private val context: Context) {
             false
         }
     }
+
+    /** The morning's reminder that Zerodha needs today's login; tapping it opens the login page. */
+    fun postLoginReminder(): Boolean {
+        if (!canPost()) return false
+        ensureChannels()
+        val intent = Intent(context, MainActivity::class.java).apply {
+            putExtra(MainActivity.EXTRA_OPEN_LOGIN, true)
+            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        val notification = NotificationCompat.Builder(context, CHANNEL_SCANS)
+            .setSmallIcon(R.drawable.ic_stat_newsforge)
+            .setContentTitle("Log in to Zerodha")
+            .setContentText("Today's login is needed for live prices and the Board.")
+            .setContentIntent(
+                PendingIntent.getActivity(context, LOGIN_ID, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE),
+            )
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .build()
+        return try {
+            NotificationManagerCompat.from(context).notify(LOGIN_ID, notification)
+            true
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Login reminder refused", e)
+            false
+        }
+    }
+
+    fun cancelLoginReminder() = NotificationManagerCompat.from(context).cancel(LOGIN_ID)
 
     /**
      * Buy-strength band changes from the after-close sweep: one stock opens its page,
@@ -234,7 +263,7 @@ class Notifier(private val context: Context) {
      *
      * Silent: a list to read over coffee, not a signal to act on.
      */
-    fun postScanDigest(title: String, lines: List<String>, morning: Boolean, id: Int = if (morning) SCAN_MORNING_ID else SCAN_CLOSE_ID): Boolean {
+    fun postScanDigest(title: String, lines: List<String>, morning: Boolean, id: Int = if (morning) SCAN_MORNING_ID else SCAN_CLOSE_ID, openDesk: Boolean = false): Boolean {
         if (lines.isEmpty() || !canPost()) return false
         ensureChannels()
         val style = NotificationCompat.InboxStyle().setBigContentTitle(title)
@@ -244,7 +273,7 @@ class Notifier(private val context: Context) {
             .setContentTitle(title)
             .setContentText(lines.first())
             .setStyle(style)
-            .setContentIntent(feedIntent("scan-digest#$id"))
+            .setContentIntent(if (openDesk) deskIntent("scan-digest#$id") else feedIntent("scan-digest#$id"))
             .setAutoCancel(true)
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
@@ -508,51 +537,10 @@ class Notifier(private val context: Context) {
     }
 
     /**
-     * Announces a signal the desk marked urgent.
-     *
-     * Its own channel, so it can be silenced without silencing the news and vice versa.
-     * They are different kinds of interruption from different senders, and a reader who
-     * wants trade signals at high volume may well not want every regulatory headline.
-     */
-    fun postDesk(messages: List<DeskMessage>): List<DeskMessage> {
-        if (messages.isEmpty()) return emptyList()
-        if (!canPost()) {
-            Log.i(TAG, "Notification permission not granted; dropping ${messages.size} signals")
-            return emptyList()
-        }
-        ensureChannels()
-        val manager = NotificationManagerCompat.from(context)
-        val posted = ArrayList<DeskMessage>(messages.size)
-
-        for (message in messages) {
-            val notification = NotificationCompat.Builder(context, CHANNEL_DESK)
-                .setSmallIcon(R.drawable.ic_stat_newsforge)
-                .setContentTitle(message.title?.takeIf { it.isNotBlank() } ?: "Desk")
-                .setContentText(message.summary)
-                // The body is often several lines of a signal; collapsing it to one
-                // would hide the part that decides whether to act.
-                .setStyle(NotificationCompat.BigTextStyle().bigText(message.body))
-                .setContentIntent(deskIntent(message.id))
-                .setAutoCancel(true)
-                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-                .setGroup(GROUP_DESK)
-                .build()
-            try {
-                manager.notify(message.id.hashCode(), notification)
-                posted += message
-            } catch (e: SecurityException) {
-                Log.w(TAG, "Signal refused", e)
-                return posted
-            }
-        }
-        return posted
-    }
-
-    /**
      * Announces an order-block setup on a name you follow: a liquidity trap, or a reversal
      * building at the block.
      *
-     * On the desk's channel — it is the desk's scan — and with the newest headline on the
+     * On the Desk channel, and with the newest headline on the
      * name as the body, because that is what this app adds to the board: the flag says
      * something is happening at a level, the headline is often why.
      *
@@ -579,7 +567,7 @@ class Notifier(private val context: Context) {
                 null
             }
             val facts = listOfNotNull(
-                "${row.side.label} #${row.rank} · score ${row.score}",
+                "${row.side.label} · score ${row.score}",
                 row.changePercent?.let { String.format(java.util.Locale.US, "%+.2f%%", it) },
                 zone,
             ).joinToString(" · ")
@@ -839,7 +827,7 @@ class Notifier(private val context: Context) {
         )
     }
 
-    /** Opens the desk log rather than a story: the message is not about an article. */
+    /** Opens the Desk log rather than a story: the notice is not about an article. */
     private fun deskIntent(requestKey: String): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
             putExtra(MainActivity.EXTRA_OPEN_DESK, true)
@@ -915,7 +903,9 @@ class Notifier(private val context: Context) {
         private const val MORNING_BRIEF_ID = 4305
         private const val EVENING_WRAP_ID = 4306
         const val FLIPS_ID = 4307
+        const val NOTABLES_ID = 4302
         private const val STRENGTH_ID = 4310
+        private const val LOGIN_ID = 4311
         private const val MAX_STRENGTH_LINES = 6
         const val CHANNEL_SCANS = "scan_digests"
         const val CHANNEL_SETUPS = "live_setups"

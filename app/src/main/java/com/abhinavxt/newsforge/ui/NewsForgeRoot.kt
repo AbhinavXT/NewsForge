@@ -2,9 +2,6 @@
 
 package com.abhinavxt.newsforge.ui
 
-import kotlinx.coroutines.flow.combine
-import com.abhinavxt.newsforge.ui.today.deskBriefItems
-import com.abhinavxt.newsforge.ui.symbol.tickerForgeItems
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.setValue
@@ -55,6 +52,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import com.abhinavxt.newsforge.ui.today.globalCueItems
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -159,7 +157,6 @@ fun NewsForgeRoot(
     researchRepository: com.abhinavxt.newsforge.data.ResearchRepository,
     ipoRepository: com.abhinavxt.newsforge.data.IpoRepository,
     chartPreferences: com.abhinavxt.newsforge.data.ChartPreferences,
-    tickerForgeApi: com.abhinavxt.newsforge.data.TickerForgeApi,
     marketExtrasRepository: com.abhinavxt.newsforge.data.MarketExtrasRepository,
     strengthRepository: com.abhinavxt.newsforge.data.StrengthRepository,
     backtestRepository: com.abhinavxt.newsforge.data.BacktestRepository,
@@ -174,6 +171,8 @@ fun NewsForgeRoot(
     onBriefConsumed: () -> Unit = {},
     openStoryLink: String? = null,
     onStoryLinkConsumed: () -> Unit = {},
+    openLogin: Boolean = false,
+    onLoginConsumed: () -> Unit = {},
 ) {
     var nav by rememberSaveable(stateSaver = NavSaver) { mutableStateOf(NavState()) }
     // What each screen had saved (scroll, search text), kept while it is covered by another.
@@ -187,6 +186,7 @@ fun NewsForgeRoot(
         knownScreens = now
     }
     var alertsEnabled by rememberSaveable { mutableStateOf(alertPreferences.enabled) }
+    var loginReminder by rememberSaveable { mutableStateOf(alertPreferences.loginReminder) }
     var watchEnabled by rememberSaveable { mutableStateOf(watchPreferences.enabled) }
     // Saved as its name rather than the enum: rememberSaveable's default saver only
     // handles Bundle-friendly types, and an enum survives rotation by luck at best.
@@ -203,7 +203,6 @@ fun NewsForgeRoot(
         viewModel(
             factory = FeedViewModel.factory(
                 repository,
-                deskRepository,
                 quoteRepository,
                 priceHistoryRepository,
                 volumeHistoryRepository,
@@ -251,7 +250,6 @@ fun NewsForgeRoot(
             key = "symbol-$symbol",
             factory = SymbolViewModel.factory(
                 repository = repository,
-                deskRepository = deskRepository,
                 quoteRepository = quoteRepository,
                 candleRepository = candleRepository,
                 volumeHistoryRepository = volumeHistoryRepository,
@@ -266,6 +264,11 @@ fun NewsForgeRoot(
     }
 
     val pushSymbol: (String) -> Unit = { symbol -> nav = Nav.push(nav, Detail.Symbol(symbol)) }
+    // Straight to Zerodha's page when a login is what is missing; else the Zerodha screen, which says why not.
+    val logInToZerodha: () -> Unit = {
+        val kite = app.kiteRepository
+        nav = Nav.push(nav, if (kite.hasKeys && !kite.checkLogin()) Detail.ZerodhaLogin else Detail.Kite)
+    }
     // The catch-up queue, as cluster ids, fixed when it starts. Saveable so a rotation
     // mid-session keeps the reader on the same card of the same pile.
     var catchUpIds by rememberSaveable { mutableStateOf(listOf<String>()) }
@@ -340,7 +343,14 @@ fun NewsForgeRoot(
         }
     }
 
-    // A desk signal is not about an article, so it opens the log rather than a story.
+    LaunchedEffect(openLogin) {
+        if (openLogin) {
+            logInToZerodha()
+            onLoginConsumed()
+        }
+    }
+
+    // Some notices are not about an article, so it opens the log rather than a story.
     LaunchedEffect(openDesk) {
         if (openDesk) {
             nav = Nav.selectTab(nav, Tab.DESK)
@@ -384,7 +394,7 @@ fun NewsForgeRoot(
             modifier = Modifier
                 .padding(padding)
                 // Declared as consumed, not merely applied. Everything below this asks the
-                // window for insets of its own — each screen's header, the desk's command
+                // window for insets of its own — each screen's header, the Desk tab's command
                 // bar — and without this they get the full figure back and pad a second
                 // time for a system bar the container has already cleared. That is the
                 // doubled gap above every title, and it is also what would make the
@@ -435,18 +445,11 @@ fun NewsForgeRoot(
                             symbolViewModel.studyState.collectAsStateWithLifecycle()
                         val symbolSignals by
                             symbolViewModel.signalState.collectAsStateWithLifecycle()
-                        val dossierViewModel: com.abhinavxt.newsforge.ui.symbol.DeskDossierViewModel = viewModel(
-                            key = "dossier-${detail.symbol}",
-                            factory = com.abhinavxt.newsforge.ui.symbol.DeskDossierViewModel.factory(
-                                tickerForgeApi, deskRepository, detail.symbol,
-                            ),
-                        )
-                        val dossierState by dossierViewModel.state.collectAsStateWithLifecycle()
                         val indicatorViewModel: com.abhinavxt.newsforge.ui.symbol.IndicatorAlertsViewModel = viewModel(
                             key = "indicators-${detail.symbol}",
                             factory = com.abhinavxt.newsforge.ui.symbol.IndicatorAlertsViewModel.factory(
                                 app.indicatorAlertRepository, candleRepository, detail.symbol,
-                                combine(deskRepository.latestQuote(detail.symbol), quoteRepository.quotes()) { d, e -> d ?: e[detail.symbol] },
+                                remember(detail.symbol) { quoteRepository.quotes().map { it[detail.symbol] } },
                             ),
                         )
                         val indicatorState by indicatorViewModel.state.collectAsStateWithLifecycle()
@@ -515,9 +518,6 @@ fun NewsForgeRoot(
                                         flags = flags,
                                     )
                                 )
-                                // And on the desk, where the journal's R, stats and daily
-                                // loss guard live. The local copy stays: it works offline.
-                                if (tickerForgeApi.isConfigured) dossierViewModel.logTrade(plan, setup)
                             },
                             companyName = symbolMeta?.companyName,
                             startTab = symbolViewModel.openTab,
@@ -582,7 +582,7 @@ fun NewsForgeRoot(
                                     )
                                 }
                                 item(key = "zerodha-alerts") {
-                                    com.abhinavxt.newsforge.ui.kite.KiteAlertsCard(app.kiteRepository, detail.symbol, symbolState.quote?.ltp ?: symbolChart.price?.last)
+                                    com.abhinavxt.newsforge.ui.kite.KiteAlertsCard(app.kiteRepository, detail.symbol, symbolState.quote?.ltp ?: symbolChart.price?.last, onLogin = logInToZerodha)
                                 }
                             },
                             companyItems = {
@@ -600,13 +600,6 @@ fun NewsForgeRoot(
                                     val key by app.assistantRepository.apiKey.collectAsStateWithLifecycle()
                                     com.abhinavxt.newsforge.ui.symbol.EarningsCallCard(detail.symbol, app.earningsCallRepository, key.isNotBlank()) { Links.open(context, it) }
                                 }
-                                tickerForgeItems(
-                                    state = dossierState,
-                                    onRefresh = dossierViewModel::refresh,
-                                    onAddAlert = { dossierViewModel.addAlert(it) },
-                                    onRemoveAlert = { dossierViewModel.removeAlert(it) },
-                                    onDismissMessage = dossierViewModel::clearMessage,
-                                )
                             },
                         )
                     }
@@ -703,14 +696,17 @@ fun NewsForgeRoot(
 
                     is Detail.Board -> {
                         val boardViewModel: BoardViewModel = viewModel(
-                            factory = BoardViewModel.factory(deskRepository, repository, deskPreferences),
+                            factory = BoardViewModel.factory(app.boardRepository, app.kiteRepository, repository),
                         )
                         val board by boardViewModel.uiState.collectAsStateWithLifecycle()
+                        // Each time it comes on screen, including back from signing in.
+                        LaunchedEffect(Unit) { boardViewModel.onShown() }
                         BoardScreen(
                             state = board,
                             onRefresh = boardViewModel::refresh,
                             onOpenSymbol = pushSymbol,
-                            onOpenSettings = { nav = Nav.selectTab(nav, Tab.SETTINGS) },
+                            hasKeys = app.kiteRepository.hasKeys,
+                            onOpenZerodha = logInToZerodha,
                             onBack = { Nav.pop(nav)?.let { nav = it } },
                         )
                     }
@@ -719,7 +715,6 @@ fun NewsForgeRoot(
                         val scansViewModel: com.abhinavxt.newsforge.ui.scan.ScansViewModel = viewModel(
                             factory = com.abhinavxt.newsforge.ui.scan.ScansViewModel.factory(
                                 news = repository,
-                                desk = deskRepository,
                                 quotes = quoteRepository,
                                 volumes = volumeHistoryRepository,
                                 candles = candleRepository,
@@ -757,18 +752,11 @@ fun NewsForgeRoot(
                             ),
                         )
                         val today by todayViewModel.uiState.collectAsStateWithLifecycle()
-                        val deskBriefViewModel: com.abhinavxt.newsforge.ui.today.DeskBriefViewModel = viewModel(
-                            key = "desk-brief",
-                            factory = com.abhinavxt.newsforge.ui.today.DeskBriefViewModel.factory(
-                                tickerForgeApi, deskRepository,
-                            ),
-                        )
-                        val deskBrief by deskBriefViewModel.state.collectAsStateWithLifecycle()
                         val globalCues by marketExtrasRepository.globalCues().collectAsStateWithLifecycle()
                         LaunchedEffect(Unit) { runCatching { marketExtrasRepository.refreshGlobal() } }
                         com.abhinavxt.newsforge.ui.today.TodayScreen(
                             state = today,
-                            onRefresh = { todayViewModel.refresh(); deskBriefViewModel.refresh() },
+                            onRefresh = todayViewModel::refresh,
                             onOpenSymbol = pushSymbol,
                             onOpenJournal = { nav = Nav.push(nav, Detail.Journal) },
                             onSetRisk = todayViewModel::setRisk,
@@ -786,7 +774,6 @@ fun NewsForgeRoot(
                                     )
                                 }
                                 globalCueItems(globalCues)
-                                deskBriefItems(deskBrief, pushSymbol)
                             },
                         )
                     }
@@ -912,6 +899,7 @@ fun NewsForgeRoot(
                                     com.abhinavxt.newsforge.ui.tools.Tool.WEB -> Detail.Web()
                                     com.abhinavxt.newsforge.ui.tools.Tool.REPLAY -> Detail.Replay
                                     com.abhinavxt.newsforge.ui.tools.Tool.PAPER -> Detail.Paper()
+                                    com.abhinavxt.newsforge.ui.tools.Tool.AUTO_TRADER -> Detail.AutoTrader
                                 }
                                 nav = Nav.push(nav, next)
                             },
@@ -1149,9 +1137,19 @@ fun NewsForgeRoot(
 
                     is Detail.Delivery -> com.abhinavxt.newsforge.ui.value.DeliveryScreen(app, onOpenSymbol = pushSymbol, onBack = { Nav.pop(nav)?.let { nav = it } })
 
+                    is Detail.ZerodhaLogin -> com.abhinavxt.newsforge.ui.kite.ZerodhaLoginScreen(
+                        kite = app.kiteRepository,
+                        onLoggedIn = {
+                            android.widget.Toast.makeText(context, "Logged in to Zerodha for today", android.widget.Toast.LENGTH_SHORT).show()
+                            app.notifier.cancelLoginReminder()
+                            if (nav.current == Detail.ZerodhaLogin) Nav.pop(nav)?.let { nav = it }
+                        },
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                    )
+
                     is Detail.Kite -> {
                         val live by quoteRepository.quotes().collectAsStateWithLifecycle()
-                        com.abhinavxt.newsforge.ui.kite.KiteScreen(app.kiteRepository, candleRepository, app.indicatorAlertRepository, live, onOpenSymbol = pushSymbol, onBack = { Nav.pop(nav)?.let { nav = it } })
+                        com.abhinavxt.newsforge.ui.kite.KiteScreen(app.kiteRepository, candleRepository, app.indicatorAlertRepository, live, onOpenSymbol = pushSymbol, onLogin = logInToZerodha, onBack = { Nav.pop(nav)?.let { nav = it } })
                     }
 
                     is Detail.FundXray -> com.abhinavxt.newsforge.ui.funds.FundXrayScreen(app, onBack = { Nav.pop(nav)?.let { nav = it } })
@@ -1166,6 +1164,30 @@ fun NewsForgeRoot(
                         com.abhinavxt.newsforge.ui.flows.FlowsScreen(
                             state = flowsState,
                             onRefresh = { flowsViewModel.refresh() },
+                            onBack = { Nav.pop(nav)?.let { nav = it } },
+                        )
+                    }
+
+                    is Detail.AutoTrader -> {
+                        val trader = app.autoTrader
+                        val page by trader.page.collectAsStateWithLifecycle()
+                        // In the app's scope, so leaving the page does not stop what was asked.
+                        val actions = remember(trader) {
+                            fun run(block: suspend () -> Unit): suspend () -> Unit = { app.appScope.launch { block() }.join() }
+                            com.abhinavxt.newsforge.ui.auto.AutoActions(
+                                start = { s -> run { trader.start(s) }() },
+                                change = { s -> run { trader.change(s) }() },
+                                setPaused = { on -> run { trader.setPaused(on) }() },
+                                learnAgain = run { trader.learnAgain() },
+                                reset = run { trader.reset() },
+                                undoReset = run { trader.undoReset() },
+                            )
+                        }
+                        LaunchedEffect(Unit) { app.appScope.launch { trader.tick() } }
+                        com.abhinavxt.newsforge.ui.auto.AutoTraderScreen(
+                            page = page,
+                            actions = actions,
+                            onOpenSymbol = pushSymbol,
                             onBack = { Nav.pop(nav)?.let { nav = it } },
                         )
                     }
@@ -1226,7 +1248,6 @@ fun NewsForgeRoot(
                     is Detail.Journal -> {
                         val journal by tradingPreferences.journal.collectAsStateWithLifecycle()
                         val exchangeQuotes by quoteRepository.quotes().collectAsStateWithLifecycle()
-                        val deskQuotes by deskRepository.latestQuotes().collectAsStateWithLifecycle(emptyMap())
                         val openLogged = remember(journal) { journal.filter { it.open }.map { it.symbol }.toSet() }
                         LaunchedEffect(openLogged) {
                             while (openLogged.isNotEmpty()) {
@@ -1263,7 +1284,7 @@ fun NewsForgeRoot(
                             onSetDayLossLimit = { rupees -> tradingPreferences.update { it.copy(dayLossLimit = rupees) } },
                             entries = journal,
                             stats = setupStats,
-                            quotes = exchangeQuotes + deskQuotes,
+                            quotes = exchangeQuotes,
                             report = remember(journal) { com.abhinavxt.newsforge.core.plan.JournalAnalytics.report(journal) },
                             comparisons = remember(setupStats, liveRecords) {
                                 com.abhinavxt.newsforge.core.plan.JournalAnalytics.compare(setupStats, liveRecords)
@@ -1282,6 +1303,7 @@ fun NewsForgeRoot(
                     null -> when (screen.tab) {
                         Tab.NEWS -> FeedScreen(
                             state = state,
+                            banner = { com.abhinavxt.newsforge.ui.kite.ZerodhaLoginCard(app.kiteRepository, alertPreferences, logInToZerodha) },
                             impacts = filingImpacts,
                             onOpenAsk = { nav = Nav.push(nav, Detail.Ask) },
                             onOpenPortfolio = { nav = Nav.push(nav, Detail.Portfolio) },
@@ -1358,21 +1380,9 @@ fun NewsForgeRoot(
                             )
                             val deskState by deskViewModel.uiState.collectAsStateWithLifecycle()
 
-                            // Scoped to this tab, not to the app: the effect leaves the
-                            // composition when another tab is selected, so the desk is only
-                            // polled while it is the thing being looked at.
-                            LaunchedEffect(lifecycleOwner) {
-                                lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                                    deskViewModel.autoRefreshWhileVisible()
-                                }
-                            }
-
                             DeskScreen(
                                 state = deskState,
-                                onRefresh = deskViewModel::refresh,
                                 onMarkAllRead = deskViewModel::markAllRead,
-                                onOpenLink = { url -> Links.open(context, url) },
-                                onOpenSettings = { nav = Nav.selectTab(nav, Tab.SETTINGS) },
                                 onSend = deskViewModel::send,
                             )
                         }
@@ -1381,8 +1391,7 @@ fun NewsForgeRoot(
 
                         Tab.SETTINGS -> {
                             // The same instances the Desk tab and the Feeds screen use — view models
-                            // are scoped to the activity — so a topic saved here is the one
-                            // the Desk tab is already showing when the reader switches back.
+                            // are scoped to the activity.
                             val feedsViewModel: FeedManagerViewModel = viewModel(factory = feedsFactory)
                             val feedsState by feedsViewModel.uiState.collectAsStateWithLifecycle()
                             val deskViewModel: DeskViewModel = viewModel(
@@ -1409,6 +1418,11 @@ fun NewsForgeRoot(
                                 onToggleAlerts = { enabled ->
                                     alertPreferences.enabled = enabled
                                     alertsEnabled = enabled
+                                },
+                                loginReminder = loginReminder.takeIf { app.kiteRepository.hasKeys },
+                                onToggleLoginReminder = { enabled ->
+                                    alertPreferences.loginReminder = enabled
+                                    loginReminder = enabled
                                 },
                                 sensitivity = sensitivity,
                                 onSelectSensitivity = { level ->
@@ -1450,10 +1464,7 @@ fun NewsForgeRoot(
                                         MarketWatchWorker.cancel(context)
                                     }
                                 },
-                                desk = deskState,
-                                onSaveDesk = deskViewModel::save,
-                                onTestDesk = deskViewModel::test,
-                                onClearDeskTest = deskViewModel::clearTest,
+                                recentCommands = deskState.recentCommands.size,
                                 onClearRecentCommands = deskViewModel::clearRecentCommands,
                                 feeds = feedsState,
                                 onManageFeeds = { nav = Nav.push(nav, Detail.Feeds) },
@@ -1462,8 +1473,6 @@ fun NewsForgeRoot(
                                 onExportTo = feedsViewModel::exportTo,
                                 onImportFrom = feedsViewModel::importFrom,
                                 onClearBackupMessage = feedsViewModel::clearBackupMessage,
-                                tickerForgeApi = tickerForgeApi,
-                                deskPreferences = deskPreferences,
                             )
                         }
                     }
@@ -1618,6 +1627,7 @@ internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, St
                         is Detail.Value -> add("${tab.name}:VALUE:")
                         is Detail.Delivery -> add("${tab.name}:DELIVERY:")
                         is Detail.Kite -> add("${tab.name}:KITE:")
+                        is Detail.ZerodhaLogin -> add("${tab.name}:ZERODHA_LOGIN:")
                         is Detail.FundXray -> add("${tab.name}:FUND_XRAY:")
                         is Detail.Swings -> add("${tab.name}:SWINGS:")
                         is Detail.MorningBrief -> add("${tab.name}:BRIEF:")
@@ -1628,6 +1638,7 @@ internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, St
                         is Detail.Peers -> add("${tab.name}:PEERS:${detail.symbol}")
                         is Detail.Replay -> add("${tab.name}:REPLAY:")
                         is Detail.Paper -> add("${tab.name}:PAPER:${detail.symbol.orEmpty()}")
+                        is Detail.AutoTrader -> add("${tab.name}:AUTO_TRADER:")
                     }
                 }
             }
@@ -1676,6 +1687,7 @@ internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, St
                 "VALUE" -> Detail.Value
                 "DELIVERY" -> Detail.Delivery
                 "KITE" -> Detail.Kite
+                "ZERODHA_LOGIN" -> Detail.ZerodhaLogin
                 "FUND_XRAY" -> Detail.FundXray
                 "SWINGS" -> Detail.Swings
                 "BRIEF" -> Detail.MorningBrief
@@ -1686,6 +1698,7 @@ internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, St
                 "PEERS" -> Detail.Peers(parts[2])
                 "REPLAY" -> Detail.Replay
                 "PAPER" -> Detail.Paper(parts[2].ifBlank { null })
+                "AUTO_TRADER" -> Detail.AutoTrader
                 else -> continue
             }
             stacks.getOrPut(owner) { ArrayList() }.add(detail)

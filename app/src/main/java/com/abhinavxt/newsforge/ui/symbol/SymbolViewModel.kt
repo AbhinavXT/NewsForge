@@ -27,7 +27,6 @@ import com.abhinavxt.newsforge.core.ta.Indicators
 import com.abhinavxt.newsforge.core.ta.PriceRange
 import com.abhinavxt.newsforge.core.ta.Range
 import com.abhinavxt.newsforge.data.CandleRepository
-import com.abhinavxt.newsforge.data.DeskRepository
 import com.abhinavxt.newsforge.data.NewsRepository
 import com.abhinavxt.newsforge.data.PriceHistoryRepository
 import com.abhinavxt.newsforge.data.QuoteRepository
@@ -70,7 +69,7 @@ data class SymbolUiState(
     val sections: List<TimelineSection> = emptyList(),
     val events: List<UpcomingEvent> = emptyList(),
     val tier: WatchTier? = null,
-    /** Share of the portfolio, per cent, when the desk reports one for this name. */
+    /** Share of the portfolio, per cent, when the broker account holds this name. */
     val positionWeight: Double? = null,
     /** How loudly this company may interrupt; only offered while it is followed. */
     val alertLevel: CompanyAlertLevel = CompanyAlertLevel.DEFAULT,
@@ -86,7 +85,7 @@ data class SymbolUiState(
  *
  * Two states rather than one because they change on completely different clocks. The
  * timeline moves when a sync lands; the chart moves when the range button is pressed and
- * again whenever the desk answers, which may be a minute later or never. Folding them
+ * again whenever bars arrive. Folding them
  * together would mean every arriving story recomputes two hundred RSI values, and every
  * range change redraws the story list.
  */
@@ -119,7 +118,7 @@ data class SymbolChartState(
      * A request is out and its reply has not arrived.
      *
      * Separate from `candles.isEmpty()`, which cannot tell the difference between "the
-     * desk has not answered yet" and "there is nothing for this company" — and the screen
+     * bars have not arrived yet" and "there is nothing for this company" — and the screen
      * has to, because it used to announce the second the instant it opened and was
      * routinely wrong for the next ten seconds.
      */
@@ -163,7 +162,6 @@ data class CompareLine(
 
 class SymbolViewModel(
     private val repository: NewsRepository,
-    private val deskRepository: DeskRepository,
     private val quoteRepository: QuoteRepository,
     private val candleRepository: CandleRepository,
     private val volumeHistoryRepository: VolumeHistoryRepository,
@@ -231,13 +229,11 @@ class SymbolViewModel(
         .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    /** The same merge the feed does: exchange underneath, desk on top where it has one. */
     private val priceBook = combine(
-        deskRepository.latestQuotes(),
         quoteRepository.quotes(),
         priceHistoryRepository.recent(),
         volumeHistoryRepository.relativeVolumes(),
-    ) { desk, exchange, samples, volumes -> PriceBook(exchange + desk, samples, volumes) }
+    ) { latest, samples, volumes -> PriceBook(latest, samples, volumes) }
 
     /**
      * Set while a candle request is outstanding; see [SymbolChartState.awaiting].
@@ -258,15 +254,7 @@ class SymbolViewModel(
             repository.watchlistWeights(),
             repository.alertLevels(),
         ) { tiers, weights, levels -> Triple(tiers, weights, levels) },
-        // Desk first, exchange behind it. The feed has always merged both through
-        // PriceBook; this screen read only the desk, so with TickerForge asleep the
-        // company page showed no price at all while the feed two taps away showed one.
-        // A desk quote is still preferred where there is one — it is real-time, and the
-        // exchange figure is delayed.
-        combine(
-            deskRepository.latestQuote(symbol),
-            quoteRepository.quotes(),
-        ) { desk, exchange -> desk ?: exchange[symbol] },
+        quoteRepository.quotes().map { it[symbol] },
         quoteRepository.breadth(),
     ) { stories, events, watchlist, quote, breadth ->
         val now = clock()
@@ -346,9 +334,7 @@ class SymbolViewModel(
         candleRepository.series(symbol, com.abhinavxt.newsforge.core.quote.CandleInterval.DAY),
         candleRepository.series(symbol, com.abhinavxt.newsforge.core.quote.CandleInterval.FIVE_MINUTE),
         repository.storiesForSymbol(symbol),
-        combine(deskRepository.latestQuote(symbol), quoteRepository.quotes()) { desk, exchange ->
-            (desk ?: exchange[symbol])?.ltp
-        },
+        quoteRepository.quotes().map { it[symbol]?.ltp },
     ) { daily, intraday, stories, last ->
         val newest = stories.maxByOrNull { it.article.publishedAt }?.article
         com.abhinavxt.newsforge.core.scan.SymbolSignalsBuilder.build(
@@ -374,7 +360,7 @@ class SymbolViewModel(
      */
     val plannerState: StateFlow<PlannerLevels> = combine(
         candleRepository.series(symbol, com.abhinavxt.newsforge.core.quote.CandleInterval.DAY),
-        combine(deskRepository.latestQuote(symbol), quoteRepository.quotes()) { desk, exchange -> desk ?: exchange[symbol] },
+        quoteRepository.quotes().map { it[symbol] },
         combine(flags, snapshots) { f, s -> f to s[symbol.trim().uppercase()] },
         repository.upcomingEvents(),
     ) { daily, quote, (tradeFlags, snapshot), events ->
@@ -445,13 +431,7 @@ class SymbolViewModel(
             candleRepository.series(symbol, selected.interval),
             candleRepository.series(symbol, ChartRange.YEAR.interval),
             repository.storiesForSymbol(symbol),
-            // Desk first, exchange behind it — the same precedence the header uses.
-            // Two sources of the same price disagreeing between the header and the
-            // chart would be worse than either being missing.
-            combine(
-                deskRepository.latestQuote(symbol),
-                quoteRepository.quotes(),
-            ) { desk, exchange -> desk ?: exchange[symbol] },
+            quoteRepository.quotes().map { it[symbol] },
             // Two small things sharing the last slot. `combine` takes five flows and
             // both of these are one value wide, so pairing them here beats reshaping
             // the whole expression around an arity limit.
@@ -487,9 +467,8 @@ class SymbolViewModel(
         }
 
     init {
-        // Asked for on open rather than on first draw. The reply arrives on the desk's
-        // next poll, which may be a minute away, so the request has to go out before the
-        // reader has decided they want it.
+        // Asked for on open rather than on first draw, so the bars are there by the time
+        // the reader wants the chart.
         requestHistory(ChartRange.Default.interval)
         // The exchange's full quote while the screen is open: VWAP, book and delivery
         // without the desk. Every half minute in the session, once otherwise.
@@ -600,12 +579,7 @@ class SymbolViewModel(
     }
 
     /**
-     * Asks the desk for this range's bars, plus the daily series the year bar needs.
-     *
-     * Asks for the full history rather than only what is on screen. That rationing was
-     * worth it against a server that capped a message at four kilobytes and charged by
-     * the message; against one that takes a year of bars in a single message it buys
-     * nothing and costs the reader a second wait the moment they tap 1Y.
+     * Fetches this range's bars, plus the daily series the year bar needs.
      *
      * The daily series is fetched even while the intraday chart is showing, because the
      * 52-week bar is drawn either way and the exchange's own figures only exist for
@@ -619,16 +593,12 @@ class SymbolViewModel(
             try {
                 // A month of five-minute bars once; the usual top-up when they are held.
                 val month = backfill && interval == CandleInterval.FIVE_MINUTE && allBars(interval).first().size < MONTH_BARS / 2
-                var asked = if (month) candleRepository.request(which, interval, MONTH_BARS) else candleRepository.request(which, interval)
-                if (interval != ChartRange.YEAR.interval) {
-                    asked = candleRepository.request(which, ChartRange.YEAR.interval) || asked
-                }
-                if (asked) awaitReply()
+                if (month) candleRepository.request(which, interval, MONTH_BARS) else candleRepository.request(which, interval)
+                if (interval != ChartRange.YEAR.interval) candleRepository.request(which, ChartRange.YEAR.interval)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                // The bridge being unreachable is not an error worth a banner here: the
-                // chart draws from what is stored, and the desk may simply be asleep.
+                // Not worth a banner: the chart draws what is stored.
             } finally {
                 // Cleared however this ends — nothing asked, reply collected, request
                 // failed, screen closed. The view model outlives a single visit, so a
@@ -640,35 +610,11 @@ class SymbolViewModel(
     }
 
     /**
-     * Polls the bridge for the answer, rather than waiting for a worker to notice.
-     *
-     * Asking was never the missing half — the command went out the moment this screen
-     * opened. Nothing read the reply. Only the desk tab polls while the app is in front of
-     * someone, so a request made from here sat unanswered until the fifteen-minute sync
-     * happened to run, and the chart stayed empty long enough to look broken.
-     *
-     * A burst rather than one read, for the reason the desk's own command box uses one:
-     * the desk has to receive the line, pull a year of bars from Kite under a rate limit
-     * and publish several messages, and a single immediate poll lands before any of that.
-     * Delay first for the same reason — there is nothing to collect yet.
-     *
-     * Cheap to get wrong in only one direction: an extra poll costs a request, a missed
-     * one costs the feature.
-     */
-    private suspend fun awaitReply() {
-        for (wait in REPLY_POLL_MS) {
-            delay(wait)
-            deskRepository.sync()
-        }
-    }
-
-    /**
      * The 52-week range as the exchange already reports it.
      *
      * A fallback, not a preference: a range folded from stored daily bars is the better
      * figure because it is the same history the chart is drawn from, so the marker and
-     * the candles cannot disagree. But it needs a year of bars to have arrived over the
-     * bridge, and until they have — or for a reader with no desk at all — NSE has been
+     * the candles cannot disagree. But it needs a year of bars to have been fetched, and until then NSE has been
      * sending these two numbers in every poll and the app has been discarding them.
      */
     private fun exchangeYearRange(quote: DeskPayload?): PriceRange? {
@@ -715,17 +661,8 @@ class SymbolViewModel(
          */
         private const val MAX_STUDIES = 20
 
-        /** Twenty sessions of five-minute bars; the desk sends up to 2,000. */
+        /** Twenty sessions of five-minute bars. */
         private const val MONTH_BARS = 1_500
-
-        /**
-         * How long to keep looking for the desk's reply, in steps.
-         *
-         * Wider spacing than the desk tab's, because this waits on Kite rather than on a
-         * lookup: a first fetch for a symbol backfills a year under a three-per-second
-         * rate limit, and the messages arrive in a trickle rather than at once.
-         */
-        private val REPLY_POLL_MS = longArrayOf(3_000L, 4_000L, 6_000L, 8_000L)
 
         /**
          * Keyed by symbol at the call site, so navigating from one company to another
@@ -735,7 +672,6 @@ class SymbolViewModel(
 
         fun factory(
             repository: NewsRepository,
-            deskRepository: DeskRepository,
             quoteRepository: QuoteRepository,
             candleRepository: CandleRepository,
             volumeHistoryRepository: VolumeHistoryRepository,
@@ -751,7 +687,6 @@ class SymbolViewModel(
             initializer<SymbolViewModel> {
                 SymbolViewModel(
                     repository = repository,
-                    deskRepository = deskRepository,
                     quoteRepository = quoteRepository,
                     candleRepository = candleRepository,
                     volumeHistoryRepository = volumeHistoryRepository,

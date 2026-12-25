@@ -72,7 +72,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
- * OrderBlock's Liquidity Board, from the desk's own scan, with the news on each name.
+ * OrderBlock's Liquidity Board, with the news on each name.
  *
  * Bullish and bearish are one control rather than two lists stacked: on a phone the second
  * list is always a scroll away from the first, and the question being asked at 09:20 is
@@ -83,12 +83,17 @@ fun BoardScreen(
     state: BoardUiState,
     onRefresh: () -> Unit,
     onOpenSymbol: (String) -> Unit,
-    onOpenSettings: () -> Unit,
+    hasKeys: Boolean,
+    onOpenZerodha: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var sideIndex by rememberSaveable { mutableIntStateOf(0) }
     val board = state.board
+    val scanning = state.progress != null
+    val scanLabel = state.progress?.let {
+        if (it.total == 0) "Reading the F&O list…" else "Scanning ${it.done} of ${it.total}"
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -96,40 +101,40 @@ fun BoardScreen(
         topBar = {
             ScreenHeader(
                 title = "Board",
-                subtitle = board?.let { builtLabel(it, state.nowMillis) } ?: "F&O order blocks & liquidity",
+                subtitle = scanLabel ?: board?.let { builtLabel(it, state.nowMillis) } ?: "F&O order blocks & liquidity",
                 onBack = onBack,
                 actions = {
-                    if (state.configured) {
+                    if (state.loggedIn) {
                         IconCircleButton(
                             icon = R.drawable.ic_refresh,
-                            contentDescription = "Ask the desk for a fresh board",
+                            contentDescription = "Scan again",
                             onClick = onRefresh,
-                            enabled = !state.requesting,
+                            enabled = !scanning,
                         )
                     }
                 },
             )
         },
     ) { padding ->
-        if (!state.configured) {
+        if (!state.loggedIn) {
             EmptyState(
                 icon = R.drawable.ic_board,
-                title = "The board comes from your desk",
-                body = "Connect the TickerForge bridge and the desk will send its F&O " +
-                    "order-block scan here.",
-                actionLabel = "Set up bridge",
-                onAction = onOpenSettings,
+                title = "The board needs a Zerodha login",
+                body = state.error ?: "It is scanned on this phone from your own Zerodha account's " +
+                    "prices. Kite ends every login early each morning.",
+                actionLabel = if (hasKeys) "Log in to Zerodha" else "Open Zerodha",
+                onAction = onOpenZerodha,
                 modifier = Modifier.padding(padding),
             )
-        } else NfPullToRefresh(state.requesting, onRefresh, Modifier.padding(padding)) {
+        } else NfPullToRefresh(scanning, onRefresh, Modifier.padding(padding)) {
             if (board == null) {
                 PullFill {
                     EmptyState(
                         icon = R.drawable.ic_board,
-                        title = if (state.requesting) "Asking the desk…" else "No board yet",
-                        body = state.error ?: "The desk builds it from the F&O list. It needs a Kite " +
-                            "session on the desk and a TickerForge that knows /board nf.",
-                        actionLabel = if (state.requesting) null else "Ask the desk",
+                        title = scanLabel ?: "No board yet",
+                        body = if (scanning) "The first scan of the F&O list takes a minute or two."
+                        else state.error ?: "Scan the F&O list for order blocks and liquidity sweeps.",
+                        actionLabel = if (scanning) null else "Scan now",
                         onAction = onRefresh,
                     )
                 }
@@ -156,6 +161,16 @@ fun BoardScreen(
                         }
                     }
                     item(key = "breadth") { Breadth(board) }
+                    if (board.total < board.listed) {
+                        item(key = "missing") {
+                            Text(
+                                text = "${board.total} of ${board.listed} names scanned",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Chalk500,
+                                modifier = Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
                     item(key = "side") {
                         SegmentedControl(
                             options = listOf(
@@ -208,7 +223,7 @@ private val CLOCK: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Loca
 private fun builtLabel(board: BoardSnapshot, nowMillis: Long): String {
     val at = board.takenAtMillis ?: return if (board.live) "Live" else "Last session"
     val clock = Instant.ofEpochMilli(at).atZone(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE).format(CLOCK)
-    return if (board.live && !board.stale) {
+    return if (board.live) {
         "Live · $clock · ${RelativeTime.ago(at, nowMillis)}"
     } else {
         "Last session · $clock"

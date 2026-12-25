@@ -1,18 +1,23 @@
 package com.abhinavxt.newsforge.work
 
+import com.abhinavxt.newsforge.core.kite.LoginPrompt
+import com.abhinavxt.newsforge.core.notify.WatchTier
 import com.abhinavxt.newsforge.core.notify.AlertCandidate
 import android.util.Log
-import com.abhinavxt.newsforge.core.desk.DeskMessage
 import com.abhinavxt.newsforge.core.mute.MuteRule
 import com.abhinavxt.newsforge.core.mute.MuteRules
 import com.abhinavxt.newsforge.core.notify.AlertSettings
-import com.abhinavxt.newsforge.core.notify.DeskAlerts
 import com.abhinavxt.newsforge.core.notify.BoardAlerts
 import com.abhinavxt.newsforge.core.desk.BoardSnapshot
+import com.abhinavxt.newsforge.core.desk.DeskNotice
+import com.abhinavxt.newsforge.core.desk.Notables
+import com.abhinavxt.newsforge.core.desk.ScreenResult
+import com.abhinavxt.newsforge.core.notify.CompanyAlertLevel
 import com.abhinavxt.newsforge.core.notify.NotificationPolicy
 import com.abhinavxt.newsforge.core.quote.PriceAlerts
-import com.abhinavxt.newsforge.data.DeskSyncResult
 import com.abhinavxt.newsforge.di.AppContainer
+import com.abhinavxt.newsforge.core.rank.MarketClock
+import com.abhinavxt.newsforge.core.rank.MarketPhase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 
@@ -39,18 +44,13 @@ internal inline fun <T> tolerate(tag: String, what: String, block: () -> T): T? 
         null
     }
 
-/**
- * Polls the desk bridge, then asks it to have history ready for the watchlist.
- *
- * What the poll brings back is applied inside the poll itself, through [applyDeskSync],
- * so it no longer matters which caller — a worker or a screen — happens to poll first.
- */
-internal suspend fun syncDesk(container: AppContainer) {
-    tolerate(TAG_DESK, "desk bridge sync") { container.deskRepository.sync() } ?: return
+/** Brings exposure up to date from the broker, so this pass's alerts are judged against it. */
+internal suspend fun syncPositions(container: AppContainer) {
+    tolerate(TAG_DESK, "positions") { container.kiteRepository.refreshPositions() }
+}
 
-    // Last, and only after a sync that worked. The replies land on a later poll, so this
-    // is asking the desk to have the answer ready rather than waiting for one — there is
-    // nothing to collect here and nothing downstream depends on it.
+/** Has daily history ready for the followed names, and a few more of the scanned ones. */
+internal suspend fun warmCandles(container: AppContainer) {
     val followed = tolerate(TAG_DESK, "watchlist") { container.repository.watchlistSymbols().keys.toList() }
         ?: return
     tolerate(TAG_DESK, "candle warm-up") { container.candleRepository.warm(followed) }
@@ -60,6 +60,67 @@ internal suspend fun syncDesk(container: AppContainer) {
         val extra = scanUniverse(container) - followed.toSet()
         val kite = container.kiteRepository.hasHistory
         if (extra.isNotEmpty()) container.candleRepository.warm(extra.toList(), max = if (kite) UNIVERSE_WARM_WITH_KITE else UNIVERSE_WARM_PER_SYNC, upToLastClose = kite)
+    }
+}
+
+/** Writes to the Desk log; a notice already there is left alone. */
+private suspend fun log(container: AppContainer, notices: List<DeskNotice>): List<DeskNotice> =
+    tolerate(TAG_DESK, "desk log") { container.deskRepository.add(notices) }.orEmpty()
+
+/**
+ * After the close: insider trades and delivery spikes on held and followed stocks, each logged
+ * once and summed up in one quiet notification.
+ *
+ * Insiders are read once a session, over a week so a missed or failed day is caught later.
+ * Delivery is asked again each sync until NSE has published the session's file.
+ */
+internal suspend fun checkNotables(container: AppContainer) {
+    val now = System.currentTimeMillis()
+    if (MarketClock.phase(now) == MarketPhase.OPEN) return
+    val close = MarketClock.lastCloseMillis(now)
+    if (now - close < AFTER_CLOSE_MS) return
+    val day = java.time.Instant.ofEpochMilli(close).atZone(MarketClock.ZONE).toLocalDate()
+    val preferences = container.alertPreferences
+    val wantInsiders = preferences.insiderDay != day.toEpochDay()
+    val wantDelivery = preferences.deliveryDay != day.toEpochDay()
+    if (!wantInsiders && !wantDelivery) return
+    val followed = container.holdingsRepository.symbols() + container.repository.watchlistSymbols().keys
+    if (followed.isEmpty()) return
+
+    val found = ArrayList<Pair<String, DeskNotice>>()
+    if (wantInsiders) {
+        tolerate(TAG_DESK, "insider trades") {
+            val held = container.holdingsRepository.symbols() +
+                container.repository.watchlistSymbols().filterValues { it.order > WatchTier.WATCHING.order }.keys
+            val batch = Notables.insiderBatch(held, followed, preferences.insiderCursor)
+            log(container, listOfNotNull(batch.notice))
+            val book = container.marketExtrasRepository.insiderBook(batch.symbols, days = batch.days)
+            for (notice in Notables.insiders(book.trades, followed, now - batch.days * DAY_MS)) {
+                found += notice.title.orEmpty().substringBefore(' ') to notice
+            }
+            preferences.insiderDay = day.toEpochDay()
+            preferences.insiderCursor = batch.nextCursor
+        }
+    }
+    if (wantDelivery) {
+        tolerate(TAG_DESK, "delivery") {
+            val history = followed.associateWith { container.deliveryRepository.history(it) }
+            for (notice in Notables.delivery(history, day)) found += notice.title.orEmpty().substringBefore(' ') to notice
+            if (history.values.any { it.lastOrNull()?.day == day }) preferences.deliveryDay = day.toEpochDay()
+        }
+    }
+
+    val fresh = log(container, found.map { it.second }).toSet()
+    val settings = preferences.settings()
+    if (fresh.isEmpty() || !settings.enabled || NotificationPolicy.isQuiet(now, settings)) return
+    val repository = container.repository
+    val mutes = repository.muteRulesNow()
+    val levels = repository.alertLevelsNow()
+    val lines = found.filter { (symbol, notice) ->
+        notice in fresh && levels[symbol] != CompanyAlertLevel.SILENT && !MuteRules.isMuted("", notice.title.orEmpty(), listOf(symbol), mutes)
+    }.map { (_, notice) -> "${notice.title}: ${notice.body}" }
+    if (lines.isNotEmpty()) {
+        container.notifier.postScanDigest("Insider trades and delivery on your stocks", lines.take(6), morning = false, id = com.abhinavxt.newsforge.notify.Notifier.NOTABLES_ID, openDesk = true)
     }
 }
 
@@ -128,8 +189,13 @@ internal suspend fun postScanDigests(container: AppContainer) {
             val free = com.abhinavxt.newsforge.core.plan.PaperBook.stats(cash, held, emptyMap()).cash
             com.abhinavxt.newsforge.core.plan.ScanTrades.orders(hits, series, held, free, now).forEach(book::open)
         }
+        // The feed's screen chips: what this scan picked out.
+        tolerate(TAG_DESK, "screens") {
+            container.repository.applyScreens(listOf(ScreenResult(kind.title, hits.map { it.symbol }.distinct(), now)))
+        }
         val lines = com.abhinavxt.newsforge.core.scan.ScanDigest.lines(hits)
         val day = com.abhinavxt.newsforge.core.scan.ScanDigest.dayOf(now)
+        if (lines.isNotEmpty()) log(container, listOf(DeskNotice("scan#${kind.name}#$day", "Scan", kind.title, lines.joinToString("\n"))))
         if (lines.isEmpty() || (!morning && !settings.closeDigest) || container.notifier.postScanDigest(kind.title, lines, morning)) {
             if (morning) preferences.lastMorningDay = day else preferences.lastCloseDay = day
         }
@@ -190,6 +256,7 @@ internal suspend fun checkStrategies(container: AppContainer) {
     if (series.isEmpty()) return
     val flips = strategies.flips(series)
     if (flips.isNotEmpty()) container.strategyPaperRepository.applyFlips(flips, now)
+    log(container, flips.map { DeskNotice("flip#$today#${it.line}", "Strategy", null, it.line) })
     if (flips.isNotEmpty() && container.alertPreferences.settings().enabled) container.notifier.postScanDigest("${flips.size} strategy ${if (flips.size == 1) "flip" else "flips"} today", flips.map { it.line }, morning = false, id = com.abhinavxt.newsforge.notify.Notifier.FLIPS_ID)
     strategies.lastDay = today
 }
@@ -230,42 +297,23 @@ internal fun digestRules(settings: com.abhinavxt.newsforge.data.ScanSettings): L
 internal const val FRESH_BAR_MS: Long = 5L * 24 * 60 * 60 * 1000
 
 /**
- * Applies one desk poll's exposure snapshot and screens, and announces its urgent signals.
+ * Rings for traps and reversals the board flags on names you follow.
  *
- * Wired into [com.abhinavxt.newsforge.data.DeskRepository] as its sync sink, so it runs
- * after every successful poll whoever made it. The ordering still matters to the workers:
- * tiers decide who gets interrupted, and they poll the desk before refreshing news so a
- * snapshot is never applied after the headlines it should have judged.
- *
- * Three separate [tolerate] calls, not one. A failure to write the watchlist should not
- * cost the screens, nor stop an urgent signal from ringing.
- */
-internal suspend fun applyDeskSync(container: AppContainer, result: DeskSyncResult) {
-    result.positions?.let { snapshot ->
-        tolerate(TAG_DESK, "position snapshot") { container.repository.applyPositions(snapshot) }
-    }
-    if (result.screens.isNotEmpty()) {
-        tolerate(TAG_DESK, "screens") { container.repository.applyScreens(result.screens) }
-    }
-    tolerate(TAG_DESK, "desk signals") { announce(container, result.stored) }
-    result.board?.let { board ->
-        tolerate(TAG_DESK, "board alerts") { announceBoard(container, board) }
-    }
-}
-
-/**
- * Rings for traps and reversals the desk's board flags on names you follow.
- *
- * Followed means the watchlist, which the desk's position snapshots keep in step with
+ * Followed means the watchlist, which the broker's positions keep in step with
  * what is held — so a holding is covered without a second list.
  */
 private suspend fun announceBoard(container: AppContainer, board: BoardSnapshot) {
     val settings = container.alertPreferences.settings()
     val now = System.currentTimeMillis()
     val repository = container.repository
+    val followed = repository.watchlistSymbols().keys
+    // Every flag goes in the log, quiet or muted; only the few below ring.
+    log(container, BoardAlerts.select(board, followed, emptySet(), now, quiet = false, enabled = true, max = Int.MAX_VALUE).map {
+        DeskNotice(it.key, "Board", it.title, "${it.row.side.label} · score ${it.row.score}")
+    })
     val chosen = BoardAlerts.select(
         board = board,
-        followed = repository.watchlistSymbols().keys,
+        followed = followed,
         alreadyNotified = repository.alreadyNotified(now - STORY_DEDUPE_WINDOW_MS),
         nowMillis = now,
         quiet = NotificationPolicy.isQuiet(now, settings),
@@ -283,60 +331,34 @@ private suspend fun announceBoard(container: AppContainer, board: BoardSnapshot)
 }
 
 /**
- * Asks the desk for a fresh board, at most every [BOARD_REQUEST_MS], while the session
- * is open and something is followed.
- *
- * The board only travels when asked for. Without this the trap alerts would fire only
- * while someone had the Board screen open — exactly when they are least needed.
+ * Scans the followed F&O names while the session is open and rings for what it finds; the
+ * repository limits how often. Without this the trap alerts would fire only while someone had
+ * the Board screen open.
  */
-internal suspend fun requestBoard(container: AppContainer) {
-    val desk = container.deskPreferences
-    if (!desk.isConfigured) return
-    val now = System.currentTimeMillis()
-    if (now - desk.lastBoardRequestAt < BOARD_REQUEST_MS) return
-    if (container.repository.watchlistSymbols().isEmpty()) return
-    desk.lastBoardRequestAt = now
-    tolerate(TAG_DESK, "board request") { container.deskRepository.send(com.abhinavxt.newsforge.core.desk.Boards.COMMAND) }
+internal suspend fun scanFollowedBoard(container: AppContainer) {
+    if (!container.kiteRepository.checkLogin()) return
+    if (MarketClock.phase(System.currentTimeMillis()) != MarketPhase.OPEN) return
+    val followed = container.repository.watchlistSymbols().keys
+    if (followed.isEmpty()) return
+    val board = tolerate(TAG_DESK, "board scan") { container.boardRepository.scanFollowed(followed) } ?: return
+    tolerate(TAG_DESK, "board alerts") { announceBoard(container, board) }
 }
 
-private const val BOARD_REQUEST_MS: Long = 5L * 60 * 1000
+private const val TAG_DESK = "Desk"
 
-/**
- * Passes on the messages the desk marked urgent.
- *
- * Deduped through the same `notified` table the news alerts use, keyed apart so the two
- * cannot collide. That matters here more than for news: the poll overlaps its watermark
- * deliberately, so a message is seen several times and only the first sighting should
- * ever ring.
- */
-private suspend fun announce(container: AppContainer, stored: List<DeskMessage>) {
-    if (stored.isEmpty()) return
-    val settings = container.alertPreferences.settings()
+/** Once on a trading morning, while the day's Zerodha login is missing. */
+internal fun remindZerodhaLogin(container: AppContainer) {
+    val preferences = container.alertPreferences
+    val kite = container.kiteRepository
     val now = System.currentTimeMillis()
-
-    val chosen = DeskAlerts.select(
-        messages = stored,
-        alreadyNotified = container.repository.alreadyNotified(now - DeskAlerts.MAX_AGE_MS),
-        nowMillis = now,
-        // The same silence the news alerts respect. A trade signal at 03:00 is not more
-        // actionable than a filing at 03:00, and waking someone for either is cost
-        // without benefit.
-        quiet = NotificationPolicy.isQuiet(now, settings),
-        enabled = settings.enabled,
-    )
-    if (chosen.isEmpty()) return
-
-    val posted = container.notifier.postDesk(chosen)
-    if (posted.isEmpty()) return
-    container.repository.markNotified(posted.map { DeskAlerts.notifiedKey(it) })
+    val due = LoginPrompt.reminderDue(kite.hasKeys, kite.checkLogin(), preferences.loginReminder, preferences.settings(), preferences.loginRemindedDay, now)
+    if (due && container.notifier.postLoginReminder()) preferences.loginRemindedDay = LoginPrompt.day(now)
 }
-
-private const val TAG_DESK = "DeskSync"
 
 /**
  * Refreshes exchange prices for the names currently in the news.
  *
- * After the news refresh rather than before it, unlike the desk sync: tiers change who
+ * After the news refresh rather than before it, unlike the positions: tiers change who
  * gets alerted and must be current first, but a price changes nothing about what is
  * stored or notified — it is read off the screen. Fetching it before the articles that
  * name the symbols would just price the previous cycle's feed.
@@ -364,11 +386,12 @@ internal suspend fun checkPaperTrades(container: AppContainer) {
     val scans = container.scanPaperRepository
     val strategies = container.strategyPaperRepository
     if (listOf(repo, scans, strategies).all { it.openSymbols().isEmpty() }) return
-    val quotes = container.quoteRepository.quotes().value + container.deskRepository.latestQuotes().first()
+    val quotes = container.quoteRepository.quotes().value
+    val (shares, unasked) = shareChanges(container, listOf(repo, scans, strategies), quotes)
     // Silent: the scans' and strategies' own trades are a record to read later, not something to act on.
-    scans.advance(quotes, System.currentTimeMillis())
-    strategies.advance(quotes, System.currentTimeMillis())
-    for (t in repo.advance(quotes, System.currentTimeMillis())) {
+    scans.advance(quotes, System.currentTimeMillis(), shares, unasked)
+    strategies.advance(quotes, System.currentTimeMillis(), shares, unasked)
+    for (t in repo.advance(quotes, System.currentTimeMillis(), shares, unasked)) {
         if (t.open) {
             container.notifier.postSetup(
                 key = "paper#${t.id}",
@@ -376,6 +399,10 @@ internal suspend fun checkPaperTrades(container: AppContainer) {
                 title = "Paper: ${t.symbol} order filled at ${com.abhinavxt.newsforge.core.quote.PriceAlerts.rupees(t.entry)}",
                 detail = "${if (t.long) "Long" else "Short"} ${t.quantity} shares",
             )
+            continue
+        }
+        if (t.pending) {
+            container.notifier.postSetup(key = "paper#${t.id}", symbol = t.symbol, title = "Paper: ${t.symbol} order cancelled", detail = t.exitReason.orEmpty())
             continue
         }
         val pnl = t.realised ?: 0.0
@@ -390,6 +417,38 @@ internal suspend fun checkPaperTrades(container: AppContainer) {
 }
 
 /**
+ * Splits and bonuses for the open trades that have reached a new session, a few stocks a pass:
+ * see [com.abhinavxt.newsforge.core.plan.PaperBook.readShares]. A stock left out is asked later.
+ * Also returns the stocks with a waiting order that have not been asked yet.
+ */
+private suspend fun shareChanges(
+    container: AppContainer,
+    books: List<com.abhinavxt.newsforge.data.PaperRepository>,
+    quotes: Map<String, com.abhinavxt.newsforge.core.desk.DeskPayload>,
+): Pair<Map<String, List<Pair<java.time.LocalDate, Double>>>, Set<String>> {
+    val waiting = books.flatMap { it.book.value.second }.filter { it.open && it.pending && it.limit == null }.mapTo(HashSet()) { it.symbol }
+    val due = HashMap<String, Long>()
+    val gapped = HashSet<String>()
+    for (book in books) {
+        val trades = book.book.value.second
+        for ((symbol, since) in com.abhinavxt.newsforge.core.plan.PaperBook.sharesDue(trades, quotes)) {
+            due[symbol] = minOf(since, due[symbol] ?: since)
+        }
+        trades.filter { t -> t.open && quotes[t.symbol]?.let { com.abhinavxt.newsforge.core.plan.PaperBook.gapped(t, it) } == true }.forEach { gapped += it.symbol }
+    }
+    val now = System.currentTimeMillis()
+    val read = com.abhinavxt.newsforge.core.plan.PaperBook.readShares(due.keys, gapped, shareAskedAt, shareFailedAt, now, waiting) { symbol ->
+        tolerate(TAG_QUOTES, "share events for $symbol") {
+            container.marketExtrasRepository.shareEvents(symbol, java.time.LocalDate.ofEpochDay(due.getValue(symbol) + 1))
+        }?.factors
+    }
+    return read to com.abhinavxt.newsforge.core.plan.PaperBook.unasked(waiting, read.keys, shareFailedAt, System.currentTimeMillis())
+}
+
+private val shareAskedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+private val shareFailedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+/**
  * Indicator alerts against daily bars with the live price folded in as today's bar, or
  * against finished intraday bars for the alerts that ask for them.
  *
@@ -401,8 +460,7 @@ internal suspend fun checkIndicatorAlerts(container: AppContainer) {
     val repo = container.indicatorAlertRepository
     val alerts = repo.alerts.value.filter { it.armed }
     if (alerts.isEmpty()) return
-    val quotes = container.quoteRepository.quotes().value +
-        container.deskRepository.latestQuotes().first()
+    val quotes = container.quoteRepository.quotes().value
     val (daily, intraday) = alerts.partition { it.frame == com.abhinavxt.newsforge.core.ta.Timeframe.DAY }
     val alerting = com.abhinavxt.newsforge.core.scan.IndicatorAlerts
     val (oneMinute, longer) = intraday.partition { it.frame.source == com.abhinavxt.newsforge.core.quote.CandleInterval.MINUTE }
@@ -413,14 +471,20 @@ internal suspend fun checkIndicatorAlerts(container: AppContainer) {
     }
     val (next, hits) = alerting.check(alerts, bars, quotes, System.currentTimeMillis(), fiveMinute, minute)
     repo.applyCheck(next)
+    log(container, hits.map {
+        DeskNotice(
+            "indicator#${it.alert.id}#${it.alert.lastFiredMillis}", "Indicator",
+            com.abhinavxt.newsforge.core.scan.IndicatorAlerts.headline(it), com.abhinavxt.newsforge.core.scan.IndicatorAlerts.detail(it),
+        )
+    })
     container.notifier.postIndicatorAlerts(hits)
 }
 
 /**
  * All the stored bars of size [interval] for [symbols], topped up once per bar while there are new ones.
  *
- * Asked for [BAR_LAG_MS] into each five-minute bar, when the one before it has settled. The desk's answer
- * lands on a later poll; the exchange's is stored before this returns.
+ * Asked for [BAR_LAG_MS] into each five-minute bar, when the one before it has settled; the answer is
+ * stored before this returns.
  */
 private suspend fun intradayBars(container: AppContainer, symbols: List<String>, interval: com.abhinavxt.newsforge.core.quote.CandleInterval): Map<String, List<com.abhinavxt.newsforge.core.quote.Candle>> {
     if (symbols.isEmpty()) return emptyMap()
@@ -442,12 +506,11 @@ private suspend fun intradayBars(container: AppContainer, symbols: List<String>,
 }
 
 /**
- * Full quotes — VWAP, relative volume — from the exchange for names the desk is not
- * covering, during the session.
+ * Full quotes — VWAP, volume — for alert and followed names, during the session.
  *
- * Alert names first, since a VWAP or volume alert cannot fire on the index list's quote,
- * then followed names. Skips anything with a live desk quote: the desk's is better and
- * the exchange's request would be spent for nothing.
+ * Signed in to Zerodha, one batch request prices them live; whatever it does not answer, or
+ * all of them when signed out, comes from the exchange's quote page. Alert names first, since
+ * a VWAP or volume alert cannot fire on the index list's quote.
  */
 internal suspend fun syncLiveQuotes(container: AppContainer) {
     val now = System.currentTimeMillis()
@@ -455,38 +518,27 @@ internal suspend fun syncLiveQuotes(container: AppContainer) {
     val alerting = container.priceAlertRepository.armed().map { it.symbol } +
         container.indicatorAlertRepository.armedSymbols() + container.paperRepository.openSymbols() + container.scanPaperRepository.openSymbols() + container.strategyPaperRepository.openSymbols() +
         container.tradingPreferences.openSymbols()
-    val followed = container.repository.watchlistSymbols().keys
-    // Ask the desk's API first: one request, Kite's real-time prices, filed with the
-    // desk's own pushes so every screen and every price alert sees them. Whatever it
-    // cannot price still falls through to the exchange below.
-    val api = container.tickerForgeApi
-    if (api.isConfigured) {
-        val all = (alerting + followed).map { it.uppercase() }.distinct()
-        tolerate(TAG_QUOTES, "desk API quotes") {
-            (api.quotes(all) as? com.abhinavxt.newsforge.data.DeskAnswer.Ok)?.value
-                ?.takeIf { it.isNotBlank() }
-                ?.let { container.deskRepository.storeApiQuotes(it) }
-        }
-    }
-    val desk = container.deskRepository.latestQuotes().first().keys
-    val wanted = (alerting + followed).map { it.uppercase() }.distinct().filter { it !in desk }
-    container.quoteRepository.refreshLive(wanted)
+    val wanted = (alerting + container.repository.watchlistSymbols().keys).map { it.uppercase() }.distinct()
+    val priced = tolerate(TAG_QUOTES, "broker quotes") {
+        if (!container.kiteRepository.checkLogin()) return@tolerate emptySet()
+        val quotes = container.kiteRepository.liveQuotes(wanted, container.candleRepository::averageDailyVolume)
+        container.quoteRepository.file(quotes)
+        quotes.mapTo(HashSet()) { it.symbol }
+    }.orEmpty()
+    container.quoteRepository.refreshLive(wanted.filter { it !in priced })
 }
 
 /**
- * Fires price alerts against the freshest quotes on hand.
- *
- * Desk over exchange, the same precedence every screen uses, so an alert fires on the
- * price the reader would see if they opened the app. Each one is disarmed before it is
- * posted, and only posted if this caller is the one that disarmed it — the live watch
- * and the periodic sync can both be running, and one cross should be one buzz.
+ * Fires price alerts against the freshest quotes on hand, the same ones every screen shows.
+ * Each one is disarmed before it is posted, and only posted if this caller is the one that
+ * disarmed it — the live watch and the periodic sync can both be running, and one cross
+ * should be one buzz.
  */
 internal suspend fun checkPriceAlerts(container: AppContainer) {
     val alerts = container.priceAlertRepository
     val rules = alerts.armed()
     if (rules.isEmpty()) return
-    val quotes = container.quoteRepository.quotes().value +
-        container.deskRepository.latestQuotes().first()
+    val quotes = container.quoteRepository.quotes().value
     val now = System.currentTimeMillis()
     val hits = PriceAlerts.check(rules, quotes, now)
         .map { hit ->
@@ -498,6 +550,7 @@ internal suspend fun checkPriceAlerts(container: AppContainer) {
         // Marked last: the bars above can take seconds, and a job stopped meanwhile would
         // leave the alert spent without ever having rung.
         .filter { alerts.markTriggered(it.rule.id, it.price) }
+    log(container, hits.map { DeskNotice("price#${it.rule.id}#$now", "Price", PriceAlerts.headline(it), PriceAlerts.detail(it)) })
     container.notifier.postPriceAlerts(hits)
 }
 
@@ -681,6 +734,7 @@ internal suspend fun checkPreOpen(container: AppContainer) {
         .filter { it.symbol in followed }
         .take(6)
         .map { String.format(java.util.Locale.US, "%s %+.1f%% · ₹%,.2f", it.symbol, it.gapPercent, it.price) }
+    if (lines.isNotEmpty()) log(container, listOf(DeskNotice("preopen#$day", "Pre-open", "Pre-open gaps in your list", lines.joinToString("\n"))))
     if (lines.isEmpty() || container.notifier.postScanDigest("Pre-open gaps in your list", lines, morning = true)) {
         trading.lastPreOpenDay = day
     }
@@ -708,7 +762,7 @@ internal suspend fun postLiveSetups(container: AppContainer) {
     var budget = MAX_LIVE_ALERTS
     val sent = ArrayList<String>()
 
-    // Once per five-minute bar, not per one-minute tick: each check asks the desk for bars.
+    // Once per five-minute bar, not per one-minute tick: each check fetches bars.
     if (settings.rangeBreakAlerts && now - lastRangeCheckAt >= RANGE_CHECK_GAP_MS) {
         lastRangeCheckAt = now
         for (symbol in followed.take(LIVE_SYMBOLS)) {
@@ -718,7 +772,6 @@ internal suspend fun postLiveSetups(container: AppContainer) {
             val today = com.abhinavxt.newsforge.core.scan.Intraday.session(bars, day)
             val hit = com.abhinavxt.newsforge.core.scan.Intraday.rangeBreak(symbol, today, now) ?: continue
             val key = com.abhinavxt.newsforge.core.scan.Intraday.rangeAlertKey(day, symbol, hit.up)
-            if (key in notified) continue
             // Exchange bars carry no volume, so there was nothing to confirm with; say so.
             val volume = hit.volumeMultiple?.let { String.format(java.util.Locale.US, " on %.1f× volume", it) }
                 ?: " (exchange bars: no volume check)"
@@ -727,7 +780,8 @@ internal suspend fun postLiveSetups(container: AppContainer) {
                 java.util.Locale.US, "5-min close ₹%,.2f %s the first 15 minutes' %s of ₹%,.2f%s.",
                 hit.price, if (hit.up) "over" else "under", if (hit.up) "high" else "low", hit.level, volume,
             )
-            if (container.notifier.postSetup(key, symbol, title, detail)) {
+            log(container, listOf(DeskNotice(key, "Set-up", title, detail)))
+            if (key !in notified && container.notifier.postSetup(key, symbol, title, detail)) {
                 sent += key
                 budget--
             }
@@ -737,7 +791,7 @@ internal suspend fun postLiveSetups(container: AppContainer) {
     if (settings.liveScanAlerts && now - trading.lastLiveScanAt >= LIVE_SCAN_GAP_MS) {
         trading.lastLiveScanAt = now
         val rules = digestRules(container.scanPreferences.current())
-        val quotes = container.quoteRepository.quotes().value + container.deskRepository.latestQuotes().first()
+        val quotes = container.quoteRepository.quotes().value
         val series = container.candleRepository.dailySeries(followed).first()
         val tracked = ArrayList<com.abhinavxt.newsforge.core.scan.TrackedSignal>()
         val facts = container.factsRepository.of(rules, series)
@@ -749,9 +803,10 @@ internal suspend fun postLiveSetups(container: AppContainer) {
             for (hit in hits) {
                 tracked += com.abhinavxt.newsforge.core.scan.SignalTracker.fromHit(hit, day)
                 val key = com.abhinavxt.newsforge.core.scan.Intraday.scanAlertKey(day, symbol, hit.rule.id)
-                if (budget == 0 || key in notified) continue
                 val detail = "${hit.rule.description} — at ₹${String.format(java.util.Locale.US, "%,.2f", hit.close)}" +
                     (hit.changePercent?.let { String.format(java.util.Locale.US, ", %+.1f%% today", it) }.orEmpty())
+                log(container, listOf(DeskNotice(key, "Set-up", "$symbol: ${hit.rule.name}", detail)))
+                if (budget == 0 || key in notified) continue
                 if (container.notifier.postSetup(key, symbol, "$symbol: ${hit.rule.name}", detail)) {
                     sent += key
                     budget--
@@ -782,7 +837,7 @@ internal const val RANGE_CHECK_GAP_MS = 5L * 60 * 1000
 
 private const val BAR_LAG_MS = 45_000L
 private const val MINUTE_MS = 60_000L
-private const val AFTER_CLOSE_MS = 30L * 60 * 1000
+private const val AFTER_CLOSE_MS = com.abhinavxt.newsforge.core.rank.MarketClock.SETTLE_MS
 
 @Volatile
 private var lastRangeCheckAt = 0L

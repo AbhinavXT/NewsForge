@@ -111,6 +111,29 @@ class BacktesterTest {
         assertFalse(types.takeLast(20).any { it == MarketType.DOWN || it == MarketType.CHOPPY })
     }
 
+    @Test
+    fun nextOpenPaysTheOpenNotTheSignalClose() {
+        val bars = listOf(bar(0, 100.0, 100.0, 100.0, 100.0), bar(1, 105.0, 111.0, 104.0, 110.0), bar(2, 120.0, 122.0, 108.0, 109.0))
+        val r = Backtester.simulate(bars, booleanArrayOf(true, false, false), Exits(costBps = 0.0, nextOpen = true))
+        val trade = r.closed.single()
+        assertEquals(105.0, trade.entry, 1e-9)
+        assertEquals(120.0, trade.exit, 1e-9)
+        assertEquals(DAY, trade.entryMillis)
+        assertEquals(1, trade.bars)
+        assertEquals(120.0 / 105.0, r.equity.last(), 1e-9)
+        assertEquals(110.0 / 105.0, r.equity[1], 1e-9)
+    }
+
+    @Test
+    fun nextOpenStillHonoursTheStopOnTheEntryDay() {
+        val bars = listOf(bar(0, 100.0, 100.0, 100.0, 100.0), bar(1, 105.0, 106.0, 90.0, 104.0), bar(2, 104.0, 104.0, 104.0, 104.0))
+        val r = Backtester.simulate(bars, booleanArrayOf(true, true, true), Exits(stopPercent = 8.0, costBps = 0.0, nextOpen = true))
+        val trade = r.closed.single()
+        assertEquals("stop", trade.reason)
+        assertEquals(105.0 * 0.92, trade.exit, 1e-9)
+        assertEquals(0.92, r.equity.last(), 1e-9)
+    }
+
     private companion object { const val DAY = 86_400_000L }
 
     @Test

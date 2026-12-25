@@ -299,9 +299,9 @@ private fun TickerChip(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        // Absent rather than zero when the desk has not sent a fresh quote. A price that
+        // Absent rather than zero when there is no fresh quote. A price that
         // silently falls back to a placeholder is worse than no price: you cannot tell
-        // "unchanged" from "the bridge has been down since lunch".
+        // "unchanged" from "nothing has answered since lunch".
         if (changePercent != null) {
             Delta(changePercent, style = NumStyle.copy(fontSize = 11.sp), decimals = 1)
         }

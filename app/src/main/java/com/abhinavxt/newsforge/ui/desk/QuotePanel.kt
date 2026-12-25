@@ -50,9 +50,8 @@ import java.util.Locale
 /**
  * The tape, beside the headline.
  *
- * Rendered from a payload pushed by the user's own machine — this app holds no broker
- * credentials and computes none of these numbers. Everything is optional, so the panel
- * shows what arrived and omits the rest rather than displaying placeholders.
+ * Everything is optional, so the panel shows what arrived and omits the rest rather than
+ * displaying placeholders.
  */
 @Composable
 fun QuotePanel(
@@ -113,8 +112,7 @@ fun QuotePanel(
             if (!showSymbol) StatusPill(payload, nowMillis)
         }
 
-        // Label left, figure right, two to a row — the zone card's grid. The sender's own
-        // level names are kept in their natural order: PDH before PDL, not alphabetical.
+        // Label left, figure right, two to a row — the zone card's grid.
         val cells = buildList {
             payload.vwap?.let { vwap ->
                 val side = payload.aboveVwap?.let { if (it) "▲ " else "▼ " }.orEmpty()
@@ -129,12 +127,6 @@ fun QuotePanel(
                 ))
             }
             payload.relativeVolume?.let { add(Triple("Rel vol", String.format(Locale.US, "%.1fx", it), null)) }
-            payload.confluenceScore?.let { score ->
-                add(Triple(payload.confluenceVerdict ?: "Conf", "$score%", null))
-            }
-            val ordered = LEVEL_ORDER.mapNotNull { key -> payload.levels[key]?.let { key to it } }
-                .ifEmpty { payload.levels.entries.map { it.key to it.value } }
-            for ((key, value) in ordered) add(Triple(key.replace('_', ' '), format(value), null))
         }
         if (cells.isNotEmpty()) {
             Column(Modifier.padding(top = 10.dp)) {
@@ -171,15 +163,6 @@ fun QuotePanel(
                     color = Chalk500,
                 )
             }
-        }
-
-        payload.note?.let {
-            Text(
-                text = it,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 8.dp),
-            )
         }
     }
 }
@@ -244,7 +227,5 @@ private fun DayRangeBar(position: Double, color: Color, modifier: Modifier = Mod
         )
     }
 }
-
-private val LEVEL_ORDER = listOf("pdh", "pdc", "pdl", "cpr_tc", "cpr_p", "cpr_bc", "r1", "s1")
 
 private fun format(value: Double): String = String.format(Locale.US, "%,.2f", value)

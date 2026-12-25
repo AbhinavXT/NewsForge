@@ -1,10 +1,5 @@
 package com.abhinavxt.newsforge.ui.kite
 
-import android.annotation.SuppressLint
-import android.webkit.WebResourceRequest
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -36,7 +31,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.kite.Kite
@@ -69,7 +63,7 @@ private fun rs(v: Double, digits: Int = 0) = (if (v < 0) "−₹" else "₹") + 
 
 /** The reader's Zerodha account: what they hold, open positions, SIPs, and where a trailing stop would sit. */
 @Composable
-fun KiteScreen(kite: KiteRepository, candles: CandleRepository, alerts: IndicatorAlertRepository, quotes: Map<String, DeskPayload>, onOpenSymbol: (String) -> Unit, onBack: () -> Unit) {
+fun KiteScreen(kite: KiteRepository, candles: CandleRepository, alerts: IndicatorAlertRepository, quotes: Map<String, DeskPayload>, onOpenSymbol: (String) -> Unit, onLogin: () -> Unit, onBack: () -> Unit) {
     val loggedIn by kite.loggedIn.collectAsStateWithLifecycle()
     val account by kite.account.collectAsStateWithLifecycle()
     val imported by kite.imported.collectAsStateWithLifecycle()
@@ -82,7 +76,6 @@ fun KiteScreen(kite: KiteRepository, candles: CandleRepository, alerts: Indicato
         else alerts.add(IndicatorAlert("ind-${System.currentTimeMillis()}", symbol, IndicatorAlerts.TRAIL_LABEL, IndicatorAlerts.TRAIL_FORMULA, lastHeld = false))
     }
     var hasKeys by remember { mutableStateOf(kite.hasKeys) }
-    var signingIn by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     fun work(block: suspend () -> String?) {
@@ -93,24 +86,20 @@ fun KiteScreen(kite: KiteRepository, candles: CandleRepository, alerts: Indicato
         }
     }
     LaunchedEffect(loggedIn) { if (loggedIn && account == null) work(kite::refresh) }
-    BackHandler(enabled = signingIn) { signingIn = false }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             ScreenHeader(
-                "Zerodha", onBack = { if (signingIn) signingIn = false else onBack() },
-                subtitle = if (!loggedIn) "Your holdings and live prices" else if (streaming) "Prices are live" else "Logged in for today",
+                "Zerodha", onBack = onBack,
+                subtitle = when {
+                    loggedIn -> if (streaming) "Logged in for today · prices are live" else "Logged in for today"
+                    hasKeys -> "Login needed today"
+                    else -> "Your holdings and live prices"
+                },
             )
         },
     ) { padding ->
-        if (signingIn) {
-            LoginPage(kite.loginUrl, Modifier.padding(padding).fillMaxSize().imePadding()) { token ->
-                signingIn = false
-                work { kite.finishLogin(token) }
-            }
-            return@Scaffold
-        }
         LazyColumn(Modifier.padding(padding).fillMaxSize().imePadding(), contentPadding = PaddingValues(bottom = 24.dp)) {
             if (busy) item("busy") { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = ScreenGutter)) }
             error?.let { item("error") { Text(it, color = QuoteDown, modifier = Modifier.padding(ScreenGutter)) } }
@@ -118,7 +107,7 @@ fun KiteScreen(kite: KiteRepository, candles: CandleRepository, alerts: Indicato
             else if (!loggedIn) item("login") {
                 NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 6.dp)) {
                     Text("Zerodha asks for a new login each day.", style = MaterialTheme.typography.bodyMedium)
-                    PrimaryButton("Log in to Zerodha", { error = null; signingIn = true }, Modifier.fillMaxWidth().padding(top = 10.dp), enabled = !busy)
+                    PrimaryButton("Log in to Zerodha", onLogin, Modifier.fillMaxWidth().padding(top = 10.dp), enabled = !busy)
                 }
             }
             account?.let { a ->
@@ -155,7 +144,7 @@ fun KiteScreen(kite: KiteRepository, candles: CandleRepository, alerts: Indicato
                     item("funds") { NfCard(Modifier.padding(horizontal = ScreenGutter)) { a.funds.forEach { f -> KeyValue(f.name, "${rs(f.value)} (${rs(f.value - f.units * f.averageNav)})") } } }
                 }
             }
-            if (loggedIn) item("alerts") { com.abhinavxt.newsforge.ui.kite.KiteAlertsCard(kite, symbol = null) }
+            if (loggedIn) item("alerts") { com.abhinavxt.newsforge.ui.kite.KiteAlertsCard(kite, symbol = null, onLogin = onLogin) }
             imported?.let { item("imported") { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 4.dp)) } }
             if (loggedIn) item("refresh") { TonalButton("Read the account again", { work(kite::refresh) }, Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 8.dp), enabled = !busy) }
             if (hasKeys) item("forget") { TextButton(onClick = { kite.forget(); hasKeys = false }, modifier = Modifier.padding(horizontal = ScreenGutter)) { Text("Remove my Kite keys") } }
@@ -180,33 +169,6 @@ private fun KeysCard(onSave: (String, String) -> Unit) = NfCard(Modifier.padding
         trailingIcon = { TextButton(onClick = { shown = !shown }) { Text(if (shown) "Hide" else "Show") } }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
     PrimaryButton("Save", { onSave(key, secret) }, Modifier.fillMaxWidth().padding(top = 10.dp), enabled = key.isNotBlank() && secret.isNotBlank())
 }
-
-/** Zerodha's own login page. The one-time token in the address it ends on is all this app takes from it. */
-@SuppressLint("SetJavaScriptEnabled")
-@Composable
-private fun LoginPage(url: String, modifier: Modifier, onToken: (String) -> Unit) = AndroidView(
-    factory = { context ->
-        WebView(context).apply {
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.allowFileAccess = false
-            settings.allowContentAccess = false
-            webViewClient = object : WebViewClient() {
-                private var done = false
-                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                    val host = request.url.host.orEmpty()
-                    if (host == "zerodha.com" || host.endsWith(".zerodha.com") || host == "kite.trade" || host.endsWith(".kite.trade")) return false
-                    request.url.takeIf { it.isHierarchical }?.getQueryParameter("request_token")?.let { if (!done) { done = true; onToken(it) } }
-                    // Nothing else belongs in this window.
-                    return true
-                }
-            }
-            loadUrl(url)
-        }
-    },
-    onRelease = WebView::destroy,
-    modifier = modifier,
-)
 
 @Composable
 private fun PositionCard(p: KitePosition, last: Double, candles: CandleRepository, alertSet: Boolean, onToggleAlert: () -> Unit, onOpen: () -> Unit) {

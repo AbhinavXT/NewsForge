@@ -25,7 +25,7 @@ class StrategyTradesTest {
         val ordered = StrategyTrades.apply(emptyList(), 1_000_000.0, listOf(flip(true)), evening)
         assertEquals(250, ordered.single().quantity)
         assertTrue("told twice, bought once", StrategyTrades.apply(ordered, 1_000_000.0, listOf(flip(true)), evening).size == 1)
-        val held = PaperBook.advance(ordered, quote(102.0, morning(1)), morning(1))
+        val held = PaperBook.advance(ordered, quote(102.0, morning(1)), morning(1), shares = mapOf("ABC" to emptyList()))
         assertEquals(PaperBook.slipped(102.0, buying = true), held.single().entry, 1e-9)
 
         val leaving = StrategyTrades.apply(held, 1_000_000.0, listOf(flip(false)), evening + day)
@@ -59,4 +59,15 @@ class StrategyTradesTest {
         // One no longer watched keeps its paper record.
         assertNull(StrategyRecord.of(emptyList(), listOf(bars), listOf(lost), emptyList()).single().backtest)
     }
+    @Test
+    fun theTesterPaysTheNextOpen() {
+        // Flat at 100, a close of 110 says buy, a close of 90 says sell; the opens after them are 120 and 80.
+        val prices = List(60) { 100.0 to 100.0 } + listOf(100.0 to 110.0, 120.0 to 120.0, 120.0 to 90.0, 80.0 to 80.0)
+        val bars = prices.mapIndexed { i, (o, c) -> Candle(i * day, o, maxOf(o, c), minOf(o, c), c, 1.0) }
+        // ₹25,000 each way: STT 50, stamp 3.75, fees 1.585, GST 0.2853, DP 15.34, halved, plus 5 bp of slippage.
+        val side = (50 + 3.75 + 1.585 + 0.2853 + 15.34) / 2 / 25_000 + 0.0005
+        val tested = StrategyRecord.of(listOf(watch), listOf(bars), emptyList(), emptyList()).single().backtest!!
+        assertEquals((80.0 / 120.0 * (1 - side) * (1 - side) - 1) * 100, tested.averagePercent, 1e-9)
+    }
+
 }

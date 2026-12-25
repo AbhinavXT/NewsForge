@@ -51,3 +51,32 @@ data class CandleBatch(
     val interval: CandleInterval,
     val candles: List<Candle>,
 )
+
+/**
+ * Whether a [fresh] daily history should replace the [held] one: it reaches at least as late
+ * and has not come back cut short. A few bars fewer is only holidays leaving a fixed span.
+ */
+fun replacesHistory(held: List<Candle>, fresh: List<Candle>): Boolean {
+    if (fresh.isEmpty()) return false
+    if (held.isEmpty()) return true
+    fun day(c: Candle) = java.time.Instant.ofEpochMilli(c.openTimeMillis).atZone(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE).toLocalDate()
+    return day(fresh.last()) >= day(held.last()) && fresh.size >= held.size * 9 / 10
+}
+
+/** Whether a history asked for at [askedAt] need not be asked for again: within [gapMillis], and no session has closed since. */
+fun askedRecently(askedAt: Long, nowMillis: Long, gapMillis: Long): Boolean =
+    nowMillis - askedAt < gapMillis && askedAt >= com.abhinavxt.newsforge.core.rank.MarketClock.lastCloseMillis(nowMillis)
+
+/** By this long after a session's bar became final, an exchange or broker that has it has published it. */
+private const val PUBLISHED_BY_MS = 6L * 60 * 60 * 1000
+
+/**
+ * Whether a stored daily history, whose last bar opens at [lastBarAt] and which was written at
+ * [writtenAt], has nothing new to fetch: it reaches the last final session, or was read so long
+ * after it that the stock evidently did not trade.
+ */
+fun historyCurrent(lastBarAt: Long, writtenAt: Long, nowMillis: Long): Boolean {
+    val (day, finalAt) = com.abhinavxt.newsforge.core.rank.MarketClock.lastFinal(nowMillis)
+    val last = java.time.Instant.ofEpochMilli(lastBarAt).atZone(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE).toLocalDate()
+    return last >= day || writtenAt >= finalAt + PUBLISHED_BY_MS
+}

@@ -105,13 +105,14 @@ class MarketWatchWorker(
             val now = System.currentTimeMillis()
             if (!MarketSchedule.isSessionActive(now)) return
 
-            // Exposure first. The tiers decide who gets alerted and how loudly, so a
-            // snapshot applied after the refresh would judge this poll's headlines
-            // against the previous poll's positions — wrong in exactly the window that
-            // matters, the minutes after you open or close something.
-            syncDesk(container)
-            // Asked now, answered on a later tick's poll — which is when its traps ring.
-            requestBoard(container)
+            // Exposure first. The tiers decide who gets alerted and how loudly, so positions
+            // read after the refresh would judge this poll's headlines against the previous
+            // ones. They are read at most every quarter hour (sooner after a failure), so
+            // something just opened or closed can take that long to count.
+            tolerate(TAG, "login reminder") { remindZerodhaLogin(container) }
+            syncPositions(container)
+            warmCandles(container)
+            scanFollowedBoard(container)
             val report = tolerate(TAG, "refresh") {
                 container.repository.refresh()
             }

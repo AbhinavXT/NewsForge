@@ -83,7 +83,6 @@ import com.abhinavxt.newsforge.ui.components.ScreenGutter
 import com.abhinavxt.newsforge.ui.components.ScreenHeader
 import com.abhinavxt.newsforge.ui.components.SectionTitle
 import com.abhinavxt.newsforge.ui.components.TonalButton
-import com.abhinavxt.newsforge.ui.desk.DeskUiState
 import com.abhinavxt.newsforge.ui.health.FeedManagerUiState
 import com.abhinavxt.newsforge.ui.theme.CatOrder
 import com.abhinavxt.newsforge.ui.theme.CatRegulatory
@@ -114,6 +113,9 @@ fun SettingsScreen(
     nowMillis: Long,
     alertsEnabled: Boolean,
     onToggleAlerts: (Boolean) -> Unit,
+    /** Null for a reader with no Kite keys, who is not shown it. */
+    loginReminder: Boolean?,
+    onToggleLoginReminder: (Boolean) -> Unit,
     sensitivity: AlertSensitivity,
     onSelectSensitivity: (AlertSensitivity) -> Unit,
     quietHours: QuietHours,
@@ -122,10 +124,8 @@ fun SettingsScreen(
     /** When the system last refused a watch segment, or 0. */
     watchLastRefusedAt: Long,
     onToggleWatch: (Boolean) -> Unit,
-    desk: DeskUiState,
-    onSaveDesk: (server: String, topic: String, token: String, commandTopic: String) -> Unit,
-    onTestDesk: (server: String, topic: String, token: String) -> Unit,
-    onClearDeskTest: () -> Unit,
+    /** Lines the Desk tab has kept as shortcuts. */
+    recentCommands: Int,
     onClearRecentCommands: () -> Unit,
     feeds: FeedManagerUiState,
     onManageFeeds: () -> Unit,
@@ -134,9 +134,6 @@ fun SettingsScreen(
     onExportTo: (Uri) -> Unit,
     onImportFrom: (Uri) -> Unit,
     onClearBackupMessage: () -> Unit,
-    /** The desk's HTTP API, when the app has one to configure. */
-    tickerForgeApi: com.abhinavxt.newsforge.data.TickerForgeApi? = null,
-    deskPreferences: com.abhinavxt.newsforge.data.DeskPreferences? = null,
     appLock: com.abhinavxt.newsforge.data.AppLock,
     modifier: Modifier = Modifier,
 ) {
@@ -167,7 +164,7 @@ fun SettingsScreen(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            ScreenHeader(title = "Settings", subtitle = "Appearance, alerts, desk bridge, data")
+            ScreenHeader(title = "Settings", subtitle = "Appearance, alerts, data")
         },
     ) { padding ->
         LazyColumn(
@@ -196,6 +193,16 @@ fun SettingsScreen(
                         SensitivityPicker(sensitivity, onSelectSensitivity)
                         GroupDivider()
                         QuietHoursSetting(quietHours, onSetQuietHours)
+                        if (loginReminder != null) {
+                            GroupDivider()
+                            SettingToggle(
+                                title = "Zerodha login reminder",
+                                subtitle = "On trading days at about 8:00, if you are not logged in. " +
+                                    "Android may deliver it late; none is sent from 11:00.",
+                                enabled = loginReminder,
+                                onToggle = onToggleLoginReminder,
+                            )
+                        }
                     }
                     GroupDivider()
                     SettingToggle(
@@ -242,29 +249,18 @@ fun SettingsScreen(
                 }
             }
 
-            item(key = "desk") {
-                SectionTitle(
-                    title = "Desk bridge",
-                    trailing = {
-                        Pill(
-                            text = if (desk.configured) "Connected" else "Not connected",
-                            color = if (desk.configured) QuoteUp else Chalk500,
-                            dot = true,
+            if (recentCommands > 0) {
+                item(key = "desk") {
+                    SectionTitle("Desk")
+                    GroupCard(Modifier.padding(horizontal = ScreenGutter)) {
+                        SettingAction(
+                            title = "Recent commands",
+                            subtitle = "$recentCommands kept as shortcuts above the Desk composer.",
+                            action = "Clear",
+                            message = null,
+                            onClick = onClearRecentCommands,
                         )
-                    },
-                )
-                DeskBridgeCard(
-                    desk = desk,
-                    onSave = onSaveDesk,
-                    onTest = onTestDesk,
-                    onClearTest = onClearDeskTest,
-                    onClearRecentCommands = onClearRecentCommands,
-                )
-            }
-
-            if (tickerForgeApi != null && deskPreferences != null) {
-                item(key = "tickerforge-api") {
-                    TickerForgeApiCard(tickerForgeApi, deskPreferences)
+                    }
                 }
             }
 
@@ -495,198 +491,6 @@ private fun ThemeSwatch(
             modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
         )
     }
-}
-
-/**
- * The bridge, as a form rather than a dialog.
- *
- * Fields hold their own text and start from what is saved. They are keyed on the saved
- * values, so a save — or the real values arriving after the first empty frame — resets
- * them to match, and Save greys out again because there is nothing left to save.
- */
-@Composable
-private fun DeskBridgeCard(
-    desk: DeskUiState,
-    onSave: (String, String, String, String) -> Unit,
-    onTest: (String, String, String) -> Unit,
-    onClearTest: () -> Unit,
-    onClearRecentCommands: () -> Unit,
-) {
-    var server by rememberSaveable(desk.server) { mutableStateOf(desk.server) }
-    var topic by rememberSaveable(desk.topic) { mutableStateOf(desk.topic) }
-    var commandTopic by rememberSaveable(desk.commandTopic) { mutableStateOf(desk.commandTopic) }
-    var token by rememberSaveable(desk.token) { mutableStateOf(desk.token) }
-    var showToken by rememberSaveable { mutableStateOf(false) }
-    var confirmDisconnect by remember { mutableStateOf(false) }
-
-    val dirty = server.trim() != desk.server || topic.trim() != desk.topic ||
-        commandTopic.trim() != desk.commandTopic || token.trim() != desk.token
-
-    GroupCard(Modifier.padding(horizontal = ScreenGutter)) {
-        Column(Modifier.padding(16.dp)) {
-            Text(
-                text = "Connect your ntfy topic to see alerts from your own machine on the " +
-                    "Desk tab, and to send it commands. Keep the ntfy app installed for " +
-                    "instant push.",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            SettingsField(
-                value = server,
-                onValueChange = { server = it; onClearTest() },
-                label = "Server",
-                keyboardType = KeyboardType.Uri,
-                modifier = Modifier.padding(top = 12.dp),
-            )
-            SettingsField(
-                value = topic,
-                onValueChange = { topic = it; onClearTest() },
-                label = "Topic",
-                monospace = true,
-            )
-            SettingsField(
-                value = commandTopic,
-                onValueChange = { commandTopic = it },
-                label = "Command topic (optional)",
-                supporting = "Leave blank if the desk listens on the same topic it replies on.",
-                monospace = true,
-            )
-            SettingsField(
-                value = token,
-                onValueChange = { token = it; onClearTest() },
-                label = "Access token (optional)",
-                monospace = true,
-                visualTransformation = if (showToken) {
-                    VisualTransformation.None
-                } else {
-                    PasswordVisualTransformation()
-                },
-                trailing = if (token.isNotEmpty()) {
-                    {
-                        TextButton(onClick = { showToken = !showToken }) {
-                            Text(if (showToken) "Hide" else "Show")
-                        }
-                    }
-                } else {
-                    null
-                },
-            )
-
-            desk.testResult?.let {
-                Text(
-                    text = it,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = when {
-                        it.startsWith("OK") || it.startsWith("Connected") -> CatOrder
-                        it.startsWith("Testing") -> Chalk500
-                        else -> CatRegulatory
-                    },
-                    modifier = Modifier.padding(top = 10.dp),
-                )
-            }
-
-            Row(
-                Modifier.fillMaxWidth().padding(top = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                TonalButton(
-                    text = "Test",
-                    onClick = { onTest(server, topic, token) },
-                    enabled = topic.isNotBlank(),
-                    modifier = Modifier.weight(1f),
-                )
-                PrimaryButton(
-                    text = if (!dirty && desk.configured) "Saved" else "Save",
-                    onClick = {
-                        onSave(server, topic, token, commandTopic)
-                        onClearTest()
-                    },
-                    enabled = topic.isNotBlank() && dirty,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-
-        if (desk.recentCommands.isNotEmpty()) {
-            GroupDivider()
-            SettingAction(
-                title = "Recent commands",
-                subtitle = "${desk.recentCommands.size} kept as shortcuts above the Desk composer.",
-                action = "Clear",
-                message = null,
-                onClick = onClearRecentCommands,
-            )
-        }
-
-        if (desk.configured) {
-            GroupDivider()
-            SettingAction(
-                title = "Disconnect",
-                subtitle = "Forget the topic and token. Messages already received stay.",
-                action = "Disconnect",
-                message = null,
-                onClick = { confirmDisconnect = true },
-                destructive = true,
-            )
-        }
-    }
-
-    if (confirmDisconnect) {
-        // Confirmed, because a topic is usually a random string nobody has memorised, and
-        // getting it back means a trip to the machine that made it.
-        AlertDialog(
-            onDismissRequest = { confirmDisconnect = false },
-            title = { Text("Disconnect the desk?") },
-            text = { Text("The topic and token will be cleared from this phone.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    onSave(desk.server, "", "", "")
-                    confirmDisconnect = false
-                }) { Text("Disconnect", color = CatRegulatory) }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmDisconnect = false }) { Text("Cancel") }
-            },
-        )
-    }
-}
-
-@Composable
-private fun SettingsField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    label: String,
-    modifier: Modifier = Modifier,
-    supporting: String? = null,
-    monospace: Boolean = false,
-    keyboardType: KeyboardType = KeyboardType.Text,
-    visualTransformation: VisualTransformation = VisualTransformation.None,
-    trailing: (@Composable () -> Unit)? = null,
-) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
-        label = { Text(label) },
-        singleLine = true,
-        shape = RoundedCornerShape(9.dp),
-        textStyle = MaterialTheme.typography.bodyMedium.let {
-            if (monospace) it.copy(fontFamily = Mono) else it
-        },
-        supportingText = supporting?.let {
-            { Text(it, style = MaterialTheme.typography.labelSmall) }
-        },
-        visualTransformation = visualTransformation,
-        keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-        trailingIcon = trailing,
-        // OrderBlock's inputs: filled and borderless until focused.
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = MaterialTheme.colorScheme.background,
-            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-            unfocusedBorderColor = androidx.compose.ui.graphics.Color.Transparent,
-            focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
-        ),
-        modifier = modifier.fillMaxWidth().padding(top = 8.dp),
-    )
 }
 
 private fun openNotificationSettings(context: Context) {
@@ -963,113 +767,6 @@ private fun SettingAction(
         }
         TextButton(onClick = onClick) {
             Text(action, color = if (destructive) CatRegulatory else MaterialTheme.colorScheme.primary)
-        }
-    }
-}
-
-
-/**
- * The desk's HTTP API: an address and a token, tested before saving.
- *
- * Its own section rather than more fields on the bridge card, because it is its own
- * channel. The bridge is ntfy and carries pushes; this answers the company page's
- * questions. Each works without the other.
- */
-@Composable
-private fun TickerForgeApiCard(
-    api: com.abhinavxt.newsforge.data.TickerForgeApi,
-    preferences: com.abhinavxt.newsforge.data.DeskPreferences,
-) {
-    var savedUrl by remember { mutableStateOf(preferences.apiUrl) }
-    var savedToken by remember { mutableStateOf(preferences.apiToken) }
-    var url by rememberSaveable { mutableStateOf(preferences.apiUrl) }
-    var token by rememberSaveable { mutableStateOf(preferences.apiToken) }
-    var showToken by rememberSaveable { mutableStateOf(false) }
-    var result by remember { mutableStateOf<String?>(null) }
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val configured = savedUrl.isNotBlank() && savedToken.isNotBlank()
-    val dirty = url.trim().trimEnd('/') != savedUrl || token.trim() != savedToken
-
-    SectionTitle(
-        title = "TickerForge API",
-        trailing = {
-            Pill(
-                text = if (configured) "Saved" else "Not set",
-                color = if (configured) QuoteUp else Chalk500,
-                dot = true,
-            )
-        },
-    )
-    GroupCard(Modifier.padding(horizontal = ScreenGutter)) {
-        Column(Modifier.padding(16.dp)) {
-            Text(
-                text = "Lets a company's page ask your Mac directly: valuation, results, " +
-                    "live Kite levels, strategy stance, insider trades and the alerts armed " +
-                    "on the desk, plus the morning brief on Today. Run `python -m app.cli " +
-                    "bridge` with NF_API_TOKEN set, expose it with `tailscale serve`, and " +
-                    "paste the https:// address here.",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            SettingsField(
-                value = url,
-                onValueChange = { url = it; result = null },
-                label = "Address",
-                supporting = "e.g. https://mac.tailnet-1234.ts.net",
-                keyboardType = KeyboardType.Uri,
-                monospace = true,
-                modifier = Modifier.padding(top = 12.dp),
-            )
-            SettingsField(
-                value = token,
-                onValueChange = { token = it; result = null },
-                label = "NF_API_TOKEN",
-                monospace = true,
-                visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
-                trailing = if (token.isNotEmpty()) {
-                    { TextButton(onClick = { showToken = !showToken }) { Text(if (showToken) "Hide" else "Show") } }
-                } else {
-                    null
-                },
-            )
-            result?.let {
-                Text(
-                    text = it,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = when {
-                        it.startsWith("Connected") || it == "Saved" -> CatOrder
-                        it.startsWith("Testing") -> Chalk500
-                        else -> CatRegulatory
-                    },
-                    modifier = Modifier.padding(top = 10.dp),
-                )
-            }
-            Row(
-                Modifier.fillMaxWidth().padding(top = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                TonalButton(
-                    text = "Test",
-                    onClick = {
-                        result = "Testing…"
-                        scope.launch { result = api.health(url.trim(), token.trim()) }
-                    },
-                    enabled = url.isNotBlank() && token.isNotBlank(),
-                    modifier = Modifier.weight(1f),
-                )
-                PrimaryButton(
-                    text = if (!dirty && configured) "Saved" else "Save",
-                    onClick = {
-                        preferences.apiUrl = url
-                        preferences.apiToken = token
-                        savedUrl = preferences.apiUrl
-                        savedToken = preferences.apiToken
-                        result = "Saved"
-                    },
-                    enabled = dirty,
-                    modifier = Modifier.weight(1f),
-                )
-            }
         }
     }
 }

@@ -9,16 +9,15 @@ import kotlin.math.abs
 /**
  * Order blocks and liquidity, from price alone — TickerForge's `board.py`, ported.
  *
- * Same rules and the same constants, so a zone drawn here is the zone the desk's board
+ * Same rules and the same constants, so a zone drawn here is the zone the board
  * ranks on: a *displacement* is a bar whose body is more than [K_ATR] ATRs and closes
  * through the last confirmed swing; its *order block* is the last opposite-colour bar
  * before it, live until price trades back through it. *Liquidity* rests at equal highs and
  * lows and at the previous session's extremes; a *trap* is a bar that runs one of those
  * levels and closes back inside.
  *
- * What the desk adds and this cannot is futures open interest, which is why the score is
- * not ported: without OI a third of it would be guessed. The board carries the score; this
- * draws the zones on whatever bars the chart has.
+ * The board's score, which also needs futures open interest, is [BoardScore]; this draws the
+ * zones on whatever bars the chart has.
  */
 object OrderBlocks {
 

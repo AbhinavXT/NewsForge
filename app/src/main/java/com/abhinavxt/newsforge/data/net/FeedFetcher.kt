@@ -106,14 +106,9 @@ class FeedFetcher(private val client: OkHttpClient) {
         validators: CacheValidators?,
         referer: String? = null,
         prime: Boolean = false,
-        bearer: String? = null,
         /**
-         * Sent as a plain-text POST body, which makes this a publish rather than a fetch.
-         *
-         * The one place the app writes to the network instead of reading from it. It goes
-         * through the same call path deliberately: the timeouts, the size guard and the
-         * error shape are all things a publish wants too, and a second client would have
-         * to reimplement them to be equally careful.
+         * Sent as a POST body. It goes through the same call path as a fetch deliberately:
+         * the timeouts, the size guard and the error shape are all things a post wants too.
          */
         body: String? = null,
         /** Overrides the feed-flavoured default, e.g. for a web page wanted as HTML. */
@@ -122,14 +117,13 @@ class FeedFetcher(private val client: OkHttpClient) {
         bodyType: String = TEXT_PLAIN_TYPE,
     ): FetchResult {
         if (prime) primeNse()
-        return request(url, validators, referer, bearer, body, accept, bodyType)
+        return request(url, validators, referer, body, accept, bodyType)
     }
 
     private suspend fun request(
         url: String,
         validators: CacheValidators?,
         referer: String?,
-        bearer: String? = null,
         body: String? = null,
         accept: String = ACCEPT,
         bodyType: String = TEXT_PLAIN_TYPE,
@@ -140,9 +134,6 @@ class FeedFetcher(private val client: OkHttpClient) {
                 .header("User-Agent", USER_AGENT)
                 .header("Accept", accept)
             // NSE checks both; a request without them reads as automated and is blocked.
-            // Only sent when configured, so the default public server is polled
-            // anonymously as it expects.
-            if (!bearer.isNullOrBlank()) builder.header("Authorization", "Bearer $bearer")
             if (referer != null) {
                 builder.header("Referer", referer)
                 builder.header("Accept-Language", "en-US,en;q=0.9")

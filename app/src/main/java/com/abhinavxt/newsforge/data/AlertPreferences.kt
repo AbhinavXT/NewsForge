@@ -36,6 +36,25 @@ class AlertPreferences(context: Context) {
         get() = prefs.getLong(KEY_ARMED_AT, 0L)
         set(value) = prefs.edit().putLong(KEY_ARMED_AT, value).apply()
 
+    /** Set once old desk rows are follows. In this file because it is backed up with the database. */
+    var oldDeskAdopted: Boolean
+        get() = prefs.getBoolean("oldDeskAdopted", false)
+        set(value) = prefs.edit().putBoolean("oldDeskAdopted", value).apply()
+
+    /** Where the insider checks' turn through the followed names has got to. */
+    var insiderCursor: Int
+        get() = prefs.getInt("insiderCursor", 0)
+        set(value) = prefs.edit().putInt("insiderCursor", value).apply()
+
+    /** The close whose insider trades have been looked at, and the one whose delivery figures have. */
+    var insiderDay: Long
+        get() = prefs.getLong("insiderDay", 0L)
+        set(value) = prefs.edit().putLong("insiderDay", value).apply()
+
+    var deliveryDay: Long
+        get() = prefs.getLong("deliveryDay", 0L)
+        set(value) = prefs.edit().putLong("deliveryDay", value).apply()
+
     /**
      * Thresholds come from the chosen sensitivity level.
      *
@@ -66,6 +85,20 @@ class AlertPreferences(context: Context) {
     var strengthAlerts: Boolean
         get() = prefs.getBoolean(KEY_STRENGTH, true)
         set(value) = prefs.edit().putBoolean(KEY_STRENGTH, value).apply()
+
+    /** One notification on a trading morning while there is no Zerodha login for the day. */
+    var loginReminder: Boolean
+        get() = prefs.getBoolean("loginReminder", true)
+        set(value) = prefs.edit().putBoolean("loginReminder", value).apply()
+
+    /** The day that reminder last went out, and the day the Markets login card was dismissed. */
+    var loginRemindedDay: Long
+        get() = prefs.getLong("loginRemindedDay", 0L)
+        set(value) = prefs.edit().putLong("loginRemindedDay", value).apply()
+
+    var loginCardDismissedDay: Long
+        get() = prefs.getLong("loginCardDismissedDay", 0L)
+        set(value) = prefs.edit().putLong("loginCardDismissedDay", value).apply()
 
     /** Alerts when a material or a partner of a followed company makes news. */
     var linkAlerts: Boolean

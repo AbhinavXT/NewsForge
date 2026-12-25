@@ -22,7 +22,6 @@ import com.abhinavxt.newsforge.core.research.Verdict
 import com.abhinavxt.newsforge.core.research.StrengthInputs
 import com.abhinavxt.newsforge.core.research.Technicals
 import com.abhinavxt.newsforge.core.rank.MarketClock
-import com.abhinavxt.newsforge.core.rank.MarketPhase
 import com.abhinavxt.newsforge.core.scan.ScanHit
 import com.abhinavxt.newsforge.core.tag.SeedSymbols
 import kotlinx.coroutines.CancellationException
@@ -139,7 +138,7 @@ class StrengthRepository(
     suspend fun sweep(): Sweep {
         val now = clock()
         // After a weekday's close only: weekends and holidays would repeat Friday's price.
-        if (MarketClock.phase(now) != MarketPhase.POST_CLOSE) return Sweep(0, emptyList())
+        if (!MarketClock.isClosedAndSettled(now)) return Sweep(0, emptyList())
         val today = ScoreLedger.dayOf(now)
         if (prefs.getString(SWEPT, null) == today) return Sweep(0, emptyList())
         val deskHeld = guard { news.watchlistView().first() }?.desk.orEmpty()
@@ -183,7 +182,8 @@ class StrengthRepository(
      */
     suspend fun sweepMarket(limit: Int = MARKET_SLICE): Int {
         val now = clock()
-        val session = ScoreLedger.dayOf(MarketClock.lastCloseMillis(now))
+        // The last session with a final bar: asked for from the page just after the close, today is not one yet.
+        val session = MarketClock.lastFinal(now).first.toString()
         val members = guard { market.members(MARKET_INDEX) }.orEmpty()
         val tried = prefs.getString(MARKET_TRIED, null)?.split(',')?.takeIf { it.first() == session }?.drop(1).orEmpty().toSet()
         val slice = members.filter { it !in tried }.take(limit)
@@ -218,7 +218,7 @@ class StrengthRepository(
             marketState.value = kept
         }
         // Weekly is enough to learn from: a call is judged over five sessions, so daily marks would overlap.
-        if (MarketClock.phase(now) == MarketPhase.POST_CLOSE) {
+        if (MarketClock.isClosedAndSettled(now)) {
             val last = prefs.getString(MARKET_MARKED, null)
             if (last == null || last == session || LocalDate.parse(last).plusDays(7) <= LocalDate.parse(session)) {
                 record(scored)

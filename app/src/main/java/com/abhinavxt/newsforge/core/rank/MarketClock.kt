@@ -86,5 +86,28 @@ object MarketClock {
         return nowMillis - MAX_LOOKBACK_DAYS * 24L * 60 * 60 * 1000
     }
 
+    /** Closing prices are settled this long after the bell; a day's bar saved sooner may be half formed. */
+    const val SETTLE_MS = 30L * 60 * 1000
+
+    fun closeMillis(day: LocalDate): Long = ZonedDateTime.of(day, CLOSE_TIME, ZONE).toInstant().toEpochMilli()
+
+    private fun finalMillis(day: LocalDate): Long = closeMillis(day) + SETTLE_MS
+
+    private fun dayOf(millis: Long): LocalDate = Instant.ofEpochMilli(millis).atZone(ZONE).toLocalDate()
+
+    /** Whether the daily bar opening at [openMillis] was final at [atMillis]: the one rule for what may be stored as history. */
+    fun isFinalDaily(openMillis: Long, atMillis: Long): Boolean = atMillis >= finalMillis(dayOf(openMillis))
+
+    /** After today's close and once today's bar is final: when work done once a day on closing prices may run. */
+    fun isClosedAndSettled(nowMillis: Long): Boolean =
+        phase(nowMillis) == MarketPhase.POST_CLOSE && isFinalDaily(lastCloseMillis(nowMillis), nowMillis)
+
+    /** The latest session (by the calendar) whose bar is final at [nowMillis], and when it became so. */
+    fun lastFinal(nowMillis: Long): Pair<LocalDate, Long> {
+        var day = dayOf(nowMillis)
+        while (!isTradingDay(day) || finalMillis(day) > nowMillis) day = day.minusDays(1)
+        return day to finalMillis(day)
+    }
+
     private const val MAX_LOOKBACK_DAYS = 7
 }

@@ -39,7 +39,7 @@ import java.util.Locale
  * @param symbol one stock, with a way to add; null lists every stock's.
  */
 @Composable
-fun KiteAlertsCard(kite: KiteRepository, symbol: String?, lastPrice: Double? = null) {
+fun KiteAlertsCard(kite: KiteRepository, symbol: String?, lastPrice: Double? = null, onLogin: () -> Unit) {
     val loggedIn by kite.loggedIn.collectAsStateWithLifecycle()
     val alerts by kite.alerts.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -52,7 +52,8 @@ fun KiteAlertsCard(kite: KiteRepository, symbol: String?, lastPrice: Double? = n
     NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 6.dp)) {
         Eyebrow("Alerts kept at Zerodha")
         if (!loggedIn) {
-            Text("Log in under Tools, Zerodha to set price alerts that work with this phone off.", style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(top = 6.dp))
+            Text(if (kite.hasKeys) "Log in to set price alerts that work with this phone off." else "Set up Zerodha under Tools to set price alerts that work with this phone off.", style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(top = 6.dp))
+            if (kite.hasKeys) TonalButton("Log in to Zerodha", onLogin, Modifier.fillMaxWidth().padding(top = 8.dp))
             return@NfCard
         }
         val shown = alerts.orEmpty().filter { symbol == null || it.symbol == symbol }

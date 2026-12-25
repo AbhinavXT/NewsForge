@@ -17,19 +17,20 @@ object CorporateActions {
     fun adjust(bars: List<Candle>): List<Candle> {
         if (bars.size < 2) return bars
         val sorted = bars.sortedBy { it.openTimeMillis }
-        val factors = DoubleArray(sorted.size) { 1.0 }
-        var factor = 1.0
-        for (i in sorted.lastIndex downTo 1) {
-            factors[i] = factor
+        val gaps = (1..sorted.lastIndex).mapNotNull { i ->
             val prev = sorted[i - 1].close
             val open = sorted[i].open.takeIf { it > 0 } ?: sorted[i].close
-            if (prev > 0 && open > 0 && prev / open >= MIN_GAP) factor *= open / prev
+            if (prev > 0 && open > 0 && prev / open >= MIN_GAP) sorted[i].openTimeMillis to prev / open else null
         }
-        factors[0] = factor
-        if (factors.all { it == 1.0 }) return sorted
-        return sorted.mapIndexed { i, c ->
-            val f = factors[i]
-            if (f == 1.0) c else c.copy(open = c.open * f, high = c.high * f, low = c.low * f, close = c.close * f, volume = c.volume / f)
+        return scaled(sorted, gaps)
+    }
+
+    /** [bars] restated for actions given as (first moment after, shares per old share), as [actions] lists them. */
+    fun scaled(bars: List<Candle>, factors: List<Pair<Long, Double>>): List<Candle> {
+        if (factors.isEmpty()) return bars
+        return bars.map { c ->
+            val f = factors.fold(1.0) { all, (at, factor) -> if (c.openTimeMillis < at) all * factor else all }
+            if (f == 1.0) c else c.copy(open = c.open / f, high = c.high / f, low = c.low / f, close = c.close / f, volume = c.volume * f)
         }
     }
 

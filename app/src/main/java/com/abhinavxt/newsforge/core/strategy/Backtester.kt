@@ -19,6 +19,8 @@ data class Exits(
     val riskPercent: Double? = null,
     /** Whether the market allows holding on the bar at a time; false sells and stays out. */
     val allowed: ((Long) -> Boolean)? = null,
+    /** Buys and sells at the open after the signal; false takes the close that gave it, which is gone by then. */
+    val nextOpen: Boolean = false,
 )
 
 data class BtTrade(
@@ -74,7 +76,8 @@ data class BtResult(
 
 /**
  * Runs "want to own it" flags through the market. The flag at a bar's close earns the next bar,
- * so nothing is bought with knowledge of the day it is bought on.
+ * so nothing is bought with knowledge of the day it is bought on. With [Exits.nextOpen] the
+ * trade itself waits for that next bar's open.
  */
 object Backtester {
 
@@ -97,6 +100,10 @@ object Backtester {
         var risk: Double? = null
         var share = 1.0
         var entryAt = -1
+        var entry = 0.0
+        /** A buy at the open holds its entry bar too, which a buy at the close does not. */
+        val entryBar = if (exits.nextOpen) 1 else 0
+        fun openOf(c: Candle) = c.open.takeIf { it > 0 } ?: c.close
         var stop: Double? = null
         var target: Double? = null
         var high = 0.0
@@ -105,37 +112,48 @@ object Backtester {
         var blocked = false
 
         fun trail(i: Int): Double? = atr?.get(i)?.takeIf { !it.isNaN() }?.let { high - exits.trailAtr * it }
-        fun close(price: Double, i: Int, reason: String, open: Boolean = false) {
-            val entry = bars[entryAt].close
+        fun close(price: Double, i: Int, reason: String, open: Boolean = false, atOpen: Boolean = false) {
             val net = (price / entry * (1 - cost).pow(2) - 1) * 100
-            trades += BtTrade(bars[entryAt].openTimeMillis, entry, bars[i].openTimeMillis, price, i - entryAt, net, reason, entryAt, open, risk?.let { net / it }, share)
+            trades += BtTrade(bars[entryAt].openTimeMillis, entry, bars[i].openTimeMillis, price, i - entryAt + if (atOpen) 0 else entryBar, net, reason, entryAt, open, risk?.let { net / it }, share)
             entryAt = -1
         }
 
         for (i in 0 until bars.size - 1) {
             val before = worth
+            val next = bars[i + 1]
+            /** The price [invested] was last marked at. */
+            var mark = bars[i].close
             if (blocked && !want[i]) blocked = false
             if (entryAt >= 0 && !want[i]) {
-                close(bars[i].close, i, "signal")
+                if (exits.nextOpen) {
+                    val moved = invested * (openOf(next) / mark)
+                    worth += moved - invested
+                    invested = moved
+                    close(openOf(next), i + 1, "signal", atOpen = true)
+                } else {
+                    close(mark, i, "signal")
+                }
                 worth -= invested * cost
                 invested = 0.0
             }
             if (entryAt < 0 && want[i] && !blocked) {
-                high = bars[i].high
-                stop = listOfNotNull(exits.stopPercent?.let { bars[i].close * (1 - it / 100) }, trail(i)).maxOrNull()
-                risk = stop?.let { (1 - it / bars[i].close) * 100 }?.takeIf { it > 0 }
+                val price = if (exits.nextOpen) openOf(next) else mark
+                high = if (exits.nextOpen) price else bars[i].high
+                stop = listOfNotNull(exits.stopPercent?.let { price * (1 - it / 100) }, trail(i)).maxOrNull()
+                risk = stop?.let { (1 - it / price) * 100 }?.takeIf { it > 0 }
                 // Sized by risk, a trade with no stop yet has no size, so it waits. Never more than the account: no borrowing.
                 share = if (exits.riskPercent == null) 1.0 else risk?.let { minOf(1.0, exits.riskPercent / it) } ?: 0.0
                 if (share > 0) {
-                    entryAt = i
-                    target = exits.targetPercent?.let { bars[i].close * (1 + it / 100) }
+                    entryAt = i + entryBar
+                    entry = price
+                    mark = price
+                    target = exits.targetPercent?.let { price * (1 + it / 100) }
                     invested = worth * share * (1 - cost)
                     worth -= worth * share * cost
                 }
             }
             if (entryAt >= 0) {
                 exposed++
-                val next = bars[i + 1]
                 val s = stop
                 val t = target
                 // A gap through the level fills at the open; inside the bar the stop is assumed to come first.
@@ -144,10 +162,10 @@ object Backtester {
                     t != null && next.open >= t -> next.open to "target (gap)"
                     s != null && next.low <= s -> s to "stop"
                     t != null && next.high >= t -> t to "target"
-                    exits.maxBars != null && i + 1 - entryAt >= exits.maxBars -> next.close to "time"
+                    exits.maxBars != null && i + 1 - entryAt + entryBar >= exits.maxBars -> next.close to "time"
                     else -> null
                 }
-                val moved = invested * ((out?.first ?: next.close) / bars[i].close)
+                val moved = invested * ((out?.first ?: next.close) / mark)
                 worth += moved - invested
                 invested = moved
                 if (out != null) {

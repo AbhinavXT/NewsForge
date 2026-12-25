@@ -8,113 +8,87 @@ import org.junit.Test
 
 class PositionSnapshotsTest {
 
-    private fun record(vararg pairs: Pair<String, String?>): Map<String, String?> =
-        mapOf("nf" to "1", "kind" to "positions", *pairs)
+    private fun holding(symbol: String, quantity: Int, price: Double, t1: Int = 0) =
+        """{"tradingsymbol":"$symbol","quantity":$quantity,"t1_quantity":$t1,"last_price":$price}"""
+
+    private fun position(symbol: String, quantity: Int, product: String, exchange: String = "NSE") =
+        """{"tradingsymbol":"$symbol","quantity":$quantity,"product":"$product","exchange":"$exchange"}"""
+
+    private fun holdings(vararg rows: String) = """{"status":"success","data":[${rows.joinToString(",")}]}"""
+
+    private fun positions(vararg rows: String) = """{"status":"success","data":{"net":[${rows.joinToString(",")}]}}"""
+
+    private fun read(held: String?, open: String?) = PositionSnapshots.fromKite(held, open, 5L)
 
     @Test
-    fun readsEachTierFromItsOwnField() {
-        val snapshot = PositionSnapshots.fromFlat(
-            record(
-                "ts" to "1789600000",
-                "leveraged" to "RELIANCE,INFY",
-                "holding" to "TATASTEEL",
-                "watching" to "BEL",
-            )
-        )
-        assertEquals(
-            mapOf(
-                "RELIANCE" to WatchTier.LEVERAGED,
-                "INFY" to WatchTier.LEVERAGED,
-                "TATASTEEL" to WatchTier.HOLDING,
-                "BEL" to WatchTier.WATCHING,
+    fun `delivery is holding, leveraged and derivative positions are leveraged on the underlying`() {
+        val snapshot = read(
+            holdings(holding("INFY", 10, 1500.0), holding("RELIANCE", 1, 1000.0)),
+            positions(
+                position("RELIANCE26JANFUT", -250, "NRML", "NFO"),
+                position("SBIN", 5, "MIS"),
+                position("BEL", 20, "CNC"),
+                position("ITC", -3, "CNC"),
+                position("TCS", 0, "MIS"),
             ),
-            snapshot?.tiers,
-        )
-        assertEquals(1789600000L * 1000, snapshot?.takenAtMillis)
-    }
-
-    @Test
-    fun aSymbolInTwoTiersTakesTheStrongerOne() {
-        // Genuinely happens: part of a holding carried on margin shows up in both the
-        // delivery and the intraday book.
-        val snapshot = PositionSnapshots.fromFlat(
-            record("holding" to "INFY", "leveraged" to "INFY")
-        )
-        assertEquals(WatchTier.LEVERAGED, snapshot?.tiers?.get("INFY"))
-    }
-
-    @Test
-    fun symbolsAreTrimmedAndUppercased() {
-        val snapshot = PositionSnapshots.fromFlat(record("holding" to " infy , tatasteel ,,"))
+        )!!
         assertEquals(
-            setOf("INFY", "TATASTEEL"),
-            snapshot?.tiers?.keys,
+            mapOf("INFY" to WatchTier.HOLDING, "RELIANCE" to WatchTier.LEVERAGED, "SBIN" to WatchTier.LEVERAGED, "BEL" to WatchTier.HOLDING),
+            snapshot.tiers,
         )
+        assertEquals(5L, snapshot.takenAtMillis)
     }
 
     @Test
-    fun anEmptyFieldIsAFlatBookAndNotAMalformedMessage() {
-        // The distinction that matters most: a day with nothing open has to be able to
-        // clear yesterday's positions. Treating it as junk would leave the app alerting
-        // at leveraged volume on something already sold.
-        val snapshot = PositionSnapshots.fromFlat(record("holding" to ""))
-        assertTrue(snapshot != null && snapshot.isEmpty)
+    fun `weights are each holding's share of the holdings, unsettled shares counted`() {
+        val snapshot = read(holdings(holding("INFY", 2, 100.0, t1 = 1), holding("ITC", 1, 100.0)), positions())!!
+        assertEquals(mapOf("INFY" to 75.0, "ITC" to 25.0), snapshot.weights)
     }
 
     @Test
-    fun aMessageWithNoTierFieldsIsNotASnapshot() {
-        assertNull(PositionSnapshots.fromFlat(record("note" to "hello")))
+    fun `weights are omitted when the holdings are worth nothing`() {
+        assertTrue(read(holdings(holding("INFY", 2, 0.0)), positions())!!.weights.isEmpty())
     }
 
     @Test
-    fun quotesAreNotSnapshots() {
-        assertNull(
-            PositionSnapshots.fromFlat(
-                mapOf("nf" to "1", "kind" to "quote", "symbol" to "INFY", "ltp" to "1500")
-            )
+    fun `an empty account is a snapshot that clears`() {
+        val snapshot = read(holdings(), positions())!!
+        assertTrue(snapshot.isEmpty)
+    }
+
+    @Test
+    fun `a failed read is no snapshot at all`() {
+        assertNull(read(null, positions()))
+        assertNull(read(holdings(), null))
+        assertNull(read("""{"status":"error","message":"Login"}""", positions()))
+        assertNull(read(holdings(), """{"status":"success","data":null}"""))
+        assertNull(read("<html>", positions()))
+    }
+
+    @Test
+    fun `contract names give their underlying`() {
+        assertEquals("M&M", PositionSnapshots.underlying("M&M26JANFUT", "NFO"))
+        assertEquals("NIFTY", PositionSnapshots.underlying("NIFTY2611524000CE", "NFO"))
+        assertEquals("BAJAJ-AUTO", PositionSnapshots.underlying("BAJAJ-AUTO26FEB9000PE", "BFO"))
+        assertEquals("360ONE", PositionSnapshots.underlying("360ONE", "NSE"))
+    }
+
+    @Test
+    fun `digits in a name are not its expiry, with or without Kite's list`() {
+        val contracts = mapOf(
+            "360ONE24DECFUT" to "360ONE", "360ONE24DEC1000CE" to "360ONE", "M&M24DECFUT" to "M&M",
+            "BAJAJ-AUTO24DEC9000PE" to "BAJAJ-AUTO", "NIFTY24D0524000CE" to "NIFTY",
+            "BANKNIFTY2510152000PE" to "BANKNIFTY", "RELIANCE24DECFUT" to "RELIANCE",
         )
+        for (known in listOf(emptySet(), contracts.values.toSet() + "NIFTYNXT50")) {
+            for ((contract, name) in contracts) assertEquals(contract, name, PositionSnapshots.underlying(contract, "NFO", known))
+        }
     }
 
     @Test
-    fun anUnknownSchemaVersionIsIgnoredRatherThanGuessedAt() {
-        assertNull(
-            PositionSnapshots.fromFlat(
-                mapOf("nf" to "2", "kind" to "positions", "holding" to "INFY")
-            )
-        )
-        assertNull(PositionSnapshots.fromFlat(mapOf("kind" to "positions", "holding" to "INFY")))
-    }
-
-    @Test
-    fun aMissingTimestampIsNullRatherThanZero() {
-        // The caller substitutes its own clock. Zero would date every position to 1970
-        // and make any staleness check pass.
-        assertNull(PositionSnapshots.fromFlat(record("holding" to "INFY"))?.takenAtMillis)
-    }
-
-    @Test
-    fun weightsAreReadForSymbolsTheSnapshotAlsoHolds() {
-        val snapshot = PositionSnapshots.fromFlat(
-            record("holding" to "BEL,HCLTECH", "w.BEL" to "6.4", "w.HCLTECH" to "0.8")
-        )
-        assertEquals(mapOf("BEL" to 6.4, "HCLTECH" to 0.8), snapshot?.weights)
-    }
-
-    @Test
-    fun aWeightForSomethingNotHeldIsDropped() {
-        // The same message says you do not hold it; storing a size against nothing would
-        // leave a stale number for the alert rules to act on.
-        val snapshot = PositionSnapshots.fromFlat(
-            record("holding" to "BEL", "w.RELIANCE" to "4.0")
-        )
-        assertEquals(0, snapshot?.weights?.size ?: -1)
-    }
-
-    @Test
-    fun weightsAreOptional() {
-        // A desk that sends none still reports exposure; it simply cannot tell a large
-        // position from a small one.
-        val snapshot = PositionSnapshots.fromFlat(record("holding" to "BEL"))
-        assertTrue(snapshot?.weights?.isEmpty() == true)
+    fun `Kite's list is matched by its longest name`() {
+        assertEquals("AB12CD", PositionSnapshots.underlying("AB12CD25JANFUT", "NFO", setOf("AB", "AB12CD")))
+        val snapshot = PositionSnapshots.fromKite(holdings(), positions(position("360ONE24DECFUT", 1, "NRML", "NFO")), 5L, setOf("360ONE"))!!
+        assertEquals(mapOf("360ONE" to WatchTier.LEVERAGED), snapshot.tiers)
     }
 }

@@ -19,7 +19,7 @@ sealed interface Detail {
     /** The sector rollup. Carries nothing: it summarises the whole stored window. */
     data object Sectors : Detail
 
-    /** The desk's F&O order-block board. Carries nothing: there is one board. */
+    /** The F&O order-block board, scanned on this phone. Carries nothing: there is one board. */
     data object Board : Detail
 
     /** The on-phone screeners, market movers and index options. */
@@ -107,6 +107,9 @@ sealed interface Detail {
     /** The reader's Zerodha account, read-only. */
     data object Kite : Detail
 
+    /** Zerodha's login page and nothing else. */
+    data object ZerodhaLogin : Detail
+
     /** What the reader's funds hold and how they overlap. */
     data object FundXray : Detail
 
@@ -118,6 +121,9 @@ sealed interface Detail {
 
     /** FII/DII cash flows and sector rotation. */
     data object Flows : Detail
+
+    /** The paper-only automatic trader. */
+    data object AutoTrader : Detail
 
     /** Paper trades: positions opened from the planner with no money at risk. */
     data class Paper(val symbol: String? = null) : Detail

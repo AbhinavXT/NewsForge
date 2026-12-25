@@ -147,7 +147,7 @@ class MarketExtrasRepository(
      * [MAX_DISCLOSURES] in all are opened; the rest are listed with their link.
      */
     suspend fun insiderBook(symbols: Collection<String>, days: Long = 90): InsiderBook = withContext(Dispatchers.IO) {
-        val names = symbols.map { it.uppercase() }.distinct().take(MAX_SYMBOLS)
+        val names = symbols.map { it.uppercase() }.distinct().take(com.abhinavxt.newsforge.core.desk.Notables.INSIDER_STOCKS)
         val today = Instant.ofEpochMilli(clock()).atZone(IST).toLocalDate()
         val since = clock() - days * DAY_MS
         val gate = Semaphore(PARALLEL)
@@ -262,11 +262,11 @@ class MarketExtrasRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "fetch failed: $url", e)
+            Log.w(TAG, "fetch failed: ${url.substringBefore('?')}: ${e.javaClass.simpleName}")
             return null
         }
         if (result !is FetchResult.Success) {
-            Log.w(TAG, "$url: $result")
+            Log.w(TAG, "${url.substringBefore('?')}: ${(result as? FetchResult.Failure)?.status ?: result.javaClass.simpleName}")
             return null
         }
         return result.bytes
@@ -284,7 +284,6 @@ class MarketExtrasRepository(
         const val FUND_MAX_AGE_MS = 6L * 60 * 60 * 1000
         const val CLOSES_MAX_AGE_MS = 6L * 60 * 60 * 1000
         const val DAY_MS = 24L * 60 * 60 * 1000
-        const val MAX_SYMBOLS = 30
         const val PER_SYMBOL = 4
         const val MAX_DISCLOSURES = 30
         const val PARALLEL = 4

@@ -1,6 +1,7 @@
 package com.abhinavxt.newsforge.core.kite
 
 import com.abhinavxt.newsforge.core.desk.DeskPayload
+import com.abhinavxt.newsforge.core.quote.NseSymbolQuotes
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.ta.ChartStudies
@@ -16,7 +17,7 @@ import java.time.OffsetDateTime
 import java.time.format.DateTimeFormatter
 
 /** Something held at Zerodha: a delivery holding, or an open position when [product] is set. */
-data class KitePosition(val symbol: String, val quantity: Int, val averagePrice: Double, val lastPrice: Double, val product: String? = null, val pnl: Double) {
+data class KitePosition(val symbol: String, val quantity: Int, val averagePrice: Double, val lastPrice: Double, val product: String? = null, val pnl: Double, val exchange: String? = null) {
     val value: Double get() = quantity * lastPrice
 }
 
@@ -34,6 +35,12 @@ data class KiteAlert(val id: String, val symbol: String, val above: Boolean, val
 
 /** What an order would take from the account: the money blocked, and the fees. */
 data class KiteCost(val needed: Double, val charges: Double)
+
+/** One instrument from the quote call; [openInterest] is in shares, futures only. */
+data class KiteQuote(
+    val last: Double, val previousClose: Double?, val openInterest: Long?, val lastTradeMillis: Long?,
+    val vwap: Double? = null, val volume: Long? = null, val open: Double? = null, val high: Double? = null, val low: Double? = null,
+)
 
 /** Where a trailing stop would sit now. */
 data class TrailingStop(val price: Double, val belowPercent: Double)
@@ -53,7 +60,7 @@ object Kite {
 
     fun positions(json: String): List<KitePosition> = rows(JSONObject(json).optJSONObject("data")?.optJSONArray("net")).mapNotNull { o ->
         if (o.optInt("quantity") == 0) null
-        else KitePosition(o.getString("tradingsymbol"), o.getInt("quantity"), o.optDouble("average_price", 0.0), o.optDouble("last_price", 0.0), o.optString("product"), o.optDouble("pnl", 0.0))
+        else KitePosition(o.getString("tradingsymbol"), o.getInt("quantity"), o.optDouble("average_price", 0.0), o.optDouble("last_price", 0.0), o.optString("product"), o.optDouble("pnl", 0.0), o.optString("exchange"))
     }
 
     fun funds(json: String): List<KiteFund> = rows(JSONObject(json).optJSONArray("data")).map { o ->
@@ -108,6 +115,67 @@ object Kite {
             val at = runCatching { OffsetDateTime.parse(c.getString(0), CANDLE_TIME).toInstant().toEpochMilli() }.getOrNull() ?: return@mapNotNull null
             Candle(at, c.optDouble(1), c.optDouble(2), c.optDouble(3), c.optDouble(4), c.optDouble(5)).takeIf { it.close > 0 }
         }.sortedBy { it.openTimeMillis }
+    }
+
+    /** The quote call's answer by "EXCHANGE:SYMBOL"; one without a price is left out. */
+    fun quotes(json: String): Map<String, KiteQuote> {
+        val data = JSONObject(json).optJSONObject("data") ?: return emptyMap()
+        return data.keys().asSequence().mapNotNull { key ->
+            val o = data.optJSONObject(key) ?: return@mapNotNull null
+            val last = o.optDouble("last_price", 0.0).takeIf { it > 0 } ?: return@mapNotNull null
+            val traded = runCatching { LocalDateTime.parse(o.getString("last_trade_time").replace(' ', 'T')) }.getOrNull()
+            key to KiteQuote(
+                last,
+                o.optJSONObject("ohlc")?.optDouble("close", 0.0)?.takeIf { it > 0 },
+                if (o.has("oi") && !o.isNull("oi")) o.optDouble("oi").takeIf { !it.isNaN() }?.toLong() else null,
+                traded?.atZone(MarketClock.ZONE)?.toInstant()?.toEpochMilli(),
+                vwap = positive(o, "average_price"),
+                volume = positive(o, "volume")?.toLong(),
+                open = positive(o.optJSONObject("ohlc"), "open"),
+                high = positive(o.optJSONObject("ohlc"), "high"),
+                low = positive(o.optJSONObject("ohlc"), "low"),
+            )
+        }.toMap()
+    }
+
+    /** Zerodha sends zero for what it does not know. */
+    private fun positive(o: JSONObject?, key: String): Double? = o?.optDouble(key, 0.0)?.takeIf { it > 0 }
+
+    /** A quote-call answer as the app's quote. Stamped now, unless the share has not traded today. */
+    fun live(symbol: String, q: KiteQuote, averageDailyVolume: Double?, nowMillis: Long): DeskPayload {
+        fun day(millis: Long) = java.time.Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate()
+        return DeskPayload(
+            symbol = symbol,
+            kind = DeskPayload.KIND_QUOTE,
+            timestampMillis = q.lastTradeMillis?.takeIf { day(it) != day(nowMillis) } ?: nowMillis,
+            ltp = q.last,
+            previousClose = q.previousClose,
+            vwap = q.vwap,
+            dayOpen = q.open,
+            dayHigh = q.high,
+            dayLow = q.low,
+            volume = q.volume,
+            relativeVolume = NseSymbolQuotes.relativeVolume(q.volume, averageDailyVolume, nowMillis),
+        )
+    }
+
+    /** Futures contracts from Kite's NFO instrument list: underlying, then expiry date, to trading symbol. */
+    fun futures(csv: String): Map<String, Map<String, String>> {
+        val lines = csv.lineSequence().iterator()
+        if (!lines.hasNext()) return emptyMap()
+        val header = lines.next().trim().split(',')
+        val symbol = header.indexOf("tradingsymbol")
+        val name = header.indexOf("name")
+        val expiry = header.indexOf("expiry")
+        val type = header.indexOf("instrument_type")
+        if (listOf(symbol, name, expiry, type).any { it < 0 }) return emptyMap()
+        val out = HashMap<String, HashMap<String, String>>()
+        for (line in lines) {
+            val f = line.trim().split(',')
+            if (f.size != header.size || f[type] != "FUT") continue
+            out.getOrPut(f[name].trim('"')) { HashMap() }[f[expiry]] = f[symbol]
+        }
+        return out
     }
 
     /** One order described once per product, so their costs can be compared in a single question. Nothing is placed. */

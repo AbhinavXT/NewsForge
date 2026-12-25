@@ -161,7 +161,7 @@ abstract class NewsForgeDatabase : RoomDatabase() {
             }
         }
 
-        /** Adds the desk bridge's own table. */
+        /** Adds the Desk log's table. */
         val MIGRATION_7_8 = object : Migration(7, 8) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(

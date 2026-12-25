@@ -586,8 +586,8 @@ private fun ChartSection(
             // bridge is not set up would otherwise be left staring at an empty frame
             // wondering whether it is loading.
             Text(
-                text = "Price history comes from the desk. Ask it for candles from the Desk tab, " +
-                    "or check the bridge is set up.",
+                text = "Price history comes from Zerodha when you are signed in, otherwise from NSE. " +
+                    "Neither has sent any for this stock yet.",
                 style = MaterialTheme.typography.bodySmall,
                 color = Chalk500,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),

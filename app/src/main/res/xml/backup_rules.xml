@@ -3,8 +3,8 @@
     Auto Backup rules for API 30. API 31 and above read data_extraction_rules.xml
     instead, so the two have to be kept in step.
 
-    Everything is backed up except the desk preferences, which hold the ntfy access
-    token, and the assistant's, which hold the reader's Anthropic API key. Restoring a watchlist, mute list and feed configuration onto a new device is
+    Everything is backed up except the desk preferences, which may still hold tokens
+    an older version saved, and the assistant's, which hold the reader's Anthropic API key. Restoring a watchlist, mute list and feed configuration onto a new device is
     the whole value of having backup on; shipping a bearer token to Google Drive is not,
     and the app can ask for it again in one screen.
 -->
@@ -15,4 +15,6 @@
     <exclude domain="sharedpref" path="tickerforge.xml"/>
     <exclude domain="file" path="tickerforge/"/>
     <exclude domain="file" path="chaquopy/"/>
+    <!-- The web view, which keeps Zerodha's login cookies. -->
+    <exclude domain="root" path="app_webview/"/>
 </full-backup-content>

@@ -25,11 +25,11 @@ object ExtraJson {
         rows((root as? JSONObject)?.optJSONObject("barData")?.optJSONArray("priceBars"))
     }
 
-    /** Any NSE list response: a bare array, or an object whose `data` is one. */
+    /** Any NSE list response: a bare array, or an object whose `data` is one. Without it, the answer is an error. */
     fun nseList(bytes: ByteArray): List<Map<String, String?>> = parse(bytes) { root ->
         when (root) {
             is JSONArray -> rows(root)
-            is JSONObject -> rows(root.optJSONArray("data"))
+            is JSONObject -> rows(root.optJSONArray("data") ?: throw FeedParseException("NSE answered without data"))
             else -> emptyList()
         }
     }

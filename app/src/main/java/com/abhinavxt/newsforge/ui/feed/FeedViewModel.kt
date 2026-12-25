@@ -12,7 +12,6 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.abhinavxt.newsforge.core.model.CategoryGroup
-import com.abhinavxt.newsforge.data.DeskRepository
 import com.abhinavxt.newsforge.core.tag.SymbolEntry
 import com.abhinavxt.newsforge.core.tag.SymbolSearch
 import com.abhinavxt.newsforge.data.NewsRepository
@@ -75,7 +74,7 @@ sealed interface FeedUiState {
         val manualTiers: Map<String, WatchTier> = emptyMap(),
         /** What your open positions say. Shown, never edited from the phone. */
         val deskTiers: Map<String, WatchTier> = emptyMap(),
-        /** Named screens from the desk, as filter chips. Empty when none have arrived. */
+        /** What the scan digests picked out, as filter chips. Empty until one has run. */
         val screens: Map<String, List<String>> = emptyMap(),
         /** Current prices and what they were earlier, for measuring reactions. */
         val prices: PriceBook = PriceBook(),
@@ -89,14 +88,6 @@ sealed interface FeedUiState {
 
 class FeedViewModel(
     private val repository: NewsRepository,
-    /**
-     * Read-only, and only for quotes.
-     *
-     * The two repositories are kept apart on purpose — desk messages never enter the
-     * article store, never reach the ranker, never appear in the brief — and that holds
-     * here. This screen joins them at the point of display and nowhere else.
-     */
-    private val deskRepository: DeskRepository,
     private val quoteRepository: QuoteRepository,
     private val priceHistoryRepository: PriceHistoryRepository,
     private val volumeHistoryRepository: VolumeHistoryRepository,
@@ -180,20 +171,11 @@ class FeedViewModel(
         val error: String?,
     )
 
-    /**
-     * Desk over exchange, symbol by symbol.
-     *
-     * The desk's numbers are real-time and licensed; the exchange's are published late by
-     * regulation. So the bridge wins wherever it has an answer, and the exchange fills in
-     * everything else — which, with TickerForge off, is everything. Merged here rather
-     * than in either repository because neither should have to know the other exists.
-     */
     private val quotes = combine(
-        deskRepository.latestQuotes(),
         quoteRepository.quotes(),
         priceHistoryRepository.recent(),
         volumeHistoryRepository.relativeVolumes(),
-    ) { desk, exchange, samples, volumes -> PriceBook(exchange + desk, samples, volumes) }
+    ) { latest, samples, volumes -> PriceBook(latest, samples, volumes) }
 
     private val chrome = combine(
         combine(watchlistView, repository.screens()) { watched, screens -> watched to screens },
@@ -339,7 +321,7 @@ class FeedViewModel(
     fun setSector(sector: Sector?) = filter.update { it.copy(sector = sector, symbol = null) }
 
     /**
-     * Picks a desk screen, or clears it by tapping the one already on.
+     * Picks a scan screen, or clears it by tapping the one already on.
      *
      * Replaces rather than intersects: two screens at once is a question nobody asked,
      * and an empty feed with two chips lit is a puzzle rather than an answer.
@@ -514,7 +496,6 @@ class FeedViewModel(
 
         fun factory(
             repository: NewsRepository,
-            deskRepository: DeskRepository,
             quoteRepository: QuoteRepository,
             priceHistoryRepository: PriceHistoryRepository,
             volumeHistoryRepository: VolumeHistoryRepository,
@@ -524,7 +505,6 @@ class FeedViewModel(
             initializer {
                 FeedViewModel(
                     repository,
-                    deskRepository,
                     quoteRepository,
                     priceHistoryRepository,
                     volumeHistoryRepository,

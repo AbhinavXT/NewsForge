@@ -3,16 +3,21 @@
 package com.abhinavxt.newsforge.data
 
 import android.util.Log
-import com.abhinavxt.newsforge.core.desk.Candles
+import com.abhinavxt.newsforge.core.ta.BoardBars
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.quote.CandleBatch
 import com.abhinavxt.newsforge.core.quote.CandleInterval
+import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.data.db.CANDLE_LIMIT
 import com.abhinavxt.newsforge.data.db.CandleDao
 import com.abhinavxt.newsforge.data.db.CandleEntity
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
@@ -20,48 +25,17 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
 /**
- * Price history for one company at a time.
- *
- * The app holds no broker credentials and should not — see
- * [com.abhinavxt.newsforge.core.quote.ExchangeQuotes] for the same reasoning about
- * quotes. Kite lives on the desk, so this asks rather than fetches: it publishes a line
- * to the bridge, and the answer arrives on an ordinary poll like everything else the desk
- * sends.
- *
- * That makes the round trip slow and unreliable in a way an HTTP call is not — the desk
- * may be asleep, and the reply lands whenever the next poll runs. Which is the whole
- * reason the bars are cached: a company opened a second time draws immediately from what
- * is already stored, and the request that goes out alongside is a top-up rather than the
- * thing being waited on.
- *
- * Deliberately knows nothing about [DeskRepository]. It is handed a function that sends a
- * line, so the separation the two stores already keep — the desk's messages never reach
- * the article store, the article store never reaches the bridge — holds here too.
+ * Price history for one company at a time: the reader's broker when signed in, the
+ * exchange otherwise. Bars are kept, so a company opened a second time draws at once.
  */
 class CandleRepository(
     private val dao: CandleDao,
-    /**
-     * Publishes a line to the desk and returns an error to show, or null when it went.
-     *
-     * Wired to `DeskRepository::send`. A function rather than the repository so this can
-     * be exercised without a bridge, and so nothing here can reach the rest of the desk.
-     */
-    private val publish: suspend (String) -> String?,
     private val clock: () -> Long = System::currentTimeMillis,
-    /**
-     * Daily bars from somewhere other than the desk, for when the desk cannot be asked.
-     *
-     * Wired to the exchange's history endpoint. Tried only when publishing fails — no
-     * bridge configured, or the bridge refusing — never when the desk is merely slow, so
-     * Kite's adjusted bars stay the ones stored wherever the desk is in use.
-     */
+    /** Daily bars from the exchange, for when the broker has none to give. */
     private val fallback: (suspend (symbol: String, bars: Int) -> List<Candle>?)? = null,
     /**
-     * Today's intraday bars from the exchange's price line, for readers without the desk.
-     *
-     * Tried when publishing fails, and when the desk has sent no intraday bars for
-     * [DESK_SILENT_MS] — configured but switched off. The bars carry no volume, so they
-     * never replace a desk bar that has some.
+     * Today's intraday bars from the exchange's price line, for when the broker has none.
+     * The bars carry no volume, so they never replace a bar that has some.
      */
     private val intradayFallback: (suspend (symbol: String, minutes: Int) -> List<Candle>?)? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
@@ -71,30 +45,47 @@ class CandleRepository(
     /** What the broker has sent in full since the app started; after that only the newest days are asked for. */
     private val brokerFilled = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
-    private suspend fun fetchBroker(symbol: String, interval: CandleInterval): Boolean {
-        val source = broker ?: return false
-        val key = "$symbol/${interval.wireName}"
-        val newest = dao.newestOpenTime(symbol, interval.wireName)
-        val days = if (key in brokerFilled && newest != null) ((clock() - newest) / DAY_MS).toInt() + 1 else (keepMillis(interval) / DAY_MS).toInt()
-        val bars = source(symbol, interval, days)
-        if (bars.isNullOrEmpty()) return false
-        storeBars(listOf(CandleBatch(symbol, interval, bars)))
-        brokerFilled += key
-        return true
+    /**
+     * Each stock's daily bar that is not final yet. Shown by every ordinary read and never written
+     * down, so what is stored as history can be trusted; lost with the process and fetched again.
+     */
+    private val forming = MutableStateFlow<Map<String, Candle>>(emptyMap())
+
+    private fun isFinal(bar: Candle) = MarketClock.isFinalDaily(bar.openTimeMillis, clock())
+
+    private fun dayOf(millis: Long) = java.time.Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate()
+
+    /** [bars] with [bar] as its day's bar, unless they already reach past it. */
+    private fun withForming(bars: List<Candle>, bar: Candle?): List<Candle> {
+        if (bar == null) return bars
+        val day = dayOf(bar.openTimeMillis)
+        if (bars.isNotEmpty() && dayOf(bars.last().openTimeMillis) > day) return bars
+        return bars.filter { dayOf(it.openTimeMillis) < day } + bar
     }
 
-    /** When the desk last delivered intraday bars; zero when it never has. */
-    @Volatile
-    private var deskIntradayAt = 0L
+    /** The newest bar held. An unfinished one counts only until its day is over, so that the final one is then fetched. */
+    private suspend fun newest(symbol: String, interval: CandleInterval): Long? {
+        val unfinished = forming.value[symbol]?.takeIf { interval == CandleInterval.DAY && !isFinal(it) }?.openTimeMillis
+        return listOfNotNull(dao.newestOpenTime(symbol, interval.wireName), unfinished).maxOrNull()
+    }
+
+    private suspend fun fetchBroker(symbol: String, interval: CandleInterval, quiet: Boolean = false, full: Boolean = false): Long? {
+        val source = broker ?: return null
+        val key = "$symbol/${interval.wireName}"
+        val newest = dao.newestOpenTime(symbol, interval.wireName)
+        val days = if (!full && key in brokerFilled && newest != null) ((clock() - newest) / DAY_MS).toInt() + 1 else (keepMillis(interval) / DAY_MS).toInt()
+        val bars = source(symbol, interval, days)
+        if (bars.isNullOrEmpty()) return null
+        storeBars(listOf(CandleBatch(symbol, interval, bars)), quiet)
+        brokerFilled += key
+        return bars.maxOf { it.openTimeMillis }
+    }
 
     /** Per symbol and size, when the exchange's line was last fetched. */
     private val intradayAskedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     /** Per symbol, when an alert last asked for a missing daily bar. */
     private val dailyAskedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
-
-    /** Whether the bars in hand are the desk's or the exchange's stand-ins. */
-    val deskSilent: Boolean get() = clock() - deskIntradayAt > DESK_SILENT_MS
 
     /**
      * The stored bars for one company and size, oldest first.
@@ -123,29 +114,29 @@ class CandleRepository(
                 )
             }
             .map { rows -> rows.map { it.toDomain() } }
+            .let { stored ->
+                if (interval != CandleInterval.DAY) stored
+                else combine(stored, forming.map { it[wanted] }.distinctUntilChanged(), ::withForming)
+            }
             .flowOn(Dispatchers.Default)
     }
 
     /**
-     * Stores a batch the desk sent.
-     *
-     * Upsert, not insert: the newest bar is still forming while the session runs, and the
-     * desk re-sends it each time it is asked. Every arrival of it is a better reading of
-     * the same interval.
-     */
-    /**
      * Daily bars for one company now, fetching from [fallback] first when the phone holds
      * too few or they have gone stale. For research and ranking, which need an answer in
-     * this call rather than a chart that fills in when the desk replies.
+     * this call.
      *
      * @param upToLastClose also fetch when the last finished session is missing, at most
      *   once an hour per symbol: for alerts, which compare today with the session before.
      */
     suspend fun dailyBars(symbol: String, wanted: Int = 250, upToLastClose: Boolean = false): List<Candle> {
         val key = symbol.trim().uppercase()
-        val held = series(key, CandleInterval.DAY).first()
+        // Up to the last close means finished sessions only: alerts and strategies act on these.
+        suspend fun read() = if (upToLastClose) dailySeries(listOf(key), DAILY_KEEP_MS, finalOnly = true).first()[key].orEmpty()
+        else series(key, CandleInterval.DAY).first()
+        val held = read()
         val oldest = if (upToLastClose) {
-            com.abhinavxt.newsforge.core.rank.MarketClock.lastCloseMillis(clock()) - DAY_MS
+            MarketClock.lastCloseMillis(clock()) - DAY_MS
         } else {
             clock() - HISTORY_STALE_MS
         }
@@ -157,23 +148,14 @@ class CandleRepository(
             if (now - (dailyAskedAt[key] ?: 0L) < DAILY_ASK_GAP_MS) return held
             dailyAskedAt[key] = now
         }
-        // The desk first, as everywhere else: Kite's adjusted bars are the better ones.
-        // Its answer arrives on the bridge, so give it a few seconds before asking NSE.
-        if (request(key, CandleInterval.DAY)) {
-            repeat(DESK_WAIT_STEPS) {
-                kotlinx.coroutines.delay(DESK_WAIT_STEP_MS)
-                val now = series(key, CandleInterval.DAY).first()
-                if (enough(now)) return now
-            }
-            withContext(ioDispatcher) { fetchFallback(key, defaultBars(CandleInterval.DAY)) }
-        }
-        return series(key, CandleInterval.DAY).first().ifEmpty { held }
+        request(key, CandleInterval.DAY)
+        return read().ifEmpty { held }
     }
 
     /**
      * Up to two years of daily bars for a backtest: what the phone holds when it holds
      * [wanted] fresh ones, otherwise NSE's history read in full. Straight to NSE rather
-     * than the desk, whose answer arrives later on the bridge and is sized for charts.
+     * than the broker, whose share of history is sized for charts.
      */
     suspend fun deepDailyBars(symbol: String, wanted: Int = DEEP_BARS): List<Candle> {
         val key = symbol.trim().uppercase()
@@ -190,24 +172,58 @@ class CandleRepository(
      */
     suspend fun averageDailyVolume(symbol: String, sessions: Int = 20): Double? {
         val bars = series(symbol.trim().uppercase(), CandleInterval.DAY).first()
-        val dayStart = java.time.Instant.ofEpochMilli(clock()).atZone(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE)
-            .toLocalDate().atStartOfDay(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE).toInstant().toEpochMilli()
+        val dayStart = java.time.Instant.ofEpochMilli(clock()).atZone(MarketClock.ZONE)
+            .toLocalDate().atStartOfDay(MarketClock.ZONE).toInstant().toEpochMilli()
         val done = bars.filter { it.openTimeMillis < dayStart && it.volume > 0 }.takeLast(sessions)
         if (done.size < MIN_VOLUME_SESSIONS) return null
         return done.map { it.volume }.average()
     }
 
-    /** Bars from the desk. Notes that the desk is answering for intraday sizes. */
-    suspend fun store(batches: List<CandleBatch>) {
-        if (batches.any { it.interval.isIntraday && it.candles.isNotEmpty() }) deskIntradayAt = clock()
-        storeBars(batches)
+    /**
+     * Asks for one stock's latest daily bars whatever is held, and says when the newest one that
+     * came opens; null when nothing did.
+     * Not logged by name: the stock may be one the reader holds.
+     */
+    suspend fun topUp(symbol: String, full: Boolean = false): Long? = withContext(ioDispatcher) {
+        val wanted = symbol.trim().uppercase()
+        fetchBroker(wanted, CandleInterval.DAY, quiet = true, full = full)?.let { return@withContext it }
+        val newest = dao.newestOpenTime(wanted, CandleInterval.DAY.wireName)
+        val bars = if (full || newest == null || clock() - newest > LONG_GAP_MS) defaultBars(CandleInterval.DAY) else TOP_UP_BARS
+        val fetched = fallback?.invoke(wanted, bars)
+        if (fetched.isNullOrEmpty()) return@withContext null
+        storeBars(listOf(CandleBatch(wanted, CandleInterval.DAY, fetched)), quiet = true)
+        fetched.maxOf { it.openTimeMillis }
     }
 
-    private suspend fun storeBars(batches: List<CandleBatch>) = withContext(ioDispatcher) {
+    /** When the newest daily bar written down opens, by whichever version wrote it. */
+    suspend fun newestStored(symbol: String): Long? = dao.newestOpenTime(symbol.trim().uppercase(), CandleInterval.DAY.wireName)
+
+    /** Stores daily bars read elsewhere; those older than are kept are dropped. */
+    suspend fun keep(symbol: String, bars: List<Candle>) {
+        val from = clock() - DAILY_KEEP_MS
+        val recent = bars.filter { it.openTimeMillis >= from }
+        if (recent.isNotEmpty()) storeBars(listOf(CandleBatch(symbol.trim().uppercase(), CandleInterval.DAY, recent)), quiet = true)
+    }
+
+    private suspend fun storeBars(batches: List<CandleBatch>, quiet: Boolean = false) = withContext(ioDispatcher) {
         if (batches.isEmpty()) return@withContext
         for (batch in batches) {
+            var bars = batch.candles
+            if (batch.interval == CandleInterval.DAY) {
+                val (done, unfinished) = bars.partition(::isFinal)
+                bars = done
+                forming.update { held ->
+                    val open = unfinished.maxByOrNull { it.openTimeMillis }
+                    val last = done.maxOfOrNull { it.openTimeMillis }
+                    when {
+                        open != null -> held + (batch.symbol to open)
+                        last != null && held[batch.symbol]?.let { dayOf(it.openTimeMillis) <= dayOf(last) } == true -> held - batch.symbol
+                        else -> held
+                    }
+                }
+            }
             dao.upsertAll(
-                batch.candles.map { candle ->
+                bars.map { candle ->
                     CandleEntity(
                         symbol = batch.symbol,
                         interval = batch.interval.wireName,
@@ -226,45 +242,33 @@ class CandleRepository(
         for (interval in CandleInterval.entries) {
             dao.pruneOlderThan(interval.wireName, clock() - keepMillis(interval))
         }
-        Log.i(TAG, "candles: ${batches.joinToString { "${it.symbol}/${it.interval.wireName}=${it.candles.size}" }}")
+        if (!quiet) Log.i(TAG, "candles: ${batches.joinToString { "${it.symbol}/${it.interval.wireName}=${it.candles.size}" }}")
     }
 
     /**
-     * Asks the desk for a history, unless one recent enough is already held.
+     * Fetches a history, unless one recent enough is already held. The broker is asked first;
+     * upsert keeps the newest, still-forming bar current.
      *
      * The gap check is on the newest stored bar rather than on when the last request was
-     * made. Asking again for bars already on the phone is the cost this avoids, and the
-     * desk may have ignored the previous request entirely — in which case a
-     * request-time check would wait out the gap having received nothing.
-     *
-     * @return true when a line was actually published — so a caller can wait for a reply
-     *   it has reason to expect, and not poll the bridge for one it never asked for.
+     * made, so an ask that brought nothing is not waited out. Upsert, not insert.
      */
     suspend fun request(
         symbol: String,
         interval: CandleInterval,
         bars: Int = defaultBars(interval),
-    ): Boolean = withContext(ioDispatcher) {
+    ): Unit = withContext(ioDispatcher) {
         val wanted = symbol.trim().uppercase()
-        val newest = dao.newestOpenTime(wanted, interval.wireName)
+        val newest = newest(wanted, interval)
         val held = dao.count(wanted, interval.wireName)
         val fresh = newest != null &&
             clock() - newest < staleAfterMillis(interval) &&
             held >= bars / 2
-        if (fresh) return@withContext false
-        // Already stored, so there is no reply for the caller to wait for.
-        if (fetchBroker(wanted, interval)) return@withContext false
-        val failure = publish(Candles.request(wanted, interval, bars))
-        if (failure != null) {
-            Log.w(TAG, "candle request for $wanted: $failure")
-            if (interval == CandleInterval.DAY) fetchFallback(wanted, bars)
-        }
-        if (interval.isIntraday && (failure != null || deskSilent)) fetchIntradayFallback(wanted, interval)
-        failure == null
+        if (fresh || fetchBroker(wanted, interval) != null) return@withContext
+        if (interval == CandleInterval.DAY) fetchFallback(wanted, bars) else fetchIntradayFallback(wanted, interval)
     }
 
     /**
-     * Today's bars from [intradayFallback], stored where no desk bar with volume already is.
+     * Today's bars from [intradayFallback], stored where no bar with volume already is.
      * At most once a minute per symbol and size: the line only gains a point a minute.
      */
     private suspend fun fetchIntradayFallback(symbol: String, interval: CandleInterval) {
@@ -283,7 +287,7 @@ class CandleRepository(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "exchange intraday for $symbol failed", e)
+            Log.w(TAG, "exchange intraday failed: ${e.javaClass.simpleName}")
             null
         }
         if (fetched.isNullOrEmpty()) return
@@ -293,25 +297,50 @@ class CandleRepository(
         if (kept.isNotEmpty()) storeBars(listOf(CandleBatch(symbol, interval, kept)))
     }
 
+    /** When [boardBars] last asked for each symbol; lost with the process, which costs one refetch. */
+    private val boardFetchedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /**
+     * The last few sessions of five-minute bars from the reader's broker, for the board: stored
+     * as they arrive, so a later pass asks only from the newest day held, and not at all once
+     * they have been asked for after the last close. Empty when a needed fetch brought nothing, so that old bars
+     * are never read as today's.
+     */
+    suspend fun boardBars(symbol: String): List<Candle> {
+        val key = symbol.trim().uppercase()
+        // Bars without volume are the exchange's price line, not the broker's.
+        suspend fun held() = series(key, CandleInterval.FIVE_MINUTE, BoardBars.WINDOW_DAYS * DAY_MS).first().filter { it.volume > 0 }
+        val before = held()
+        val asked = clock()
+        val days = BoardBars.daysToFetch(before, asked, boardFetchedAt[key]) ?: return before
+        val bars = broker?.invoke(key, CandleInterval.FIVE_MINUTE, days)
+        if (bars.isNullOrEmpty()) return emptyList()
+        storeBars(listOf(CandleBatch(key, CandleInterval.FIVE_MINUTE, bars)))
+        boardFetchedAt[key] = asked
+        return held()
+    }
+
     /** Adds the session [quotes] describe to every stock whose history ends the day before it. */
     suspend fun addSession(quotes: List<com.abhinavxt.newsforge.core.desk.DeskPayload>) {
-        val newest = dailySeries(quotes.map { it.symbol }, windowMillis = 14 * DAY_MS).first().mapValues { it.value.last() }
-        storeBars(quotes.mapNotNull { q ->
+        // A quote from before the bell is not the session's close, however late it was fetched.
+        val closing = quotes.filter { q -> q.timestampMillis?.let { it >= MarketClock.closeMillis(dayOf(it)) } == true }
+        val newest = dailySeries(closing.map { it.symbol }, windowMillis = 14 * DAY_MS, finalOnly = true).first().mapValues { it.value.last() }
+        storeBars(closing.mapNotNull { q ->
             val bar = newest[q.symbol]?.let { com.abhinavxt.newsforge.core.ta.ChartBars.nextSession(it, q) } ?: return@mapNotNull null
             CandleBatch(q.symbol, CandleInterval.DAY, listOf(bar))
-        })
+        }, quiet = true)
     }
 
     /** Pulls a year of daily bars from [fallback] and stores them; quiet on failure. */
     private suspend fun fetchFallback(symbol: String, bars: Int) {
-        if (fetchBroker(symbol, CandleInterval.DAY)) return
+        if (fetchBroker(symbol, CandleInterval.DAY) != null) return
         val source = fallback ?: return
         val fetched = try {
             source(symbol, bars)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "fallback history for $symbol failed", e)
+            Log.w(TAG, "fallback history failed: ${e.javaClass.simpleName}")
             null
         }
         if (!fetched.isNullOrEmpty()) storeBars(listOf(CandleBatch(symbol, CandleInterval.DAY, fetched)))
@@ -326,6 +355,8 @@ class CandleRepository(
     fun dailySeries(
         symbols: Collection<String>,
         windowMillis: Long = if (symbols.size > MANY) 400 * DAY_MS else keepMillis(CandleInterval.DAY),
+        /** Leaves out any bar not yet final, for those that decide on finished sessions. */
+        finalOnly: Boolean = false,
     ): Flow<Map<String, List<Candle>>> {
         val wanted = symbols.map { it.trim().uppercase() }.filter { it.isNotEmpty() }.distinct().sorted()
         if (wanted.isEmpty()) return kotlinx.coroutines.flow.flowOf(emptyMap())
@@ -334,24 +365,21 @@ class CandleRepository(
                 dao.observeMany(wanted, CandleInterval.DAY.wireName, now - windowMillis)
             }
             .map { rows -> rows.groupBy({ it.symbol }, { it.toDomain() }) }
+            .let { stored ->
+                if (finalOnly) stored.map { all -> all.mapValues { it.value.filter(::isFinal) }.filterValues { it.isNotEmpty() } }
+                else combine(stored, forming) { all, open -> all + wanted.filter { it in open }.associateWith { withForming(all[it].orEmpty(), open[it]) } }
+            }
             .flowOn(Dispatchers.Default)
     }
 
     /**
      * Tops up daily bars for followed companies, ahead of anyone asking.
      *
-     * Opening a followed ticker used to mean a request crossing the bridge and a wait on
-     * the desk — ten seconds of placeholder for data that could have been sitting there.
-     * The sync already runs every fifteen minutes and already knows the watchlist, so the
-     * chart can simply be ready.
-     *
-     * Two things keep this from flooding the bridge. Only a few symbols per run, oldest
+     * So the chart is ready before anyone opens it. Only a few symbols per run, oldest
      * first, so a fresh install fills in over an hour or two rather than asking for
-     * fifteen thousand bars at once. And a company that already has history gets a short
-     * top-up rather than the full backfill — the last few sessions are all that can have
-     * changed, and that is one message instead of five.
+     * fifteen thousand bars at once; a company with history gets a short top-up.
      *
-     * @return how many requests were published.
+     * @return how many were due.
      */
     suspend fun warm(
         symbols: List<String>,
@@ -361,12 +389,12 @@ class CandleRepository(
     ): Int =
         withContext(ioDispatcher) {
             val interval = CandleInterval.DAY
-            val oldest = if (upToLastClose) com.abhinavxt.newsforge.core.rank.MarketClock.lastCloseMillis(clock()) - DAY_MS else clock() - staleAfterMillis(interval)
+            val oldest = if (upToLastClose) MarketClock.lastCloseMillis(clock()) - DAY_MS else clock() - staleAfterMillis(interval)
             val due = symbols
                 .map { it.trim().uppercase() }
                 .filter { it.isNotEmpty() }
                 .distinct()
-                .map { it to dao.newestOpenTime(it, interval.wireName) }
+                .map { it to newest(it, interval) }
                 .filter { (_, newest) ->
                     newest == null || newest <= oldest
                 }
@@ -375,13 +403,11 @@ class CandleRepository(
                 .sortedBy { it.second ?: Long.MIN_VALUE }
                 .take(max)
 
-            var sent = 0
             for ((symbol, newest) in due) {
-                val bars = if (newest == null) defaultBars(interval) else TOP_UP_BARS
-                if (request(symbol, interval, bars)) sent++
+                request(symbol, interval, if (newest == null) defaultBars(interval) else TOP_UP_BARS)
             }
-            if (sent > 0) Log.i(TAG, "warmed $sent of ${due.size} due symbols")
-            sent
+            if (due.isNotEmpty()) Log.i(TAG, "warmed ${due.size} due symbols")
+            due.size
         }
 
     /**
@@ -416,6 +442,9 @@ class CandleRepository(
         const val TAG = "CandleRepository"
         const val MANY = 250
 
+        /** Past this a ten-bar top-up would leave a hole. */
+        const val LONG_GAP_MS = 60L * 24 * 60 * 60 * 1000
+
         const val DAILY_KEEP_MS = 2L * 365 * 24 * 60 * 60 * 1000
         const val INTRADAY_KEEP_MS = 3L * 24 * 60 * 60 * 1000
 
@@ -427,8 +456,6 @@ class CandleRepository(
         /** Above ninety days of five-minute bars (about 4,900) and ten of one-minute (3,000). */
         const val INTRADAY_LIMIT = 6_000
 
-        /** A desk that has sent no intraday bars for this long is treated as off. */
-        const val DESK_SILENT_MS = 30L * 60 * 1000
         const val INTRADAY_ASK_GAP_MS = 60_000L
         const val MIN_VOLUME_SESSIONS = 5
 
@@ -439,8 +466,6 @@ class CandleRepository(
 
         /** Two years of sessions, less holidays. */
         const val DEEP_BARS = 480
-        private const val DESK_WAIT_STEPS = 4
-        private const val DESK_WAIT_STEP_MS = 750L
 
         const val DAILY_STALE_MS = 12L * 60 * 60 * 1000
         const val INTRADAY_STALE_MS = 5L * 60 * 1000
@@ -458,21 +483,15 @@ class CandleRepository(
         /**
          * Symbols topped up per sync.
          *
-         * Small because the sync is frequent, and because each one is a round trip to
-         * Kite on the desk's side under a three-per-second rate limit. Four every fifteen
-         * minutes covers any watchlist worth the name inside an hour, and a first run on
-         * a long list spreads its backfill instead of asking for fifty histories at once.
+         * Small because the sync is frequent. Four every fifteen minutes covers any watchlist
+         * worth the name inside an hour, and a first run on a long list spreads its backfill.
          */
         const val WARM_PER_SYNC = 4
 
         /**
          * Bars in a top-up, once a company already has history.
          *
-         * Only the last few sessions can have changed, and the newest bar is re-sent
-         * anyway to correct the one that was still forming. Ten covers a long weekend
-         * plus a missed sync, and fits in a single message where a full backfill takes
-         * five — which is the difference between this running twice a day per symbol and
-         * being too expensive to run at all.
+         * Only the last few sessions can have changed; ten covers a long weekend plus a missed sync.
          */
         const val TOP_UP_BARS = 10
     }
