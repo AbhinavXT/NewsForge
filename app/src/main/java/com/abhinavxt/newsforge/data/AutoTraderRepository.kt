@@ -63,6 +63,9 @@ class AutoTraderRepository(
         work(fetch = true)
     }
 
+    /** Fills [page] from what is saved, without [tick]'s work, which would advance the trades. */
+    suspend fun show(): Unit = withContext(Dispatchers.Default) { publish() }
+
     suspend fun start(settings: AutoSettings): Unit = withContext(Dispatchers.Default) {
         settings.problem()?.let { return@withContext say(it) }
         val symbols = symbolsFor(settings) ?: return@withContext
