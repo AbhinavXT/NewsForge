@@ -1,5 +1,8 @@
 package com.abhinavxt.newsforge.ui.heatmap
 
+import com.abhinavxt.newsforge.ui.components.UpdatedAgo
+import com.abhinavxt.newsforge.ui.components.PullFill
+import com.abhinavxt.newsforge.ui.components.NfPullToRefresh
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -9,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -173,7 +175,6 @@ fun HeatmapScreen(
                         IconCircleButton(R.drawable.ic_refresh, "Refresh", onClick = onRefresh)
                     },
                 )
-                if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
             }
         },
     ) { padding ->
@@ -182,32 +183,39 @@ fun HeatmapScreen(
                 for (u in HeatUniverse.entries) NfChip(u.label, selected = state.universe == u, onClick = { onSetUniverse(u) })
                 NfChip("By sector", selected = state.grouped, onClick = onToggleGrouped)
             }
-            if (state.tiles.isEmpty()) {
-                if (!state.loading) {
-                    EmptyState(
-                        icon = R.drawable.ic_chart,
-                        title = if (state.universe == HeatUniverse.MINE) "None of your list is in the Nifty 500" else "No prices just now",
-                        body = if (state.failed) "NSE did not answer. Try again in a moment." else null,
-                        actionLabel = "Try again",
-                        onAction = onRefresh,
-                    )
+            NfPullToRefresh(state.loading, onRefresh, Modifier.weight(1f)) {
+                PullFill {
+                    if (state.tiles.isEmpty()) {
+                        if (!state.loading) {
+                            EmptyState(
+                                icon = R.drawable.ic_chart,
+                                title = if (state.universe == HeatUniverse.MINE) "None of your list is in the Nifty 500" else "No prices just now",
+                                body = if (state.failed) "NSE did not answer. Try again in a moment." else null,
+                                actionLabel = "Try again",
+                                onAction = onRefresh,
+                            )
+                        }
+                    } else {
+                        Column(Modifier.fillMaxSize()) {
+                            state.atMillis?.let { UpdatedAgo(it) }
+                            Legend()
+                            HeatCanvas(
+                                tiles = state.tiles,
+                                grouped = state.grouped && (state.universe != HeatUniverse.MINE || state.tiles.size > 12),
+                                onOpenSymbol = onOpenSymbol,
+                                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                            )
+                            if (state.missing.isNotEmpty()) {
+                                Text(
+                                    "Not shown (outside the Nifty 500): " + state.missing.joinToString(", "),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Chalk500,
+                                    modifier = Modifier.padding(horizontal = ScreenGutter, vertical = 6.dp),
+                                )
+                            }
+                        }
+                    }
                 }
-                return@Column
-            }
-            Legend()
-            HeatCanvas(
-                tiles = state.tiles,
-                grouped = state.grouped && (state.universe != HeatUniverse.MINE || state.tiles.size > 12),
-                onOpenSymbol = onOpenSymbol,
-                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
-            )
-            if (state.missing.isNotEmpty()) {
-                Text(
-                    "Not shown (outside the Nifty 500): " + state.missing.joinToString(", "),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Chalk500,
-                    modifier = Modifier.padding(horizontal = ScreenGutter, vertical = 6.dp),
-                )
             }
         }
     }

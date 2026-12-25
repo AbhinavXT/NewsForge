@@ -1,5 +1,8 @@
 package com.abhinavxt.newsforge.ui.brief
 
+import com.abhinavxt.newsforge.ui.components.UpdatedAgo
+import com.abhinavxt.newsforge.ui.components.PullFill
+import com.abhinavxt.newsforge.ui.components.NfPullToRefresh
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
@@ -9,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
@@ -133,50 +135,52 @@ fun MorningBriefScreen(
         },
     ) { padding ->
         val b = brief
-        if (b == null && wrap == null && !loading) {
-            EmptyState(
-                R.drawable.ic_today, "Nothing to build it from yet", Modifier.padding(padding),
-                body = "Neither NSE's prices nor any news could be read. Check the connection and try again.",
-                actionLabel = "Try again", onAction = { model.load(force = true) },
-            )
-            return@Scaffold
-        }
-        LazyColumn(Modifier.padding(padding).fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
-            if (loading) item(key = "loading") {
-                LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = ScreenGutter))
-                if (b == null) Note("Reading overnight news, prices and results due…")
-            }
-            wrap?.let { w -> item(key = "wrap") { WrapCard(w, onOpenResearch) } }
-            if (b == null) return@LazyColumn
-            if (b.market.isNotEmpty()) item(key = "market") {
-                NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 8.dp)) {
-                    Eyebrow("The market")
-                    b.market.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp)) }
-                }
-            }
-            item(key = "focus-title") { SectionTitle("Focus today", count = b.focus.size, accent = Accent) }
-            if (b.focus.isEmpty()) item(key = "none") { Note("No stock in the Nifty 500 or on your lists has news, a big move or results that stand out.") }
-            items(b.focus, key = { it.symbol }) { FocusCard(it, onOpenResearch, onOpenLink) }
-            if (b.focus.isNotEmpty()) item(key = "claude") {
-                val answer = deeper?.takeIf { it.first == b.builtAtMillis }?.second
-                when {
-                    answer == null && apiKey.isBlank() -> Note("Add your Anthropic key in Ask NewsForge to have Claude reason through each one here.")
-                    answer == null -> TonalButton(
-                        "Ask Claude what each could cause", { model.askClaude(b) },
-                        Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 8.dp), icon = R.drawable.ic_send,
+        NfPullToRefresh(loading, { model.load(force = true) }, Modifier.padding(padding)) {
+            if (b == null && wrap == null && !loading) {
+                PullFill {
+                    EmptyState(
+                        R.drawable.ic_today, "Nothing to build it from yet",
+                        body = "Neither NSE's prices nor any news could be read. Check the connection and try again.",
+                        actionLabel = "Try again", onAction = { model.load(force = true) },
                     )
-                    answer.isEmpty() -> Note("Claude is thinking it through…")
-                    else -> NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 8.dp)) {
-                        Eyebrow("Claude's reading")
-                        Text(answer, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
+                }
+                return@NfPullToRefresh
+            }
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
+                if (loading && b == null) item(key = "loading") { Note("Reading overnight news, prices and results due…") }
+                wrap?.let { w -> item(key = "wrap") { WrapCard(w, onOpenResearch) } }
+                if (b == null) return@LazyColumn
+                item(key = "updated") { UpdatedAgo(b.builtAtMillis) }
+                if (b.market.isNotEmpty()) item(key = "market") {
+                    NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 8.dp)) {
+                        Eyebrow("The market")
+                        b.market.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp)) }
                     }
                 }
+                item(key = "focus-title") { SectionTitle("Focus today", count = b.focus.size, accent = Accent) }
+                if (b.focus.isEmpty()) item(key = "none") { Note("No stock in the Nifty 500 or on your lists has news, a big move or results that stand out.") }
+                items(b.focus, key = { it.symbol }) { FocusCard(it, onOpenResearch, onOpenLink) }
+                if (b.focus.isNotEmpty()) item(key = "claude") {
+                    val answer = deeper?.takeIf { it.first == b.builtAtMillis }?.second
+                    when {
+                        answer == null && apiKey.isBlank() -> Note("Add your Anthropic key in Ask NewsForge to have Claude reason through each one here.")
+                        answer == null -> TonalButton(
+                            "Ask Claude what each could cause", { model.askClaude(b) },
+                            Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 8.dp), icon = R.drawable.ic_send,
+                        )
+                        answer.isEmpty() -> Note("Claude is thinking it through…")
+                        else -> NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 8.dp)) {
+                            Eyebrow("Claude's reading")
+                            Text(answer, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
+                        }
+                    }
+                }
+                item(key = "notify") {
+                    NotifyRow("Notify me around 08:30 on trading days", notify, model.briefs::setNotify)
+                    NotifyRow("And after 17:00 with how the day went", wrapNotify, model.briefs::setWrapNotify)
+                }
+                item(key = "foot") { Note("A list of what to look at, not what to buy. The chances come from 151 NSE stocks over two years.") }
             }
-            item(key = "notify") {
-                NotifyRow("Notify me around 08:30 on trading days", notify, model.briefs::setNotify)
-                NotifyRow("And after 17:00 with how the day went", wrapNotify, model.briefs::setWrapNotify)
-            }
-            item(key = "foot") { Note("A list of what to look at, not what to buy. The chances come from 151 NSE stocks over two years.") }
         }
     }
 }

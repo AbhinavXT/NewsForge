@@ -1,5 +1,8 @@
 package com.abhinavxt.newsforge.ui.options
 
+import com.abhinavxt.newsforge.ui.components.UpdatedAgo
+import com.abhinavxt.newsforge.ui.components.PullFill
+import com.abhinavxt.newsforge.ui.components.NfPullToRefresh
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -19,7 +22,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -116,42 +118,46 @@ fun OptionsScreen(
                         IconCircleButton(R.drawable.ic_refresh, "Refresh", onClick = onRefresh)
                     },
                 )
-                if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
             }
         },
     ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize()) {
-            ChipStrip {
-                for (s in QUICK_SYMBOLS) NfChip(s, selected = state.symbol == s, onClick = { onSetSymbol(s) }, monospace = true)
-            }
-            if (ladder == null) {
-                if (!state.loading) {
-                    EmptyState(
-                        icon = R.drawable.ic_chart,
-                        title = if (state.failed) "No chain for ${state.symbol}" else "Nothing yet",
-                        body = "NSE lists options for the indices and F&O stocks only. The exchange may also be refusing requests just now.",
-                        actionLabel = "Try again",
-                        onAction = onRefresh,
-                    )
-                }
-                return@Column
-            }
-            if (ladder.expiries.size > 1) {
+        NfPullToRefresh(state.loading, onRefresh, Modifier.padding(padding)) {
+            Column(Modifier.fillMaxSize()) {
                 ChipStrip {
-                    for (e in ladder.expiries.take(8)) NfChip(e, selected = e == ladder.expiry, onClick = { onSetExpiry(e) })
+                    for (s in QUICK_SYMBOLS) NfChip(s, selected = state.symbol == s, onClick = { onSetSymbol(s) }, monospace = true)
                 }
-            }
-            SegmentedControl(
-                options = OptionsTab.entries.map {
-                    if (it == OptionsTab.BUILDER && state.legs.isNotEmpty()) "${it.label} · ${state.legs.size}" else it.label
-                },
-                selectedIndex = state.tab.ordinal,
-                onSelect = { onSetTab(OptionsTab.entries[it]) },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 6.dp),
-            )
-            when (state.tab) {
-                OptionsTab.CHAIN -> ChainView(ladder, state.iv, onPick = { picking = it.strike })
-                OptionsTab.BUILDER -> BuilderView(state, onChangeLots, onRemoveLeg, onClearLegs, onPreset, onSetLot)
+                if (ladder == null) {
+                    PullFill {
+                        if (!state.loading) {
+                            EmptyState(
+                                icon = R.drawable.ic_chart,
+                                title = if (state.failed) "No chain for ${state.symbol}" else "Nothing yet",
+                                body = "NSE lists options for the indices and F&O stocks only. The exchange may also be refusing requests just now.",
+                                actionLabel = "Try again",
+                                onAction = onRefresh,
+                            )
+                        }
+                    }
+                    return@Column
+                }
+                if (ladder.expiries.size > 1) {
+                    ChipStrip {
+                        for (e in ladder.expiries.take(8)) NfChip(e, selected = e == ladder.expiry, onClick = { onSetExpiry(e) })
+                    }
+                }
+                UpdatedAgo(ladder.fetchedAtMillis)
+                SegmentedControl(
+                    options = OptionsTab.entries.map {
+                        if (it == OptionsTab.BUILDER && state.legs.isNotEmpty()) "${it.label} · ${state.legs.size}" else it.label
+                    },
+                    selectedIndex = state.tab.ordinal,
+                    onSelect = { onSetTab(OptionsTab.entries[it]) },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 6.dp),
+                )
+                when (state.tab) {
+                    OptionsTab.CHAIN -> ChainView(ladder, state.iv, onPick = { picking = it.strike })
+                    OptionsTab.BUILDER -> BuilderView(state, onChangeLots, onRemoveLeg, onClearLegs, onPreset, onSetLot)
+                }
             }
         }
     }

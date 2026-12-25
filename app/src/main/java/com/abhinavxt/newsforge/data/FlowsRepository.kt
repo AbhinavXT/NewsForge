@@ -53,6 +53,9 @@ class FlowsRepository(context: Context, private val market: MarketDataRepository
 
     @Volatile private var cached: Pair<Long, List<SectorRotation>>? = null
 
+    /** When the kept [rotation] was fetched. */
+    val rotationAtMillis: Long? get() = cached?.first
+
     private companion object {
         const val KEY_DAYS = "days"
         const val CACHE_MS = 60L * 60 * 1000

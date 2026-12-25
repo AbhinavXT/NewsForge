@@ -1,18 +1,18 @@
 package com.abhinavxt.newsforge.ui.ipo
 
+import com.abhinavxt.newsforge.ui.components.UpdatedAgo
+import com.abhinavxt.newsforge.ui.components.PullFill
+import com.abhinavxt.newsforge.ui.components.NfPullToRefresh
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -73,14 +73,12 @@ fun IpoBoardScreen(
             onSelect = { onSetTab(IpoBoardTab.entries[it]) },
             modifier = Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 4.dp),
         )
-        // A fixed slot so the list does not jump when loading starts and stops.
-        Box(Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 4.dp).height(3.dp)) {
-            val busy = if (state.tab == IpoBoardTab.ISSUES) state.loading else state.newsLoading
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        }
-        when (state.tab) {
-            IpoBoardTab.ISSUES -> Issues(state, onSetFilter, onOpenIpo, onRefresh)
-            IpoBoardTab.NEWS -> News(state, onOpenLink)
+        val busy = if (state.tab == IpoBoardTab.ISSUES) state.loading else state.newsLoading
+        NfPullToRefresh(busy, onRefresh, Modifier.weight(1f)) {
+            when (state.tab) {
+                IpoBoardTab.ISSUES -> Issues(state, onSetFilter, onOpenIpo, onRefresh)
+                IpoBoardTab.NEWS -> News(state, onOpenLink)
+            }
         }
     }
 }
@@ -94,19 +92,22 @@ private fun Issues(
 ) {
     val board = state.board
     if (board == null) {
-        if (!state.loading) {
-            EmptyState(
-                icon = R.drawable.ic_ipo,
-                title = "No IPO data",
-                body = "Neither investorgain nor NSE answered. Check the connection and try again.",
-                actionLabel = "Try again",
-                onAction = onRefresh,
-            )
+        PullFill {
+            if (!state.loading) {
+                EmptyState(
+                    icon = R.drawable.ic_ipo,
+                    title = "No IPO data",
+                    body = "Neither investorgain nor NSE answered. Check the connection and try again.",
+                    actionLabel = "Try again",
+                    onAction = onRefresh,
+                )
+            }
         }
         return
     }
     val sections = state.sections
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
+        item("updated") { UpdatedAgo(board.fetchedAtMillis) }
         item("filters") {
             ChipStrip(Modifier.padding(vertical = 4.dp)) {
                 IpoFilter.entries.forEach { f ->
@@ -228,8 +229,10 @@ private fun Heat(rating: Int) {
 @Composable
 private fun News(state: IpoBoardUiState, onOpenLink: (String) -> Unit) {
     if (state.news.isEmpty()) {
-        if (!state.newsLoading) {
-            EmptyState(icon = R.drawable.ic_news, title = "No IPO news", body = "Google News had nothing from the last few days.")
+        PullFill {
+            if (!state.newsLoading) {
+                EmptyState(icon = R.drawable.ic_news, title = "No IPO news", body = "Google News had nothing from the last few days.")
+            }
         }
         return
     }

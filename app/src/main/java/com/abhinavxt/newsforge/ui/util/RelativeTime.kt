@@ -45,6 +45,9 @@ object RelativeTime {
         }
     }
 
+    /** The age line under fetched figures. */
+    fun updated(thenMillis: Long, nowMillis: Long): String = "Updated " + ago(thenMillis, nowMillis)
+
     /** Byline under a headline: "Mint · 12m" or "Mint +3 · 12m" when several carried it. */
     fun byline(source: String, otherSourceCount: Int, thenMillis: Long, nowMillis: Long): String {
         val outlet = if (otherSourceCount > 0) "$source +$otherSourceCount" else source
