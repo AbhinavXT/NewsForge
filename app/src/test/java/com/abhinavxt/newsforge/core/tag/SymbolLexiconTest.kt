@@ -81,4 +81,11 @@ class SymbolLexiconTest {
         assertEquals(listOf("BIGCO"), custom.match("Shared Alias posts results"))
         assertFalse(custom.match("Small Company posts results").contains("BIGCO"))
     }
+
+    @Test
+    fun `hitech inside another company's name is not Hi-Tech Pipes`() {
+        val lexicon = SymbolLexicon(listOf(SymbolEntry("HITECH", "Hi-Tech Pipes Limited", generated = true)))
+        assertEquals(emptyList<String>(), lexicon.match("Mehta Hitech September Profit Rises 31%"))
+        assertEquals(listOf("HITECH"), lexicon.match("Hi-Tech Pipes Limited wins order"))
+    }
 }
