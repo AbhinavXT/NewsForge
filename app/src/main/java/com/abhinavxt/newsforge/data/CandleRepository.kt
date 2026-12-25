@@ -4,6 +4,7 @@ package com.abhinavxt.newsforge.data
 
 import android.util.Log
 import com.abhinavxt.newsforge.core.desk.Candles
+import com.abhinavxt.newsforge.core.ta.BoardBars
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.quote.CandleBatch
 import com.abhinavxt.newsforge.core.quote.CandleInterval
@@ -291,6 +292,29 @@ class CandleRepository(
         val withVolume = dao.openTimesWithVolume(symbol, interval.wireName, since).toHashSet()
         val kept = fetched.filter { it.openTimeMillis !in withVolume }
         if (kept.isNotEmpty()) storeBars(listOf(CandleBatch(symbol, interval, kept)))
+    }
+
+    /** When [boardBars] last asked for each symbol; lost with the process, which costs one refetch. */
+    private val boardFetchedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /**
+     * The last few sessions of five-minute bars from the reader's broker, for the board: stored
+     * as they arrive, so a later pass asks only from the newest day held, and not at all once
+     * they have been asked for after the last close. Empty when a needed fetch brought nothing, so that old bars
+     * are never read as today's.
+     */
+    suspend fun boardBars(symbol: String): List<Candle> {
+        val key = symbol.trim().uppercase()
+        // Bars without volume are the exchange's price line, not the broker's.
+        suspend fun held() = series(key, CandleInterval.FIVE_MINUTE, BoardBars.WINDOW_DAYS * DAY_MS).first().filter { it.volume > 0 }
+        val before = held()
+        val asked = clock()
+        val days = BoardBars.daysToFetch(before, asked, boardFetchedAt[key]) ?: return before
+        val bars = broker?.invoke(key, CandleInterval.FIVE_MINUTE, days)
+        if (bars.isNullOrEmpty()) return emptyList()
+        storeBars(listOf(CandleBatch(key, CandleInterval.FIVE_MINUTE, bars)))
+        boardFetchedAt[key] = asked
+        return held()
     }
 
     /** Adds the session [quotes] describe to every stock whose history ends the day before it. */

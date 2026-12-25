@@ -23,10 +23,9 @@ class BoardAlertsTest {
     private fun board(
         vararg rows: BoardRow,
         live: Boolean = true,
-        stale: Boolean = false,
         takenAt: Long = now - 60_000,
     ) = BoardSnapshot(
-        takenAtMillis = takenAt, live = live, stale = stale,
+        takenAtMillis = takenAt, live = live,
         bullCount = 1, choppyCount = 0, bearCount = 0,
         bull = rows.filter { it.side == BoardSide.BULL },
         bear = rows.filter { it.side == BoardSide.BEAR },
@@ -54,10 +53,9 @@ class BoardAlertsTest {
     }
 
     @Test
-    fun `never rings for a closing or cached board`() {
+    fun `never rings for a closing board`() {
         val flagged = row("SBIN", reversal = true)
         assertTrue(select(board(flagged, live = false)).isEmpty())
-        assertTrue(select(board(flagged, stale = true)).isEmpty())
         assertTrue(select(board(flagged, takenAt = now - BoardAlerts.MAX_AGE_MS - 1)).isEmpty())
     }
 

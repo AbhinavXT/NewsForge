@@ -129,6 +129,11 @@ class AppContainer(context: Context) {
         })
     }
 
+    /** The F&O order-block board, scanned from the reader's Zerodha login. */
+    val boardRepository: com.abhinavxt.newsforge.data.BoardRepository by lazy {
+        com.abhinavxt.newsforge.data.BoardRepository(kiteRepository, marketDataRepository, candleRepository)
+    }
+
     /** Accounts, fair value and strength against the Nifty, for typed scans. */
     val factsRepository: com.abhinavxt.newsforge.data.FactsRepository by lazy {
         com.abhinavxt.newsforge.data.FactsRepository(researchRepository, marketDataRepository)

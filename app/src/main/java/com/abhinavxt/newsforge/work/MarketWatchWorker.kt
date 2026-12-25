@@ -110,8 +110,7 @@ class MarketWatchWorker(
             // against the previous poll's positions — wrong in exactly the window that
             // matters, the minutes after you open or close something.
             syncDesk(container)
-            // Asked now, answered on a later tick's poll — which is when its traps ring.
-            requestBoard(container)
+            scanFollowedBoard(container)
             val report = tolerate(TAG, "refresh") {
                 container.repository.refresh()
             }

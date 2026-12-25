@@ -35,6 +35,9 @@ data class KiteAlert(val id: String, val symbol: String, val above: Boolean, val
 /** What an order would take from the account: the money blocked, and the fees. */
 data class KiteCost(val needed: Double, val charges: Double)
 
+/** One instrument from the quote call; [openInterest] is in shares, futures only. */
+data class KiteQuote(val last: Double, val previousClose: Double?, val openInterest: Long?, val lastTradeMillis: Long?)
+
 /** Where a trailing stop would sit now. */
 data class TrailingStop(val price: Double, val belowPercent: Double)
 
@@ -108,6 +111,41 @@ object Kite {
             val at = runCatching { OffsetDateTime.parse(c.getString(0), CANDLE_TIME).toInstant().toEpochMilli() }.getOrNull() ?: return@mapNotNull null
             Candle(at, c.optDouble(1), c.optDouble(2), c.optDouble(3), c.optDouble(4), c.optDouble(5)).takeIf { it.close > 0 }
         }.sortedBy { it.openTimeMillis }
+    }
+
+    /** The quote call's answer by "EXCHANGE:SYMBOL"; one without a price is left out. */
+    fun quotes(json: String): Map<String, KiteQuote> {
+        val data = JSONObject(json).optJSONObject("data") ?: return emptyMap()
+        return data.keys().asSequence().mapNotNull { key ->
+            val o = data.optJSONObject(key) ?: return@mapNotNull null
+            val last = o.optDouble("last_price", 0.0).takeIf { it > 0 } ?: return@mapNotNull null
+            val traded = runCatching { LocalDateTime.parse(o.getString("last_trade_time").replace(' ', 'T')) }.getOrNull()
+            key to KiteQuote(
+                last,
+                o.optJSONObject("ohlc")?.optDouble("close", 0.0)?.takeIf { it > 0 },
+                if (o.has("oi") && !o.isNull("oi")) o.optDouble("oi").takeIf { !it.isNaN() }?.toLong() else null,
+                traded?.atZone(MarketClock.ZONE)?.toInstant()?.toEpochMilli(),
+            )
+        }.toMap()
+    }
+
+    /** Futures contracts from Kite's NFO instrument list: underlying, then expiry date, to trading symbol. */
+    fun futures(csv: String): Map<String, Map<String, String>> {
+        val lines = csv.lineSequence().iterator()
+        if (!lines.hasNext()) return emptyMap()
+        val header = lines.next().trim().split(',')
+        val symbol = header.indexOf("tradingsymbol")
+        val name = header.indexOf("name")
+        val expiry = header.indexOf("expiry")
+        val type = header.indexOf("instrument_type")
+        if (listOf(symbol, name, expiry, type).any { it < 0 }) return emptyMap()
+        val out = HashMap<String, HashMap<String, String>>()
+        for (line in lines) {
+            val f = line.trim().split(',')
+            if (f.size != header.size || f[type] != "FUT") continue
+            out.getOrPut(f[name].trim('"')) { HashMap() }[f[expiry]] = f[symbol]
+        }
+        return out
     }
 
     /** One order described once per product, so their costs can be compared in a single question. Nothing is placed. */

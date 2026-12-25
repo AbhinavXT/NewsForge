@@ -1,7 +1,6 @@
 package com.abhinavxt.newsforge.data
 
 import android.util.Log
-import com.abhinavxt.newsforge.core.desk.BoardSnapshot
 import com.abhinavxt.newsforge.core.desk.Boards
 import com.abhinavxt.newsforge.core.desk.DeskMessage
 import com.abhinavxt.newsforge.core.desk.DeskPayload
@@ -38,8 +37,6 @@ data class DeskSyncResult(
      * store beyond an HTTP client. It is handed to the `onSynced` sink, which decides.
      */
     val positions: PositionSnapshot? = null,
-    /** The newest order-block board among the messages this poll stored. */
-    val board: BoardSnapshot? = null,
 ) {
     companion object {
         val NotConfigured = DeskSyncResult(0, 0, null)
@@ -107,9 +104,8 @@ class DeskRepository(
         deskDao.observeRecent(limit * 2)
             .map { rows ->
                 rows.map { it.toDomain() }
-                    // The app's own board requests, sent every few minutes in the session,
-                    // would otherwise be most of the log.
-                    .filterNot { it.machine || Boards.isRequest(it.body) }
+                    // Board requests older versions sent every few minutes are still stored.
+                    .filterNot { it.machine || Boards.isRetiredRequest(it.body) }
                     .take(limit)
             }
             .flowOn(computeDispatcher)
@@ -174,7 +170,7 @@ class DeskRepository(
      * What the desk noticed, newest first: fired alerts, flips, insider trades, delivery
      * spikes, pre-open gaps. Optionally for one company only.
      *
-     * By query, like the board: these arrive a few a day among quote batches every few
+     * By query: these arrive a few a day among quote batches every few
      * minutes, so scanning the newest rows would find none of them by mid-morning.
      */
     fun signals(
@@ -225,19 +221,6 @@ class DeskRepository(
         )
         history?.record(NtfyJson.parseQuotes(body))
     }
-
-    /**
-     * The newest order-block board the desk has sent, however long ago.
-     *
-     * By query rather than by scanning recent rows the way quotes are found: quotes arrive
-     * every minute and a board only when asked for, so the newest one can be hundreds of
-     * rows down. Age is the screen's to judge — a closing board is still worth showing in
-     * the evening, labelled as such.
-     */
-    fun latestBoard(): Flow<BoardSnapshot?> =
-        deskDao.observeLatestMatching("%\"kind\":\"${Boards.KIND}\"%")
-            .map { row -> row?.let { NtfyJson.parseBoard(it.body) } }
-            .flowOn(computeDispatcher)
 
     suspend fun markAllRead() = withContext(ioDispatcher) { deskDao.markAllRead() }
 
@@ -356,13 +339,7 @@ class DeskRepository(
                 stored.mapNotNull { NtfyJson.parseCandles(it.body) }
                     .takeIf { it.isNotEmpty() }
                     ?.let { candles?.store(it) }
-                // From what this poll stored, not everything it fetched: the poll overlaps
-                // its watermark, and a board seen twice must not be acted on twice.
-                val board = stored
-                    .sortedBy { it.receivedAtMillis }
-                    .mapNotNull { NtfyJson.parseBoard(it.body) }
-                    .lastOrNull()
-                DeskSyncResult(messages.size, inserted, null, stored, screens, positions, board)
+                DeskSyncResult(messages.size, inserted, null, stored, screens, positions)
                     .also { synced ->
                         // Isolated: applying a snapshot can fail without the poll that
                         // fetched it reporting the bridge as down.

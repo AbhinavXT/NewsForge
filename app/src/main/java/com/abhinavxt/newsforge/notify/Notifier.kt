@@ -552,7 +552,7 @@ class Notifier(private val context: Context) {
      * Announces an order-block setup on a name you follow: a liquidity trap, or a reversal
      * building at the block.
      *
-     * On the desk's channel — it is the desk's scan — and with the newest headline on the
+     * On the desk's channel, and with the newest headline on the
      * name as the body, because that is what this app adds to the board: the flag says
      * something is happening at a level, the headline is often why.
      *
@@ -579,7 +579,7 @@ class Notifier(private val context: Context) {
                 null
             }
             val facts = listOfNotNull(
-                "${row.side.label} #${row.rank} · score ${row.score}",
+                "${row.side.label} · score ${row.score}",
                 row.changePercent?.let { String.format(java.util.Locale.US, "%+.2f%%", it) },
                 zone,
             ).joinToString(" · ")

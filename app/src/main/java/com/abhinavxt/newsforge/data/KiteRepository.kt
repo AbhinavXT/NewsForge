@@ -8,6 +8,7 @@ import com.abhinavxt.newsforge.core.kite.KiteAlert
 import com.abhinavxt.newsforge.core.kite.KiteCost
 import com.abhinavxt.newsforge.core.kite.KiteFund
 import com.abhinavxt.newsforge.core.kite.KitePosition
+import com.abhinavxt.newsforge.core.kite.KiteQuote
 import com.abhinavxt.newsforge.core.kite.KiteSip
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.quote.CandleInterval
@@ -101,6 +102,34 @@ class KiteRepository(
     @Volatile private var historyWorked = false
     /** Whether price history has been arriving from Zerodha, which is quick enough to fill a whole index. */
     val hasHistory: Boolean get() = historyWorked && historyRefused != today() && token() != null
+
+    /** Whether today's login still holds; a day rolling over ends it without any request saying so. */
+    fun checkLogin(): Boolean = (token() != null).also { loginState.value = it }
+
+    val historyRefusedToday: Boolean get() = historyRefused == today()
+
+    private val quoteTurn = Mutex()
+
+    /** Last price, previous close and open interest for any number of "EXCHANGE:SYMBOL" keys; what went wrong, or null. Read-only. */
+    suspend fun quotes(keys: List<String>, into: MutableMap<String, KiteQuote>): String? = attempt {
+        for (batch in keys.chunked(QUOTE_KEYS)) {
+            val path = "quote?" + batch.joinToString("&") { "i=" + java.net.URLEncoder.encode(it, "UTF-8") }
+            // Zerodha answers one quote request a second.
+            into += Kite.quotes(quoteTurn.withLock { delay(QUOTE_GAP_MS); get(path) })
+        }
+    }
+
+    @Volatile private var futuresDay = -1L
+    @Volatile private var futuresList = emptyMap<String, Map<String, String>>()
+
+    /** Futures contracts by underlying and expiry, from Kite's public list, read once a day; empty when it could not be. */
+    suspend fun futures(): Map<String, Map<String, String>> {
+        if (futuresDay != today()) attempt {
+            val read = Kite.futures(send(Request.Builder().url("$API/instruments/NFO")))
+            if (read.isNotEmpty()) { futuresList = read; futuresDay = today() }
+        }
+        return futuresList
+    }
 
     fun setKeys(key: String, secret: String) = prefs.edit().putString(API_KEY, key.filterNot(Char::isWhitespace)).putString(API_SECRET, secret.filterNot(Char::isWhitespace)).remove(TOKEN).apply().also { loginState.value = false; streamRefused = -1L; historyRefused = -1L; historyWorked = false }
 
@@ -365,6 +394,8 @@ class KiteRepository(
 
         /** Zerodha answers three history requests a second. */
         const val HISTORY_GAP_MS = 350L
+        const val QUOTE_GAP_MS = 1_000L
+        const val QUOTE_KEYS = 500
         const val WRONG_SECRET = "Zerodha says the API secret does not match this API key. Tap “Remove my Kite keys” below, then copy both again from the same app on developers.kite.trade."
         const val LOGIN_AGAIN = "Zerodha signed you out. Log in again."
         const val MAX_STREAMED = 500

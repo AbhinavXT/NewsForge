@@ -1,5 +1,7 @@
 package com.abhinavxt.newsforge.core.market
 
+import com.abhinavxt.newsforge.core.rank.MarketClock
+import java.time.LocalDate
 import java.util.Locale
 
 /**
@@ -27,7 +29,34 @@ data class FuturesOi(
     val oiChange: Long,
     val valueRupees: Double,
     val index: Boolean,
+    /** [openInterest] by expiry date (ISO), to compare a live figure over the same contracts. */
+    val expiryOi: Map<String, Long> = emptyMap(),
 ) {
+    /**
+     * Open-interest change in per cent for the session [session], against the session before.
+     *
+     * [fileDate] is the day these figures describe. When that is [session] itself the file's own
+     * comparison answers; when it is the session before, [live] (open interest now, by expiry, in
+     * shares like the file) is compared over the expiries not past on [session]. Null when they cannot
+     * be compared: an older file, a remaining expiry with no live figure, or none remaining.
+     */
+    fun oiChangePercentAt(fileDate: LocalDate, session: LocalDate, live: Map<String, Long>): Double? {
+        if (fileDate == session) return oiChangePercent
+        var previous = session.minusDays(1)
+        while (!MarketClock.isTradingDay(previous)) previous = previous.minusDays(1)
+        if (fileDate != previous || expiryOi.isEmpty()) return null
+        var before = 0L
+        var now = 0L
+        val today = session.toString()
+        for ((expiry, held) in expiryOi) {
+            // The broker drops an expired contract; the previous file still lists it.
+            if (expiry < today) continue
+            before += held
+            now += live[expiry] ?: return null
+        }
+        return if (before > 0 && now > 0) (now - before) * 100.0 / before else null
+    }
+
     val oiChangePercent: Double?
         get() = (openInterest - oiChange).takeIf { it > 0 }?.let { oiChange.toDouble() / it * 100.0 }
 
@@ -144,6 +173,7 @@ object Derivatives {
             var oi = 0L
             var change = 0L
             var value = 0.0
+            val byExpiry = HashMap<String, Long>()
         }
         val acc = HashMap<String, Acc>()
         var sessionDate: String? = null
@@ -158,10 +188,12 @@ object Derivatives {
             val name = f[symbol].trim().uppercase(Locale.US).takeIf { s -> s.isNotEmpty() } ?: continue
             if (sessionDate == null && date >= 0) sessionDate = f[date].trim().takeIf { d -> d.isNotEmpty() }
             val a = acc.getOrPut(name) { Acc(kind == "IDF") }
-            a.oi += f[oi].trim().toDoubleOrNull()?.toLong() ?: 0L
+            val held = f[oi].trim().toDoubleOrNull()?.toLong() ?: 0L
+            a.oi += held
             a.change += f[oiChange].trim().toDoubleOrNull()?.toLong() ?: 0L
             if (value >= 0) a.value += f[value].trim().toDoubleOrNull() ?: 0.0
             val exp = f[expiry].trim()
+            a.byExpiry[exp] = (a.byExpiry[exp] ?: 0L) + held
             // ISO dates compare as text; the nearest expiry carries the price.
             if (exp < a.nearExpiry) {
                 a.nearExpiry = exp
@@ -179,6 +211,7 @@ object Derivatives {
                 oiChange = a.change,
                 valueRupees = a.value,
                 index = a.index,
+                expiryOi = a.byExpiry,
             )
         }.toMap()
         return sessionDate to out

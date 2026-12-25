@@ -19,7 +19,7 @@ sealed interface Detail {
     /** The sector rollup. Carries nothing: it summarises the whole stored window. */
     data object Sectors : Detail
 
-    /** The desk's F&O order-block board. Carries nothing: there is one board. */
+    /** The F&O order-block board, scanned on this phone. Carries nothing: there is one board. */
     data object Board : Detail
 
     /** The on-phone screeners, market movers and index options. */

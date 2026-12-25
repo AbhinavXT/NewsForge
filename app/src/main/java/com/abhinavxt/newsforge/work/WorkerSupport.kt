@@ -13,6 +13,8 @@ import com.abhinavxt.newsforge.core.notify.NotificationPolicy
 import com.abhinavxt.newsforge.core.quote.PriceAlerts
 import com.abhinavxt.newsforge.data.DeskSyncResult
 import com.abhinavxt.newsforge.di.AppContainer
+import com.abhinavxt.newsforge.core.rank.MarketClock
+import com.abhinavxt.newsforge.core.rank.MarketPhase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 
@@ -248,13 +250,10 @@ internal suspend fun applyDeskSync(container: AppContainer, result: DeskSyncResu
         tolerate(TAG_DESK, "screens") { container.repository.applyScreens(result.screens) }
     }
     tolerate(TAG_DESK, "desk signals") { announce(container, result.stored) }
-    result.board?.let { board ->
-        tolerate(TAG_DESK, "board alerts") { announceBoard(container, board) }
-    }
 }
 
 /**
- * Rings for traps and reversals the desk's board flags on names you follow.
+ * Rings for traps and reversals the board flags on names you follow.
  *
  * Followed means the watchlist, which the desk's position snapshots keep in step with
  * what is held — so a holding is covered without a second list.
@@ -283,23 +282,18 @@ private suspend fun announceBoard(container: AppContainer, board: BoardSnapshot)
 }
 
 /**
- * Asks the desk for a fresh board, at most every [BOARD_REQUEST_MS], while the session
- * is open and something is followed.
- *
- * The board only travels when asked for. Without this the trap alerts would fire only
- * while someone had the Board screen open — exactly when they are least needed.
+ * Scans the followed F&O names while the session is open and rings for what it finds; the
+ * repository limits how often. Without this the trap alerts would fire only while someone had
+ * the Board screen open.
  */
-internal suspend fun requestBoard(container: AppContainer) {
-    val desk = container.deskPreferences
-    if (!desk.isConfigured) return
-    val now = System.currentTimeMillis()
-    if (now - desk.lastBoardRequestAt < BOARD_REQUEST_MS) return
-    if (container.repository.watchlistSymbols().isEmpty()) return
-    desk.lastBoardRequestAt = now
-    tolerate(TAG_DESK, "board request") { container.deskRepository.send(com.abhinavxt.newsforge.core.desk.Boards.COMMAND) }
+internal suspend fun scanFollowedBoard(container: AppContainer) {
+    if (!container.kiteRepository.checkLogin()) return
+    if (MarketClock.phase(System.currentTimeMillis()) != MarketPhase.OPEN) return
+    val followed = container.repository.watchlistSymbols().keys
+    if (followed.isEmpty()) return
+    val board = tolerate(TAG_DESK, "board scan") { container.boardRepository.scanFollowed(followed) } ?: return
+    tolerate(TAG_DESK, "board alerts") { announceBoard(container, board) }
 }
-
-private const val BOARD_REQUEST_MS: Long = 5L * 60 * 1000
 
 /**
  * Passes on the messages the desk marked urgent.

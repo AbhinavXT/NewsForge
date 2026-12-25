@@ -354,7 +354,8 @@ class MarketDataRepository(
     /**
      * The end-of-day derivatives files, at most every [FLAGS_GAP_MS]: the F&O bhavcopy
      * for futures open interest (a 1.4 MB zip), participant-wise open interest for the
-     * same session, and the latest bulk and block deal files.
+     * same session, and the latest bulk and block deal files. Without the futures file the
+     * next try is due after [FLAGS_RETRY_MS] instead.
      */
     suspend fun refreshDerivatives(force: Boolean = false) = withContext(Dispatchers.IO) {
         val held = derivativesState.value
@@ -376,7 +377,7 @@ class MarketDataRepository(
             futures = futures?.first?.second ?: held.futures,
             participants = participants ?: held.participants,
             bulkDeals = deals ?: held.bulkDeals,
-            fetchedAtMillis = clock(),
+            fetchedAtMillis = if (futures != null) clock() else clock() - FLAGS_GAP_MS + FLAGS_RETRY_MS,
         )
     }
 
@@ -455,6 +456,7 @@ class MarketDataRepository(
         val YYYYMMDD: java.time.format.DateTimeFormatter = java.time.format.DateTimeFormatter.BASIC_ISO_DATE
         const val MOOD_GAP_MS = 5L * 60 * 1000
         const val FLAGS_GAP_MS = 6L * 60 * 60 * 1000
+        const val FLAGS_RETRY_MS = 10L * 60 * 1000
         /** Up to this many bars fit in one ninety-day window. */
         const val TOP_UP_LIMIT = 50
         const val MEMBERS_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000

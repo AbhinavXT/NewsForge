@@ -1,7 +1,5 @@
 package com.abhinavxt.newsforge.data.net
 
-import com.abhinavxt.newsforge.core.desk.BoardSnapshot
-import com.abhinavxt.newsforge.core.desk.Boards
 import com.abhinavxt.newsforge.core.desk.Candles
 import com.abhinavxt.newsforge.core.desk.DeskMessage
 import com.abhinavxt.newsforge.core.desk.DeskPayload
@@ -105,10 +103,6 @@ object NtfyJson {
         flatten(body)?.let {
             com.abhinavxt.newsforge.core.desk.DeskSignals.fromFlat(it, messageId, receivedAtMillis)
         }.orEmpty()
-
-    /** Reads the desk's order-block board out of a message body; see [Boards]. */
-    fun parseBoard(body: String): BoardSnapshot? =
-        flatten(body)?.let { Boards.fromFlat(it) }
 
     private fun flatten(obj: JSONObject, prefix: String, into: MutableMap<String, String?>) {
         for (key in obj.keys()) {

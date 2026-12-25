@@ -703,14 +703,16 @@ fun NewsForgeRoot(
 
                     is Detail.Board -> {
                         val boardViewModel: BoardViewModel = viewModel(
-                            factory = BoardViewModel.factory(deskRepository, repository, deskPreferences),
+                            factory = BoardViewModel.factory(app.boardRepository, app.kiteRepository, repository),
                         )
                         val board by boardViewModel.uiState.collectAsStateWithLifecycle()
+                        // Each time it comes on screen, including back from signing in.
+                        LaunchedEffect(Unit) { boardViewModel.onShown() }
                         BoardScreen(
                             state = board,
                             onRefresh = boardViewModel::refresh,
                             onOpenSymbol = pushSymbol,
-                            onOpenSettings = { nav = Nav.selectTab(nav, Tab.SETTINGS) },
+                            onOpenZerodha = { nav = Nav.push(nav, Detail.Kite) },
                             onBack = { Nav.pop(nav)?.let { nav = it } },
                         )
                     }
