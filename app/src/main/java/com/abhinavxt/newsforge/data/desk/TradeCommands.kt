@@ -12,10 +12,7 @@ import com.abhinavxt.newsforge.core.desk.TradeAnswers
 import com.abhinavxt.newsforge.core.desk.lastClose
 import com.abhinavxt.newsforge.core.plan.LossLimit
 import com.abhinavxt.newsforge.core.plan.OpenRisk
-import com.abhinavxt.newsforge.core.plan.PaperAsk
 import com.abhinavxt.newsforge.core.plan.PaperBook
-import com.abhinavxt.newsforge.core.plan.PaperOrder
-import com.abhinavxt.newsforge.core.plan.PaperOrders
 import com.abhinavxt.newsforge.core.plan.PreTrade
 import com.abhinavxt.newsforge.core.quote.CandleInterval
 import com.abhinavxt.newsforge.core.rank.MarketClock
@@ -50,12 +47,32 @@ class TradeCommands(private val app: AppContainer) {
 
     private fun say(answer: DeskAnswer) = DeskReply.Say(answer)
 
-    private suspend fun mark(symbol: String): Mark = lookup.price(symbol).let { Mark(it.last, it.source, it.atMillis) }
+    private suspend fun mark(symbol: String): Mark = lookup.price(symbol).let { Mark(it.last, it.source, it.atMillis, it.quote) }
 
     private suspend fun markOrNull(symbol: String): Mark? = try { mark(symbol) } catch (e: DeskProblem) { null }
 
-    private suspend fun marks(symbols: Collection<String>): Map<String, Mark> =
-        symbols.distinct().take(MOST_PRICED).mapNotNull { s -> markOrNull(s)?.let { s to it } }.toMap()
+    /** One ask for all of them, then the quotes on hand; else the last stored close. */
+    private suspend fun marks(symbols: Collection<String>): Map<String, Mark> {
+        val wanted = symbols.distinct()
+        val now = System.currentTimeMillis()
+        val open = MarketClock.phase(now) == MarketPhase.OPEN
+        if (open && wanted.isNotEmpty()) askLiveQuotes(app, wanted.take(MOST_ASKED))
+        val session = day(sessionMillis(now))
+        val bars = app.candleRepository.dailySeries(wanted, finalOnly = true).first()
+        return wanted.mapNotNull { symbol ->
+            val quote = app.quoteRepository.quotes().value[symbol]
+            val last = quote?.ltp
+            val at = quote?.timestampMillis
+            val mark = if (last != null && at != null && day(at) >= session) {
+                Mark(last, if (quote.isDelayed) "NSE" else "Zerodha", at, quote)
+            } else {
+                lastClose(bars[symbol.uppercase()].orEmpty(), now)?.let { (close, closedAt) -> Mark(close, "last close", closedAt) }
+            }
+            mark?.let { symbol to it }
+        }.toMap()
+    }
+
+    private fun sessionMillis(now: Long) = if (MarketClock.phase(now) == MarketPhase.OPEN) now else MarketClock.lastCloseMillis(now)
 
     private suspend fun size(line: DeskLine.Run): DeskReply {
         val ask = TradeAnswers.size(line.args, line.command.usage)
@@ -112,7 +129,7 @@ class TradeCommands(private val app: AppContainer) {
     private suspend fun journal(line: DeskLine.Run): DeskReply {
         val entries = trading.journal.value
         val word = line.args.firstOrNull()
-        if (line.args.size > 1) throw DeskProblem(line.command.usage)
+        if (line.args.size > 1 || word?.contains('=') == true) throw DeskProblem(line.command.usage)
         return say(
             when (word?.lowercase()) {
                 null -> {
@@ -136,7 +153,7 @@ class TradeCommands(private val app: AppContainer) {
         val (startCash, trades) = paperBook.book.value
         val rest = line.args.drop(1)
         val word = line.args.firstOrNull()?.lowercase()
-        if (word in setOf("orders", "stats") && rest.isNotEmpty()) throw DeskProblem(line.command.usage)
+        if (word in setOf("orders", "stats", "fill", "queue")) TradeAnswers.noArgs(rest, line.command.usage)
         return when (word) {
             null -> say(TradeAnswers.paper(startCash, trades, marks(trades.filter { it.open && !it.pending }.map { it.symbol })))
             "orders" -> say(TradeAnswers.paperOrders(trades))
@@ -153,20 +170,9 @@ class TradeCommands(private val app: AppContainer) {
         val mark = mark(symbol)
         return DeskReply.Change {
             ending(TradeAnswers.NOT_CHANGED) {
-                val now = System.currentTimeMillis()
                 val (startCash, trades) = paperBook.book.value
+                val trade = TradeAnswers.newTrade(startCash, trades, new, symbol, mark, trading.current().riskRupees, System.currentTimeMillis())
                 val cash = PaperBook.stats(startCash, trades, emptyMap()).cash
-                var id = now
-                while (trades.any { it.id == id }) id++
-                // An old close cannot fill a market order, so with no live price it only waits.
-                val open = MarketClock.phase(now) == MarketPhase.OPEN && mark.source != "last close"
-                val ask = PaperAsk(symbol, new.long, mark.last, new.quantity, new.stop, new.target, new.limit, new.trail, new.intraday)
-                val order = PaperOrders.place(ask, cash, PaperOrders.riskRupees(trading.current().riskRupees), open, now)
-                val trade = when (order) {
-                    is PaperOrder.Bad -> throw DeskProblem(order.why)
-                    is PaperOrder.Ok -> order.trade.copy(id = id)
-                }
-                TradeAnswers.checkRepeat(trades, trade)
                 paperBook.open(trade)
                 TradeAnswers.placed(trade, cash - trade.cost, mark)
             }
@@ -181,76 +187,66 @@ class TradeCommands(private val app: AppContainer) {
         val mark = if (target.pending) null else markOrNull(target.symbol)
         return DeskReply.Change {
             ending(TradeAnswers.NOT_CHANGED) {
-                val t = TradeAnswers.paperTarget(paperBook.book.value.second, "t${target.id}")
-                if (quantity != null && (t.pending || quantity > t.quantity)) {
-                    throw DeskProblem(if (t.pending) "A waiting order is cancelled whole; leave out qty=." else "Only ${t.quantity} shares are open.")
-                }
+                val now = System.currentTimeMillis()
+                val (t, shares) = TradeAnswers.paperExit(paperBook.book.value.second, target.id, quantity, mark, now)
                 if (t.pending) {
                     paperBook.delete(t.id)
                     TradeAnswers.cancelled(t)
                 } else {
-                    val now = System.currentTimeMillis()
-                    if (MarketClock.phase(now) != MarketPhase.OPEN) throw DeskProblem("The market is shut.")
-                    val price = mark?.takeIf { it.source != "last close" } ?: throw DeskProblem("No live price for ${t.symbol}.")
-                    val shares = quantity ?: t.quantity
-                    paperBook.close(t.id, shares, price.last, now)
-                    TradeAnswers.paperClosed(t, shares, price, now)
+                    // paperExit has refused a filled trade without a price.
+                    paperBook.close(t.id, shares, mark!!.last, now)
+                    TradeAnswers.paperClosed(t, shares, mark, now)
                 }
             }
         }
     }
 
     private suspend fun portfolio(line: DeskLine.Run): DeskReply {
+        TradeAnswers.noArgs(line.args, line.command.usage)
         val kite = app.kiteRepository
         val signedIn = kite.checkLogin()
-        val failed = if (signedIn) kite.refresh() else null
+        val started = System.currentTimeMillis()
+        val failed = if (signedIn) kite.readAccount() else null
         val account = kite.account.value.takeIf { signedIn }
         val stored = app.holdingsRepository.holdings.value
-        val symbols = account?.holdings?.map { it.symbol } ?: stored.map { it.symbol }
+        val marks = marks(account?.holdings?.map { it.symbol } ?: stored.map { it.symbol })
         val now = System.currentTimeMillis()
-        val open = MarketClock.phase(now) == MarketPhase.OPEN
-        if (open) askLiveQuotes(app, symbols.distinct().take(MOST_PRICED))
-        // Today's move counts only from a quote of this session.
-        val session = day(if (open) now else MarketClock.lastCloseMillis(now))
-        fun quote(symbol: String) = app.quoteRepository.quotes().value[symbol]?.takeIf { q -> q.timestampMillis?.let { day(it) >= session } == true }
+        // The day's move counts only from a quote of the session.
+        fun change(symbol: String) = marks[symbol]?.quote?.changePercent
 
         if (account != null) {
             val held = account.holdings.map {
-                Held(it.symbol, it.quantity.toDouble(), it.averagePrice.takeIf { a -> a > 0 }, it.lastPrice, quote(it.symbol)?.changePercent)
+                Held(it.symbol, it.quantity.toDouble(), it.averagePrice.takeIf { a -> a > 0 }, it.lastPrice, change(it.symbol))
             }
-            val note = "From Zerodha, read ${TradeAnswers.time(account.atMillis)}." +
-                failed?.let { " It could not be read just now: $it" }.orEmpty()
-            return say(TradeAnswers.portfolio(held, account.positions, account.free, note))
+            val note = TradeAnswers.accountNote(account.atMillis, started, failed)
+            return say(TradeAnswers.portfolio(held, account.positions, account.free, note, sessionMillis(now), now))
         }
-        // One read for all, finished bars only; no request per holding, so each close is shown with its date.
-        val bars = app.candleRepository.dailySeries(symbols, finalOnly = true).first()
-        var oldest: Long? = null
         val held = stored.map { h ->
-            val q = quote(h.symbol)
-            val close = if (q?.ltp != null) null else lastClose(bars[h.symbol.uppercase()].orEmpty(), now)
-            val at = if (q?.ltp != null) q.timestampMillis else close?.second
-            if (at != null) oldest = minOf(at, oldest ?: at)
-            Held(h.symbol, h.quantity ?: 0.0, h.averagePrice, q?.ltp ?: close?.first, q?.changePercent, close?.second)
+            val m = marks[h.symbol]
+            Held(h.symbol, h.quantity, h.averagePrice, m?.last, change(h.symbol), m?.atMillis?.takeIf { m.quote == null })
         }
         val why = when {
             !kite.hasKeys -> "Zerodha is not connected, so these are the holdings on the phone."
             !signedIn -> "Zerodha signed you out. This is the copy kept on the phone."
             else -> "Zerodha could not be read${failed?.let { ": $it" }.orEmpty()}. This is the copy kept on the phone."
         }
-        val age = oldest?.let { " Oldest price: ${TradeAnswers.time(it)}." }.orEmpty()
-        return say(TradeAnswers.portfolio(held, emptyList(), null, why + age))
+        val age = marks.values.mapNotNull { it.atMillis }.minOrNull()?.let { " Oldest price: ${TradeAnswers.time(it)}." }.orEmpty()
+        return say(TradeAnswers.portfolio(held, emptyList(), null, why + age, sessionMillis(now), now))
     }
 
     private suspend fun sips(line: DeskLine.Run): DeskReply {
+        TradeAnswers.noArgs(line.args, line.command.usage)
         val kite = app.kiteRepository
         if (!kite.checkLogin()) throw DeskProblem("SIPs come from Zerodha. Log in first.")
-        val failed = kite.refresh()
+        val started = System.currentTimeMillis()
+        val failed = kite.readAccount()
         val account = kite.account.value ?: throw DeskProblem("Zerodha could not be read${failed?.let { ": $it" } ?: "."}")
-        val note = failed?.let { "Read ${TradeAnswers.time(account.atMillis)}; it could not be read just now." }
+        val note = failed?.takeIf { account.atMillis < started }?.let { "Read ${TradeAnswers.time(account.atMillis)}; it could not be read just now." }
         return say(TradeAnswers.sips(account.sips, note))
     }
 
     private suspend fun auto(line: DeskLine.Run): DeskReply {
+        TradeAnswers.noArgs(line.args, line.command.usage)
         app.autoTrader.show()
         return say(TradeAnswers.auto(app.autoTrader.page.value))
     }
@@ -258,6 +254,6 @@ class TradeCommands(private val app: AppContainer) {
     private fun day(millis: Long) = Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate()
 
     private companion object {
-        const val MOST_PRICED = 30
+        const val MOST_ASKED = 30
     }
 }

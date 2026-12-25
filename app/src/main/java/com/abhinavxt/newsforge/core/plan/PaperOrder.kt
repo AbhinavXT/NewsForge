@@ -1,6 +1,6 @@
 package com.abhinavxt.newsforge.core.plan
 
-import com.abhinavxt.newsforge.core.quote.PriceAlerts
+import java.util.Locale
 
 /** A paper order as asked for; [price] is the last trade it was worked out from. */
 data class PaperAsk(
@@ -22,6 +22,9 @@ sealed interface PaperOrder {
     data class Bad(val why: String) : PaperOrder
 }
 
+/** A price to the paisa at any size, as a typed or stored level has to be read back. */
+fun exactRupees(v: Double): String = "₹" + String.format(Locale.US, "%,.2f", v)
+
 /** The rules for opening a paper trade, shared by the Paper screen and the Desk. */
 object PaperOrders {
 
@@ -34,7 +37,7 @@ object PaperOrders {
         val entry = entry(ask.price, ask.long, ask.limit)
         val shares = ask.quantity ?: PaperBook.sizeFor(entry, ask.stop, riskRupees, cash)
         val side = if (ask.long) "buy" else "short"
-        val rupees = PriceAlerts.rupees(entry)
+        val rupees = exactRupees(entry)
         return when {
             shares <= 0 -> PaperOrder.Bad("Not a single share fits that.")
             !(shares * entry <= cash) -> PaperOrder.Bad("Not enough cash: that takes ${PaperBook.rupees(shares * entry)} of ${PaperBook.rupees(cash)}.")

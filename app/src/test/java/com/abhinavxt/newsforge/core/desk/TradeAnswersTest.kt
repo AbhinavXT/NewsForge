@@ -4,6 +4,7 @@ import com.abhinavxt.newsforge.core.auto.AutoPageState
 import com.abhinavxt.newsforge.core.kite.KiteSip
 import com.abhinavxt.newsforge.core.plan.Journal
 import com.abhinavxt.newsforge.core.plan.JournalEntry
+import com.abhinavxt.newsforge.core.plan.PaperBook
 import com.abhinavxt.newsforge.core.plan.PaperTrade
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -90,8 +91,6 @@ class TradeAnswersTest {
         val t = PaperTrade(1_000_054_321L, "BEL", true, 100, 405.2, 398.0, null, now)
         val placed = TradeAnswers.placed(t, 459_480.0, Mark(405.0, "NSE", now)).text
         assertTrue(placed, "Paper bought 100 BEL" in placed && "target none" in placed && "no order was placed" in placed)
-        assertTrue("minute" in refusal { TradeAnswers.checkRepeat(listOf(t), t.copy(id = 2, openedAtMillis = now + 5_000)) })
-        TradeAnswers.checkRepeat(listOf(t), t.copy(id = 2, openedAtMillis = now + 61_000))
         assertEquals(t, TradeAnswers.paperTarget(listOf(t), "t54321"))
         assertTrue("already closed" in refusal { TradeAnswers.paperTarget(listOf(t.copy(exit = 410.0)), "BEL") })
         val closed = TradeAnswers.paperClosed(t, 40, Mark(420.0, "Zerodha", now), now).text
@@ -104,13 +103,78 @@ class TradeAnswersTest {
     @Test fun `portfolio and sips are private and say where they came from`() {
         assertTrue(DeskCommand.PORTFOLIO.private && DeskCommand.SIPS.private)
         val text = TradeAnswers.portfolio(
-            listOf(Held("BEL", 10.0, 300.0, 400.0, 1.0), Held("TCS", 1.0, 3000.0, null, null)), emptyList(), 5000.0, "Copy.",
+            listOf(Held("BEL", 10.0, 300.0, 400.0, 1.0), Held("TCS", 1.0, 3000.0, null, null)), emptyList(), 5000.0, "Copy.", now, now,
         ).text
-        assertTrue(text, "Holdings worth ₹4,000" in text && "Since bought +₹1,000" in text && "1 without a price" in text && text.endsWith("Copy."))
-        val old = TradeAnswers.portfolio(listOf(Held("BEL", 10.0, 300.0, 400.0, null, now)), emptyList(), null, "Copy.").text
+        assertTrue(text, "Holdings worth ₹4,000" in text && "Since bought +₹1,000" in text && "No price read, so not counted: TCS" in text && "Today +₹" in text && text.endsWith("Copy."))
+        val old = TradeAnswers.portfolio(listOf(Held("BEL", 10.0, 300.0, 400.0, null, now)), emptyList(), null, "Copy.", now, now).text
         assertTrue(old, "close of 25 Dec" in old && "1 valued at a stored close of 25 Dec" in old)
         assertTrue("mutual-fund access" in TradeAnswers.sips(emptyList(), null).text)
         assertTrue("paused" in TradeAnswers.sips(listOf(KiteSip("Fund", 5000.0, null, "monthly", false)), null).text)
         assertEquals("The auto trader has not been started.", TradeAnswers.auto(AutoPageState(null)).text)
+    }
+
+    // Wednesday 24 Dec 2025, 11:00 IST: the market is open.
+    private val session = 1_766_554_200_000L
+    private val buy = PaperNew(true, "BEL", 10, 390.0, null, null, null, false)
+
+    private fun quoted(at: Long, last: Double = 400.0) = Mark(last, "Zerodha", at, DeskPayload("BEL", DeskPayload.KIND_QUOTE, at, ltp = last))
+
+    @Test fun `an old price fills nothing`() {
+        val old = quoted(session - 3 * 3_600_000)
+        assertTrue("too old" in refusal { TradeAnswers.newTrade(1e6, emptyList(), buy, "BEL", old, 2000.0, session) })
+        // A limit waits for its own price.
+        assertTrue(TradeAnswers.newTrade(1e6, emptyList(), buy.copy(limit = 395.0), "BEL", old, 2000.0, session).pending)
+        val t = TradeAnswers.newTrade(1e6, emptyList(), buy, "BEL", quoted(session), 2000.0, session)
+        assertTrue("too old" in refusal { TradeAnswers.paperExit(listOf(t), t.id, null, old, session) })
+    }
+
+    @Test fun `a second market order is refused although the price moved`() {
+        val t = TradeAnswers.newTrade(1e6, emptyList(), buy, "BEL", quoted(session), 2000.0, session)
+        val later = quoted(session + 5_000, 400.5)
+        assertTrue("minute" in refusal { TradeAnswers.newTrade(1e6, listOf(t), buy, "BEL", later, 2000.0, session + 5_000) })
+        val sized = buy.copy(quantity = null)
+        assertTrue("minute" in refusal { TradeAnswers.newTrade(1e6, listOf(t), sized, "BEL", later, 2000.0, session + 5_000) })
+        TradeAnswers.newTrade(1e6, listOf(t), buy.copy(stop = 385.0), "BEL", later, 2000.0, session + 5_000)
+        TradeAnswers.newTrade(1e6, listOf(t), buy, "BEL", quoted(session + 61_000), 2000.0, session + 61_000)
+    }
+
+    @Test fun `the same part is not closed twice within a minute`() {
+        val t = PaperTrade(1L, "BEL", true, 100, 400.0, 390.0, null, session - 3_600_000)
+        val after = PaperBook.close(listOf(t), 1L, 40, 410.0, session)
+        val again = refusal { TradeAnswers.paperExit(after, 1L, 40, quoted(session + 5_000), session + 5_000) }
+        assertTrue(again, "40 BEL were closed" in again)
+        assertEquals(30, TradeAnswers.paperExit(after, 1L, 30, quoted(session + 5_000), session + 5_000).second)
+        assertEquals(40, TradeAnswers.paperExit(after, 1L, 40, quoted(session + 61_000), session + 61_000).second)
+    }
+
+    @Test fun `words not understood and repeated options are refused`() {
+        assertTrue("twice" in refusal { TradeAnswers.log(words("buy BEL 405 sl=398 sl=390"), usage) })
+        assertTrue("twice" in refusal { TradeAnswers.size(words("BEL 412 entry=400"), usage) })
+        assertTrue("twice" in refusal { TradeAnswers.paperNew(true, words("BEL qty=1 intraday intraday"), usage) })
+        assertTrue(usage in refusal { TradeAnswers.paperClose(words("BEL half"), usage) })
+        assertTrue(usage in refusal { TradeAnswers.close(words("BEL 419 now"), usage) })
+        assertTrue(usage in refusal { TradeAnswers.noArgs(words("all"), usage) })
+    }
+
+    @Test fun `a decimal comma is not a number anywhere`() {
+        listOf<() -> Unit>(
+            { TradeAnswers.size(words("BEL entry=412 sl=405,5"), usage) },
+            { TradeAnswers.size(words("BEL 412 405,5"), usage) },
+            { TradeAnswers.log(words("buy BEL 410 sl=405,5"), usage) },
+            { TradeAnswers.close(words("BEL 405,5"), usage) },
+            { TradeAnswers.paperNew(true, words("BEL qty=1 limit=405,5"), usage) },
+            { TradeAnswers.paperClose(words("BEL qty=4,5"), usage) },
+        ).forEach { assertTrue("not a number" in refusal(it)) }
+    }
+
+    @Test fun `prices keep their paise, dates their year, and old figures their day`() {
+        assertTrue("₹2,412.35" in TradeAnswers.closed(open.copy(entry = 2412.35, stop = 2400.0), 2450.0).text)
+        val lastYear = open.copy(id = 2L, exit = 410.0, closedAtMillis = session - 365L * 86_400_000)
+        assertTrue("Nothing closed today." in TradeAnswers.journal(listOf(lastYear), emptyMap(), null, session).text)
+        val held = listOf(Held("BEL", 10.0, 300.0, 400.0, 1.0), Held("TCS", null, null, 3000.0, 1.0))
+        val text = TradeAnswers.portfolio(held, emptyList(), null, "Copy.", session, session + 2 * 86_400_000L).text
+        assertTrue(text, "On 24 Dec +" in text && "1 stocks" in text && "No quantity, so not counted: TCS." in text)
+        assertEquals(false, "could not" in TradeAnswers.accountNote(session + 1, session, "timeout"))
+        assertTrue("could not" in TradeAnswers.accountNote(session - 1, session, "timeout"))
     }
 }

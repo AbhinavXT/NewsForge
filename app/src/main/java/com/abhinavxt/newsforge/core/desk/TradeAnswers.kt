@@ -9,15 +9,19 @@ import com.abhinavxt.newsforge.core.plan.JournalAnalytics
 import com.abhinavxt.newsforge.core.plan.JournalEntry
 import com.abhinavxt.newsforge.core.plan.LossLimit
 import com.abhinavxt.newsforge.core.plan.OpenRisk
+import com.abhinavxt.newsforge.core.plan.PaperAsk
 import com.abhinavxt.newsforge.core.plan.PaperBook
+import com.abhinavxt.newsforge.core.plan.PaperOrder
+import com.abhinavxt.newsforge.core.plan.PaperOrders
 import com.abhinavxt.newsforge.core.plan.PaperTrade
 import com.abhinavxt.newsforge.core.plan.PlanInputs
 import com.abhinavxt.newsforge.core.plan.PreTrade
 import com.abhinavxt.newsforge.core.plan.StopBasis
 import com.abhinavxt.newsforge.core.plan.TradePlan
 import com.abhinavxt.newsforge.core.plan.TradePlans
-import com.abhinavxt.newsforge.core.quote.PriceAlerts
+import com.abhinavxt.newsforge.core.plan.exactRupees
 import com.abhinavxt.newsforge.core.rank.MarketClock
+import com.abhinavxt.newsforge.core.rank.MarketPhase
 import com.abhinavxt.newsforge.core.research.Holding
 import com.abhinavxt.newsforge.core.research.HoldingView
 import com.abhinavxt.newsforge.core.research.Holdings
@@ -27,7 +31,11 @@ import java.util.Locale
 import kotlin.math.abs
 
 /** A price and where it came from, so an answer can say how old it is. */
-data class Mark(val last: Double, val source: String, val atMillis: Long?)
+data class Mark(
+    val last: Double, val source: String, val atMillis: Long?,
+    /** Null for a stored close. */
+    val quote: DeskPayload? = null,
+)
 
 data class SizeAsk(val word: String?, val entry: Double?, val stop: Double?, val risk: Double?)
 
@@ -40,7 +48,7 @@ data class PaperNew(
 
 /** Holdings as shown by `portfolio`; [changePercent] is null without a price from this session. */
 data class Held(
-    val symbol: String, val quantity: Double, val average: Double?, val last: Double?, val changePercent: Double?,
+    val symbol: String, val quantity: Double?, val average: Double?, val last: Double?, val changePercent: Double?,
     /** When [last] is a stored close rather than a current price. */
     val closedAt: Long? = null,
 )
@@ -53,6 +61,7 @@ object TradeAnswers {
     /** Further than this from the market, a typed entry or exit is taken for a slip. */
     private const val SLIP = 0.2
     private const val ID_DIGITS = 5
+    private const val REPEAT_MILLIS = 60_000L
     private const val LINES = 8
 
     private val DAY = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
@@ -60,8 +69,9 @@ object TradeAnswers {
 
     fun day(millis: Long): String = DAY.format(Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE))
     fun time(millis: Long): String = TIME.format(Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE))
+    private fun date(millis: Long) = Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate()
 
-    private fun price(v: Double) = PriceAlerts.rupees(v)
+    private fun price(v: Double) = exactRupees(v)
     private fun money(v: Double) = PaperBook.rupees(v)
     private fun signed(v: Double) = (if (v > 0) "+" else "") + money(v)
     private fun r(v: Double) = String.format(Locale.US, "%+.1fR", v)
@@ -77,13 +87,18 @@ object TradeAnswers {
 
     // ---- Reading the line ----
 
-    private fun read(args: List<String>, vararg keys: String): DeskOptions {
+    /** For the commands that take nothing after their name. */
+    fun noArgs(args: List<String>, usage: String) = stray(args, 0, usage)
+
+    private fun read(args: List<String>, usage: String, vararg keys: String): DeskOptions {
         val options = DeskCommands.options(args)
+        args.filter { it.indexOf('=') > 0 }.groupingBy { it.substringBefore('=').lowercase(Locale.ROOT) }.eachCount()
+            .entries.firstOrNull { it.value > 1 }?.let { throw DeskProblem("${it.key}= is given twice. $usage") }
         val odd = options.named.keys.firstOrNull { it !in keys }
         if (odd != null) {
             if (odd == "reason") throw DeskProblem("The journal keeps no reason; add a note on the Journal screen.")
             val takes = if (keys.isEmpty()) "nothing with =" else keys.joinToString { "$it=" }
-            throw DeskProblem("This does not take $odd=. It takes $takes.")
+            throw DeskProblem("This does not take $odd=. It takes $takes. $usage")
         }
         return options
     }
@@ -104,8 +119,9 @@ object TradeAnswers {
     }
 
     fun size(args: List<String>, usage: String): SizeAsk {
-        val o = read(args, "entry", "sl", "risk")
+        val o = read(args, usage, "entry", "sl", "risk")
         stray(o.words, 3, usage)
+        if ("entry" in o.named && o.words.size > 1 || "sl" in o.named && o.words.size > 2) throw DeskProblem("A figure is given twice. $usage")
         return SizeAsk(
             o.words.getOrNull(0),
             o.positive("entry") ?: o.words.getOrNull(1)?.let { typed("entry", it) },
@@ -115,7 +131,7 @@ object TradeAnswers {
     }
 
     fun log(args: List<String>, usage: String): LogAsk {
-        val o = read(args, "sl", "qty", "tag", "target")
+        val o = read(args, usage, "sl", "qty", "tag", "target")
         stray(o.words, 3, usage)
         val side = o.words.getOrNull(0)?.lowercase(Locale.ROOT)
         if (o.words.size < 3 || (side != "buy" && side != "sell")) throw DeskProblem(usage)
@@ -137,7 +153,7 @@ object TradeAnswers {
 
     /** `close SYM|ID PRICE`. */
     fun close(args: List<String>, usage: String): Pair<String, Double> {
-        val o = read(args)
+        val o = read(args, usage)
         stray(o.words, 2, usage)
         if (o.words.size < 2) throw DeskProblem(usage)
         return o.words[0] to typed("price", o.words[1])
@@ -145,8 +161,9 @@ object TradeAnswers {
 
     /** `paper buy|sell SYM …`, without the first word. */
     fun paperNew(long: Boolean, args: List<String>, usage: String): PaperNew {
-        val o = read(args, "qty", "sl", "target", "limit", "trail")
+        val o = read(args, usage, "qty", "sl", "target", "limit", "trail")
         val intraday = o.words.any { it.equals("intraday", ignoreCase = true) }
+        if (o.words.count { it.equals("intraday", ignoreCase = true) } > 1) throw DeskProblem("intraday is given twice. $usage")
         val words = o.words.filterNot { it.equals("intraday", ignoreCase = true) }
         stray(words, 1, usage)
         val quantity = o.shares()
@@ -157,7 +174,7 @@ object TradeAnswers {
 
     /** `paper close SYM|ID [qty=]`, without the first word. */
     fun paperClose(args: List<String>, usage: String): Pair<String, Int?> {
-        val o = read(args, "qty")
+        val o = read(args, usage, "qty")
         stray(o.words, 1, usage)
         return (o.words.firstOrNull() ?: throw DeskProblem(usage)) to o.shares()
     }
@@ -276,7 +293,7 @@ object TradeAnswers {
     fun journal(entries: List<JournalEntry>, marks: Map<String, Mark>, risk: OpenRisk?, nowMillis: Long): DeskAnswer {
         if (entries.isEmpty()) return DeskAnswer("No trades logged.")
         val open = entries.filter { it.open }.sortedByDescending { it.openedAtMillis }
-        val closedToday = entries.any { e -> e.closedAtMillis?.let { day(it) == day(nowMillis) } == true }
+        val closedToday = entries.any { e -> e.closedAtMillis?.let { date(it) == date(nowMillis) } == true }
         val lines = buildList {
             add(if (open.isEmpty()) "No open trades. `journal stats` has the results." else "${open.size} open in your journal.")
             addAll(capped(open.map { tradeLine(it, marks[it.symbol]) }))
@@ -379,13 +396,63 @@ object TradeAnswers {
         )
     }
 
-    /** A second send of the same order within a minute. */
-    fun checkRepeat(trades: List<PaperTrade>, t: PaperTrade) {
+    /**
+     * A second send of the same order within a minute. The price moves between the two, so it is left out,
+     * and so are shares sized from the risk, which move with it.
+     */
+    private fun checkRepeat(trades: List<PaperTrade>, t: PaperTrade, typedShares: Int?) {
         val same = trades.any {
-            it.symbol == t.symbol && it.long == t.long && it.quantity == t.quantity && abs(it.entry - t.entry) < 1e-9 &&
-                t.openedAtMillis - it.openedAtMillis < 60_000
+            it.symbol == t.symbol && it.long == t.long && it.limit == t.limit && it.firstStop == t.firstStop &&
+                (typedShares == null || it.quantity == typedShares) && t.openedAtMillis - it.openedAtMillis < REPEAT_MILLIS
         }
         if (same) throw DeskProblem("The same order went in less than a minute ago.")
+    }
+
+    private fun checkFresh(symbol: String, mark: Mark, now: Long) {
+        if (mark.quote?.isStale(now) == true) {
+            throw DeskProblem("The price of $symbol, ${stamped(mark)}, is too old to trade on. Send it again for a newer one.")
+        }
+    }
+
+    /** The paper trade to open, with its cash and price checked as they stand at [now]. */
+    fun newTrade(
+        startCash: Double, trades: List<PaperTrade>, new: PaperNew, symbol: String, mark: Mark, riskSetting: Double, now: Long,
+    ): PaperTrade {
+        val session = MarketClock.phase(now) == MarketPhase.OPEN
+        // A limit waits for its own price; a market order fills at this one.
+        if (session && new.limit == null) checkFresh(symbol, mark, now)
+        val ask = PaperAsk(symbol, new.long, mark.last, new.quantity, new.stop, new.target, new.limit, new.trail, new.intraday)
+        val cash = PaperBook.stats(startCash, trades, emptyMap()).cash
+        // An old close cannot fill a market order, so with no live price it only waits.
+        val order = PaperOrders.place(ask, cash, PaperOrders.riskRupees(riskSetting), session && mark.source != "last close", now)
+        val trade = when (order) {
+            is PaperOrder.Bad -> throw DeskProblem(order.why)
+            is PaperOrder.Ok -> order.trade
+        }
+        checkRepeat(trades, trade, new.quantity)
+        var id = now
+        while (trades.any { it.id == id }) id++
+        return trade.copy(id = id)
+    }
+
+    /** The trade `paper close` acts on and how many of its shares; a waiting order is cancelled whole. */
+    fun paperExit(trades: List<PaperTrade>, id: Long, quantity: Int?, mark: Mark?, now: Long): Pair<PaperTrade, Int> {
+        val t = trades.firstOrNull { it.id == id && it.open } ?: throw DeskProblem("That paper trade is already closed.")
+        if (t.pending) {
+            if (quantity != null) throw DeskProblem("A waiting order is cancelled whole; leave out qty=.")
+            return t to t.quantity
+        }
+        // A part closed by hand is filed as its own trade, with the same opening.
+        trades.firstOrNull {
+            quantity != null && it.quantity == quantity && it.symbol == t.symbol && it.long == t.long &&
+                it.openedAtMillis == t.openedAtMillis && it.entry == t.entry &&
+                it.closedAtMillis?.let { at -> now - at < REPEAT_MILLIS } == true
+        }?.let { throw DeskProblem("${it.quantity} ${it.symbol} were closed at ${price(it.exit!!)} on ${time(it.closedAtMillis!!)}, less than a minute ago.") }
+        if (quantity != null && quantity > t.quantity) throw DeskProblem("Only ${t.quantity} shares are open.")
+        if (MarketClock.phase(now) != MarketPhase.OPEN) throw DeskProblem("The market is shut.")
+        if (mark == null || mark.source == "last close") throw DeskProblem("No live price for ${t.symbol}.")
+        checkFresh(t.symbol, mark, now)
+        return t to (quantity ?: t.quantity)
     }
 
     fun placed(t: PaperTrade, cashLeft: Double, mark: Mark): DeskAnswer {
@@ -426,20 +493,32 @@ object TradeAnswers {
 
     // ---- portfolio, sips, auto ----
 
-    /** [note] says where the figures came from and why, when they are not fresh from Zerodha. */
-    fun portfolio(held: List<Held>, positions: List<KitePosition>, free: Double?, note: String): DeskAnswer {
+    /** Says a read failed only when what is shown is older than this send, which began at [startedAt]. */
+    fun accountNote(atMillis: Long, startedAt: Long, failed: String?): String =
+        "From Zerodha, read ${time(atMillis)}." +
+            failed?.takeIf { atMillis < startedAt }?.let { " It could not be read just now: $it" }.orEmpty()
+
+    /**
+     * [note] says where the figures came from and why, when they are not fresh from Zerodha.
+     * [sessionMillis] is in the session the day's move belongs to.
+     */
+    fun portfolio(
+        held: List<Held>, positions: List<KitePosition>, free: Double?, note: String, sessionMillis: Long, nowMillis: Long,
+    ): DeskAnswer {
         val open = positions.filter { it.quantity != 0 }
         if (held.isEmpty() && open.isEmpty()) return DeskAnswer("No holdings.\n$note")
-        val views = held.map { HoldingView(Holding(it.symbol, it.quantity, it.average), it.last, it.changePercent, null) }
+        val views = held.filter { it.quantity != null }
+            .map { HoldingView(Holding(it.symbol, it.quantity, it.average), it.last, it.changePercent, null) }
         val health = Holdings.health(views)
         val valued = views.filter { it.value != null }.sortedByDescending { it.value }
         val dayOf = views.count { it.dayPnl != null }
         val lines = buildList {
-            health.value?.let { add("Holdings worth ${money(it)}, ${held.size} stocks.") }
-            health.dayPnl?.let { add("Today ${signed(it)}" + if (dayOf < held.size) " over the $dayOf with a price from today." else ".") }
+            health.value?.let { add("Holdings worth ${money(it)}, ${valued.size} stocks.") }
+            val session = if (date(sessionMillis) == date(nowMillis)) "Today" else "On ${day(sessionMillis)}"
+            health.dayPnl?.let { add("$session ${signed(it)}" + if (dayOf < valued.size) " over the $dayOf with a price from then." else ".") }
             health.pnl?.let { add("Since bought ${signed(it)}" + health.pnlPercent?.let { p -> " (${percent(p)})" }.orEmpty() + ".") }
             val total = health.value ?: 0.0
-            val closes = held.mapNotNull { h -> h.closedAt?.let { h.symbol to it } }.toMap()
+            val closes = held.filter { h -> valued.any { it.symbol == h.symbol } }.mapNotNull { h -> h.closedAt?.let { h.symbol to it } }.toMap()
             addAll(valued.take(5).map { v ->
                 "${v.symbol} ${money(v.value!!)}" + (if (total > 0) String.format(Locale.US, " (%.0f%%)", v.value!! / total * 100) else "") +
                     closes[v.symbol]?.let { ", close of ${day(it)}" }.orEmpty()
@@ -448,8 +527,11 @@ object TradeAnswers {
                 val (from, to) = day(closes.values.min()) to day(closes.values.max())
                 add("${closes.size} valued at a stored close of ${if (from == to) from else "$from to $to"}.")
             }
-            val unpriced = held.size - valued.size
-            if (unpriced > 0) add("$unpriced without a price or quantity left out.")
+            fun unread(why: String, names: List<String>) {
+                if (names.isNotEmpty()) add("$why, so not counted: ${capped(names).joinToString(", ")}.")
+            }
+            unread("No quantity", held.filter { it.quantity == null }.map { it.symbol })
+            unread("No price read", views.filter { it.value == null }.map { it.symbol })
             if (open.isNotEmpty()) add("Positions: " + capped(open.map { "${it.symbol} ${it.quantity} ${signed(it.pnl)}" }, 5).joinToString(", ") + ".")
             free?.let { add("Free cash ${money(it)}.") }
             add(note)
