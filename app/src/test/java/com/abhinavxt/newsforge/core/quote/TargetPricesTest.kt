@@ -122,4 +122,23 @@ class TargetPricesTest {
         assertEquals(now - 2 * day, c.newestAt)
         assertNotNull(c)
     }
+
+    /** Several papers carry one broker's note; counting each would call one opinion a consensus. */
+    @Test
+    fun oneNoteInSeveralPapersCountsOnce() {
+        fun note(price: Double, daysAgo: Long, paper: String) = BrokerTarget(price, now - daysAgo * day, paper)
+        assertNull(TargetPrices.consensus(listOf(note(500.0, 1, "A"), note(500.0, 2, "B")), now))
+        val both = TargetPrices.consensus(listOf(note(500.0, 40, "A"), note(500.0, 2, "B"), note(620.0, 3, "C")), now)!!
+        assertEquals(3, both.count)
+        assertEquals(listOf("B", "C", "A"), both.notes.map { it.source })
+    }
+
+    /** Search results are full of these, and one skews the whole band. */
+    @Test
+    fun aGuessYearsOutIsNotABrokersTarget() {
+        assertNull(TargetPrices.parse("Maruti Suzuki Share Price Target 2030: Rs 16,910 Base Case"))
+        assertNull(TargetPrices.parse("Tata Power share price target by 2027, Rs 600 possible"))
+        assertEquals(16200.0, TargetPrices.parse("Buy Maruti Suzuki; target of Rs 16,200: Motilal Oswal")!!, 1e-9)
+        assertEquals(2050.0, TargetPrices.parse("Infosys target price Rs 2050, says Nomura")!!, 1e-9)
+    }
 }

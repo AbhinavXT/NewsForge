@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.ui.components
 
+import androidx.compose.material3.Switch
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.runtime.getValue
 import androidx.annotation.DrawableRes
@@ -1098,5 +1099,14 @@ fun ShortcutStrip(items: List<Shortcut>, modifier: Modifier = Modifier) {
                 }
             }
         }
+    }
+}
+
+/** A setting that is on or off. */
+@Composable
+fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onChange)
     }
 }

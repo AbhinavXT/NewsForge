@@ -20,7 +20,21 @@ data class ScanRule(
     val formula: Formula.Query? = null,
     /** Which way a typed formula leans, since conditions alone cannot say. */
     val bias: ScanSide = ScanSide.NEUTRAL,
+    /** A ready-made screen in plain words. */
+    val note: String = "",
 ) {
+    /** Needs the company's accounts, which the phone fetches one at a time. */
+    val needsAccounts: Boolean get() = formula?.facts.orEmpty().any(::fromAccounts)
+
+    /** Reads nothing but the accounts, so a company can be judged before its price history arrives. */
+    val accountsOnly: Boolean
+        get() = needsAccounts && steps.isEmpty() && formula!!.operands.all { it is Formula.Operand.Const || it is Formula.Operand.Known && fromAccounts(it.fact) }
+
+    private fun fromAccounts(fact: Formula.Fact) = fact != Formula.Fact.STRENGTH && fact != Formula.Fact.LEAD
+
+    /** Asks about the company as it is today, so past days cannot be judged by it. */
+    val onlyToday: Boolean get() = formula?.facts.orEmpty().isNotEmpty()
+
     val isPipe: Boolean get() = steps.size > 1
 
     /** The first step with an opinion decides; all-neutral reads as neutral. */
@@ -41,6 +55,7 @@ data class ScanRule(
     companion object {
         const val CUSTOM_PREFIX = "custom:"
         const val PIPE_PREFIX = "pipe:"
+        const val SCREEN_PREFIX = "screen:"
 
         fun single(scan: Scan) = ScanRule(scan.name, scan.label, listOf(scan))
 
@@ -57,6 +72,22 @@ data class ScanRule(
             ScanRule("${PIPE_PREFIX}vcp-trend", "VCP in an uptrend", listOf(Scan.UPTREND, Scan.VCP)),
             ScanRule("${PIPE_PREFIX}squeeze-trend", "Squeeze in an uptrend", listOf(Scan.UPTREND, Scan.SQUEEZE_FIRED)),
             ScanRule("${PIPE_PREFIX}high-volume", "52-week high on volume", listOf(Scan.YEAR_HIGH, Scan.VOLUME_SURGE)),
+        )
+
+        private fun screen(id: String, name: String, note: String, formula: String) =
+            ScanRule("$SCREEN_PREFIX$id", name, emptyList(), formula = (Formula.parse(formula) as Formula.Parsed.Ok).query, bias = ScanSide.BULL, note = note)
+
+        /** Questions about the business, not only the price. Kept out of [BUILT_IN]: each needs every company's accounts, so only the one chosen runs. */
+        val SCREENS: List<ScanRule> = listOf(
+            screen("debt-free", "Debt-free and growing", "Almost no borrowing, with sales and profit up more than 10% a year for three years.", "debtequity < 0.1 and salesgrowth > 10 and profitgrowth > 10 and roce > 15 sort by profitgrowth"),
+            screen("quality-price", "Quality at a fair price", "High returns, little debt, and a price below our fair value.", "roe > 18 and roce > 18 and debtequity < 0.5 and margin > 0 sort by margin"),
+            screen("cash", "Real cash earners", "Most of the profit arrives as cash, with money left after investing.", "cashprofit > 90 and fcf > 0 and roce > 20 sort by roce"),
+            screen("dividends", "Steady dividends", "Pays more than 2.5% a year out of growing profit, without paying out all of it.", "divyield > 2.5 and payout < 80 and profitgrowth > 0 and debtequity < 0.5 sort by divyield"),
+            screen("cheap-sector", "Cheaper than its sector", "A P/E at least a fifth below its sector's middle, with good returns and spare cash.", "pe < 0.8 * sectorpe and roe > 15 and fcf > 0 sort by roe"),
+            screen("picking-up", "Profits picking up", "Last quarter's sales up over 15% and profit up over 25% on a year ago.", "salesyoy > 15 and profityoy > 25 and opm > 10 sort by profityoy"),
+            screen("owner-run", "Owner-run and growing", "Promoters hold more than half, and sales and profit grow over 15% a year.", "promoter > 50 and salesgrowth > 15 and profitgrowth > 15 and debtequity < 1 sort by profitgrowth"),
+            screen("leaders", "Strong business, strong share", "Good returns and growth, and the share is beating most others.", "roce > 18 and profitgrowth > 10 and rs > 75 and close > sma(200) sort by rs"),
+            screen("dip", "Good company on a dip", "A sound business in a long uptrend whose share has fallen back lately.", "roce > 18 and debtequity < 0.5 and close > sma(200) and rsi(14) < 45 sort by roce"),
         )
 
         /** Pipes first — they are the sharper question — then every single scan. */

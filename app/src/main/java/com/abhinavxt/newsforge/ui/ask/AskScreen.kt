@@ -47,6 +47,7 @@ import com.abhinavxt.newsforge.core.scan.ScanEngine
 import com.abhinavxt.newsforge.core.scan.ScanRule
 import com.abhinavxt.newsforge.data.AssistantAnswer
 import com.abhinavxt.newsforge.data.AssistantModel
+import com.abhinavxt.newsforge.data.AssistantService
 import com.abhinavxt.newsforge.data.ChatTurn
 import com.abhinavxt.newsforge.di.AppContainer
 import com.abhinavxt.newsforge.ui.components.IconCircleButton
@@ -54,6 +55,7 @@ import com.abhinavxt.newsforge.ui.components.NfCard
 import com.abhinavxt.newsforge.ui.components.NfChip
 import com.abhinavxt.newsforge.ui.components.ScreenGutter
 import com.abhinavxt.newsforge.ui.components.ScreenHeader
+import com.abhinavxt.newsforge.ui.components.SwitchRow
 import com.abhinavxt.newsforge.ui.theme.Chalk500
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -71,18 +73,30 @@ data class AskUiState(
     val error: String? = null,
     val hasKey: Boolean = false,
     val model: AssistantModel = AssistantModel.OPUS,
+    /** Whether Gemini may see what the reader holds. */
+    val holdingsForGemini: Boolean = false,
     /** Characters of data the assistant was given; shown so the reader knows what it sees. */
     val dataSize: Int = 0,
-)
+) {
+    val seesHoldings: Boolean get() = model.service == AssistantService.CLAUDE || holdingsForGemini
+}
 
 /**
  * Ask NewsForge. The snapshot is built once per session and reused for follow-ups, so the
  * conversation reads one consistent picture and the prompt cache holds.
  */
 class AskViewModel(private val app: AppContainer, private val clock: () -> Long = System::currentTimeMillis) : ViewModel() {
-    private val state = MutableStateFlow(AskUiState(hasKey = app.assistantRepository.apiKey.value.isNotBlank(), model = app.assistantRepository.model.value))
+    private val state = MutableStateFlow(
+        AskUiState(
+            hasKey = app.assistantRepository.apiKey.value.isNotBlank(), model = app.assistantRepository.model.value,
+            holdingsForGemini = app.assistantRepository.holdingsForGemini.value,
+        ),
+    )
     val uiState: StateFlow<AskUiState> = state.asStateFlow()
     private var data: String? = null
+
+    /** Whether [data], and so the answers to it, may say what the reader holds. */
+    private var dataHasHoldings = false
 
     fun setKey(key: String) {
         app.assistantRepository.setApiKey(key)
@@ -90,8 +104,18 @@ class AskViewModel(private val app: AppContainer, private val clock: () -> Long 
     }
 
     fun setModel(model: AssistantModel) {
+        if (state.value.thinking) return
+        // Another service must not be handed what this one was told.
+        if (model.service != state.value.model.service) newChat()
         app.assistantRepository.setModel(model)
-        state.update { it.copy(model = model) }
+        state.update { it.copy(model = model, hasKey = app.assistantRepository.apiKey.value.isNotBlank(), error = null) }
+    }
+
+    fun setHoldingsForGemini(allowed: Boolean) {
+        if (state.value.thinking) return
+        newChat()
+        app.assistantRepository.setHoldingsForGemini(allowed)
+        state.update { it.copy(holdingsForGemini = allowed) }
     }
 
     fun newChat() {
@@ -106,14 +130,14 @@ class AskViewModel(private val app: AppContainer, private val clock: () -> Long 
         state.update { it.copy(turns = turns, thinking = true, error = null) }
         viewModelScope.launch {
             try {
-                val base = data ?: snapshot().also {
+                val base = data ?: app.assistantRepository.maySendHoldings.let { may -> snapshot(may).also { dataHasHoldings = may } }.also {
                     data = it
                     state.update { s -> s.copy(dataSize = it.length) }
                 }
                 // A stock named in the question gets its own detail, after the cached part.
                 val detail = stockDetail(q)
                 val history = if (detail.isEmpty()) turns else turns.dropLast(1) + ChatTurn(true, "$q\n\n$detail")
-                when (val answer = app.assistantRepository.ask(history, base) { detailOf(it, fetch = true) }) {
+                when (val answer = app.assistantRepository.ask(history, base, dataHasHoldings) { detailOf(it, fetch = true) }) {
                     is AssistantAnswer.Ok -> state.update { it.copy(turns = it.turns + ChatTurn(false, answer.text), thinking = false) }
                     is AssistantAnswer.Failed -> state.update { it.copy(turns = it.turns.dropLast(1), thinking = false, error = answer.message) }
                 }
@@ -133,12 +157,13 @@ class AskViewModel(private val app: AppContainer, private val clock: () -> Long 
         null
     }
 
-    private suspend fun snapshot(): String {
+    private suspend fun snapshot(withHoldings: Boolean): String {
         val now = clock()
         val quotes = app.quoteRepository.quotes().value
         val followed = guard { app.repository.watchlistSymbols() }.orEmpty()
-        val held = app.holdingsRepository.holdings.value
-        val strengths = guard { app.strengthRepository.latest() }.orEmpty()
+        // Held stocks are scored, scanned and watched for insiders too, so each of those lists would name them.
+        val held = if (withHoldings) app.holdingsRepository.holdings.value else emptyList()
+        val strengths = guard { app.strengthRepository.latest() }.orEmpty().filter { withHoldings || it.symbol in followed }
         val bySymbol = strengths.associateBy { it.symbol }
 
         val market = buildList {
@@ -177,10 +202,10 @@ class AskViewModel(private val app: AppContainer, private val clock: () -> Long 
             .map { (symbol, hits) -> "$symbol: " + hits.take(5).joinToString { it.rule.name + if (it.fresh) " (new)" else " (${it.streak} sessions)" } }
 
         val alerts = buildList {
-            guard { app.priceAlertRepository.all().first() }.orEmpty().forEach { a ->
+            guard { app.priceAlertRepository.all().first() }.orEmpty().filter { withHoldings || it.rule.symbol in followed }.forEach { a ->
                 add("${a.rule.symbol}: ${com.abhinavxt.newsforge.core.quote.PriceAlerts.describe(a.rule.kind, a.rule.threshold)}" + if (a.triggeredAt != null) " (fired)" else " (armed)")
             }
-            app.indicatorAlertRepository.alerts.value.forEach { a -> add("${a.symbol}: ${a.label} [${a.formula}, ${a.frame.label} bars]" + if (a.armed) " (armed)" else " (fired)") }
+            app.indicatorAlertRepository.alerts.value.filter { withHoldings || it.symbol in followed }.forEach { a -> add("${a.symbol}: ${a.label} [${a.formula}, ${a.frame.label} bars]" + if (a.armed) " (armed)" else " (fired)") }
         }
 
         val insiders = guard { app.marketExtrasRepository.insiderBook(scanSymbols, days = 30) }?.trades.orEmpty()
@@ -193,7 +218,7 @@ class AskViewModel(private val app: AppContainer, private val clock: () -> Long 
             market = market,
             followed = followed.keys.sorted().map { s ->
                 val q = quotes[s]
-                AskContext.Quote(s, q?.ltp, q?.changePercent, followed[s]?.name?.lowercase())
+                AskContext.Quote(s, q?.ltp, q?.changePercent, followed[s]?.name?.lowercase().takeIf { withHoldings })
             },
             holdings = held.map { h ->
                 val q = quotes[h.symbol]
@@ -210,6 +235,7 @@ class AskViewModel(private val app: AppContainer, private val clock: () -> Long 
             },
             scans = scanLines,
             alerts = alerts,
+            holdingsWithheld = !withHoldings,
             extra = listOfNotNull(insiders.takeIf { it.isNotEmpty() }?.let { AskContext.Section("Insider trades, last 30 days", it) }),
         )
         return AskContext.render(snap)
@@ -293,7 +319,7 @@ fun AskScreen(state: AskUiState, vm: AskViewModel, onBack: () -> Unit, modifier:
         topBar = {
             ScreenHeader(
                 title = "Ask NewsForge",
-                subtitle = if (state.dataSize > 0) "Reading ${state.dataSize / 1000}k characters of your data" else "Answers from your market, holdings and news",
+                subtitle = if (state.dataSize > 0) "Reading ${state.dataSize / 1000}k characters of your data" else if (state.seesHoldings) "Answers from your market, holdings and news" else "Answers from the market, news and stocks you follow",
                 onBack = onBack,
                 actions = {
                     if (state.turns.isNotEmpty() && !state.thinking) IconCircleButton(R.drawable.ic_refresh, "New chat", onClick = vm::newChat)
@@ -330,10 +356,16 @@ fun AskScreen(state: AskUiState, vm: AskViewModel, onBack: () -> Unit, modifier:
             item(key = "setup") {
                 if (!state.hasKey || settings) {
                     NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 6.dp)) {
-                        Text("Connect Claude", style = MaterialTheme.typography.titleSmall)
+                        val gemini = state.model.service == AssistantService.GEMINI
+                        Text("Who answers", style = MaterialTheme.typography.titleSmall)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
+                            for (m in AssistantModel.entries) NfChip(m.label, selected = state.model == m, onClick = { if (m.service != state.model.service) keyText = ""; vm.setModel(m) })
+                        }
                         Text(
-                            "Ask NewsForge sends a snapshot of the app's data with your question to Anthropic's API, using your own API key " +
-                                "(create one in the Claude Console under API keys). The key stays on this phone.",
+                            if (gemini) "Free, with a daily limit. Create a key at aistudio.google.com under API keys; it stays on this phone. " +
+                                "Google may use what it is sent on the free plan to improve its products. Each question sends the market, news, the stocks you follow and their alerts."
+                            else "Paid by use. Create a key in the Claude Console under API keys; it stays on this phone. " +
+                                "Each question sends a snapshot of the app's data, your holdings included, to Anthropic.",
                             style = MaterialTheme.typography.bodySmall,
                             color = Chalk500,
                             modifier = Modifier.padding(vertical = 6.dp),
@@ -341,7 +373,7 @@ fun AskScreen(state: AskUiState, vm: AskViewModel, onBack: () -> Unit, modifier:
                         OutlinedTextField(
                             value = keyText,
                             onValueChange = { keyText = it.trim() },
-                            label = { Text(if (state.hasKey) "Replace the API key" else "API key") },
+                            label = { Text((if (state.hasKey) "Replace the " else "") + "${state.model.service.label} API key") },
                             singleLine = true,
                             visualTransformation = PasswordVisualTransformation(),
                             modifier = Modifier.fillMaxWidth(),
@@ -350,9 +382,9 @@ fun AskScreen(state: AskUiState, vm: AskViewModel, onBack: () -> Unit, modifier:
                             if (state.hasKey) TextButton(onClick = { vm.setKey(""); keyText = "" }) { Text("Remove key") }
                             TextButton(onClick = { vm.setKey(keyText); keyText = ""; settings = false }, enabled = keyText.length > 20) { Text("Save") }
                         }
-                        Text("Model", style = MaterialTheme.typography.labelMedium, color = Chalk500)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            for (m in AssistantModel.entries) NfChip(m.label, selected = state.model == m, onClick = { vm.setModel(m) })
+                        if (gemini) {
+                            SwitchRow("Send my holdings to Gemini too", state.holdingsForGemini, vm::setHoldingsForGemini)
+                            Text("Changing this starts a new chat.", style = MaterialTheme.typography.labelSmall, color = Chalk500)
                         }
                     }
                 }
@@ -362,7 +394,7 @@ fun AskScreen(state: AskUiState, vm: AskViewModel, onBack: () -> Unit, modifier:
                     Column(Modifier.padding(horizontal = ScreenGutter, vertical = 8.dp)) {
                         Text("Try", style = MaterialTheme.typography.labelMedium, color = Chalk500)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
-                            for (s in AskContext.SUGGESTIONS) NfChip(s, selected = false, onClick = { vm.ask(s) })
+                            for (s in if (state.seesHoldings) AskContext.SUGGESTIONS else AskContext.WITHOUT_HOLDINGS) NfChip(s, selected = false, onClick = { vm.ask(s) })
                         }
                     }
                 }

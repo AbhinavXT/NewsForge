@@ -173,6 +173,8 @@ class SymbolViewModel(
         flowOf(com.abhinavxt.newsforge.core.market.TradeFlags()),
     private val snapshots: kotlinx.coroutines.flow.Flow<Map<String, com.abhinavxt.newsforge.core.quote.SymbolSnapshot>> =
         flowOf(emptyMap()),
+    /** Broker targets found by searching the web, beyond the app's own feeds. */
+    private val webTargets: suspend () -> List<BrokerTarget> = { emptyList() },
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
@@ -425,6 +427,8 @@ class SymbolViewModel(
         // renders before any flow has emitted, and "empty" is the wrong thing to say then.
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SymbolChartState(awaiting = true))
 
+    private val foundTargets = MutableStateFlow<List<BrokerTarget>>(emptyList())
+
     /** The chart for one range, before any comparison is drawn over it. */
     private fun chartBase(selected: ChartRange) =
         combine(
@@ -439,8 +443,8 @@ class SymbolViewModel(
                 awaiting,
                 volumeHistoryRepository.curve(symbol),
                 priceBook,
-            ) { pending, curve, book -> Triple(pending, curve, book) },
-        ) { bars, dailyBars, stories, quote, extras ->
+            ) { pending, curve, book -> Triple(pending, curve, book) }.combine(foundTargets, ::Pair),
+        ) { bars, dailyBars, stories, quote, (extras, web) ->
             val now = clock()
             val windowed = bars.filter { it.openTimeMillis >= now - selected.windowMillis }
             val closes = windowed.map { it.close }
@@ -458,7 +462,7 @@ class SymbolViewModel(
                 storyTimes = stories
                     .map { it.article.publishedAt }
                     .filter { it >= now - selected.windowMillis },
-                targets = TargetPrices.consensus(brokerTargets(stories), now),
+                targets = TargetPrices.consensus(brokerTargets(stories) + web, now),
                 awaiting = extras.first,
                 volume = extras.second,
                 prices = extras.third,
@@ -470,6 +474,7 @@ class SymbolViewModel(
         // Asked for on open rather than on first draw, so the bars are there by the time
         // the reader wants the chart.
         requestHistory(ChartRange.Default.interval)
+        viewModelScope.launch { runCatching { foundTargets.value = webTargets() } }
         // The exchange's full quote while the screen is open: VWAP, book and delivery
         // without the desk. Every half minute in the session, once otherwise.
         viewModelScope.launch {
@@ -502,6 +507,8 @@ class SymbolViewModel(
                         price = price,
                         publishedAt = scored.article.publishedAt,
                         source = scored.article.sourceName,
+                        title = scored.article.title,
+                        link = scored.article.link,
                     )
                 }
             }
@@ -683,6 +690,7 @@ class SymbolViewModel(
                 flowOf(com.abhinavxt.newsforge.core.market.TradeFlags()),
             snapshots: kotlinx.coroutines.flow.Flow<Map<String, com.abhinavxt.newsforge.core.quote.SymbolSnapshot>> =
                 flowOf(emptyMap()),
+            webTargets: suspend () -> List<BrokerTarget> = { emptyList() },
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer<SymbolViewModel> {
                 SymbolViewModel(
@@ -696,6 +704,7 @@ class SymbolViewModel(
                     symbol = symbol,
                     flags = flags,
                     snapshots = snapshots,
+                    webTargets = webTargets,
                 )
             }
         }

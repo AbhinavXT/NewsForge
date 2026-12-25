@@ -190,13 +190,14 @@ object MorningBriefs {
         listOfNotNull(f.symbol, f.change?.takeIf { abs(it) >= MOVE_PERCENT }?.let { "%+.1f%%".format(Locale.US, it) }, reason).joinToString(" · ")
     }
 
-    /** The brief as plain text, for Claude to reason over. */
-    fun text(brief: MorningBrief): String = buildString {
+    /** The brief as plain text, for the assistant to reason over; [showHeld] says which stocks the reader owns. */
+    fun text(brief: MorningBrief, showHeld: Boolean): String = buildString {
         appendLine("Morning brief for ${brief.day}")
         brief.market.forEach { appendLine("- $it") }
-        for (f in brief.focus) {
+        // One picked only because it is held would give that away by being here.
+        for (f in brief.focus.filter { showHeld || !it.held || it.followed }) {
             appendLine()
-            appendLine(f.symbol + (if (f.held) " (held)" else if (f.followed) " (followed)" else "") + (f.change?.let { " last session %+.1f%%".format(Locale.US, it) } ?: ""))
+            appendLine(f.symbol + (if (f.held && showHeld) " (held)" else if (f.followed) " (followed)" else "") + (f.change?.let { " last session %+.1f%%".format(Locale.US, it) } ?: ""))
             f.stories.forEach { appendLine("- News: ${it.title} (${it.source}). ${it.summary.orEmpty().take(400)}") }
             f.points.forEach { appendLine("- $it") }
             f.why?.forEach { appendLine("- Reported reason: ${it.title}") }

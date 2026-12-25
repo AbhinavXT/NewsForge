@@ -60,6 +60,11 @@ class FactsRepository(
         for (s in symbols) if (withContext(Dispatchers.IO) { research.cachedFundamentals(s) } == null && research.fundamentals(s) != null) onEach()
     }
 
+    /** One bar each from the price on the company pages held, for stocks whose history is not on the phone. */
+    suspend fun pagePrices(symbols: Collection<String>): Map<String, List<Candle>> = withContext(Dispatchers.IO) {
+        symbols.mapNotNull { s -> research.cachedFundamentals(s)?.let { page -> page.price?.let { s to listOf(Candle(page.fetchedAtMillis, it, it, it, it, 0.0)) } } }.toMap()
+    }
+
     /** The median P/E of each group with enough profitable companies to have a middle. */
     private fun middlePe(pages: Collection<Fundamentals>, group: (Fundamentals) -> String?): Map<String?, Double> = pages
         .filter { group(it) != null }.groupBy(group) { it.pe?.takeIf { pe -> pe > 0 } }

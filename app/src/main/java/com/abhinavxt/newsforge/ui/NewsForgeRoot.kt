@@ -259,6 +259,7 @@ fun NewsForgeRoot(
                 symbol = symbol,
                 flags = marketDataRepository.tradeFlags(),
                 snapshots = marketDataRepository.snapshots(),
+                webTargets = { researchRepository.brokerTargets(symbol, symbolDirectory.search(symbol, 1).firstOrNull { it.symbol == symbol }?.name) { app.lexicon().match(it) } },
             ),
         )
     }

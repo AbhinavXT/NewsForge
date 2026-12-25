@@ -31,7 +31,7 @@ import java.util.Locale
 
 private val FILED = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH).withZone(ZoneId.of("Asia/Kolkata"))
 
-/** The latest earnings call in Claude's words. Only on a tap: each new call is paid for with the reader's key. */
+/** The latest earnings call as the assistant sums it up. Only on a tap: each new call uses the reader's key. */
 @Composable
 fun EarningsCallCard(symbol: String, calls: EarningsCallRepository, hasKey: Boolean, onOpenLink: (String) -> Unit) {
     val runs by calls.runs.collectAsStateWithLifecycle()
@@ -45,7 +45,7 @@ fun EarningsCallCard(symbol: String, calls: EarningsCallRepository, hasKey: Bool
         held?.let { s ->
             Text(s.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
             Text(
-                "Written by Claude from the transcript filed ${FILED.format(Instant.ofEpochMilli(s.filedAtMillis))}. Check numbers against it before acting.",
+                "Written by AI from the transcript filed ${FILED.format(Instant.ofEpochMilli(s.filedAtMillis))}. Check numbers against it before acting.",
                 style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(top = 6.dp),
             )
             TextButton(onClick = { onOpenLink(s.link) }) { Text("Open the transcript") }
@@ -56,10 +56,10 @@ fun EarningsCallCard(symbol: String, calls: EarningsCallRepository, hasKey: Bool
                 Text("Reading the transcript. This can take a minute or two; you can leave this page.", style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(vertical = 6.dp))
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             }
-            !hasKey -> if (held == null) Text("Add your Anthropic key in Ask NewsForge to have Claude summarise the latest call: guidance, tone and what changed.", style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(top = 6.dp))
+            !hasKey -> if (held == null) Text("Add a Claude or free Gemini key in Ask NewsForge to have the latest call summarised: guidance, tone and what changed.", style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(top = 6.dp))
             else -> {
                 if (held == null) Text(
-                    "Claude reads the latest call and the one before it: guidance, tone and what changed. Whole transcripts cost more of your API credit than a question does.",
+                    "Reads the latest call and the one before it: guidance, tone and what changed. Whole transcripts use more of your credit or free limit than a question does.",
                     style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(vertical = 6.dp),
                 )
                 TonalButton(if (held == null) "Summarise the latest call" else "Check for a newer call", { calls.start(symbol) }, Modifier.fillMaxWidth())
