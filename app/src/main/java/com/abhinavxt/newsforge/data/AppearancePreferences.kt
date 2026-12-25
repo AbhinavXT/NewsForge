@@ -26,6 +26,11 @@ class AppearancePreferences(context: Context) {
         get() = ThemeMode.parse(prefs.getString(KEY_MODE, null))
         set(value) = prefs.edit().putString(KEY_MODE, value.name).apply()
 
+    /** Names of the tools last opened from the Tools screen, newest first. */
+    var recentTools: List<String>
+        get() = prefs.getString(KEY_RECENT_TOOLS, null)?.split(',').orEmpty()
+        set(value) = prefs.edit().putString(KEY_RECENT_TOOLS, value.joinToString(",")).apply()
+
     private val swipeState = MutableStateFlow(prefs.getBoolean(KEY_SWIPE, true))
     /** Whether a stock's tabs also change with a swipe left or right. */
     val swipeStockTabs: StateFlow<Boolean> = swipeState.asStateFlow()
@@ -39,5 +44,6 @@ class AppearancePreferences(context: Context) {
         const val KEY_SWIPE = "swipe_stock_tabs"
         const val KEY_THEME = "theme"
         const val KEY_MODE = "mode"
+        const val KEY_RECENT_TOOLS = "recent_tools"
     }
 }

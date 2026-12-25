@@ -822,7 +822,10 @@ fun NewsForgeRoot(
                         LaunchedEffect(Unit) { runCatching { marketExtrasRepository.refreshGlobal() } }
                         com.abhinavxt.newsforge.ui.tools.ToolsScreen(
                             cues = cues,
+                            recentNames = appearancePreferences.recentTools,
                             onOpen = { tool ->
+                                appearancePreferences.recentTools =
+                                    com.abhinavxt.newsforge.ui.tools.withRecent(appearancePreferences.recentTools, tool)
                                 val next = when (tool) {
                                     com.abhinavxt.newsforge.ui.tools.Tool.OPTIONS -> Detail.Options()
                                     com.abhinavxt.newsforge.ui.tools.Tool.HEATMAP -> Detail.Heatmap
