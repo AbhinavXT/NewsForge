@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.ui.components
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.content.Intent
 import android.provider.Settings
 import androidx.compose.foundation.layout.Row
@@ -31,17 +32,17 @@ import com.abhinavxt.newsforge.work.MarketWatchWorker
 @Composable
 fun AlertHealthLine(
     modifier: Modifier = Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp),
-    key: Any? = null,
     onTurnOn: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val app = (context.applicationContext as NewsForgeApp).container
     var health by remember { mutableStateOf<AlertHealth?>(null) }
     var taps by remember { mutableIntStateOf(0) }
-    LifecycleResumeEffect(key, taps) {
+    val watchOn by app.watchPreferences.enabledState.collectAsStateWithLifecycle()
+    LifecycleResumeEffect(watchOn, taps) {
         health = AlertHealth.of(
             canPost = app.notifier.canPost(),
-            watchOn = app.watchPreferences.enabled,
+            watchOn = watchOn,
             refused = app.watchPreferences.lastRefusedAt > 0L,
             batteryExempt = BackgroundStart.isExempt(context),
             sessionActive = MarketSchedule.isSessionActive(System.currentTimeMillis()),

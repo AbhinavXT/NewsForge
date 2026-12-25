@@ -185,7 +185,7 @@ fun SettingsScreen(
 
             item(key = "notifications") {
                 SectionTitle("Notifications")
-                AlertHealthLine(key = watchEnabled, onTurnOn = { onToggleWatch(true) })
+                AlertHealthLine(onTurnOn = { onToggleWatch(true) })
                 GroupCard(Modifier.padding(horizontal = ScreenGutter)) {
                     AlertToggle(alertsEnabled, quietHours, onToggleAlerts)
                     if (alertsEnabled) {
