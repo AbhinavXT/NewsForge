@@ -898,6 +898,7 @@ fun NewsForgeRoot(
                                     com.abhinavxt.newsforge.ui.tools.Tool.WEB -> Detail.Web()
                                     com.abhinavxt.newsforge.ui.tools.Tool.REPLAY -> Detail.Replay
                                     com.abhinavxt.newsforge.ui.tools.Tool.PAPER -> Detail.Paper()
+                                    com.abhinavxt.newsforge.ui.tools.Tool.AUTO_TRADER -> Detail.AutoTrader
                                 }
                                 nav = Nav.push(nav, next)
                             },
@@ -1165,6 +1166,14 @@ fun NewsForgeRoot(
                             onBack = { Nav.pop(nav)?.let { nav = it } },
                         )
                     }
+
+                    // Not reachable until the trader's storage gives this a real state and actions.
+                    is Detail.AutoTrader -> com.abhinavxt.newsforge.ui.auto.AutoTraderScreen(
+                        page = com.abhinavxt.newsforge.core.auto.AutoPageState(null),
+                        actions = com.abhinavxt.newsforge.ui.auto.AutoActions.NONE,
+                        onOpenSymbol = pushSymbol,
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                    )
 
                     is Detail.Paper -> com.abhinavxt.newsforge.ui.paper.PaperScreen(
                         app = app,
@@ -1612,6 +1621,7 @@ internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, St
                         is Detail.Peers -> add("${tab.name}:PEERS:${detail.symbol}")
                         is Detail.Replay -> add("${tab.name}:REPLAY:")
                         is Detail.Paper -> add("${tab.name}:PAPER:${detail.symbol.orEmpty()}")
+                        is Detail.AutoTrader -> add("${tab.name}:AUTO_TRADER:")
                     }
                 }
             }
@@ -1671,6 +1681,7 @@ internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, St
                 "PEERS" -> Detail.Peers(parts[2])
                 "REPLAY" -> Detail.Replay
                 "PAPER" -> Detail.Paper(parts[2].ifBlank { null })
+                "AUTO_TRADER" -> Detail.AutoTrader
                 else -> continue
             }
             stacks.getOrPut(owner) { ArrayList() }.add(detail)

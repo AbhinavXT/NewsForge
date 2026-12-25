@@ -15,7 +15,7 @@ class ToolLookupTest {
 
     @Test
     fun blankQueryMatchesEverything() {
-        assertEquals(Tool.entries.toList(), matchingTools("   "))
+        assertEquals(Tool.entries.filter { it.shown }, matchingTools("   "))
     }
 
     @Test

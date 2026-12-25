@@ -41,7 +41,7 @@ import com.abhinavxt.newsforge.ui.today.globalCueItems
 enum class ToolGroup(val title: String) { MARKET("Market"), PORTFOLIO("Portfolio"), TRADING("Trading"), RESEARCH("Research") }
 
 /** Every market tool that is not a feed, by what it is for. */
-enum class Tool(val group: ToolGroup, val title: String, val blurb: String, @DrawableRes val icon: Int) {
+enum class Tool(val group: ToolGroup, val title: String, val blurb: String, @DrawableRes val icon: Int, val shown: Boolean = true) {
     BRIEF(ToolGroup.MARKET, "Morning brief", "Which stocks to focus on today: what happened, why, and what it could lead to", R.drawable.ic_today),
     SWINGS(ToolGroup.MARKET, "Falls and big swings", "Why today's biggest losers fell, how often they bounce, and stocks that can run 5% in a day", R.drawable.ic_swing),
     HEATMAP(ToolGroup.MARKET, "Heatmap", "The index as a map: tiles by free-float value, coloured by today's move", R.drawable.ic_heatmap),
@@ -54,6 +54,7 @@ enum class Tool(val group: ToolGroup, val title: String, val blurb: String, @Dra
     FUND_XRAY(ToolGroup.PORTFOLIO, "Inside your funds", "How much your funds repeat each other, and what you really own across funds and shares", R.drawable.ic_pie),
     KITE(ToolGroup.PORTFOLIO, "Zerodha", "Your holdings, positions and SIPs, live prices, and where a trailing stop would sit", R.drawable.ic_briefcase),
     PAPER(ToolGroup.TRADING, "Paper trading", "Virtual cash with real charges: limit orders, trailing stops, and what your trades teach you", R.drawable.ic_chart),
+    AUTO_TRADER(ToolGroup.TRADING, "Auto trader", "Pretend money: tests trading rules on past prices and trades on paper the ones that hold up", R.drawable.ic_payoff, shown = false),
     REPLAY(ToolGroup.TRADING, "Replay the past", "Trade a hidden stock's history one day at a time, then see if you beat holding it", R.drawable.ic_refresh),
     OPTIONS(ToolGroup.TRADING, "Option chain & payoff", "Strike-by-strike OI, IV and prices; build a spread and see its expiry payoff", R.drawable.ic_payoff),
     STRATEGY(ToolGroup.TRADING, "Strategy tester", "Test 17 trading rules on five years of any stock or a whole index, and get told when one flips", R.drawable.ic_chart),

@@ -28,8 +28,8 @@ object AutoTrader {
     private const val CAUGHT_UP = " (caught up later)"
     private const val RESCALE_AT = 0.04
     private const val SUSPENDED_AFTER = 20
-    private const val PICKS_LAPSE_AFTER = 70
-    private const val BARRED_FOR = 250
+    const val PICKS_LAPSE_AFTER = 70
+    const val BARRED_FOR = 250
     private const val DROP_AFTER = 10
     private const val LOG_LINES = 500
 
@@ -138,7 +138,7 @@ object AutoTrader {
 
         fun cancel(order: PaperTrade, why: String) {
             trades = trades.filterNot { it.id == order.id }
-            say("Cancelled the order for ${order.symbol}: $why")
+            say("Cancelled the order for ${order.symbol}: $why${mark(isTrial(order))}")
         }
 
         fun replace(t: PaperTrade) {
@@ -204,7 +204,7 @@ object AutoTrader {
         run.trades = PaperBook.advance(run.trades, quotes, run.stamp, wholeDay = true, shares = quotes.mapValues { emptyList() }, dayOrders = false)
         for (t in run.trades) {
             val was = before.getValue(t.id)
-            if (was.pending && !t.pending) run.say("Bought ${t.quantity} ${t.symbol} at ${money(t.entry)}${if (isTrial(t)) " ($TRIAL_LABEL)" else ""}")
+            if (was.pending && !t.pending) run.say("Bought ${t.quantity} ${t.symbol} at ${money(t.entry)}${mark(isTrial(t))}")
             if (was.open && !t.open) run.say(sold(t))
         }
         for (t in run.trades.filter { it.open && !it.pending && market.bar(it.symbol, run.day) == null }) {
@@ -245,7 +245,7 @@ object AutoTrader {
                 .mapNotNull(::percent)
             if (live.size < DROP_AFTER || live.average() >= tested.averagePercent - 2 * tested.spreadPercent / sqrt(live.size.toDouble())) continue
             run.state = run.state.copy(picks = run.state.picks - pick, dropped = run.state.dropped + (strategy to run.day))
-            run.say("Dropped ${strategy.label}: its live trades are far short of its test")
+            run.say("Dropped ${strategy.label}: its live trades are far short of its test${mark(pick.trial)}")
         }
     }
 
@@ -255,7 +255,7 @@ object AutoTrader {
             if (market.holds(rule, t.symbol, run.day) != false) continue
             if (!market.wasIn(rule, t.symbol, PaperBook.istDay(t.openedAtMillis), run.day)) continue
             run.replace(t.copy(sellAfter = run.stamp))
-            run.say("Will sell ${t.symbol} at the next open: ${rule.strategy.label} says out")
+            run.say("Will sell ${t.symbol} at the next open: ${rule.strategy.label} says out${mark(isTrial(t))}")
         }
 
         val state = run.now()
@@ -286,7 +286,7 @@ object AutoTrader {
                     PaperBook.sizeFor(close, stop, pot * settings.riskPercent / 100, free), free,
                 )
                 if (order == null) {
-                    run.say("Did not order $symbol: not enough cash")
+                    run.say("Did not order $symbol: not enough cash${mark(pick.trial)}")
                     continue
                 }
                 n++
@@ -295,7 +295,7 @@ object AutoTrader {
                 free -= order.cost + PaperCosts.toClose(order)
                 run.trades = run.trades + order
                 run.state = run.state.copy(closes = run.state.closes + (symbol to listOf(run.day to close)))
-                run.say("Will buy ${order.quantity} $symbol at the next open: ${pick.rule.strategy.label} says in${if (pick.trial) " ($TRIAL_LABEL)" else ""}")
+                run.say("Will buy ${order.quantity} $symbol at the next open: ${pick.rule.strategy.label} says in${mark(pick.trial)}")
             }
         }
     }
@@ -322,7 +322,9 @@ object AutoTrader {
     private fun strategyOf(t: PaperTrade): Strategy? = Watched.decode(t.setup).firstOrNull()?.strategy
 
     private fun sold(t: PaperTrade): String =
-        "Sold ${t.quantity} ${t.symbol} at ${money(t.exit!!)}: ${t.exitReason}. ${money(t.realised!!)} after charges${if (isTrial(t)) " ($TRIAL_LABEL)" else ""}"
+        "Sold ${t.quantity} ${t.symbol} at ${money(t.exit!!)}: ${t.exitReason}. ${money(t.realised!!)} after charges${mark(isTrial(t))}"
+
+    private fun mark(trial: Boolean): String = if (trial) " ($TRIAL_LABEL)" else ""
 
     private fun money(v: Double): String = PaperBook.rupees(v)
 }
