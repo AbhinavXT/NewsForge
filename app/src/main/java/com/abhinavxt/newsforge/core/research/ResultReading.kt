@@ -64,7 +64,7 @@ object ResultReadings {
         return quarters.firstOrNull { month(it.period) == at.minusYears(1) }
     }
 
-    private fun growth(now: Double?, then: Double?): Double? = if (now == null || then == null || then <= 0) null else (now - then) / then * 100
+    internal fun growth(now: Double?, then: Double?): Double? = if (now == null || then == null || then <= 0) null else (now - then) / then * 100
 
     private val PERIOD: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM yyyy", Locale.US)
     private fun month(period: String): YearMonth? = runCatching { YearMonth.parse(period, PERIOD) }.getOrNull()

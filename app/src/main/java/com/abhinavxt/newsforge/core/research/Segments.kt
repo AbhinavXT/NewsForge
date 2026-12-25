@@ -1,0 +1,128 @@
+package com.abhinavxt.newsforge.core.research
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.xml.sax.Attributes
+import org.xml.sax.helpers.DefaultHandler
+import java.io.ByteArrayInputStream
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeFormatterBuilder
+import java.util.Locale
+import javax.xml.parsers.SAXParserFactory
+
+/** One business of a company in one quarter, in crore rupees; [profit] is before interest and tax. */
+data class Segment(val name: String, val sales: Double, val profit: Double?)
+
+/** NSE's entry for one quarterly results filing. */
+data class ResultFiling(val symbol: String, val quarter: LocalDate, val consolidated: Boolean, val filedAt: LocalDateTime, val url: String)
+
+/** A company's businesses in one quarter; [segments] is empty when it reports only one. */
+data class QuarterSegments(val symbol: String, val quarter: LocalDate, val consolidated: Boolean, val segments: List<Segment>)
+
+/** A business beside itself a year earlier; [share] is of all the businesses' sales, everything in per cent. */
+data class SegmentLine(val segment: Segment, val share: Double, val salesYoY: Double?, val profitYoY: Double?)
+
+/** [regrouped] when the company has redrawn its businesses since, so a year-on-year change would compare different things. */
+data class SegmentTable(val quarter: LocalDate, val lines: List<SegmentLine>, val regrouped: Boolean)
+
+/** Sales and profit by business, from the results companies file with the exchange. */
+object Segments {
+    private const val CRORE = 1e7
+
+    /** The newest version of each quarter's results, group and standalone apart. */
+    fun filings(rows: List<Map<String, String?>>): List<ResultFiling> = rows.mapNotNull { row ->
+        if (row["type"]?.contains("Financials") != true) return@mapNotNull null
+        val quarter = runCatching { LocalDate.parse(row["qe_Date"].orEmpty().trim(), DAY) }.getOrNull() ?: return@mapNotNull null
+        val at = runCatching { LocalDateTime.parse(row["broadcast_Date"].orEmpty().trim(), TIME) }.getOrNull() ?: return@mapNotNull null
+        val url = row["xbrl"]?.takeIf { it.startsWith("https://") && it.endsWith(".xml") } ?: return@mapNotNull null
+        ResultFiling(row["symbol"]?.trim()?.uppercase() ?: return@mapNotNull null, quarter, row["consolidated"] == "Consolidated", at, url)
+    }.groupBy { it.quarter to it.consolidated }.map { (_, all) -> all.maxBy { it.filedAt } }
+
+    /** The newest quarter, for the whole group where that is filed, and the same quarter a year before on the same basis. */
+    fun wanted(filings: List<ResultFiling>): List<ResultFiling> {
+        val newest = filings.maxWithOrNull(compareBy({ it.quarter }, { it.consolidated })) ?: return emptyList()
+        return listOfNotNull(newest, filings.firstOrNull { it.quarter == yearBefore(newest.quarter) && it.consolidated == newest.consolidated })
+    }
+
+    /** The businesses in one filing, in the company's own order. */
+    fun parse(xml: ByteArray): List<Segment> {
+        val names = HashMap<String, String>()
+        val sales = LinkedHashMap<String, Double>()
+        val profits = LinkedHashMap<String, Double>()
+        var sawReport = false
+        val handler = object : DefaultHandler() {
+            var context: String? = null
+            val text = StringBuilder()
+
+            override fun startElement(uri: String?, local: String?, q: String, attributes: Attributes) {
+                context = attributes.getValue("contextRef")
+                text.setLength(0)
+            }
+
+            override fun characters(ch: CharArray, start: Int, length: Int) { if (context != null) text.append(ch, start, length) }
+
+            override fun endElement(uri: String?, local: String?, q: String) {
+                // "One" is the quarter alone; "Four" is the year so far.
+                val at = context?.takeIf { it.startsWith("One") } ?: return
+                context = null
+                val value = text.trim().toString()
+                when (q.substringAfter(':')) {
+                    "NatureOfReportStandaloneConsolidated" -> sawReport = true
+                    "DescriptionOfReportableSegment" -> names[at] = value.replace(SPACES, " ")
+                    "SegmentRevenue" -> value.toDoubleOrNull()?.let { sales[at] = it / CRORE }
+                    "SegmentProfitLossBeforeTaxAndFinanceCosts" -> value.toDoubleOrNull()?.let { profits[at] = it / CRORE }
+                }
+            }
+        }
+        SAXParserFactory.newInstance().newSAXParser().parse(ByteArrayInputStream(xml), handler)
+        require(sawReport) { "not a results filing" }
+        // Sales and profit sit in separate tables, joined only by the business's name.
+        fun byName(of: Map<String, Double>) = of.entries.mapNotNull { (at, v) -> names[at]?.takeIf { it.isNotBlank() && !ADJUSTMENT.containsMatchIn(it) }?.let { it to v } }
+            .groupBy({ it.first }, { it.second }).mapValues { it.value.sum() }
+        val profit = byName(profits)
+        val sold = byName(sales)
+        return (sold.keys + profit.keys).map { Segment(it, sold[it] ?: 0.0, profit[it]) }.filter { it.sales != 0.0 || (it.profit ?: 0.0) != 0.0 }
+    }
+
+    /** Null when the newest quarter names fewer than two businesses. */
+    fun table(quarters: List<QuarterSegments>): SegmentTable? {
+        val now = quarters.maxWithOrNull(compareBy({ it.quarter }, { it.consolidated }))?.takeIf { it.segments.size > 1 } ?: return null
+        val then = quarters.firstOrNull { it.quarter == yearBefore(now.quarter) && it.consolidated == now.consolidated }?.segments.orEmpty().associateBy { key(it.name) }
+        val regrouped = !now.segments.map { key(it.name) }.containsAll(then.keys)
+        val all = now.segments.sumOf { it.sales.coerceAtLeast(0.0) }
+        val lines = now.segments.sortedByDescending { it.sales }.map { s ->
+            val before = then[key(s.name)].takeUnless { regrouped }
+            SegmentLine(s, if (all > 0) s.sales.coerceAtLeast(0.0) / all * 100 else 0.0, ResultReadings.growth(s.sales, before?.sales), ResultReadings.growth(s.profit, before?.profit))
+        }
+        return SegmentTable(now.quarter, lines, regrouped)
+    }
+
+    /** The last quarter to have ended by [today]. */
+    fun ended(today: LocalDate): LocalDate = today.withDayOfMonth(1).minusMonths(((today.monthValue - 1) % 3).toLong()).minusDays(1)
+
+    fun encode(q: QuarterSegments): String = JSONObject().put("s", q.symbol).put("q", q.quarter.toString()).put("c", q.consolidated).put(
+        "b", JSONArray(q.segments.map { JSONArray().put(it.name).put(it.sales).put(it.profit ?: JSONObject.NULL) }),
+    ).toString()
+
+    /** Null for a line cut short when the app was closed while writing it. */
+    fun decode(line: String): QuarterSegments? = runCatching {
+        val o = JSONObject(line)
+        val b = o.getJSONArray("b")
+        QuarterSegments(
+            o.getString("s"), LocalDate.parse(o.getString("q")), o.getBoolean("c"),
+            (0 until b.length()).map { i -> b.getJSONArray(i).let { Segment(it.getString(0), it.getDouble(1), if (it.isNull(2)) null else it.getDouble(2)) } },
+        )
+    }.getOrNull()
+
+    /** The last day of the same month, which moves only in February. */
+    private fun yearBefore(quarter: LocalDate): LocalDate = quarter.minusYears(1).let { it.withDayOfMonth(it.lengthOfMonth()) }
+
+    private fun key(name: String) = name.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() }
+
+    private val SPACES = Regex("\\s+")
+    private val ADJUSTMENT = Regex("^(less|add)\\b|^inter[- ]?segment|^eliminations?\\b", RegexOption.IGNORE_CASE)
+    private val DAY: DateTimeFormatter = DateTimeFormatterBuilder().parseCaseInsensitive().appendPattern("dd-MMM-yyyy").toFormatter(Locale.US)
+    private val TIME: DateTimeFormatter = DateTimeFormatterBuilder().parseCaseInsensitive().appendPattern("dd-MMM-yyyy HH:mm:ss").toFormatter(Locale.US)
+}

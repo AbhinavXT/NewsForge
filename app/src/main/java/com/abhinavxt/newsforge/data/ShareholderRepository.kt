@@ -4,15 +4,12 @@ import android.util.Log
 import com.abhinavxt.newsforge.core.research.HoldingFiling
 import com.abhinavxt.newsforge.core.research.QuarterHolders
 import com.abhinavxt.newsforge.core.research.Shareholders
-import com.abhinavxt.newsforge.data.net.ExtraJson
-import com.abhinavxt.newsforge.data.net.FeedFetcher
-import com.abhinavxt.newsforge.data.net.FetchResult
+import com.abhinavxt.newsforge.data.net.NseFilingsClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,11 +31,10 @@ data class HolderScan(val done: Int = 0, val total: Int = 0, val running: Boolea
 /**
  * Who owns more than 1% of each company, from the quarterly shareholding filings on NSE.
  *
- * A filing never changes, so each is read once and kept in [folder]. Requests go one at a time,
- * [GAP_MS] apart.
+ * A filing never changes, so each is read once and kept in [folder].
  */
 class ShareholderRepository(
-    private val fetcher: FeedFetcher,
+    private val nse: NseFilingsClient,
     private val folder: File,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
@@ -47,11 +43,9 @@ class ShareholderRepository(
     private val bookState = MutableStateFlow<Map<String, List<QuarterHolders>>>(emptyMap())
     private val scanState = MutableStateFlow(HolderScan())
     private val loading = Mutex()
-    private val asking = Mutex()
     private var loaded = false
     private var job: Job? = null
 
-    @Volatile private var lastAt = 0L
     private var latest: Pair<Long, List<HoldingFiling>> = 0L to emptyList()
 
     /** Every quarter read so far, by symbol. */
@@ -150,12 +144,12 @@ class ShareholderRepository(
     }
 
     private suspend fun list(query: String): List<Map<String, String?>>? =
-        get("$NSE_API/corporate-share-holdings-master?index=equities&$query")?.let { runCatching { ExtraJson.nseList(it) }.getOrNull() }
+        nse.list("corporate-share-holdings-master?index=equities&$query")
 
     /** True when the filing is held, just now or before. One that cannot be understood counts as read, or it would be asked for each time. */
     private suspend fun read(filing: HoldingFiling): Boolean {
         if (held(filing)) return true
-        val bytes = get(filing.url) ?: return false
+        val bytes = nse.get(filing.url) ?: return false
         val holders = try {
             Shareholders.parse(bytes)
         } catch (e: Exception) {
@@ -173,24 +167,8 @@ class ShareholderRepository(
         return true
     }
 
-    private suspend fun get(url: String): ByteArray? = asking.withLock {
-        val wait = lastAt + GAP_MS - clock()
-        if (wait > 0) delay(wait.coerceAtMost(GAP_MS))
-        try {
-            val first = ask(url, prime = lastAt == 0L)
-            (first as? FetchResult.Success ?: ask(url, prime = true) as? FetchResult.Success)?.bytes
-        } finally {
-            lastAt = clock()
-        }
-    }
-
-    private suspend fun ask(url: String, prime: Boolean): FetchResult =
-        fetcher.fetch(url = url, validators = null, referer = FeedFetcher.NSE_HOME, prime = prime, accept = "application/json,application/xml,*/*")
-
     private companion object {
         const val TAG = "Shareholders"
-        const val NSE_API = "https://www.nseindia.com/api"
-        const val GAP_MS = 1_000L
         const val MAX_FAILURES = 4
         const val LIST_MAX_AGE_MS = 6L * 60 * 60 * 1000
         val IST: ZoneId = ZoneId.of("Asia/Kolkata")

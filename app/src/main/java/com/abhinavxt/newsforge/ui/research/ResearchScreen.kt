@@ -505,7 +505,7 @@ private fun QuartersCard(f: Fundamentals) {
 }
 
 @Composable
-private fun RowScope.QuarterCell(value: Double?, growth: Double?) = Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+internal fun RowScope.QuarterCell(value: Double?, growth: Double?) = Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
     Text(value?.let { "%,.0f".format(Locale.US, it) } ?: "—", style = NumStyle, color = if ((value ?: 0.0) < 0) QuoteDown else MaterialTheme.colorScheme.onSurface)
     growth?.let { Text("%+.0f%%".format(Locale.US, it), style = MaterialTheme.typography.labelSmall, color = if (it >= 0) QuoteUp else QuoteDown) }
 }

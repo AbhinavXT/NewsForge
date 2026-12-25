@@ -115,6 +115,7 @@ import com.abhinavxt.newsforge.ui.settings.SettingsScreen
 import java.time.LocalTime
 import com.abhinavxt.newsforge.ui.research.accountItems
 import com.abhinavxt.newsforge.ui.research.scoreItems
+import com.abhinavxt.newsforge.ui.research.segmentItems
 import com.abhinavxt.newsforge.ui.research.webNewsItems
 import com.abhinavxt.newsforge.ui.symbol.SymbolScreen
 import com.abhinavxt.newsforge.ui.investors.namedHolderItems
@@ -472,6 +473,7 @@ fun NewsForgeRoot(
                         val journal by tradingPreferences.journal.collectAsStateWithLifecycle()
                         val paperBook by app.paperRepository.book.collectAsStateWithLifecycle()
                         val funds by app.fundHoldingsRepository.funds.collectAsStateWithLifecycle()
+                        val segmentBook by app.segmentRepository.book.collectAsStateWithLifecycle()
                         val holderBook by app.shareholderRepository.book.collectAsStateWithLifecycle()
                         // Google News links are redirects the reader cannot follow.
                         val openStoryLink: (String) -> Unit = { link -> if (link.contains("news.google.com")) Links.open(context, link) else openLink(link) }
@@ -599,6 +601,7 @@ fun NewsForgeRoot(
                                     )
                                 }
                                 report?.let { accountItems(it) }
+                                segmentItems(segmentBook[detail.symbol].orEmpty()) { app.segmentRepository.ensure(detail.symbol) }
                                 item(key = "insights") { com.abhinavxt.newsforge.ui.research.StockInsights(detail.symbol, report?.fundamentals, app) }
                                 item(key = "earnings-call") {
                                     val key by app.assistantRepository.apiKey.collectAsStateWithLifecycle()
