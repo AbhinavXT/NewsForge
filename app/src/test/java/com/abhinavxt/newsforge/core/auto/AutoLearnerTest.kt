@@ -1,19 +1,26 @@
 package com.abhinavxt.newsforge.core.auto
 
 import com.abhinavxt.newsforge.core.plan.PaperBook
+import com.abhinavxt.newsforge.core.plan.PaperCosts
+import com.abhinavxt.newsforge.core.plan.PaperTrade
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.scan.ScanDigest
+import com.abhinavxt.newsforge.core.strategy.Backtester
+import com.abhinavxt.newsforge.core.strategy.Exits
 import com.abhinavxt.newsforge.core.strategy.Strategy
+import com.abhinavxt.newsforge.core.strategy.WalkForward
 import com.abhinavxt.newsforge.core.strategy.Watched
 import java.time.LocalDate
+import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.sqrt
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertThrows
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -54,13 +61,18 @@ class AutoLearnerTest {
         val market = Market(series)
         val windows = AutoLearner.windows(market.sessions)
         val tuned = Strategy.entries.map { AutoLearner.tune(it, series, windows, AutoLearner.exits(settings)) }
-        return AutoLearner.judge(tuned, market, windows, index, settings)
+        return judged(tuned, market, windows, index, settings)
     }
+
+    private fun judged(tuned: List<Tuned>, market: Market, windows: List<Window>, index: Map<Long, Double>, settings: AutoSettings = this.settings) =
+        (AutoLearner.judge(tuned, market, windows, index, settings) as Judgement.Done).report
 
     private fun passed(report: LearnReport) = report.verdicts.filter { it.failed == null }
 
     /** Every strategy on its usual settings, which skips tuning where a test is about judging. */
-    private fun untuned(windows: List<Window>) = Strategy.entries.map { s -> Tuned(s, windows.map { s.defaults }, s.defaults) }
+    private fun untuned(market: Market, windows: List<Window>) = AutoLearner.key(market, windows, AutoLearner.exits(settings)).let { key ->
+        Strategy.entries.map { s -> Tuned(s, windows.map { s.defaults }, s.defaults, key) }
+    }
 
     @Test
     fun trainingSessionsAreNeverTested() {
@@ -191,11 +203,17 @@ class AutoLearnerTest {
         // 570 sessions: two windows, testing sessions 450 to 569. The close before them is session 449's.
         assertEquals(dates[450], windows.first().testFrom)
         val index = dates.take(570).withIndex().associate { (i, day) -> day to if (i < 449) 5.0 else if (i == 449) 200.0 else if (i == 569) 250.0 else 9.0 }
-        val report = AutoLearner.judge(untuned(windows), market, windows, index, settings)
+        val tuned = untuned(market, windows)
+        val report = judged(tuned, market, windows, index)
         report.verdicts.forEach { assertEquals(25.0, it.tested!!.indexPercent, 1e-9) }
         assertEquals(dates[450], report.from)
-        assertThrows(IllegalArgumentException::class.java) { AutoLearner.judge(untuned(windows), market, windows, index.filterKeys { it < dates[500] }, settings) }
-        assertThrows(IllegalArgumentException::class.java) { AutoLearner.judge(untuned(windows).drop(1), market, windows, index, settings) }
+        // A series that stops a day short is waited for, not stood in for by the day before.
+        for (short in listOf(index.filterKeys { it < dates[500] }, index.filterKeys { it < dates[569] }, emptyMap())) {
+            val waiting = AutoLearner.judge(tuned, market, windows, short, settings) as Judgement.NotYet
+            assertTrue(waiting.why, waiting.why.startsWith("Waiting for the Nifty") && waiting.retune.isEmpty())
+        }
+        val missing = AutoLearner.judge(tuned.drop(1), market, windows, index, settings) as Judgement.NotYet
+        assertEquals(setOf(tuned.first().strategy), missing.retune)
     }
 
     @Test
@@ -272,6 +290,12 @@ class AutoLearnerTest {
         assertEquals("Made 21%; the Nifty made 34%", why(good.copy(totalPercent = 21.0, indexPercent = 34.0)))
         assertEquals("Fell 24%, past your 15% limit", why(good.copy(worstFall = 24.0)))
         assertEquals("11% chance this is luck", why(good.copy(luckPercent = 10.2)))
+        // Figures that would round to the same are told apart.
+        assertEquals("Made 33.6%; the Nifty made 34.4%", why(good.copy(totalPercent = 33.6, indexPercent = 34.4)))
+        assertEquals("Made 34.01%; the Nifty made 34.04%", why(good.copy(totalPercent = 34.01, indexPercent = 34.04)))
+        assertEquals("Made 34%, no more than the Nifty", why(good.copy(totalPercent = 34.0, indexPercent = 34.0)))
+        assertEquals("Fell 15.2%, past your 15.0% limit", why(good.copy(worstFall = 15.2)))
+        assertEquals("Fell 15%, as far as your limit", why(good.copy(worstFall = 15.0)))
     }
 
     /**
@@ -313,4 +337,159 @@ class AutoLearnerTest {
         assertEquals(tuned, Tuned.decode(tuned.encode()))
         assertNotEquals(null, tuned.now)
     }
+    @Test
+    fun aUnitFitsOnlyWhatItWasTunedOn() {
+        val series = market(6, stocks = 3, length = 570)
+        val market = Market(series)
+        val windows = AutoLearner.windows(market.sessions)
+        val exits = AutoLearner.exits(settings)
+        val unit = Tuned.decode(AutoLearner.tune(Strategy.SMA_CROSS, series, windows, exits).encode())!!
+        assertTrue(AutoLearner.fits(unit, Market(series), windows, exits))
+        val corrected = series + ("S1" to series.getValue("S1").mapIndexed { i, c -> if (i == 100) c.copy(close = c.close + 0.05) else c })
+        for (other in listOf(series - "S2", series + ("S9" to series.getValue("S2")), corrected)) {
+            assertFalse(AutoLearner.fits(unit, Market(other), windows, exits))
+        }
+        assertFalse(AutoLearner.fits(unit, market, windows.drop(1), exits))
+        assertFalse(AutoLearner.fits(unit, market, windows, AutoLearner.exits(settings.copy(money = 50_000.0))))
+        // Judging units from another list or window count asks for them again instead of throwing.
+        val stale = untuned(Market(series - "S2"), windows.drop(1))
+        assertEquals(Strategy.entries.toSet(), (AutoLearner.judge(stale, market, windows, equalIndex(series), settings) as Judgement.NotYet).retune)
+    }
+
+    /**
+     * Two stocks and one window, testing sessions 450 to 509, with only "price above its 5-day
+     * average" trading. B only ever falls. A is flat at 100 but for: a buy that loses, a buy that
+     * gains, and a buy still open at the end.
+     */
+    @Test
+    fun everyTestedFigureOfAHandWorkedCase() {
+        val closes = DoubleArray(510) { 100.0 }
+        val opens = HashMap<Int, Double>()
+        fun from(at: Int, vararg values: Double) = values.forEachIndexed { i, v -> closes[at + i] = v }
+        from(451, 101.0, 104.0, 110.0, 99.0)
+        opens[452] = 102.0
+        opens[455] = 97.0
+        for (i in 455..469) closes[i] = 97.0
+        from(470, 98.0, 100.0, 106.0, 112.0, 101.0)
+        opens[471] = 98.0
+        opens[475] = 103.0
+        for (i in 475..479) closes[i] = 101.0
+        for (i in 480..509) closes[i] = 102.0 + 0.5 * (i - 480)
+        opens[481] = 102.0
+        fun bar(i: Int, open: Double, close: Double) = Candle(times[i], open, maxOf(open, close) + 0.5, minOf(open, close) - 0.5, close, 1000.0)
+        val b = DoubleArray(510) { 200.0 - 0.1 * it }
+        val series = mapOf("A" to List(510) { bar(it, opens[it] ?: closes[it], closes[it]) }, "B" to List(510) { bar(it, b[it], b[it]) })
+        val market = Market(series)
+        val windows = AutoLearner.windows(market.sessions)
+        assertEquals(dates[450], windows.single().testFrom)
+        val key = AutoLearner.key(market, windows, AutoLearner.exits(settings))
+        val tuned = Strategy.entries.map { if (it == Strategy.PRICE_SMA) Tuned(it, listOf(listOf(5.0)), listOf(5.0), key) else Tuned(it, listOf(null), it.defaults, key) }
+        val index = dates.take(510).withIndex().associate { (i, day) -> day to if (i == 449) 200.0 else if (i == 509) 210.0 else 1.0 }
+        val report = judged(tuned, market, windows, index)
+        val tested = report.verdicts.single { it.rule.strategy == Strategy.PRICE_SMA }.tested!!
+
+        // 1% of the pot over a stop 8% under the fill: 1224 shares at 102.051, then 1266 at 98.049, then 1223 at 102.051.
+        fun trade(shares: Int, buy: Double, sell: Double?, bought: Int, sold: Int) = PaperTrade(
+            0, "A", true, shares, buy * 1.0005, null, null, times[bought], exit = sell?.let { it * 0.9995 }, closedAtMillis = sell?.let { times[sold] },
+        )
+        val lost = trade(1224, 102.0, 97.0, 452, 455)
+        val won = trade(1266, 98.0, 103.0, 471, 475)
+        val open = trade(1223, 102.0, null, 481, 509)
+        fun net(t: PaperTrade) = (t.exit!! - t.entry) * t.quantity - PaperCosts.of(t)
+        fun value(i: Int): Double {
+            var v = 1_000_000.0
+            for ((t, span) in listOf(lost to (452 to 455), won to (471 to 475), open to (481 to 510))) {
+                if (i >= span.second) v += net(t) else if (i >= span.first) v += (closes[i] - t.entry) * t.quantity - PaperCosts.toClose(t)
+            }
+            return v
+        }
+        val values = listOf(1_000_000.0) + (450..509).map(::value)
+        var peak = values[0]
+        var fall = 0.0
+        for (v in values) {
+            peak = maxOf(peak, v)
+            fall = maxOf(fall, (1 - v / peak) * 100)
+        }
+        val percents = listOf(lost, won).map { net(it) / (it.entry * it.quantity) * 100 }
+        assertTrue(percents[0] < 0 && percents[1] > 0 && value(509) > value(480))
+
+        assertEquals((values.last() / 1_000_000 - 1) * 100, tested.totalPercent, 1e-9)
+        assertEquals(5.0, tested.indexPercent, 1e-9)
+        assertTrue(fall > 0.5)
+        assertEquals(fall, tested.worstFall, 1e-9)
+        assertEquals(2, tested.trades)
+        assertEquals(percents.average(), tested.averagePercent, 1e-9)
+        assertEquals(abs(percents[0] - percents[1]) / 2, tested.spreadPercent, 1e-9)
+        assertEquals(100.0, tested.luckPercent, 0.0)
+    }
+
+    @Test
+    fun luckIsOfTimingAgainstTheSameMoneyInTheSameStocks() {
+        val series = market(11, stocks = 8, length = 750, trend = 0.002)
+        val market = Market(series)
+        val windows = AutoLearner.windows(market.sessions)
+        val tuned = untuned(market, windows)
+        val report = judged(tuned, market, windows, equalIndex(series))
+        val from = market.sessions.indexOf(windows.first().testFrom)
+        val hold = DoubleArray(750 - from) { k -> series.values.map { it[from + k].close / it[from + k - 1].close - 1 }.average() }
+        val books = tuned.associate { it.strategy to AutoLearner.replay(it, market, windows, settings) }
+        val enough = books.filterValues { book -> book.trades.count { !it.open } >= 30 }
+        assertTrue("${enough.size}", enough.size in 2..16)
+        val expected = AutoLearner.luck(
+            enough.mapValues { (_, book) ->
+                val values = listOf(settings.money) + book.days.map { it.value }
+                val share = book.days.sumOf { it.invested / it.value } / book.days.size
+                DoubleArray(hold.size) { values[it + 1] / values[it] - 1 - share * hold[it] }
+            },
+        )
+        assertTrue(expected.values.any { it > 1 && it < 99 })
+        for (verdict in report.verdicts) {
+            assertEquals("${verdict.rule.strategy}", expected[verdict.rule.strategy] ?: 100.0, verdict.tested!!.luckPercent, 1e-9)
+        }
+    }
+
+    @Test
+    fun allTheStrategiesAreResampledInTheSameBlocks() {
+        val r = Random(9)
+        val x = DoubleArray(300) { gauss(r) + 0.05 }
+        val alone = AutoLearner.luck(mapOf(Strategy.SMA_CROSS to x)).getValue(Strategy.SMA_CROSS)
+        // A copy is no extra try when it is drawn with it.
+        val twice = AutoLearner.luck(mapOf(Strategy.SMA_CROSS to x, Strategy.EMA_CROSS to x.copyOf()))
+        assertTrue(alone > 1)
+        assertEquals(alone, twice.getValue(Strategy.SMA_CROSS), 0.0)
+    }
+
+    /** 1.1, -0.9 in turn: every block of ten holds five of each, so centred on zero no resample rises above nothing. */
+    @Test
+    fun luckIsDrawnInBlocksOfTen() {
+        val x = DoubleArray(40) { if (it % 2 == 0) 1.1 else -0.9 }
+        assertEquals(0.0, AutoLearner.luck(mapOf(Strategy.SMA_CROSS to x)).getValue(Strategy.SMA_CROSS), 0.0)
+    }
+
+    /** The choice of settings worked out the long way: next open, the stop, and the cost of a ₹1,25,000 trade. */
+    @Test
+    fun settingsAreTheBestSharpeOfTheTrainingYearAfterCosts() {
+        val exits = Exits(stopPercent = 8.0, costBps = PaperCosts.sideBps(125_000.0), nextOpen = true)
+        for (seed in 0 until 3) {
+            val series = market(30 + seed, stocks = 4, length = 750)
+            val windows = AutoLearner.windows(Market(series).sessions)
+            for (strategy in listOf(Strategy.PRICE_SMA, Strategy.SMA_CROSS, Strategy.RSI_REVERT, Strategy.DONCHIAN)) {
+                val runs = WalkForward.tries(strategy, strategy.defaults).map { p ->
+                    val each = series.values.map { Backtester.run(it, strategy, p, exits)!!.returns }
+                    // returns[i] is what session i + 1 earned.
+                    p to DoubleArray(750) { day -> if (day == 0) 0.0 else each.map { it[day - 1] }.average() }
+                }
+                fun best(from: Int) = runs.mapNotNull { (p, daily) ->
+                    val year = daily.copyOfRange(from, from + 250)
+                    val mean = year.average()
+                    val sd = sqrt(year.sumOf { (it - mean) * (it - mean) } / year.size)
+                    if (sd > 1e-12) p to mean / sd else null
+                }.maxByOrNull { it.second }?.first
+                val tuned = AutoLearner.tune(strategy, series, windows, AutoLearner.exits(settings))
+                assertEquals("$seed $strategy", windows.map { best(dates.indexOf(it.trainFrom)) }, tuned.perWindow)
+                assertEquals("$seed $strategy now", best(500), tuned.now)
+            }
+        }
+    }
+
 }

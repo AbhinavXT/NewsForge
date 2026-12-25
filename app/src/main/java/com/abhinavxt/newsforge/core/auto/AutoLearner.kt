@@ -9,9 +9,10 @@ import com.abhinavxt.newsforge.core.strategy.Exits
 import com.abhinavxt.newsforge.core.strategy.Strategy
 import com.abhinavxt.newsforge.core.strategy.WalkForward
 import com.abhinavxt.newsforge.core.strategy.Watched
+import java.nio.ByteBuffer
+import java.security.MessageDigest
 import java.util.Locale
 import kotlin.math.ceil
-import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import kotlin.random.Random
 
@@ -20,13 +21,14 @@ data class Window(val trainFrom: Long, val testFrom: Long, val testTo: Long)
 
 /**
  * One strategy's best settings for each window, and for the latest year ([now]); null where no
- * setting traded. One of these is a unit of learning that can be saved and picked up again.
+ * setting traded. One of these is a unit of learning that can be saved and picked up again;
+ * [key] says what it was tuned on, see [AutoLearner.fits].
  */
-data class Tuned(val strategy: Strategy, val perWindow: List<List<Double>?>, val now: List<Double>?) {
+data class Tuned(val strategy: Strategy, val perWindow: List<List<Double>?>, val now: List<Double>?, val key: String = "") {
 
     fun encode(): String {
         val body = buildString {
-            append("tuned=1\n").append(strategy.name).append('\n')
+            append("tuned=1\n").append(strategy.name).append('\n').append(key).append('\n')
             (perWindow + listOf(now)).forEach { append(it?.joinToString(",").orEmpty()).append('\n') }
         }
         return body + END + body.hashCode()
@@ -42,13 +44,21 @@ data class Tuned(val strategy: Strategy, val perWindow: List<List<Double>?>, val
             val lines = body.removeSuffix("\n").split('\n')
             require(lines[0] == "tuned=1")
             val strategy = Strategy.valueOf(lines[1])
-            val settings = lines.drop(2).map { line ->
+            val settings = lines.drop(3).map { line ->
                 if (line.isEmpty()) null else line.split(',').map(String::toDouble)
                     .also { require(it.size == strategy.params.size && strategy.problem(it) == null) }
             }
-            Tuned(strategy, settings.dropLast(1), settings.last())
+            Tuned(strategy, settings.dropLast(1), settings.last(), lines[2])
         }.getOrNull()
     }
+}
+
+/** What judging came to. */
+sealed interface Judgement {
+    data class Done(val report: LearnReport) : Judgement
+
+    /** Nothing is wrong that waiting will not mend: tune [retune] again, or wait for the prices [why] names. */
+    data class NotYet(val why: String, val retune: Set<Strategy> = emptySet()) : Judgement
 }
 
 /**
@@ -88,6 +98,27 @@ object AutoLearner {
         return Exits(stopPercent = AutoTrader.STOP_PERCENT, costBps = PaperCosts.sideBps(position), nextOpen = true)
     }
 
+    /** A mark of everything a unit is tuned on: every stock and bar, the windows, the exits and their cost. */
+    fun key(market: Market, windows: List<Window>, exits: Exits): String {
+        require(exits.allowed == null) { "A market filter cannot be told apart from another" }
+        val digest = MessageDigest.getInstance("SHA-256")
+        digest.update("$exits $windows".toByteArray())
+        val bytes = ByteBuffer.allocate(6 * Long.SIZE_BYTES)
+        for (symbol in market.symbols) {
+            digest.update("\n$symbol\n".toByteArray())
+            for (c in market.bars(symbol)) {
+                bytes.clear()
+                bytes.putLong(c.openTimeMillis).putDouble(c.open).putDouble(c.high).putDouble(c.low).putDouble(c.close).putDouble(c.volume)
+                digest.update(bytes.array())
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /** Whether [unit] was tuned on exactly these inputs; if not it is to be tuned again. */
+    fun fits(unit: Tuned, market: Market, windows: List<Window>, exits: Exits): Boolean =
+        unit.perWindow.size == windows.size && unit.key == key(market, windows, exits)
+
     /**
      * For each window, the setting with the best Sharpe in its training sessions, over all the
      * stocks together. Each setting is run once over the whole history: the rules are causal, so
@@ -125,7 +156,7 @@ object AutoLearner {
                 }
             }
         }
-        return Tuned(strategy, best.dropLast(1), best.last())
+        return Tuned(strategy, best.dropLast(1), best.last(), key(market, windows, exits))
     }
 
     /**
@@ -189,22 +220,34 @@ object AutoLearner {
 
     /**
      * A verdict on every strategy, from its replay. [index] is the Nifty's close by epoch day and
-     * must cover the test, or nothing is judged. [Tested.worstFall] is a positive per cent.
+     * must reach the end of the test. Every strategy's unit must fit these inputs, with
+     * [exits] of [settings]. [Tested.worstFall] is a positive per cent. Only strategies with enough
+     * trades to pass take part in [luck]; the others are given 100%.
      *
      * @param runs how many times this trader has learned, this one included.
      */
-    fun judge(tuned: List<Tuned>, market: Market, windows: List<Window>, index: Map<Long, Double>, settings: AutoSettings, runs: Int = 1): LearnReport {
+    fun judge(tuned: List<Tuned>, market: Market, windows: List<Window>, index: Map<Long, Double>, settings: AutoSettings, runs: Int = 1): Judgement {
+        val key = key(market, windows, exits(settings))
+        val units = tuned.filter { it.key == key && it.perWindow.size == windows.size }.associateBy { it.strategy }
         // A missing strategy would make the luck of the others look smaller.
-        require(tuned.size == Strategy.entries.size && tuned.map { it.strategy }.toSet().size == tuned.size) { "Every strategy must be tuned first" }
-        val ordered = tuned.sortedBy { it.strategy }
+        val retune = Strategy.entries.filterNot { it in units }.toSet()
+        if (retune.isNotEmpty()) return Judgement.NotYet("${retune.size} strategies are still to be tested", retune)
+        val ordered = Strategy.entries.map(units::getValue)
         val through = market.sessions.lastOrNull() ?: 0L
         if (windows.isEmpty()) {
-            return LearnReport(through, through, ordered.map { Judged(Watched(it.strategy, it.now ?: it.strategy.defaults), null, NO_HISTORY) }, runs)
+            val verdicts = ordered.map { Judged(Watched(it.strategy, it.now ?: it.strategy.defaults), null, NO_HISTORY) }
+            return Judgement.Done(LearnReport(through, through, verdicts, runs))
         }
         val start = market.sessions[market.sessions.binarySearch(windows.first().testFrom) - 1]
         val end = windows.last().testTo
-        fun indexAt(day: Long): Double = requireNotNull((day downTo day - INDEX_GAP).firstNotNullOfOrNull { index[it] }) { "No index close near day $day" }
-        val indexPercent = (indexAt(end) / indexAt(start) - 1) * 100
+        fun indexAt(day: Long): Double? = (day downTo day - INDEX_GAP).firstNotNullOfOrNull { index[it] }
+        val indexFrom = indexAt(start)
+        // A close from a few days back stands for a holiday, not for days that have yet to arrive.
+        val indexTo = indexAt(end).takeIf { index.keys.any { it >= end } }
+        if (indexFrom == null || indexTo == null) {
+            return Judgement.NotYet("Waiting for the Nifty's prices from ${AutoPage.date(start)} to ${AutoPage.date(end)}")
+        }
+        val indexPercent = (indexTo / indexFrom - 1) * 100
 
         val books = ordered.associate { it.strategy to replay(it, market, windows, settings) }
         val days = books.values.first().days.map { it.day }
@@ -222,12 +265,14 @@ object AutoLearner {
             val share = book.days.map { it.invested / it.value }.average()
             DoubleArray(days.size) { values[it + 1] / values[it] - 1 - share * hold[it] }
         }
-        val luck = luck(excess)
+        // One that cannot pass must not raise the bar for those that can: a single trade gives wild t-values.
+        val closed = books.mapValues { (_, book) -> book.trades.mapNotNull(AutoTrader::percent) }
+        val luck = luck(excess.filterKeys { closed.getValue(it).size >= StrategyRecord.ENOUGH })
 
         val verdicts = ordered.map { unit ->
             val book = books.getValue(unit.strategy)
             val values = values(book)
-            val percents = book.trades.mapNotNull(AutoTrader::percent)
+            val percents = closed.getValue(unit.strategy)
             val average = AutoTrader.record(book, trial = false)?.averagePercent ?: 0.0
             val tested = Tested(
                 totalPercent = (values.last() / settings.money - 1) * 100,
@@ -236,27 +281,36 @@ object AutoLearner {
                 trades = percents.size,
                 averagePercent = average,
                 spreadPercent = if (percents.isEmpty()) 0.0 else sqrt(percents.sumOf { (it - average) * (it - average) } / percents.size),
-                luckPercent = luck.getValue(unit.strategy),
+                luckPercent = luck[unit.strategy] ?: 100.0,
             )
             val failed = if (unit.now == null) NO_SETTING else failure(tested, settings)
             Judged(Watched(unit.strategy, unit.now ?: unit.strategy.defaults), tested, failed)
         }
-        return LearnReport(through, windows.first().testFrom, verdicts, runs)
+        return Judgement.Done(LearnReport(through, windows.first().testFrom, verdicts, runs))
     }
 
     /** The first check [t] does not pass, in words; null when it passes them all. */
     internal fun failure(t: Tested, settings: AutoSettings): String? {
-        fun whole(v: Double) = String.format(Locale.US, "%d", v.roundToInt())
         return when {
             t.trades < StrategyRecord.ENOUGH -> "Only ${t.trades} trade${if (t.trades == 1) "" else "s"}, too few to judge"
             !(t.totalPercent > 0) -> "Lost money after charges"
-            !(t.totalPercent > t.indexPercent) -> "Made ${whole(t.totalPercent)}%; the Nifty made ${whole(t.indexPercent)}%"
-            !(t.worstFall < settings.pauseFall) -> "Fell ${whole(t.worstFall)}%, past your ${whole(settings.pauseFall)}% limit"
-            // Rounded up, or 10.2% would read as the 10% that passes.
-            !(t.luckPercent <= LUCK_LIMIT) -> "${ceil(t.luckPercent).toInt()}% chance this is luck"
+            !(t.totalPercent > t.indexPercent) -> apart(t.totalPercent, t.indexPercent)?.let { (made, nifty) -> "Made $made%; the Nifty made $nifty%" }
+                ?: "Made ${shown(t.totalPercent, 0)}%, no more than the Nifty"
+            !(t.worstFall < settings.pauseFall) -> apart(t.worstFall, settings.pauseFall)?.let { (fell, limit) -> "Fell $fell%, past your $limit% limit" }
+                ?: "Fell ${shown(t.worstFall, 0)}%, as far as your limit"
+            !(t.luckPercent <= LUCK_LIMIT) -> luckWords(t.luckPercent)
             else -> null
         }
     }
+
+    /** Rounded up, or 10.2% would read as the 10% that passes. */
+    internal fun luckWords(percent: Double): String = "${ceil(percent).toInt()}% chance this is luck"
+
+    private fun shown(v: Double, decimals: Int): String = String.format(Locale.US, "%.${decimals}f", v)
+
+    /** Two figures with as few decimals as tell them apart; null when they are the same figure. */
+    private fun apart(a: Double, b: Double): Pair<String, String>? =
+        (0..6).asSequence().map { shown(a, it) to shown(b, it) }.firstOrNull { it.first != it.second }
 
     /**
      * What to trade: up to [MAX_PICKS] that passed, least likely luck first. With none, and [trial]

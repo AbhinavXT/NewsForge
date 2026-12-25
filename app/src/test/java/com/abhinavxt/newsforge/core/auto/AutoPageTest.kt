@@ -208,4 +208,17 @@ class AutoPageTest {
         assertNull(form.copy(risk = "0").settings(StockList.NIFTY_50, true))
         assertNull(form.copy(pauseFall = "101").settings(StockList.NIFTY_50, true))
     }
+    @Test
+    fun aTrialPickSaysHowLikelyItIsToBeLuck() {
+        val tested = Tested(-2.0, 5.0, 8.0, 40, -0.1, 2.0, 82.4)
+        val trial = proven.copy(tested = tested, failed = "Lost money after charges")
+        val label = trial.rule.strategy.label
+        assertTrue("$label: 83% chance this is luck." in AutoPage.status(AutoPageState(state(trial))).notes)
+        assertEquals("Trial, not proven. It failed because: Lost money after charges. 83% chance this is luck", AutoPage.chosen(state(trial), Strategy.PRICE_SMA))
+        // Said once when it is itself the reason.
+        val lucky = trial.copy(failed = "83% chance this is luck")
+        assertEquals("Trial, not proven. It failed because: 83% chance this is luck", AutoPage.chosen(state(lucky), Strategy.PRICE_SMA))
+        assertEquals("Too few trades to say", AutoPage.testedFacts(tested.copy(trades = 29, luckPercent = 100.0)).last().second)
+    }
+
 }

@@ -3,6 +3,7 @@ package com.abhinavxt.newsforge.core.auto
 import com.abhinavxt.newsforge.core.plan.PaperBook
 import com.abhinavxt.newsforge.core.plan.PaperCosts
 import com.abhinavxt.newsforge.core.plan.PaperTrade
+import com.abhinavxt.newsforge.core.plan.StrategyRecord
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.strategy.Backtester
 import com.abhinavxt.newsforge.core.strategy.Strategy
@@ -89,6 +90,8 @@ object AutoPage {
             return status(
                 if (trial) "${AutoTrader.TRIAL_LABEL}: trying $count" else "Trading $count",
                 picks.joinToString(", ") { it.rule.title },
+                picks.filter { it.trial }.mapNotNull { p -> p.tested?.let { "${p.rule.strategy.label}: ${AutoLearner.luckWords(it.luckPercent)}." } }
+                    .joinToString(" ").ifEmpty { null },
                 TRIAL_WARNING.takeIf { trial },
                 learning,
             )
@@ -197,7 +200,8 @@ object AutoPage {
         return when {
             dropped != null -> "Dropped on ${date(dropped)}: its live trades were far short of its test"
             pick?.trial == true ->
-                "${AutoTrader.TRIAL_LABEL}${if (state.settings.trial) "" else " (trial trading is off)"}. It failed because: ${pick.failed}"
+                "${AutoTrader.TRIAL_LABEL}${if (state.settings.trial) "" else " (trial trading is off)"}. It failed because: ${pick.failed}" +
+                    pick.tested?.let { AutoLearner.luckWords(it.luckPercent) }?.takeIf { it != pick.failed }?.let { ". $it" }.orEmpty()
             pick != null -> "Chosen: it passed every check"
             verdict == null -> "Not tested"
             verdict.failed != null -> verdict.failed
@@ -211,7 +215,7 @@ object AutoPage {
         "Nifty 50, same days" to percent(t.indexPercent),
         "Trades" to "${t.trades}",
         "Worst fall" to "${number(abs(t.worstFall))}%",
-        "Chance this is luck" to "${number(t.luckPercent)}%",
+        "Chance this is luck" to if (t.trades < StrategyRecord.ENOUGH) "Too few trades to say" else "${number(t.luckPercent)}%",
     )
 
     /** What buying and selling one typical first trade costs at these settings. */
