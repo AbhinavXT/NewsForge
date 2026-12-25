@@ -278,7 +278,7 @@ fun TodayScreen(
                         SwitchRow("Pre-open gap alert", state.settings.preOpenAlert, onSetPreOpenAlert)
                         SwitchRow("Opening-range breakouts", state.settings.rangeBreakAlerts, onSetRangeBreakAlerts)
                         SwitchRow("Live scan alerts", state.settings.liveScanAlerts, onSetLiveScanAlerts)
-                        Note("Live alerts cover followed stocks: every minute with the live watch, else about every 15 minutes. Without a Zerodha login, range breaks use the exchange's price line and skip the volume check.")
+                        Note("Live alerts cover followed stocks. With the live watch, breakouts are checked every 5 minutes and scans every 10; without it, about every 15. They follow the Alerts switch and quiet hours. Without a Zerodha login, range breaks use the exchange's price line and skip the volume check.")
                     }
                 }
             }

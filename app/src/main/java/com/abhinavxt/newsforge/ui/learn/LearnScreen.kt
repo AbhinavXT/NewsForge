@@ -207,7 +207,7 @@ object Lessons {
         ),
         Lesson(
             "How and when alerts are checked", "Alerts",
-            "No server sends your alerts: this phone looks for them. With the live watch on, about every minute while the market is open (less often before and after) and about every 5 minutes from 12:00 to 13:30. The background sync looks about every 15 minutes whether the watch is on or off.",
+            "No server sends your alerts: this phone looks for them. With the live watch on, news and prices are checked about every minute while the market is open (less often before and after) and about every 5 minutes from 12:00 to 13:30; opening-range breakouts and the Board every 5 minutes, live scans every 10. The background sync looks about every 15 minutes whether the watch is on or off.",
             AlertType.entries.map { it.line },
             "Android can delay any of these when the phone is idle (Doze). Allow background start in Settings reduces that.",
         ),
