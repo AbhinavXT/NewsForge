@@ -135,6 +135,23 @@ class FormulaTest {
     }
 
     @Test
+    fun readyScreensFindTheCompanyAndStayOutOfTheAlwaysRunList() {
+        assertTrue(ScanRule.SCREENS.all { it.needsAccounts && it.onlyToday && it.note.isNotEmpty() })
+        assertEquals(ScanRule.SCREENS.size, ScanRule.SCREENS.map { it.id }.toSet().size)
+        assertTrue(ScanRule.BUILT_IN.none { it.needsAccounts })
+        val rule = ScanRule.SCREENS.single { it.id == "screen:debt-free" }
+        val bars = (0 until 30).map { bar(it, 100.0) }
+        val good = mapOf(Formula.Fact.DEBT_EQUITY to 0.0, Formula.Fact.SALES_GROWTH to 20.0, Formula.Fact.PROFIT_GROWTH to 25.0, Formula.Fact.ROCE to 22.0)
+        assertEquals(1, ScanEngine.run("ABC", bars, listOf(rule), facts = good).size)
+        assertEquals(0, ScanEngine.run("ABC", bars, listOf(rule), facts = good + (Formula.Fact.DEBT_EQUITY to 0.6)).size)
+        // Its accounts are enough: one bar, the price on the company page, has to do.
+        assertEquals(1, ScanEngine.run("ABC", bars.take(1), listOf(rule), facts = good).size)
+        assertEquals(listOf("screen:leaders", "screen:dip"), ScanRule.SCREENS.filterNot { it.accountsOnly }.map { it.id })
+        // An unknown figure is not a pass.
+        assertEquals(0, ScanEngine.run("ABC", bars, listOf(rule), facts = good - Formula.Fact.DEBT_EQUITY).size)
+    }
+
+    @Test
     fun indicatorAlertFiresOnceWhenItTurnsTrue() {
         val flat = (0 until 30).map { bar(it, 100.0) }
         val alert = IndicatorAlert("a", "ABC", "Breakout", "close > high(20)", repeat = true, lastHeld = false)

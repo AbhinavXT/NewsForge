@@ -55,6 +55,8 @@ data class ScanResults(
     /** Every rule's hits on the newest bar, keyed by rule id. */
     val hits: Map<String, List<ScanHit>> = emptyMap(),
     val loaded: Boolean = false,
+    /** Names whose accounts have been read, for a screen that asks about them. */
+    val withAccounts: Int = 0,
 )
 
 data class ScansUiState(
@@ -120,7 +122,8 @@ class ScansViewModel(
     }
         .debounce(300)
 
-    private val rules = preferences.settings.map { it.custom + ScanRule.BUILT_IN }.distinctUntilChanged()
+    /** With the ready-made screen the reader chose, if any: the others would each ask for every company's accounts. */
+    private val rules = combine(preferences.settings, selected) { s, id -> s.custom + ScanRule.BUILT_IN + ScanRule.SCREENS.filter { it.id == id } }.distinctUntilChanged()
 
     /** Goes up as company pages arrive, so a scan on the accounts fills in while they do. */
     private val pages = MutableStateFlow(0)
@@ -135,9 +138,11 @@ class ScansViewModel(
 
     private val results = combine(series, rules, pages.debounce(1_000)) { (symbols, bars), all, _ ->
         val now = clock()
-        val known = facts?.of(all, bars).orEmpty()
-        val hits = bars.flatMap { (symbol, own) ->
-            ScanEngine.run(symbol, own, all, newerThanMillis = now - FRESH_BAR_MS, facts = known[symbol].orEmpty())
+        val onAccounts = all.filter { it.accountsOnly }
+        val priced = if (onAccounts.isEmpty()) emptyMap() else facts?.pagePrices(symbols - bars.keys).orEmpty()
+        val known = facts?.of(all, bars + priced).orEmpty()
+        val hits = (bars + priced).flatMap { (symbol, own) ->
+            ScanEngine.run(symbol, own, if (symbol in priced) onAccounts else all, newerThanMillis = now - FRESH_BAR_MS, facts = known[symbol].orEmpty())
         }.groupBy { it.rule.id }
             .mapValues { (_, list) -> ScanEngine.ranked(list) }
         ScanResults(
@@ -145,6 +150,7 @@ class ScansViewModel(
             withHistory = bars.count { it.value.size >= MIN_HISTORY },
             hits = hits,
             loaded = true,
+            withAccounts = known.count { com.abhinavxt.newsforge.core.scan.Formula.Fact.MARKET_CAP in it.value },
         )
     }.flowOn(Dispatchers.Default)
 
@@ -243,7 +249,7 @@ class ScansViewModel(
     /** Each part of [rule] on [symbol]'s newest bar; null when the phone has no prices for it. */
     suspend fun explain(rule: ScanRule, symbol: String): List<com.abhinavxt.newsforge.core.scan.Formula.Reading>? {
         val key = symbol.trim().uppercase()
-        val bars = candles.dailyBars(key).ifEmpty { return null }
+        val bars = candles.dailyBars(key).ifEmpty { if (rule.accountsOnly) facts?.pagePrices(listOf(key))?.get(key).orEmpty() else emptyList() }.ifEmpty { return null }
         // Ranks and sector figures only mean something among the stocks scanned.
         val all = series.first().second + (key to bars)
         return kotlinx.coroutines.withContext(Dispatchers.Default) {

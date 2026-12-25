@@ -161,7 +161,7 @@ fun ScansScreen(
             item(key = "rules") {
                 ChipStrip {
                     NfChip("+ Build a scan", selected = false, onClick = { building = true }, accent = MaterialTheme.colorScheme.primary)
-                    for (rule in state.rules) {
+                    for (rule in state.rules.filter { it !in ScanRule.SCREENS }) {
                         val count = results.hits[rule.id]?.size ?: 0
                         NfChip(
                             label = rule.name,
@@ -173,10 +173,30 @@ fun ScansScreen(
                     }
                 }
             }
+            item(key = "screens") {
+                Column {
+                    Text("Ready-made screens on the business", style = MaterialTheme.typography.labelMedium, color = Chalk500, modifier = Modifier.padding(start = ScreenGutter + 2.dp, top = 6.dp))
+                    ChipStrip {
+                        for (rule in ScanRule.SCREENS) {
+                            NfChip(rule.name, selected = rule.id == state.selectedId, onClick = { onSelectRule(rule.id) }, count = results.hits[rule.id]?.size)
+                        }
+                    }
+                }
+            }
             state.selected?.let { rule ->
                 item(key = "rule-detail") {
                     Column(Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 6.dp)) {
+                        if (rule.note.isNotEmpty()) Text(rule.note, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = 4.dp))
                         Text(rule.description, style = MaterialTheme.typography.bodySmall, color = Chalk500)
+                        val checked = if (rule.accountsOnly) results.withAccounts else minOf(results.withAccounts, results.withHistory)
+                        if (rule.needsAccounts && results.loaded && checked < results.universe) {
+                            Text(
+                                "Checked $checked of ${results.universe} companies so far. " +
+                                    if (rule.accountsOnly) "Accounts arrive one every couple of seconds while this page is open."
+                                    else "This one also needs price history, which arrives for a few names at a time.",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
                         if (rule.custom) {
                             Text(
                                 "Delete this pipe",
@@ -189,7 +209,7 @@ fun ScansScreen(
                         }
                     }
                 }
-                item(key = "backtest") { BacktestCard(state.backtest) }
+                if (!rule.onlyToday) item(key = "backtest") { BacktestCard(state.backtest) }
                 state.liveRecords.firstOrNull { it.ruleId == state.selectedId }?.let { live ->
                     item(key = "live-record") { LiveRecordCard(live) }
                 }
@@ -527,7 +547,7 @@ private fun HitRow(hit: ScanHit, followed: Boolean, headline: String?, onClick: 
                 fontWeight = FontWeight.Bold,
                 color = if (followed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
             )
-            Pill(
+            if (!hit.rule.onlyToday) Pill(
                 if (hit.fresh) "New today" else "Day ${hit.streak}" + if (hit.streak >= 99) "+" else "",
                 if (hit.fresh) MaterialTheme.colorScheme.primary else Chalk500,
             )
