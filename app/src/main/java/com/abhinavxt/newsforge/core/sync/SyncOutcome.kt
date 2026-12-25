@@ -29,6 +29,13 @@ enum class SyncOutcome {
  */
 object SyncOutcomes {
 
+    /** How recent a sync makes the one queued at process start redundant. */
+    const val LAUNCH_GAP_MS = 10L * 60 * 1000
+
+    /** True for the launch sync, first try, when another began within [LAUNCH_GAP_MS]. */
+    fun skipLaunch(periodic: Boolean, attempt: Int, nowMillis: Long, lastStartedMillis: Long): Boolean =
+        !periodic && attempt == 0 && nowMillis - lastStartedMillis in 0 until LAUNCH_GAP_MS
+
     /** Attempts before a periodic run stops retrying and waits for its next turn. */
     const val MAX_ATTEMPTS = 3
 

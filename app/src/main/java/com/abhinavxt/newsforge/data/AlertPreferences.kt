@@ -41,6 +41,11 @@ class AlertPreferences(context: Context) {
         get() = prefs.getBoolean("oldDeskAdopted", false)
         set(value) = prefs.edit().putBoolean("oldDeskAdopted", value).apply()
 
+    /** When a full background sync last began, so a fresh process does not repeat one at once. */
+    var lastSyncStartedAt: Long
+        get() = prefs.getLong("lastSyncStartedAt", 0L)
+        set(value) = prefs.edit().putLong("lastSyncStartedAt", value).apply()
+
     /** Where the insider checks' turn through the followed names has got to. */
     var insiderCursor: Int
         get() = prefs.getInt("insiderCursor", 0)

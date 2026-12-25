@@ -67,6 +67,10 @@ class SyncWorker(
 
     override suspend fun doWork(): Result {
         val container = (applicationContext as NewsForgeApp).container
+        // A killed process starts again for every pause check, and each start queues a sync.
+        val now = System.currentTimeMillis()
+        if (SyncOutcomes.skipLaunch(periodic, runAttemptCount, now, container.alertPreferences.lastSyncStartedAt)) return Result.success()
+        container.alertPreferences.lastSyncStartedAt = now
         return try {
             // Before the refresh: a company listed this week should be taggable in the
             // articles this very sync is about to store, not in tomorrow's.
