@@ -23,7 +23,9 @@ import com.abhinavxt.newsforge.core.rank.MarketPhase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import com.abhinavxt.newsforge.core.sync.turn
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import com.abhinavxt.newsforge.data.model.SyncReport
 
 /**
@@ -55,9 +57,12 @@ private val tickTurn = Mutex()
  * The checks both the live watch and the background sync make, one caller at a time: most of
  * them read what was already sent, post, then record it, so two at once would ring twice.
  *
- * @return the refresh's report, or null when it failed.
+ * Given up after [TICK_LIMIT_MS], so a string of slow NSE calls cannot hold the lock until
+ * WorkManager stops the sync with its own alerts unsent.
+ *
+ * @return the refresh's report, or null when it failed or ran out of time.
  */
-internal suspend fun runWatchTick(container: AppContainer): SyncReport? = tickTurn.withLock {
+internal suspend fun runWatchTick(container: AppContainer): SyncReport? = tickTurn.turn(TICK_LIMIT_MS) {
     // Exposure first. The tiers decide who gets alerted and how loudly, so positions
     // read after the refresh would judge this poll's headlines against the previous
     // ones. They are read at most every quarter hour (sooner after a failure), so
@@ -75,6 +80,9 @@ internal suspend fun runWatchTick(container: AppContainer): SyncReport? = tickTu
 }
 
 private const val TAG_TICK = "Tick"
+
+/** Half of the ten minutes WorkManager gives ordinary work. */
+private const val TICK_LIMIT_MS = 5L * 60 * 1000
 
 /** Brings exposure up to date from the broker, so this pass's alerts are judged against it. */
 internal suspend fun syncPositions(container: AppContainer) {
@@ -505,13 +513,14 @@ internal suspend fun checkIndicatorAlerts(container: AppContainer) {
     }
     val (next, hits) = alerting.check(alerts, bars, quotes, System.currentTimeMillis(), fiveMinute, minute)
     repo.applyCheck(next)
+    // Posted before the log, which can be cut off: the store above already says it fired.
+    container.notifier.postIndicatorAlerts(hits)
     log(container, hits.map {
         DeskNotice(
             "indicator#${it.alert.id}#${it.alert.lastFiredMillis}", "Indicator",
             com.abhinavxt.newsforge.core.scan.IndicatorAlerts.headline(it), com.abhinavxt.newsforge.core.scan.IndicatorAlerts.detail(it),
         )
     })
-    container.notifier.postIndicatorAlerts(hits)
 }
 
 /**
@@ -568,18 +577,20 @@ internal suspend fun checkPriceAlerts(container: AppContainer) {
     if (rules.isEmpty()) return
     val quotes = container.quoteRepository.quotes().value
     val now = System.currentTimeMillis()
-    val hits = PriceAlerts.check(rules, quotes, now)
+    val crossed = PriceAlerts.check(rules, quotes, now)
         .map { hit ->
             // RSI, MACD and the averages beside the price, so the buzz says what kind of move it is.
             val bars = tolerate(TAG_QUOTES, "alert context") { container.candleRepository.dailyBars(hit.rule.symbol, 300) }.orEmpty()
             val live = com.abhinavxt.newsforge.core.scan.IndicatorAlerts.withLive(bars, quotes[hit.rule.symbol], now)
             hit.copy(context = com.abhinavxt.newsforge.core.scan.IndicatorAlerts.context(live).ifEmpty { null })
         }
-        // Marked last: the bars above can take seconds, and a job stopped meanwhile would
-        // leave the alert spent without ever having rung.
-        .filter { alerts.markTriggered(it.rule.id, it.price) }
-    log(container, hits.map { DeskNotice("price#${it.rule.id}#$now", "Price", PriceAlerts.headline(it), PriceAlerts.detail(it)) })
-    container.notifier.postPriceAlerts(hits)
+    // Marked last: the bars above can take seconds, and a job stopped meanwhile would
+    // leave the alert spent without ever having rung. Not stoppable from here on.
+    withContext(NonCancellable) {
+        val hits = crossed.filter { alerts.markTriggered(it.rule.id, it.price) }
+        container.notifier.postPriceAlerts(hits)
+        log(container, hits.map { DeskNotice("price#${it.rule.id}#$now", "Price", PriceAlerts.headline(it), PriceAlerts.detail(it)) })
+    }
 }
 
 private const val TAG_QUOTES = "QuoteSync"
