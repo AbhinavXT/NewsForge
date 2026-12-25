@@ -12,6 +12,8 @@
         <exclude domain="sharedpref" path="tickerforge.xml"/>
         <exclude domain="file" path="tickerforge/"/>
         <exclude domain="file" path="chaquopy/"/>
+        <!-- The web view, which keeps Zerodha's login cookies. -->
+        <exclude domain="root" path="app_webview/"/>
     </cloud-backup>
     <device-transfer>
         <!--

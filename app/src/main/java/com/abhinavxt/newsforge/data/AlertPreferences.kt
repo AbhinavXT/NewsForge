@@ -86,6 +86,20 @@ class AlertPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_STRENGTH, true)
         set(value) = prefs.edit().putBoolean(KEY_STRENGTH, value).apply()
 
+    /** One notification on a trading morning while there is no Zerodha login for the day. */
+    var loginReminder: Boolean
+        get() = prefs.getBoolean("loginReminder", true)
+        set(value) = prefs.edit().putBoolean("loginReminder", value).apply()
+
+    /** The day that reminder last went out, and the day the Markets login card was dismissed. */
+    var loginRemindedDay: Long
+        get() = prefs.getLong("loginRemindedDay", 0L)
+        set(value) = prefs.edit().putLong("loginRemindedDay", value).apply()
+
+    var loginCardDismissedDay: Long
+        get() = prefs.getLong("loginCardDismissedDay", 0L)
+        set(value) = prefs.edit().putLong("loginCardDismissedDay", value).apply()
+
     /** Alerts when a material or a partner of a followed company makes news. */
     var linkAlerts: Boolean
         get() = prefs.getBoolean(KEY_LINKS, true)

@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.work
 
+import com.abhinavxt.newsforge.core.kite.LoginPrompt
 import com.abhinavxt.newsforge.core.notify.WatchTier
 import com.abhinavxt.newsforge.core.notify.AlertCandidate
 import android.util.Log
@@ -344,6 +345,15 @@ internal suspend fun scanFollowedBoard(container: AppContainer) {
 }
 
 private const val TAG_DESK = "Desk"
+
+/** Once on a trading morning, while the day's Zerodha login is missing. */
+internal fun remindZerodhaLogin(container: AppContainer) {
+    val preferences = container.alertPreferences
+    val kite = container.kiteRepository
+    val now = System.currentTimeMillis()
+    val due = LoginPrompt.reminderDue(kite.hasKeys, kite.checkLogin(), preferences.loginReminder, preferences.settings(), preferences.loginRemindedDay, now)
+    if (due && container.notifier.postLoginReminder()) preferences.loginRemindedDay = LoginPrompt.day(now)
+}
 
 /**
  * Refreshes exchange prices for the names currently in the news.

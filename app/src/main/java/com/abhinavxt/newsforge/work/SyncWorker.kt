@@ -61,6 +61,7 @@ class SyncWorker(
         val container = (applicationContext as NewsForgeApp).container
         val repository = container.repository
         return try {
+            tolerate(TAG, "login reminder") { remindZerodhaLogin(container) }
             // Before the refresh, so alerts are judged against current exposure rather
             // than the last poll's.
             syncPositions(container)

@@ -107,6 +107,9 @@ sealed interface Detail {
     /** The reader's Zerodha account, read-only. */
     data object Kite : Detail
 
+    /** Zerodha's login page and nothing else. */
+    data object ZerodhaLogin : Detail
+
     /** What the reader's funds hold and how they overlap. */
     data object FundXray : Detail
 

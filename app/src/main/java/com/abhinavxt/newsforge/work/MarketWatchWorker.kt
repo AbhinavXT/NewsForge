@@ -109,6 +109,7 @@ class MarketWatchWorker(
             // read after the refresh would judge this poll's headlines against the previous
             // ones. They are read at most every quarter hour (sooner after a failure), so
             // something just opened or closed can take that long to count.
+            tolerate(TAG, "login reminder") { remindZerodhaLogin(container) }
             syncPositions(container)
             warmCandles(container)
             scanFollowedBoard(container)

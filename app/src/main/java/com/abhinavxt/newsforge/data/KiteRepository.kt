@@ -2,6 +2,8 @@ package com.abhinavxt.newsforge.data
 
 import android.content.Context
 import android.util.Log
+import android.webkit.CookieManager
+import android.webkit.WebStorage
 import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.desk.PositionSnapshot
 import com.abhinavxt.newsforge.core.desk.PositionSnapshots
@@ -12,6 +14,7 @@ import com.abhinavxt.newsforge.core.kite.KiteFund
 import com.abhinavxt.newsforge.core.kite.KitePosition
 import com.abhinavxt.newsforge.core.kite.KiteQuote
 import com.abhinavxt.newsforge.core.kite.KiteSip
+import com.abhinavxt.newsforge.core.kite.LoginPrompt
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.quote.CandleInterval
 import com.abhinavxt.newsforge.core.rank.MarketClock
@@ -144,21 +147,22 @@ class KiteRepository(
         accountState.value = null
         alertState.value = null
         importState.value = null
+        // Zerodha's own login cookies, or the next login could carry on as the same account.
+        CookieManager.getInstance().removeAllCookies(null)
+        WebStorage.getInstance().deleteAllData()
         positionsReadAt = 0L
         scope.launch { onPositions(PositionSnapshot(System.currentTimeMillis(), emptyMap())) }
     }
 
-    val loginUrl: String get() = "https://kite.zerodha.com/connect/login?v=3&api_key=$apiKey"
-
-    /** Zerodha ends every login early each morning, so one counts only for its own day. */
-    private fun token(): String? = prefs.getString(TOKEN, null)?.takeIf { prefs.getLong(TOKEN_DAY, -1L) == today() }
+    /** Zerodha ends every login early each morning, so one counts only until then. */
+    private fun token(): String? = prefs.getString(TOKEN, null)?.takeIf { prefs.getLong(TOKEN_DAY, -1L) == loginDay() }
 
     /** Swaps the login page's one-time token for today's. Returns what went wrong, or null. */
     suspend fun finishLogin(requestToken: String): String? = attempt {
         val body = FormBody.Builder().add("api_key", apiKey).add("request_token", requestToken)
             .add("checksum", Kite.checksum(apiKey, requestToken, prefs.getString(API_SECRET, "").orEmpty())).build()
         val token = JSONObject(send(Request.Builder().url("$API/session/token").post(body))).getJSONObject("data").getString("access_token")
-        prefs.edit().putString(TOKEN, token).putLong(TOKEN_DAY, today()).apply()
+        prefs.edit().putString(TOKEN, token).putLong(TOKEN_DAY, loginDay()).apply()
         loginState.value = true
         goLive()
     }
@@ -423,6 +427,8 @@ class KiteRepository(
         }
     }
 
+    private fun loginDay() = LoginPrompt.loginDay(System.currentTimeMillis())
+
     private fun today() = Instant.now().atZone(MarketClock.ZONE).toLocalDate().toEpochDay()
 
     private companion object {
@@ -441,7 +447,7 @@ class KiteRepository(
         const val HISTORY_GAP_MS = 350L
         const val QUOTE_GAP_MS = 1_000L
         const val QUOTE_KEYS = 500
-        const val WRONG_SECRET = "Zerodha says the API secret does not match this API key. Tap “Remove my Kite keys” below, then copy both again from the same app on developers.kite.trade."
+        const val WRONG_SECRET = "Zerodha says the API secret does not match this API key. On the Zerodha screen, tap “Remove my Kite keys”, then copy both again from the same app on developers.kite.trade."
         const val LOGIN_AGAIN = "Zerodha signed you out. Log in again."
         const val MAX_STREAMED = 500
         const val POSITIONS_GAP_MS = 15L * 60 * 1000
