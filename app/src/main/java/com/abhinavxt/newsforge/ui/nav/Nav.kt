@@ -67,6 +67,9 @@ sealed interface Detail {
 
     data object Insiders : Detail
 
+    /** What well-known investors own. */
+    data object Investors : Detail
+
     data object Funds : Detail
     data object Learn : Detail
     data object ScoreCheck : Detail

@@ -1,0 +1,137 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<xbrli:xbrl xmlns:in-capmkt="http://www.sebi.gov.in/xbrl/2025-01-31/in-capmkt" xmlns:xbrli="http://www.xbrl.org/2003/instance"><xbrli:context id="OneD"><xbrli:entity><xbrli:identifier scheme="http://www.sebi.gov.in/in-capmkt/ScripCode">500510</xbrli:identifier></xbrli:entity><xbrli:period><xbrli:startDate>2025-07-01</xbrli:startDate><xbrli:endDate>2025-09-30</xbrli:endDate></xbrli:period></xbrli:context>
+<xbrli:context id="FourD"><xbrli:entity><xbrli:identifier scheme="http://www.sebi.gov.in/in-capmkt/ScripCode">500510</xbrli:identifier></xbrli:entity><xbrli:period><xbrli:startDate>2025-04-01</xbrli:startDate><xbrli:endDate>2025-09-30</xbrli:endDate></xbrli:period></xbrli:context>
+<in-capmkt:IsCompanyReportingMultisegmentOrSingleSegment contextRef="OneD">Multi segment</in-capmkt:IsCompanyReportingMultisegmentOrSingleSegment>
+<in-capmkt:NatureOfReportStandaloneConsolidated contextRef="OneD">Consolidated</in-capmkt:NatureOfReportStandaloneConsolidated>
+<in-capmkt:RevenueFromOperations contextRef="OneD" decimals="-5" unitRef="INR">679835300000</in-capmkt:RevenueFromOperations>
+<in-capmkt:NatureOfReportStandaloneConsolidated contextRef="FourD">Consolidated</in-capmkt:NatureOfReportStandaloneConsolidated>
+<in-capmkt:RevenueFromOperations contextRef="FourD" decimals="-5" unitRef="INR">1316624500000</in-capmkt:RevenueFromOperations>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable1D">Infrastructure Projects</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentRevenue contextRef="OneReportable1D" decimals="-5" unitRef="INR">321486200000</in-capmkt:SegmentRevenue>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable2D">Energy Projects</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentRevenue contextRef="OneReportable2D" decimals="-5" unitRef="INR">130903400000</in-capmkt:SegmentRevenue>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable3D">Hi-Tech Manufacturing</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentRevenue contextRef="OneReportable3D" decimals="-5" unitRef="INR">28308400000</in-capmkt:SegmentRevenue>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable4D">IT &amp; Technology Services</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentRevenue contextRef="OneReportable4D" decimals="-5" unitRef="INR">133535200000</in-capmkt:SegmentRevenue>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable5D">Financial Services</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentRevenue contextRef="OneReportable5D" decimals="-5" unitRef="INR">41663300000</in-capmkt:SegmentRevenue>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable6D">Development Projects</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentRevenue contextRef="OneReportable6D" decimals="-7" unitRef="INR">15330000000</in-capmkt:SegmentRevenue>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable7D">Others</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentRevenue contextRef="OneReportable7D" decimals="-7" unitRef="INR">16120000000</in-capmkt:SegmentRevenue>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable8D">Add: Exceptional items (net of tax)</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentRevenue contextRef="OneReportable8D" decimals="-7" unitRef="INR">0</in-capmkt:SegmentRevenue>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable9D">Less: Inter-segment assets</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentRevenue contextRef="OneReportable9D" decimals="-7" unitRef="INR">0</in-capmkt:SegmentRevenue>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable10D">Less: Inter-segment liabilities</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentRevenue contextRef="OneReportable10D" decimals="-7" unitRef="INR">0</in-capmkt:SegmentRevenue>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable11D">Less: Inter-segment margins on capital jobs</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentRevenue contextRef="OneReportable11D" decimals="-7" unitRef="INR">0</in-capmkt:SegmentRevenue>
+<in-capmkt:DescriptionOfReportableSegment contextRef="FourReportable1D">Infrastructure Projects</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentRevenue contextRef="FourReportable1D" decimals="-5" unitRef="INR">611799800000</in-capmkt:SegmentRevenue>
+<in-capmkt:DescriptionOfReportableSegment contextRef="FourReportable2D">Energy Projects</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentRevenue contextRef="FourReportable2D" decimals="-5" unitRef="INR">255579100000</in-capmkt:SegmentRevenue>
+<in-capmkt:DescriptionOfReportableSegment contextRef="FourReportable3D">Hi-Tech Manufacturing</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentRevenue contextRef="FourReportable3D" decimals="-5" unitRef="INR">61929500000</in-capmkt:SegmentRevenue>
+<in-capmkt:DescriptionOfReportableSegment contextRef="FourReportable4D">IT &amp; Technology Services</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentRevenue contextRef="FourReportable4D" decimals="-5" unitRef="INR">260325600000</in-capmkt:SegmentRevenue>
+<in-capmkt:DescriptionOfReportableSegment contextRef="FourReportable5D">Financial Services</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentRevenue contextRef="FourReportable5D" decimals="-5" unitRef="INR">81373400000</in-capmkt:SegmentRevenue>
+<in-capmkt:DescriptionOfReportableSegment contextRef="FourReportable6D">Development Projects</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentRevenue contextRef="FourReportable6D" decimals="-5" unitRef="INR">27822800000</in-capmkt:SegmentRevenue>
+<in-capmkt:DescriptionOfReportableSegment contextRef="FourReportable7D">Others</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentRevenue contextRef="FourReportable7D" decimals="-5" unitRef="INR">31312200000</in-capmkt:SegmentRevenue>
+<in-capmkt:DescriptionOfReportableSegment contextRef="FourReportable8D">Add: Exceptional items (net of tax)</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentRevenue contextRef="FourReportable8D" decimals="-7" unitRef="INR">0</in-capmkt:SegmentRevenue>
+<in-capmkt:DescriptionOfReportableSegment contextRef="FourReportable9D">Less: Inter-segment assets</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentRevenue contextRef="FourReportable9D" decimals="-7" unitRef="INR">0</in-capmkt:SegmentRevenue>
+<in-capmkt:DescriptionOfReportableSegment contextRef="FourReportable10D">Less: Inter-segment liabilities</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentRevenue contextRef="FourReportable10D" decimals="-7" unitRef="INR">0</in-capmkt:SegmentRevenue>
+<in-capmkt:DescriptionOfReportableSegment contextRef="FourReportable11D">Less: Inter-segment margins on capital jobs</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentRevenue contextRef="FourReportable11D" decimals="-7" unitRef="INR">0</in-capmkt:SegmentRevenue>
+<in-capmkt:SegmentRevenue contextRef="OneD" decimals="-5" unitRef="INR">687346500000</in-capmkt:SegmentRevenue>
+<in-capmkt:SegmentRevenue contextRef="FourD" decimals="-5" unitRef="INR">1330142400000</in-capmkt:SegmentRevenue>
+<in-capmkt:InterSegmentRevenue contextRef="OneD" decimals="-5" unitRef="INR">7511200000</in-capmkt:InterSegmentRevenue>
+<in-capmkt:InterSegmentRevenue contextRef="FourD" decimals="-5" unitRef="INR">13517900000</in-capmkt:InterSegmentRevenue>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportableFinance1D">Infrastructure Projects</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef="OneReportableFinance1D" decimals="-5" unitRef="INR">16375200000</in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportableFinance2D">Energy Projects</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef="OneReportableFinance2D" decimals="-5" unitRef="INR">8863200000</in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportableFinance3D">Hi-Tech Manufacturing</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef="OneReportableFinance3D" decimals="-5" unitRef="INR">3451500000</in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportableFinance4D">IT &amp; Technology Services</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef="OneReportableFinance4D" decimals="-5" unitRef="INR">22108400000</in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportableFinance5D">Financial Services</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef="OneReportableFinance5D" decimals="-5" unitRef="INR">9888900000</in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportableFinance6D">Development Projects</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef="OneReportableFinance6D" decimals="-5" unitRef="INR">869500000</in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportableFinance7D">Others</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef="OneReportableFinance7D" decimals="-5" unitRef="INR">4099200000</in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportableFinance8D">Add: Exceptional items (net of tax)</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef="OneReportableFinance8D" decimals="-7" unitRef="INR">0</in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportableFinance9D">Less: Inter-segment assets</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef="OneReportableFinance9D" decimals="-7" unitRef="INR">0</in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportableFinance10D">Less: Inter-segment liabilities</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef="OneReportableFinance10D" decimals="-7" unitRef="INR">0</in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportableFinance11D">Less: Inter-segment margins on capital jobs</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef="OneReportableFinance11D" decimals="-5" unitRef="INR">-309300000</in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts>
+<in-capmkt:DescriptionOfReportableSegment contextRef="FourReportableFinance1D">Infrastructure Projects</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef="FourReportableFinance1D" decimals="-5" unitRef="INR">29107900000</in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts>
+<in-capmkt:DescriptionOfReportableSegment contextRef="FourReportableFinance2D">Energy Projects</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef="FourReportableFinance2D" decimals="-5" unitRef="INR">17397200000</in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts>
+<in-capmkt:DescriptionOfReportableSegment contextRef="FourReportableFinance3D">Hi-Tech Manufacturing</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef="FourReportableFinance3D" decimals="-6" unitRef="INR">7745000000</in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts>
+<in-capmkt:DescriptionOfReportableSegment contextRef="FourReportableFinance4D">IT &amp; Technology Services</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef="FourReportableFinance4D" decimals="-5" unitRef="INR">42561700000</in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts>
+<in-capmkt:DescriptionOfReportableSegment contextRef="FourReportableFinance5D">Financial Services</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef="FourReportableFinance5D" decimals="-6" unitRef="INR">19321000000</in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts>
+<in-capmkt:DescriptionOfReportableSegment contextRef="FourReportableFinance6D">Development Projects</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef="FourReportableFinance6D" decimals="-5" unitRef="INR">2186700000</in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts>
+<in-capmkt:DescriptionOfReportableSegment contextRef="FourReportableFinance7D">Others</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef="FourReportableFinance7D" decimals="-5" unitRef="INR">8341400000</in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts>
+<in-capmkt:DescriptionOfReportableSegment contextRef="FourReportableFinance8D">Add: Exceptional items (net of tax)</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef="FourReportableFinance8D" decimals="-7" unitRef="INR">0</in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts>
+<in-capmkt:DescriptionOfReportableSegment contextRef="FourReportableFinance9D">Less: Inter-segment assets</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef="FourReportableFinance9D" decimals="-7" unitRef="INR">0</in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts>
+<in-capmkt:DescriptionOfReportableSegment contextRef="FourReportableFinance10D">Less: Inter-segment liabilities</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef="FourReportableFinance10D" decimals="-7" unitRef="INR">0</in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts>
+<in-capmkt:DescriptionOfReportableSegment contextRef="FourReportableFinance11D">Less: Inter-segment margins on capital jobs</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef="FourReportableFinance11D" decimals="-5" unitRef="INR">-470800000</in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts>
+<in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef="OneD" decimals="-5" unitRef="INR">65346600000</in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts>
+<in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef="FourD" decimals="-5" unitRef="INR">126190100000</in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable31D">Infrastructure Projects</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentAssets contextRef="OneReportable31I" decimals="-5" unitRef="INR">971758800000</in-capmkt:SegmentAssets>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable32D">Energy Projects</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentAssets contextRef="OneReportable32I" decimals="-5" unitRef="INR">320387500000</in-capmkt:SegmentAssets>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable33D">Hi-Tech Manufacturing</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentAssets contextRef="OneReportable33I" decimals="-5" unitRef="INR">155652700000</in-capmkt:SegmentAssets>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable34D">IT &amp; Technology Services</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentAssets contextRef="OneReportable34I" decimals="-6" unitRef="INR">511411000000</in-capmkt:SegmentAssets>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable35D">Financial Services</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentAssets contextRef="OneReportable35I" decimals="-5" unitRef="INR">1254788100000</in-capmkt:SegmentAssets>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable36D">Development Projects</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentAssets contextRef="OneReportable36I" decimals="-5" unitRef="INR">251867800000</in-capmkt:SegmentAssets>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable37D">Others</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentAssets contextRef="OneReportable37I" decimals="-5" unitRef="INR">172117400000</in-capmkt:SegmentAssets>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable38D">Add: Exceptional items (net of tax)</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentAssets contextRef="OneReportable38I" decimals="-7" unitRef="INR">0</in-capmkt:SegmentAssets>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable39D">Less: Inter-segment assets</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentAssets contextRef="OneReportable39I" decimals="-5" unitRef="INR">-58867800000</in-capmkt:SegmentAssets>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable310D">Less: Inter-segment liabilities</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentAssets contextRef="OneReportable310I" decimals="-7" unitRef="INR">0</in-capmkt:SegmentAssets>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable311D">Less: Inter-segment margins on capital jobs</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentAssets contextRef="OneReportable311I" decimals="-7" unitRef="INR">0</in-capmkt:SegmentAssets>
+<in-capmkt:SegmentAssets contextRef="OneI" decimals="-5" unitRef="INR">3579115500000</in-capmkt:SegmentAssets>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable41D">Infrastructure Projects</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable42D">Energy Projects</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable43D">Hi-Tech Manufacturing</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable44D">IT &amp; Technology Services</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable45D">Financial Services</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable46D">Development Projects</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable47D">Others</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable48D">Add: Exceptional items (net of tax)</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable49D">Less: Inter-segment assets</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable410D">Less: Inter-segment liabilities</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable411D">Less: Inter-segment margins on capital jobs</in-capmkt:DescriptionOfReportableSegment>
+</xbrli:xbrl>

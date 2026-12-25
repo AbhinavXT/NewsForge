@@ -1,0 +1,77 @@
+package com.abhinavxt.newsforge.core.research
+
+import com.abhinavxt.newsforge.data.net.ExtraJson
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+
+/** Against cut-down copies of real filings for September 2026 and the year before, and NSE's list of L&T's. */
+class SegmentsTest {
+    private fun file(name: String) = javaClass.getResourceAsStream("/nse/$name")!!.readBytes()
+    private val sep = LocalDate.of(2026, 9, 30)
+    private fun quarter(name: String, q: LocalDate = sep) = QuarterSegments("X", q, true, Segments.parse(file(name)))
+    private fun year(name: String) = listOf(quarter("results-$name.xml"), quarter("results-$name-year-before.xml", sep.minusYears(1)))
+
+    @Test
+    fun itcByBusinessAgainstTheYearBefore() {
+        val table = Segments.table(year("itc"))!!
+        assertFalse(table.regrouped)
+        assertEquals(listOf("FMCG - Cigarettes", "FMCG - Others", "Agri Business", "Paperboards, Paper & Packaging", "Others"), table.lines.map { it.segment.name })
+        val top = table.lines.first()
+        assertEquals(16_237.11, top.segment.sales, 0.01)
+        assertEquals(4_044.49, top.segment.profit!!, 0.01)
+        assertEquals(50.0, top.share, 0.1)
+        assertEquals(72.5, top.salesYoY!!, 0.1)
+        assertEquals(-26.0, top.profitYoY!!, 0.1)
+        assertEquals(100.0, table.lines.sumOf { it.share }, 0.001)
+    }
+
+    @Test
+    fun businessesRedrawnSinceLastYearAreNotCompared() {
+        val table = Segments.table(year("lt"))!!
+        assertTrue(table.regrouped)
+        assertTrue(table.lines.all { it.salesYoY == null && it.profitYoY == null })
+        // The filing lists its deductions as if they were businesses.
+        assertTrue(table.lines.none { it.segment.name.startsWith("Less") || it.segment.name.startsWith("Add") })
+        assertEquals(-15.66, table.lines.last().segment.profit!!, 0.01)
+    }
+
+    @Test
+    fun aCompanyWithOneBusinessHasNoTable() {
+        assertEquals(emptyList<Segment>(), Segments.parse(file("results-maruti.xml")))
+        assertNull(Segments.table(listOf(quarter("results-maruti.xml"))))
+        assertTrue(runCatching { Segments.parse("<html/>".toByteArray()) }.isFailure)
+    }
+
+    @Test
+    fun picksTheGroupsNewestFilingAndTheSameQuarterLastYear() {
+        val filings = Segments.filings(ExtraJson.nseList(file("results-list.json")))
+        val wanted = Segments.wanted(filings)
+        assertEquals(listOf(sep, sep.minusYears(1)), wanted.map { it.quarter })
+        assertTrue(wanted.all { it.consolidated })
+        // March 2026 standalone was filed three times; only the last counts.
+        assertEquals(1, filings.count { it.quarter == LocalDate.of(2026, 3, 31) && !it.consolidated })
+    }
+
+    @Test
+    fun aNewBusinessLeavesTheOthersCompared() {
+        fun q(at: LocalDate, vararg s: Segment) = QuarterSegments("X", at, true, s.toList())
+        val table = Segments.table(listOf(q(sep, Segment("Oil", 150.0, 5.0), Segment("Solar", 10.0, null)), q(sep.minusYears(1), Segment("OIL", 100.0, -5.0))))!!
+        assertFalse(table.regrouped)
+        assertEquals(50.0, table.lines[0].salesYoY!!, 0.001)
+        assertNull("no growth from a loss", table.lines[0].profitYoY)
+        assertNull(table.lines[1].salesYoY)
+    }
+
+    @Test
+    fun keepsAndReadsBack() {
+        val q = QuarterSegments("ABC", sep, false, listOf(Segment("A \"b\"", 1.5, null), Segment("C", 0.0, -2.0)))
+        assertEquals(q, Segments.decode(Segments.encode(q)))
+        assertNull(Segments.decode("{\"s\":\"ABC\",\"q\""))
+        assertEquals(sep, Segments.ended(LocalDate.of(2026, 12, 31)))
+        assertEquals(LocalDate.of(2026, 12, 31), Segments.ended(LocalDate.of(2027, 1, 1)))
+    }
+}

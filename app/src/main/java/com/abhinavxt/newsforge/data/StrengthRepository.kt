@@ -2,6 +2,7 @@ package com.abhinavxt.newsforge.data
 
 import android.content.Context
 import com.abhinavxt.newsforge.core.desk.DeskPayload
+import com.abhinavxt.newsforge.core.calendar.ResultHeadlines
 import com.abhinavxt.newsforge.core.model.Category
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.quote.EarningsHistory
@@ -92,7 +93,7 @@ class StrengthRepository(
         val derivatives = market.derivatives().value
         val sector = SeedSymbols.SECTORS.sectorOf(key)
         val nifty = market.pulse().value?.indices?.firstOrNull { it.name.equals("NIFTY 50", true) }?.changePercent
-        val results = stories.filter { it.article.category == Category.RESULTS }
+        val results = stories.filter { it.article.category == Category.RESULTS && ResultHeadlines.isReport(it.article.title, it.article.summary) }
             .map { ResultsStory(it.article.publishedAt, it.article.title, it.article.sourceName) }
         val insiders = insidersJob?.await()
         StrengthInputs(
@@ -105,7 +106,7 @@ class StrengthRepository(
             fundamentals = fundamentals,
             scanHits = hits,
             stories = stories.take(MAX_STORIES).map {
-                StoryFact(it.article.publishedAt, it.article.title, it.article.category, it.article.outletCount, it.moveProbability)
+                StoryFact(it.article.publishedAt, it.article.title, ResultHeadlines.category(it.article.category, it.article.title, it.article.summary), it.article.outletCount, it.moveProbability)
             },
             results = if (results.isEmpty() || bars.isEmpty()) emptyList() else EarningsHistory.of(results, bars),
             futures = derivatives.futures[key],
@@ -297,7 +298,7 @@ class StrengthRepository(
         val bars = barsFor(marks)
         val stories = bars.keys.associateWith { s ->
             guard { news.storiesForSymbol(s).first() }.orEmpty()
-                .map { StoryFact(it.article.publishedAt, it.article.title, it.article.category, it.article.outletCount) }
+                .map { StoryFact(it.article.publishedAt, it.article.title, ResultHeadlines.category(it.article.category, it.article.title, it.article.summary), it.article.outletCount) }
         }
         return withContext(Dispatchers.Default) { PredictionReview.report(marks, bars, nifty, stories, clock()) }
     }

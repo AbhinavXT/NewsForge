@@ -1,0 +1,71 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<xbrli:xbrl xmlns:in-capmkt="http://www.sebi.gov.in/xbrl/2026-01-31/in-capmkt" xmlns:xbrli="http://www.xbrl.org/2003/instance"><xbrli:context id="OneD"><xbrli:entity><xbrli:identifier scheme="http://www.sebi.gov.in/in-capmkt/ScripCode">500875</xbrli:identifier></xbrli:entity><xbrli:period><xbrli:startDate>2026-07-01</xbrli:startDate><xbrli:endDate>2026-09-30</xbrli:endDate></xbrli:period></xbrli:context>
+<xbrli:context id="FourD"><xbrli:entity><xbrli:identifier scheme="http://www.sebi.gov.in/in-capmkt/ScripCode">500875</xbrli:identifier></xbrli:entity><xbrli:period><xbrli:startDate>2026-04-01</xbrli:startDate><xbrli:endDate>2026-09-30</xbrli:endDate></xbrli:period></xbrli:context>
+<in-capmkt:IsCompanyReportingMultisegmentOrSingleSegment contextRef="OneD">Multi segment</in-capmkt:IsCompanyReportingMultisegmentOrSingleSegment>
+<in-capmkt:NatureOfReportStandaloneConsolidated contextRef="OneD">Consolidated</in-capmkt:NatureOfReportStandaloneConsolidated>
+<in-capmkt:RevenueFromOperations contextRef="OneD" decimals="-6" unitRef="INR">305784000000</in-capmkt:RevenueFromOperations>
+<in-capmkt:NatureOfReportStandaloneConsolidated contextRef="FourD">Consolidated</in-capmkt:NatureOfReportStandaloneConsolidated>
+<in-capmkt:RevenueFromOperations contextRef="FourD" decimals="-6" unitRef="INR">601017000000</in-capmkt:RevenueFromOperations>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable1D">FMCG - Cigarettes</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentRevenue contextRef="OneReportable1D" decimals="-5" unitRef="INR">162371100000</in-capmkt:SegmentRevenue>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable2D">FMCG - Others</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentRevenue contextRef="OneReportable2D" decimals="-5" unitRef="INR">72183600000</in-capmkt:SegmentRevenue>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable3D">Agri Business</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentRevenue contextRef="OneReportable3D" decimals="-6" unitRef="INR">45506000000</in-capmkt:SegmentRevenue>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable4D">Paperboards, Paper &amp; Packaging</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentRevenue contextRef="OneReportable4D" decimals="-5" unitRef="INR">30174500000</in-capmkt:SegmentRevenue>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable5D">Others</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentRevenue contextRef="OneReportable5D" decimals="-5" unitRef="INR">14498700000</in-capmkt:SegmentRevenue>
+<in-capmkt:DescriptionOfReportableSegment contextRef="FourReportable1D">FMCG - Cigarettes</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentRevenue contextRef="FourReportable1D" decimals="-5" unitRef="INR">328337800000</in-capmkt:SegmentRevenue>
+<in-capmkt:DescriptionOfReportableSegment contextRef="FourReportable2D">FMCG - Others</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentRevenue contextRef="FourReportable2D" decimals="-5" unitRef="INR">139062600000</in-capmkt:SegmentRevenue>
+<in-capmkt:DescriptionOfReportableSegment contextRef="FourReportable3D">Agri Business</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentRevenue contextRef="FourReportable3D" decimals="-5" unitRef="INR">126884100000</in-capmkt:SegmentRevenue>
+<in-capmkt:DescriptionOfReportableSegment contextRef="FourReportable4D">Paperboards, Paper &amp; Packaging</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentRevenue contextRef="FourReportable4D" decimals="-5" unitRef="INR">53277200000</in-capmkt:SegmentRevenue>
+<in-capmkt:DescriptionOfReportableSegment contextRef="FourReportable5D">Others</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentRevenue contextRef="FourReportable5D" decimals="-5" unitRef="INR">28293700000</in-capmkt:SegmentRevenue>
+<in-capmkt:SegmentRevenue contextRef="OneD" decimals="-5" unitRef="INR">324733900000</in-capmkt:SegmentRevenue>
+<in-capmkt:SegmentRevenue contextRef="FourD" decimals="-5" unitRef="INR">675855400000</in-capmkt:SegmentRevenue>
+<in-capmkt:InterSegmentRevenue contextRef="OneD" decimals="-5" unitRef="INR">20423800000</in-capmkt:InterSegmentRevenue>
+<in-capmkt:InterSegmentRevenue contextRef="FourD" decimals="-5" unitRef="INR">77447100000</in-capmkt:InterSegmentRevenue>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportableFinance1D">FMCG - Cigarettes</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef="OneReportableFinance1D" decimals="-5" unitRef="INR">40444900000</in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportableFinance2D">FMCG - Others</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef="OneReportableFinance2D" decimals="-5" unitRef="INR">5766900000</in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportableFinance3D">Agri Business</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef="OneReportableFinance3D" decimals="-5" unitRef="INR">5184100000</in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportableFinance4D">Paperboards, Paper &amp; Packaging</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef="OneReportableFinance4D" decimals="-5" unitRef="INR">2733200000</in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportableFinance5D">Others</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef="OneReportableFinance5D" decimals="-6" unitRef="INR">1761000000</in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts>
+<in-capmkt:DescriptionOfReportableSegment contextRef="FourReportableFinance1D">FMCG - Cigarettes</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef="FourReportableFinance1D" decimals="-6" unitRef="INR">78136000000</in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts>
+<in-capmkt:DescriptionOfReportableSegment contextRef="FourReportableFinance2D">FMCG - Others</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef="FourReportableFinance2D" decimals="-5" unitRef="INR">10616600000</in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts>
+<in-capmkt:DescriptionOfReportableSegment contextRef="FourReportableFinance3D">Agri Business</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef="FourReportableFinance3D" decimals="-5" unitRef="INR">8779500000</in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts>
+<in-capmkt:DescriptionOfReportableSegment contextRef="FourReportableFinance4D">Paperboards, Paper &amp; Packaging</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef="FourReportableFinance4D" decimals="-5" unitRef="INR">4901300000</in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts>
+<in-capmkt:DescriptionOfReportableSegment contextRef="FourReportableFinance5D">Others</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef="FourReportableFinance5D" decimals="-5" unitRef="INR">3413600000</in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts>
+<in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef="OneD" decimals="-5" unitRef="INR">55890100000</in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts>
+<in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef="FourD" decimals="-6" unitRef="INR">105847000000</in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable31D">FMCG - Cigarettes</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentAssets contextRef="OneReportable31I" decimals="-5" unitRef="INR">143762400000</in-capmkt:SegmentAssets>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable32D">FMCG - Others</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentAssets contextRef="OneReportable32I" decimals="-5" unitRef="INR">179972100000</in-capmkt:SegmentAssets>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable33D">Agri Business</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentAssets contextRef="OneReportable33I" decimals="-5" unitRef="INR">82558900000</in-capmkt:SegmentAssets>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable34D">Paperboards, Paper &amp; Packaging</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentAssets contextRef="OneReportable34I" decimals="-5" unitRef="INR">142656500000</in-capmkt:SegmentAssets>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable35D">Others</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:SegmentAssets contextRef="OneReportable35I" decimals="-5" unitRef="INR">32782500000</in-capmkt:SegmentAssets>
+<in-capmkt:SegmentAssets contextRef="OneI" decimals="-5" unitRef="INR">581732400000</in-capmkt:SegmentAssets>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable41D">FMCG - Cigarettes</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable42D">FMCG - Others</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable43D">Agri Business</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable44D">Paperboards, Paper &amp; Packaging</in-capmkt:DescriptionOfReportableSegment>
+<in-capmkt:DescriptionOfReportableSegment contextRef="OneReportable45D">Others</in-capmkt:DescriptionOfReportableSegment>
+</xbrli:xbrl>

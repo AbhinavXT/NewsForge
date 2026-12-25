@@ -143,6 +143,8 @@ class SymbolLexicon(entries: List<SymbolEntry>) {
             // Bulk-imported names long enough to pass the length rule that are still
             // everyday market prose: "global markets", "global cues".
             "global", "dollar",
+            // Part of several company names: "Mehta Hitech" is not Hi-Tech Pipes.
+            "hitech",
         )
 
         private val TOKEN = Regex("[A-Za-z0-9&]+")

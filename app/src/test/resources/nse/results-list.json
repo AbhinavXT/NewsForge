@@ -1,0 +1,184 @@
+{
+ "data": [
+  {
+   "symbol": "LT",
+   "type": "Integrated Filing- Financials",
+   "type_Sub": "Original",
+   "consolidated": "Standalone",
+   "qe_Date": "30-SEP-2026",
+   "broadcast_Date": "27-Oct-2026 20:29:19",
+   "xbrl": "https://nsearchives.nseindia.in/corporate/xbrl/INTEGRATED_FILING_INDAS_1747244_27102026082935_WEB.xml"
+  },
+  {
+   "symbol": "LT",
+   "type": "Integrated Filing- Financials",
+   "type_Sub": "Original",
+   "consolidated": "Consolidated",
+   "qe_Date": "30-SEP-2026",
+   "broadcast_Date": "27-Oct-2026 20:13:19",
+   "xbrl": "https://nsearchives.nseindia.in/corporate/xbrl/INTEGRATED_FILING_INDAS_1747229_27102026081332_WEB.xml"
+  },
+  {
+   "symbol": "LT",
+   "type": "Integrated Filing- Governance",
+   "type_Sub": "New",
+   "consolidated": null,
+   "qe_Date": "30-SEP-2026",
+   "broadcast_Date": "22-Oct-2026 17:35:56",
+   "xbrl": "https://nsearchives.nseindia.in/corporate/xbrl/INTEGRATED_FILING_GOVERNANCE_1744079_22102026053556_WEB.xml"
+  },
+  {
+   "symbol": "LT",
+   "type": "Integrated Filing- Financials",
+   "type_Sub": "Original",
+   "consolidated": "Standalone",
+   "qe_Date": "30-JUN-2026",
+   "broadcast_Date": "28-Jul-2026 18:18:07",
+   "xbrl": "https://nsearchives.nseindia.in/corporate/xbrl/INTEGRATED_FILING_INDAS_1703284_28072026061857_WEB.xml"
+  },
+  {
+   "symbol": "LT",
+   "type": "Integrated Filing- Financials",
+   "type_Sub": "Original",
+   "consolidated": "Consolidated",
+   "qe_Date": "30-JUN-2026",
+   "broadcast_Date": "28-Jul-2026 18:17:12",
+   "xbrl": "https://nsearchives.nseindia.in/corporate/xbrl/INTEGRATED_FILING_INDAS_1703294_28072026061959_WEB.xml"
+  },
+  {
+   "symbol": "LT",
+   "type": "Integrated Filing- Governance",
+   "type_Sub": "New",
+   "consolidated": null,
+   "qe_Date": "30-JUN-2026",
+   "broadcast_Date": "21-Jul-2026 19:58:09",
+   "xbrl": "https://nsearchives.nseindia.in/corporate/xbrl/INTEGRATED_FILING_GOVERNANCE_1698863_21072026075815_WEB.xml"
+  },
+  {
+   "symbol": "LT",
+   "type": "Integrated Filing- Financials",
+   "type_Sub": "Revision",
+   "consolidated": "Standalone",
+   "qe_Date": "31-MAR-2026",
+   "broadcast_Date": null,
+   "xbrl": "https://nsearchives.nseindia.in/corporate/xbrl/INTEGRATED_FILING_INDAS_1664542_07052026062845_WEB.xml"
+  },
+  {
+   "symbol": "LT",
+   "type": "Integrated Filing- Financials",
+   "type_Sub": "Revision",
+   "consolidated": "Standalone",
+   "qe_Date": "31-MAR-2026",
+   "broadcast_Date": null,
+   "xbrl": "https://nsearchives.nseindia.in/corporate/xbrl/INTEGRATED_FILING_INDAS_1664183_06052026072956_WEB.xml"
+  },
+  {
+   "symbol": "LT",
+   "type": "Integrated Filing- Financials",
+   "type_Sub": "Original",
+   "consolidated": "Standalone",
+   "qe_Date": "31-MAR-2026",
+   "broadcast_Date": "05-May-2026 21:48:59",
+   "xbrl": "https://nsearchives.nseindia.in/corporate/xbrl/INTEGRATED_FILING_INDAS_1663898_05052026094858_WEB.xml"
+  },
+  {
+   "symbol": "LT",
+   "type": "Integrated Filing- Financials",
+   "type_Sub": "Original",
+   "consolidated": "Consolidated",
+   "qe_Date": "31-MAR-2026",
+   "broadcast_Date": "05-May-2026 19:30:17",
+   "xbrl": "https://nsearchives.nseindia.in/corporate/xbrl/INTEGRATED_FILING_INDAS_1663820_05052026073236_WEB.xml"
+  },
+  {
+   "symbol": "LT",
+   "type": "Integrated Filing- Governance",
+   "type_Sub": "New",
+   "consolidated": null,
+   "qe_Date": "31-MAR-2026",
+   "broadcast_Date": "27-Apr-2026 18:04:18",
+   "xbrl": "https://nsearchives.nseindia.in/corporate/xbrl/INTEGRATED_FILING_GOVERNANCE_1659559_27042026060420_WEB.xml"
+  },
+  {
+   "symbol": "LT",
+   "type": "Integrated Filing- Financials",
+   "type_Sub": "Original",
+   "consolidated": "Standalone",
+   "qe_Date": "31-DEC-2025",
+   "broadcast_Date": "28-Jan-2026 19:56:10",
+   "xbrl": "https://nsearchives.nseindia.in/corporate/xbrl/INTEGRATED_FILING_INDAS_1612264_28012026075612_WEB.xml"
+  },
+  {
+   "symbol": "LT",
+   "type": "Integrated Filing- Financials",
+   "type_Sub": "Original",
+   "consolidated": "Consolidated",
+   "qe_Date": "31-DEC-2025",
+   "broadcast_Date": "28-Jan-2026 19:55:10",
+   "xbrl": "https://nsearchives.nseindia.in/corporate/xbrl/INTEGRATED_FILING_INDAS_1612263_28012026075512_WEB.xml"
+  },
+  {
+   "symbol": "LT",
+   "type": "Integrated Filing- Governance",
+   "type_Sub": "New",
+   "consolidated": null,
+   "qe_Date": "31-DEC-2025",
+   "broadcast_Date": "21-Jan-2026 16:26:18",
+   "xbrl": "https://nsearchives.nseindia.in/corporate/xbrl/INTEGRATED_FILING_GOVERNANCE_1607115_21012026042620_WEB.xml"
+  },
+  {
+   "symbol": "LT",
+   "type": "Integrated Filing- Governance",
+   "type_Sub": "Revision",
+   "consolidated": null,
+   "qe_Date": "30-SEP-2025",
+   "broadcast_Date": null,
+   "xbrl": "https://nsearchives.nseindia.in/corporate/xbrl/INTEGRATED_FILING_GOVERNANCE_1569709_10112025032652_WEB.xml"
+  },
+  {
+   "symbol": "LT",
+   "type": "Integrated Filing- Financials",
+   "type_Sub": "Original",
+   "consolidated": "Standalone",
+   "qe_Date": "30-SEP-2025",
+   "broadcast_Date": "29-Oct-2025 19:56:48",
+   "xbrl": "https://nsearchives.nseindia.in/corporate/xbrl/INTEGRATED_FILING_INDAS_1560631_29102025075645_WEB.xml"
+  },
+  {
+   "symbol": "LT",
+   "type": "Integrated Filing- Financials",
+   "type_Sub": "Original",
+   "consolidated": "Consolidated",
+   "qe_Date": "30-SEP-2025",
+   "broadcast_Date": "29-Oct-2025 19:55:10",
+   "xbrl": "https://nsearchives.nseindia.in/corporate/xbrl/INTEGRATED_FILING_INDAS_1560629_29102025075509_WEB.xml"
+  },
+  {
+   "symbol": "LT",
+   "type": "Integrated Filing- Governance",
+   "type_Sub": "New",
+   "consolidated": null,
+   "qe_Date": "30-SEP-2025",
+   "broadcast_Date": "22-Oct-2025 19:20:12",
+   "xbrl": "https://nsearchives.nseindia.in/corporate/xbrl/INTEGRATED_FILING_GOVERNANCE_1555417_22102025072231_WEB.xml"
+  },
+  {
+   "symbol": "LT",
+   "type": "Integrated Filing- Financials",
+   "type_Sub": "Original",
+   "consolidated": "Consolidated",
+   "qe_Date": "30-JUN-2025",
+   "broadcast_Date": "29-Jul-2025 19:43:31",
+   "xbrl": "https://nsearchives.nseindia.in/corporate/xbrl/INTEGRATED_FILING_INDAS_1497092_29072025074331_WEB.xml"
+  },
+  {
+   "symbol": "LT",
+   "type": "Integrated Filing- Financials",
+   "type_Sub": "Original",
+   "consolidated": "Standalone",
+   "qe_Date": "30-JUN-2025",
+   "broadcast_Date": "29-Jul-2025 19:25:28",
+   "xbrl": "https://nsearchives.nseindia.in/corporate/xbrl/INTEGRATED_FILING_INDAS_1497059_29072025072528_WEB.xml"
+  }
+ ]
+}

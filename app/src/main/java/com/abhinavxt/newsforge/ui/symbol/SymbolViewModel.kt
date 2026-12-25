@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.abhinavxt.newsforge.core.calendar.ResultHeadlines
 import com.abhinavxt.newsforge.core.calendar.UpcomingEvent
 import com.abhinavxt.newsforge.core.notify.CompanyAlertLevel
 import com.abhinavxt.newsforge.core.notify.WatchTier
@@ -222,7 +223,7 @@ class SymbolViewModel(
     ) { stories, daily ->
         EarningsHistory.of(
             stories
-                .filter { it.article.category == Category.RESULTS }
+                .filter { it.article.category == Category.RESULTS && ResultHeadlines.isReport(it.article.title, it.article.summary) }
                 .map { ResultsStory(it.article.publishedAt, it.article.title, it.article.sourceName) },
             daily,
         )

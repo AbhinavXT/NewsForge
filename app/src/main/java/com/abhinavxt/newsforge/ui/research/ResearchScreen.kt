@@ -1,5 +1,18 @@
 package com.abhinavxt.newsforge.ui.research
 
+import com.abhinavxt.newsforge.ui.components.NfChip
+import com.abhinavxt.newsforge.core.research.ResultReadings
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.draw.clip
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -448,37 +461,53 @@ private fun shortPeriod(label: String): String = when (label) {
 
 @Composable
 private fun QuartersCard(f: Fundamentals) {
+    var sales by rememberSaveable { mutableStateOf(false) }
+    val lines = remember(f) { ResultReadings.lines(f.quarters) }
+    val pick: (com.abhinavxt.newsforge.core.research.Quarter) -> Double? = { if (sales) it.sales else it.netProfit }
     NfCard(Modifier.padding(horizontal = ScreenGutter)) {
-        Row(Modifier.fillMaxWidth()) {
-            Text("", Modifier.weight(1.2f))
-            Text("Sales", style = NumStyle, color = Chalk500, modifier = Modifier.weight(1f))
-            Text("Profit", style = NumStyle, color = Chalk500, modifier = Modifier.weight(1f))
+        ResultReadings.of(f.quarters)?.let { r ->
+            Text(r.text, style = MaterialTheme.typography.titleSmall, color = when (r.good) { true -> QuoteUp; false -> QuoteDown; null -> MaterialTheme.colorScheme.onSurface })
+            Text("${r.period}, against a year earlier", style = MaterialTheme.typography.labelSmall, color = Chalk500)
         }
-        f.quarters.takeLast(5).reversed().forEach { q ->
-            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
-                Text(q.period, style = NumStyle, modifier = Modifier.weight(1.2f))
-                Text(q.sales?.let { "%,.0f".format(Locale.US, it) } ?: "—", style = NumStyle, modifier = Modifier.weight(1f))
-                Text(
-                    q.netProfit?.let { "%,.0f".format(Locale.US, it) } ?: "—",
-                    style = NumStyle,
-                    color = if ((q.netProfit ?: 0.0) < 0) QuoteDown else MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f),
-                )
+        Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            NfChip("Profit", selected = !sales, onClick = { sales = false })
+            NfChip("Sales", selected = sales, onClick = { sales = true })
+        }
+        // The table under it says the same to a screen reader.
+        val biggest = f.quarters.maxOf { kotlin.math.abs(pick(it) ?: 0.0) }.takeIf { it > 0 } ?: 1.0
+        Row(Modifier.fillMaxWidth().height(96.dp).clearAndSetSemantics {}, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
+            f.quarters.forEachIndexed { i, q ->
+                val v = pick(q) ?: 0.0
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        Modifier.fillMaxWidth().height((76 * kotlin.math.abs(v) / biggest).coerceAtLeast(2.0).dp)
+                            .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
+                            .background(if (v < 0) QuoteDown else MaterialTheme.colorScheme.primary.copy(alpha = if (i == f.quarters.lastIndex) 1f else 0.45f)),
+                    )
+                    Text(q.period.take(3), style = MaterialTheme.typography.labelSmall, color = Chalk500, maxLines = 1)
+                }
             }
         }
-        val yoy = listOfNotNull(
-            f.salesYoY?.let { "sales %+.0f%%".format(Locale.US, it) },
-            f.profitYoY?.let { "profit %+.0f%%".format(Locale.US, it) },
-        )
-        if (yoy.isNotEmpty()) {
-            Text(
-                "Latest quarter on a year ago: " + yoy.joinToString(", "),
-                style = MaterialTheme.typography.bodySmall,
-                color = Chalk500,
-                modifier = Modifier.padding(top = 6.dp),
-            )
+        if (f.quarters.any { (pick(it) ?: 0.0) < 0 }) Text("Red bars are losses.", style = MaterialTheme.typography.labelSmall, color = Chalk500)
+        Row(Modifier.fillMaxWidth().padding(top = 10.dp)) {
+            Text("", Modifier.weight(1.1f))
+            for (label in listOf("Sales", "Profit")) Text(label, style = NumStyle, color = Chalk500, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
         }
+        lines.takeLast(5).reversed().forEach { l ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                Text(l.quarter.period, style = NumStyle, modifier = Modifier.weight(1.1f))
+                QuarterCell(l.quarter.sales, l.salesYoY)
+                QuarterCell(l.quarter.netProfit, l.profitYoY)
+            }
+        }
+        Text("The small figure is the change on the same quarter a year before.", style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(top = 6.dp))
     }
+}
+
+@Composable
+internal fun RowScope.QuarterCell(value: Double?, growth: Double?) = Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+    Text(value?.let { "%,.0f".format(Locale.US, it) } ?: "—", style = NumStyle, color = if ((value ?: 0.0) < 0) QuoteDown else MaterialTheme.colorScheme.onSurface)
+    growth?.let { Text("%+.0f%%".format(Locale.US, it), style = MaterialTheme.typography.labelSmall, color = if (it >= 0) QuoteUp else QuoteDown) }
 }
 
 @Composable
