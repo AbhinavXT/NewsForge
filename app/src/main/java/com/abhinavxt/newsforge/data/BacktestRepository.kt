@@ -2,6 +2,8 @@ package com.abhinavxt.newsforge.data
 
 import android.content.Context
 import com.abhinavxt.newsforge.core.model.Category
+import com.abhinavxt.newsforge.core.quote.Candle
+import com.abhinavxt.newsforge.core.quote.CandleInterval
 import com.abhinavxt.newsforge.core.research.BacktestConfig
 import com.abhinavxt.newsforge.core.research.BacktestReport
 import com.abhinavxt.newsforge.core.research.BuyStrengthScorer
@@ -26,6 +28,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 
 /** What the scorer has learned from the last backtest, kept between runs. */
 data class StrengthTuning(
@@ -131,12 +134,39 @@ class BacktestRepository(
         report
     }
 
+    /** The followed companies, or an index's members; empty when there are none to be had. */
+    suspend fun symbols(universe: ScanUniverse): List<String> = when (val index = universe.index) {
+        null -> news.watchlist().first()
+        else -> guard { market.members(index) }.orEmpty()
+    }.map { it.trim().uppercase(Locale.US) }.filter { it.isNotEmpty() }.distinct()
+
+    /**
+     * Finished daily bars for a strategy test, up to the two years the phone keeps, a few stocks
+     * at a time. A stock whose history could not be read is there with no bars.
+     */
+    suspend fun dailyHistory(symbols: List<String>, progress: (Int, Int) -> Unit = { _, _ -> }): Map<String, List<Candle>> = coroutineScope {
+        val gate = Semaphore(PARALLEL)
+        val fetched = AtomicInteger()
+        progress(0, symbols.size)
+        symbols.map { s ->
+            async {
+                val bars = gate.withPermit {
+                    // What a chart left on the phone is too short to test on, so ask for it all, once.
+                    // Stocks that have it are only topped up, which spares NSE.
+                    if (guard { candles.series(s, CandleInterval.DAY).first().size }.let { it == null || it < NEARLY_TWO_YEARS }) {
+                        guard { candles.request(s, CandleInterval.DAY, FULL_HISTORY) }
+                    }
+                    guard { candles.dailyBars(s, upToLastClose = true) }.orEmpty()
+                }
+                progress(fetched.incrementAndGet(), symbols.size)
+                s to bars
+            }
+        }.awaitAll().toMap()
+    }
+
     /** Two years of daily bars for every stock in [universe]. */
     suspend fun series(universe: ScanUniverse, progress: (Int, Int) -> Unit): Map<String, List<com.abhinavxt.newsforge.core.quote.Candle>> = coroutineScope {
-        val symbols = when (val index = universe.index) {
-            null -> news.watchlist().first()
-            else -> guard { market.members(index) }.orEmpty()
-        }.map { it.trim().uppercase(Locale.US) }.filter { it.isNotEmpty() }.distinct().take(MAX_SYMBOLS)
+        val symbols = symbols(universe).take(MAX_SYMBOLS)
         if (symbols.isEmpty()) throw IllegalStateException(if (universe.index == null) "You follow no companies yet." else "NSE did not send the index's members.")
 
         val gate = Semaphore(PARALLEL)
@@ -242,6 +272,9 @@ class BacktestRepository(
         private const val NEWS_TRUST = "news_trust"
         private const val RECORD = "record"
         private const val PARALLEL = 3
+        private const val NEARLY_TWO_YEARS = 430
+        /** A request is answered from the phone when it holds half of this. */
+        private const val FULL_HISTORY = NEARLY_TWO_YEARS * 2
         const val MAX_SYMBOLS = 100
         private const val MIN_OBSERVATIONS = 2_000
 

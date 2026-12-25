@@ -7,8 +7,8 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.abhinavxt.newsforge.data.ScanUniverse
 import com.abhinavxt.newsforge.core.strategy.Backtester
+import com.abhinavxt.newsforge.core.strategy.Batch
 import com.abhinavxt.newsforge.core.strategy.BtResult
-import com.abhinavxt.newsforge.core.strategy.BtStats
 import com.abhinavxt.newsforge.core.strategy.Exits
 import com.abhinavxt.newsforge.core.strategy.Heatmap
 import com.abhinavxt.newsforge.core.quote.Candle
@@ -25,6 +25,8 @@ import com.abhinavxt.newsforge.data.closeBars
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -56,12 +58,15 @@ data class LabResult(
     val checking: Boolean = true,
 )
 
-data class BatchRow(val symbol: String, val stats: BtStats, val holdPercent: Double, val owns: Boolean)
-
-data class BatchResult(val title: String, val universe: ScanUniverse, val rows: List<BatchRow>, val skipped: Int) {
-    val beatHolding: Int get() = rows.count { it.stats.totalPercent > it.holdPercent }
-    val profitable: Int get() = rows.count { it.stats.totalPercent > 0 }
+/** Which stocks the many-stocks test runs over. */
+sealed interface LabStocks {
+    data class Listed(val universe: ScanUniverse) : LabStocks
+    data object Held : LabStocks
+    data class Typed(val text: String) : LabStocks
 }
+
+/** [leftOut] are those past the most one run takes. */
+data class BatchResult(val title: String, val label: String, val batch: Batch, val leftOut: Int)
 
 data class LabState(
     val busy: String? = null,
@@ -75,6 +80,7 @@ class StrategyLabViewModel(
     private val strategies: StrategyRepository,
     private val backtests: BacktestRepository,
     private val facts: FactsRepository,
+    private val held: suspend () -> Set<String>,
 ) : ViewModel() {
     private val state = MutableStateFlow(LabState())
     val uiState: StateFlow<LabState> = state.asStateFlow()
@@ -99,9 +105,10 @@ class StrategyLabViewModel(
             show(result.copy(markets = MarketTypes.split(test, index), marketNow = MarketTypes.of(index).lastOrNull(), shuffled = MonteCarlo.run(test.closed.map { it.accountPercent })))
             yield()
             rule.watched?.let { w ->
-                show(result.copy(heat = Heatmap.run(bars, w.strategy, w.params, limits)))
-                yield()
-                show(result.copy(walk = WalkForward.run(bars, w.strategy, w.params, limits)))
+                val heat = Heatmap.run(bars, w.strategy, w.params, limits, step = steps("Nearby settings"))
+                show(result.copy(heat = heat))
+                val walk = WalkForward.run(bars, w.strategy, w.params, limits, steps("Unseen windows"))
+                show(result.copy(walk = walk))
             }
             show(result.copy(checking = false))
         }
@@ -112,22 +119,33 @@ class StrategyLabViewModel(
         val r = state.value.result ?: return
         val w = r.rule.watched ?: return
         start("Testing ${xs.size * ys.size} settings…") {
-            val heat = withContext(Dispatchers.Default) { Heatmap.run(r.test.bars, w.strategy, w.params, r.exits, xs, ys) }
+            val heat = withContext(Dispatchers.Default) { Heatmap.run(r.test.bars, w.strategy, w.params, r.exits, xs, ys, steps("Settings")) }
             state.update { it.copy(busy = null, result = r.copy(heat = heat, checking = false)) }
         }
     }
 
-    fun batch(universe: ScanUniverse, rule: LabRule, exits: Exits, marketFilter: Boolean) = start("Finding the stocks…") {
+    fun batch(stocks: LabStocks, rule: LabRule, exits: Exits, marketFilter: Boolean) = start("Finding the stocks…") {
         val limits = if (marketFilter) exits.filtered(closeBars(facts.nifty())) else exits
-        val series = backtests.series(universe) { done, total -> state.update { it.copy(busy = "Reading prices: $done of $total") } }
-        val rows = withContext(Dispatchers.Default) {
-            series.mapNotNull { (s, all) ->
-                yield()
-                rule.run(strategies.finished(all), limits)?.let { BatchRow(s, it.stats, it.holdPercent, it.trades.lastOrNull()?.open == true) }
-            }.sortedByDescending { it.stats.totalPercent - it.holdPercent }
+        val (label, symbols) = when (stocks) {
+            is LabStocks.Listed -> stocks.universe.label to backtests.symbols(stocks.universe)
+            LabStocks.Held -> "Held" to held().sorted()
+            is LabStocks.Typed -> "Typed" to stocks.text.split(',', ' ').map { it.trim().uppercase() }.filter { it.isNotEmpty() }.distinct()
         }
-        if (rows.isEmpty()) throw IllegalStateException("None of these stocks had enough history.")
-        state.update { it.copy(busy = null, batch = BatchResult(rule.title, universe, rows, series.size - rows.size)) }
+        if (symbols.isEmpty()) throw IllegalStateException("There are no stocks there to test.")
+        val tested = symbols.take(BacktestRepository.MAX_SYMBOLS)
+        val series = backtests.dailyHistory(tested) { done, total -> state.update { it.copy(busy = "Reading prices: $done of $total") } }
+        val batch = withContext(Dispatchers.Default) { Batch.run(series, limits, rule.positions, steps("Testing")) }
+        if (batch.rows.isEmpty()) throw IllegalStateException("None of these stocks had enough history.")
+        state.update { it.copy(busy = null, batch = BatchResult(rule.title, label, batch, symbols.size - tested.size)) }
+    }
+
+    /** Shows how far a loop has got, and leaves it once Stop is pressed. */
+    private suspend fun steps(what: String): (Int, Int) -> Unit {
+        val context = currentCoroutineContext()
+        return { done, total ->
+            context.ensureActive()
+            state.update { it.copy(busy = "$what: $done of $total") }
+        }
     }
 
     private fun Exits.filtered(index: List<Candle>): Exits {
@@ -151,8 +169,8 @@ class StrategyLabViewModel(
     }
 
     companion object {
-        fun factory(strategies: StrategyRepository, backtests: BacktestRepository, facts: FactsRepository): ViewModelProvider.Factory = viewModelFactory {
-            initializer { StrategyLabViewModel(strategies, backtests, facts) }
+        fun factory(strategies: StrategyRepository, backtests: BacktestRepository, facts: FactsRepository, held: suspend () -> Set<String>): ViewModelProvider.Factory = viewModelFactory {
+            initializer { StrategyLabViewModel(strategies, backtests, facts, held) }
         }
     }
 }

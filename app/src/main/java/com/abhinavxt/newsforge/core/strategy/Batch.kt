@@ -1,0 +1,105 @@
+package com.abhinavxt.newsforge.core.strategy
+
+import com.abhinavxt.newsforge.core.quote.Candle
+import java.util.Locale
+
+data class BatchRow(val symbol: String, val stats: BtStats, val holdPercent: Double, val owns: Boolean)
+
+enum class BatchSort(val label: String, private val value: (BatchRow) -> Double?) {
+    EXPECTANCY("Per trade", { it.stats.expectancyPercent }),
+    TOTAL("Total", { it.stats.totalPercent }),
+    AGAINST_HOLDING("Against holding", { it.stats.totalPercent - it.holdPercent }),
+    DRAWDOWN("Smallest fall", { it.stats.drawdownPercent }),
+    TRADES("Trades", { it.stats.trades.toDouble() }),
+    SYMBOL("Name", { null }),
+    ;
+
+    /** Highest first, the ones with no figure last. */
+    fun sort(rows: List<BatchRow>): List<BatchRow> =
+        if (this == SYMBOL) rows.sortedBy { it.symbol }
+        else rows.sortedWith(compareBy<BatchRow> { value(it) == null }.thenByDescending { value(it) ?: 0.0 })
+}
+
+/**
+ * One rule over many stocks. A ranking alone picks luck, so the headline is breadth: the middle
+ * stock and the share that made money, counted over the stocks that completed a trade.
+ */
+data class Batch(val rows: List<BatchRow>, val skipped: Map<String, List<String>>) {
+
+    private val scored: List<BatchRow> get() = rows.filter { it.stats.expectancyPercent != null }
+    val scoredCount: Int get() = scored.size
+    val skippedCount: Int get() = skipped.values.sumOf { it.size }
+    val profitable: Int get() = scored.count { it.stats.expectancyPercent!! > 0 }
+    val profitablePercent: Double? get() = if (scored.isEmpty()) null else profitable * 100.0 / scored.size
+    val beatHolding: Int get() = rows.count { it.stats.totalPercent > it.holdPercent }
+
+    /** The middle stock's average trade after costs. */
+    val medianExpectancy: Double? get() = median(scored.map { it.stats.expectancyPercent!! })
+    val medianTotal: Double? get() = median(rows.map { it.stats.totalPercent })
+
+    val verdict: String
+        get() {
+            val mid = medianExpectancy ?: return "No stock completed a trade, so there is no result."
+            val share = profitablePercent!!
+            return when {
+                mid > 0 && share >= 60 -> "Broad: it works across most of these stocks."
+                mid > 0 -> "Narrow: it works in places rather than generally."
+                share >= 40 -> "Coin flip: no edge to be seen, winners pay for losers."
+                else -> "Negative: it loses money across these stocks."
+            }
+        }
+
+    /** Reasons to trust the figures less. */
+    val notes: List<String>
+        get() {
+            val mid = medianExpectancy ?: return emptyList()
+            val best = scored.maxBy { it.stats.expectancyPercent!! }
+            val top = best.stats.expectancyPercent!!
+            val trades = median(scored.map { it.stats.trades.toDouble() })!!
+            return listOfNotNull(
+                "Only ${scored.size} stocks with trades, too few to judge how widely it works.".takeIf { scored.size < MIN_FOR_BREADTH },
+                "The middle stock made only %.0f trades.".format(Locale.US, trades).takeIf { trades < 20 },
+                when {
+                    top > 0 && mid <= 0 -> "${best.symbol} tops the list while the middle stock loses: an exception, not a find."
+                    mid > 0 && top / mid >= OUTLIER -> "${best.symbol} is far above the middle: an outlier, not a preview."
+                    else -> null
+                },
+            )
+        }
+
+    companion object {
+        const val MIN_BARS = 30
+        private const val MIN_FOR_BREADTH = 5
+        private const val OUTLIER = 3.0
+        const val NO_HISTORY = "no price history"
+        const val SHORT_HISTORY = "under $MIN_BARS days of history"
+
+        internal fun median(values: List<Double>): Double? {
+            if (values.isEmpty()) return null
+            val s = values.sorted()
+            return (s[(s.size - 1) / 2] + s[s.size / 2]) / 2
+        }
+
+        /** [series] holds every stock asked for, with no bars where none could be read. */
+        fun run(
+            series: Map<String, List<Candle>>,
+            exits: Exits,
+            positions: (List<Candle>) -> BooleanArray,
+            /** Called before each stock, with stocks done and in all: the place to stop a long run. */
+            step: (Int, Int) -> Unit = { _, _ -> },
+        ): Batch {
+            val rows = ArrayList<BatchRow>()
+            val skipped = LinkedHashMap<String, MutableList<String>>()
+            series.entries.forEachIndexed { i, (symbol, bars) ->
+                step(i, series.size)
+                if (bars.size < MIN_BARS) {
+                    skipped.getOrPut(if (bars.isEmpty()) NO_HISTORY else SHORT_HISTORY) { ArrayList() } += symbol
+                } else {
+                    val test = Backtester.simulate(bars, positions(bars), exits)
+                    rows += BatchRow(symbol, test.stats, test.holdPercent, test.trades.lastOrNull()?.open == true)
+                }
+            }
+            return Batch(BatchSort.EXPECTANCY.sort(rows), skipped)
+        }
+    }
+}
