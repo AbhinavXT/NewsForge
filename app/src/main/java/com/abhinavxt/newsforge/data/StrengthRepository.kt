@@ -127,6 +127,7 @@ class StrengthRepository(
             snapshot = snapshot,
             quote = quote,
             fundamentals = fundamentals,
+            noAccounts = fundamentals == null && research?.hasNoAccounts(key) == true,
             scanHits = hits,
             stories = stories.take(MAX_STORIES).map {
                 StoryFact(it.article.publishedAt, it.article.title, ResultHeadlines.category(it.article.category, it.article.title, it.article.summary), it.article.outletCount, it.moveProbability)

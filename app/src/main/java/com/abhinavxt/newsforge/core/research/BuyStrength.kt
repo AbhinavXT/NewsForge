@@ -182,6 +182,8 @@ data class StrengthInputs(
     val snapshot: SymbolSnapshot? = null,
     val quote: DeskPayload? = null,
     val fundamentals: Fundamentals? = null,
+    /** The source answered that there are no accounts, as for an ETF, so none are missing. */
+    val noAccounts: Boolean = false,
     val scanHits: List<ScanHit> = emptyList(),
     val stories: List<StoryFact> = emptyList(),
     val results: List<ResultsEvent> = emptyList(),
@@ -295,7 +297,7 @@ object BuyStrengthScorer {
             alignment = alignment,
             coverage = coverage,
             complete = i.insidersRead && i.snapshot != null &&
-                i.fundamentals?.let { i.nowMillis - it.fetchedAtMillis <= DAY_MS } == true,
+                (i.noAccounts || i.fundamentals?.let { i.nowMillis - it.fetchedAtMillis <= DAY_MS } == true),
         )
     }
 
