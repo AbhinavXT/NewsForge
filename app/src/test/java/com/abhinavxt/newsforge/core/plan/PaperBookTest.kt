@@ -38,7 +38,7 @@ class PaperBookTest {
     @Test
     fun aGapPastTheStopFillsAtTheOpen() {
         val nextDay = opened + 86_400_000L
-        val long = PaperBook.advance(listOf(trade), mapOf("INFY" to quote(91.0, 89.0, 92.0, nextDay).copy(dayOpen = 90.0)), nextDay).single()
+        val long = PaperBook.advance(listOf(trade), mapOf("INFY" to quote(91.0, 89.0, 92.0, nextDay).copy(dayOpen = 90.0)), nextDay, shares = noEvents).single()
         assertEquals(PaperBook.slipped(90.0, buying = false), long.exit!!, 1e-9)
         val short = trade.copy(long = false, stop = 105.0, target = 90.0)
         val covered = PaperBook.advance(listOf(short), mapOf("INFY" to quote(111.0, 109.0, 112.0, nextDay).copy(dayOpen = 110.0)), nextDay).single()
@@ -262,7 +262,7 @@ class PaperBookTest {
         val restated = mapOf("INFY" to exQuote(50.0).getValue("INFY").copy(previousClose = 50.0))
         assertEquals(listOf(trade), PaperBook.advance(listOf(trade), restated, nextDay))
         // An ordinary fall still stops out, and so does a halving the exchange says was no split.
-        assertEquals("Stop", PaperBook.advance(listOf(trade), exQuote(90.0), nextDay).single().exitReason)
+        assertEquals("Stop", PaperBook.advance(listOf(trade), exQuote(94.0), nextDay).single().exitReason)
         assertEquals("Stop", PaperBook.advance(listOf(trade), exQuote(50.0), nextDay, shares = mapOf("INFY" to emptyList())).single().exitReason)
     }
 
@@ -277,7 +277,7 @@ class PaperBookTest {
         val up = PaperBook.decode(PaperBook.encode(1.0, raised())).second
         assertEquals(107.0, up.single().stop!!, 1e-9)
         val at = nextDay + 60_000
-        fun after(ltp: Double, low: Double) = PaperBook.advance(up, mapOf("INFY" to quote(ltp, low, 112.0, at).copy(dayOpen = 100.0)), at).single()
+        fun after(ltp: Double, low: Double) = PaperBook.advance(up, mapOf("INFY" to quote(ltp, low, 112.0, at).copy(dayOpen = 100.0)), at, shares = noEvents).single()
         assertTrue(after(109.0, 99.0).open)
         // The price itself, or a new low for the day, came after the raise.
         assertEquals(PaperBook.slipped(106.0, buying = false), after(106.0, 99.0).exit!!, 1e-9)
@@ -287,7 +287,7 @@ class PaperBookTest {
     @Test
     fun aNextDayGapStillSells() {
         val at = nextDay + 86_400_000L
-        val out = PaperBook.advance(raised(), mapOf("INFY" to quote(101.0, 99.0, 102.0, at).copy(dayOpen = 100.0)), at).single()
+        val out = PaperBook.advance(raised(), mapOf("INFY" to quote(101.0, 99.0, 102.0, at).copy(dayOpen = 100.0)), at, shares = noEvents).single()
         assertEquals("Trailing stop", out.exitReason)
         assertEquals(PaperBook.slipped(100.0, buying = false), out.exit!!, 1e-9)
     }
@@ -420,5 +420,103 @@ class PaperBookTest {
         var calls = 0
         assertTrue(PaperBook.readShares<String>(due, emptySet(), asked, failed, 4_000) { calls++; null }.isEmpty())
         assertEquals(1, calls)
+    }
+
+    /** 10:00 IST, [days] sessions or weekend days after 25 Dec 2025 (a Thursday in these tests' calendar). */
+    private fun later(days: Int) = nextDay + days * 86_400_000L
+
+    /** Placed at 17:50 on the 24th for 10 shares at about 100. */
+    private val order = trade.copy(openedAtMillis = opened + 8 * 3_600_000L, pending = true, target = null)
+
+    @Test
+    fun anOrderReadAWeekLateIsCancelledAndTheCashComesBack() {
+        val quotes = mapOf("INFY" to quote(140.0, 139.0, 141.0, later(7)).copy(dayOpen = 140.0))
+        for ((events, reason) in listOf(null to PaperBook.NOT_FILLED_UNREAD, emptyList<Pair<java.time.LocalDate, Double>>() to PaperBook.NOT_FILLED)) {
+            val out = PaperBook.advance(listOf(order), quotes, later(7), shares = events?.let { mapOf("INFY" to it) }.orEmpty(), cash = 1_000.0).single()
+            assertEquals(false, out.open)
+            assertEquals(reason, out.exitReason)
+            val stats = PaperBook.stats(1_000.0, listOf(out), emptyMap())
+            assertEquals(1_000.0, stats.cash, 1e-9)
+            assertEquals(0, stats.closed)
+            assertEquals(null, out.realised)
+            assertEquals(listOf(out), PaperBook.decode(PaperBook.encode(1.0, listOf(out))).second)
+        }
+    }
+
+    @Test
+    fun anUnreadOrderWaitsForItsSessionThenIsCancelled() {
+        val quotes = mapOf("INFY" to quote(101.0, 99.0, 102.0, nextDay).copy(dayOpen = 100.0))
+        assertTrue(PaperBook.advance(listOf(order), quotes, nextDay).single().open)
+        // 16:00 the same day.
+        assertEquals(PaperBook.NOT_FILLED_UNREAD, PaperBook.advance(listOf(order), quotes, nextDay + 6 * 3_600_000L).single().exitReason)
+    }
+
+    @Test
+    fun anOrderNeverSpendsMoreThanIsFree() {
+        fun at(open: Double, cash: Double) = PaperBook.advance(
+            listOf(order.copy(stop = null)), mapOf("INFY" to quote(open, open, open, nextDay).copy(dayOpen = open)), nextDay, shares = noEvents, cash = cash,
+        ).single()
+        // ₹1,000 free buys 7 shares at 140.07, not the 10 ordered.
+        val gap = at(140.0, 1_000.0)
+        assertEquals(7, gap.quantity)
+        assertTrue(PaperBook.stats(1_000.0, listOf(gap), emptyMap()).cash >= 0)
+        assertEquals(PaperBook.NOT_FILLED_CASH, at(1_100.0, 1_000.0).exitReason)
+    }
+
+    @Test
+    fun aMissedSquareOffBooksItsOwnSessionsPrice() {
+        val day = trade.copy(intraday = true, stop = null, target = null)
+        fun quoted(at: Long) = mapOf("INFY" to quote(103.0, 102.0, 104.0, at).copy(dayOpen = 102.0, previousClose = 101.0))
+        val next = PaperBook.advance(listOf(day), quoted(nextDay), nextDay).single()
+        assertEquals(101.0 * 0.9995, next.exit!!, 1e-9)
+        assertEquals(PaperBook.istDay(opened), PaperBook.istDay(next.closedAtMillis!!))
+        // Five days on, 101 is no longer the 24th's close: the price and date are both today's.
+        val late = PaperBook.advance(listOf(day), quoted(later(4)), later(4)).single()
+        assertEquals(103.0 * 0.9995, late.exit!!, 1e-9)
+        assertEquals(later(4), late.closedAtMillis)
+    }
+
+    @Test
+    fun aOneForTenBonusIsHeldWhileUnreadAndRightOnceRead() {
+        val held10 = trade.copy(target = null)
+        assertEquals(listOf(held10), PaperBook.advance(listOf(held10), exQuote(91.0), nextDay))
+        val out = PaperBook.advance(listOf(held10), exQuote(91.0), nextDay, shares = mapOf("INFY" to listOf(exDate to 1.1))).single()
+        assertTrue(out.open)
+        assertEquals(11, out.quantity)
+        assertEquals(95.0 / 1.1, out.stop!!, 1e-9)
+    }
+
+    /** A 20% fall, quoted [days] after the 25th. */
+    private fun fallen(days: Int) = mapOf("INFY" to quote(80.0, 79.0, 81.0, later(days)).copy(dayOpen = 80.0, previousClose = 80.0))
+
+    @Test
+    fun aRealFallSellsOnTheFirstRead() {
+        assertEquals("Stop", PaperBook.advance(listOf(held), fallen(0), later(0), shares = noEvents).single().exitReason)
+    }
+
+    @Test
+    fun withNoAnswerEverATradeIsHeldThreeSessionsThenTradesNormally() {
+        // The 25th, the 26th and Monday the 29th are the three sessions; the 30th is the fourth.
+        var book = listOf(held)
+        for (days in listOf(0, 1, 4)) book = PaperBook.advance(book, fallen(days), later(days))
+        assertEquals(listOf(held), book)
+        val out = PaperBook.advance(book, fallen(5), later(5)).single()
+        assertEquals("Stop", out.exitReason)
+        assertEquals(80.0 * 0.9995, out.exit!!, 1e-9)
+        assertEquals(PaperBook.UNREAD_NOTE, out.note)
+        assertEquals(null, out.sharesAsOf)
+    }
+
+    @Test
+    fun anEventReadAfterTheHoldEndsAppliesOnce() {
+        val free = trade.copy(stop = null, target = null)
+        val blind = PaperBook.advance(listOf(free), fallen(6), later(6))
+        assertEquals(10, blind.single().quantity)
+        val events = mapOf("INFY" to listOf(exDate to 1.25))
+        var read = PaperBook.advance(blind, fallen(6), later(6), shares = events)
+        read = PaperBook.advance(read, fallen(7), later(7), shares = events)
+        assertEquals(12, read.single().quantity)
+        assertEquals(80.0, read.single().entry, 1e-9)
+        assertEquals(PaperBook.UNREAD_NOTE, read.single().note)
     }
 }

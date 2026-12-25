@@ -16,7 +16,7 @@ object PaperCosts {
 
     /** Each charge on a closed trade by name; empty while it is open. */
     fun parts(t: PaperTrade): List<Pair<String, Double>> {
-        val exit = t.exit ?: return emptyList()
+        val exit = t.exit?.takeIf { !t.pending } ?: return emptyList()
         // Nothing was sold: the money only came back.
         if (t.exitReason == PaperBook.TOO_FEW_SHARES) return emptyList()
         val buy = (if (t.long) t.entry else exit) * t.quantity

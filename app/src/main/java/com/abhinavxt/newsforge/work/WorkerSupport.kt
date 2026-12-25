@@ -401,6 +401,10 @@ internal suspend fun checkPaperTrades(container: AppContainer) {
             )
             continue
         }
+        if (t.pending) {
+            container.notifier.postSetup(key = "paper#${t.id}", symbol = t.symbol, title = "Paper: ${t.symbol} order cancelled", detail = t.exitReason.orEmpty())
+            continue
+        }
         val pnl = t.realised ?: 0.0
         container.notifier.postSetup(
             key = "paper#${t.id}",

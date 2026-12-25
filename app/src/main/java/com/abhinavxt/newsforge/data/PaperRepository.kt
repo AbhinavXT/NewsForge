@@ -40,7 +40,7 @@ class PaperRepository(context: Context, name: String = "paper") {
     @Synchronized
     fun advance(quotes: Map<String, DeskPayload>, nowMillis: Long, shares: Map<String, List<Pair<LocalDate, Double>>>): List<PaperTrade> {
         val before = state.value.second
-        val after = PaperBook.advance(before, quotes, nowMillis, shares = shares)
+        val after = PaperBook.advance(before, quotes, nowMillis, shares = shares, cash = state.value.first)
         if (after == before) return emptyList()
         write(state.value.first, after)
         return before.zip(after).filter { (old, new) -> old.pending != new.pending || old.open != new.open }.map { it.second }

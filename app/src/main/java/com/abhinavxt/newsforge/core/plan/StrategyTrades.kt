@@ -15,7 +15,7 @@ object StrategyTrades {
     /** [trades] after the evening's [flips]. An order that had not filled when its strategy sold is dropped. */
     fun apply(trades: List<PaperTrade>, startCash: Double, flips: List<Flip>, nowMillis: Long): List<PaperTrade> {
         val sold = flips.filterNot { it.buy }.map { it.symbol to it.watched.title }.toSet()
-        val left = trades.filterNot { it.pending && (it.symbol to it.setup) in sold }
+        val left = trades.filterNot { it.open && it.pending && (it.symbol to it.setup) in sold }
             .map { if (it.open && it.sellAfter == null && (it.symbol to it.setup) in sold) it.copy(sellAfter = nowMillis) else it }
         val busy = left.filter { it.open && it.sellAfter == null }.map { it.symbol to it.setup }.toSet()
         var free = PaperBook.stats(startCash, left, emptyMap()).cash
