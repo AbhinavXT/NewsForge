@@ -966,13 +966,12 @@ fun NewsForgeRoot(
                     is Detail.Earnings -> {
                         val earningsViewModel: com.abhinavxt.newsforge.ui.earnings.EarningsViewModel = viewModel(
                             factory = com.abhinavxt.newsforge.ui.earnings.EarningsViewModel.factory(
-                                repository, candleRepository, quoteRepository,
+                                repository, candleRepository, quoteRepository, researchRepository,
                             ),
                         )
                         val earnings by earningsViewModel.uiState.collectAsStateWithLifecycle()
                         com.abhinavxt.newsforge.ui.earnings.EarningsScreen(
                             state = earnings,
-                            table = { com.abhinavxt.newsforge.ui.earnings.ResultsTable(it, researchRepository, pushSymbol) },
                             onRefresh = earningsViewModel::refresh,
                             onOpenSymbol = pushSymbol,
                             onOpenLink = openLink,
