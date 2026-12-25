@@ -615,4 +615,10 @@ class PaperBookTest {
             assertTrue(out.pending)
         }
     }
+
+    @Test
+    fun aWaitingOrderSetsAsideTheSameChargesAsTheTradeItBecomes() {
+        assertTrue(PaperCosts.toClose(order) > 0)
+        assertEquals(PaperCosts.toClose(order.copy(pending = false)), PaperCosts.toClose(order), 1e-9)
+    }
 }

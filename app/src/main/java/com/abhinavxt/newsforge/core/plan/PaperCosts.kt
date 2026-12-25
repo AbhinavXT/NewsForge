@@ -33,8 +33,8 @@ object PaperCosts {
         )
     }
 
-    /** What closing an open trade at [price] on a later day would be charged. */
-    fun toClose(t: PaperTrade, price: Double = t.entry): Double = of(t.copy(exit = price, closedAtMillis = t.openedAtMillis + DAY_MS))
+    /** What closing an open trade, or a waiting order once filled, at [price] on a later day would be charged. */
+    fun toClose(t: PaperTrade, price: Double = t.entry): Double = of(t.copy(pending = false, exit = price, closedAtMillis = t.openedAtMillis + DAY_MS))
 
     /** One side of a delivery trade of [position] rupees, charges and slippage together, in basis points. */
     fun sideBps(position: Double): Double =

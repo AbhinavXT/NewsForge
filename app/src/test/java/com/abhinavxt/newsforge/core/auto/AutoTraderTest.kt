@@ -210,6 +210,15 @@ class AutoTraderTest {
         assertEquals(PaperBook.slipped(t.stop!!, buying = false), t.exit!!, 1e-9)
     }
 
+    /** The app knows only recent holidays, so a test of past years meets some it does not. */
+    @Test
+    fun anOrderFillsAcrossAHolidayTheCalendarDoesNotKnow() {
+        val market = Market(mapOf("A" to stock(signal) + bar(72, 102.0, open = 101.5)))
+        val t = run(run(start("A"), market, 70), market, 72).trades.single()
+        assertEquals(false, t.pending)
+        assertEquals(PaperBook.slipped(101.5, buying = true), t.entry, 1e-9)
+    }
+
     @Test
     fun aConsolidationLeavesAWaitingOrderUnbought() {
         val before = stock(signal)

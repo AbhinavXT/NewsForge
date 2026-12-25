@@ -200,7 +200,8 @@ object AutoTrader {
         val before = run.trades.associateBy { it.id }
         // Splits are already dealt with by rescale. Saying "read, none" for every stock stops the book
         // from holding orders, and trades across a fall, while it waits to hear of one.
-        run.trades = PaperBook.advance(run.trades, quotes, run.stamp, wholeDay = true, shares = quotes.mapValues { emptyList() })
+        // Orders are cancelled in [fill]: the book's own one-day rule needs a calendar of past holidays.
+        run.trades = PaperBook.advance(run.trades, quotes, run.stamp, wholeDay = true, shares = quotes.mapValues { emptyList() }, dayOrders = false)
         for (t in run.trades) {
             val was = before.getValue(t.id)
             if (was.pending && !t.pending) run.say("Bought ${t.quantity} ${t.symbol} at ${money(t.entry)}${if (isTrial(t)) " ($TRIAL_LABEL)" else ""}")
