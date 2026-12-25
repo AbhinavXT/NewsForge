@@ -132,16 +132,7 @@ class TodayViewModel(
         // Before the open the index's change is yesterday's; Gift Nifty is today's cue.
         val preOpen = MarketClock.phase(clock()) == com.abhinavxt.newsforge.core.rank.MarketPhase.PRE_OPEN
         val reading = MarketMoods.read(
-            MarketMoods.Inputs(
-                // The index universe first; the whole exchange when no quote fetch has run.
-                advances = (breadth?.advances ?: wide?.advances)?.takeUnless { preOpen },
-                declines = (breadth?.declines ?: wide?.declines)?.takeUnless { preOpen },
-                niftyChangePercent = (movers?.indexChangePercent ?: breadth?.medianChangePercent)?.takeUnless { preOpen },
-                giftNiftyChangePercent = cue?.giftNiftyChangePercent,
-                vix = mood?.vix,
-                vixChangePercent = mood?.vixChange,
-                fiiNetCrore = mood?.flows?.let(com.abhinavxt.newsforge.core.market.InstitutionalFlows::fiiNet),
-            )
+            MarketMoods.inputs(breadth, wide, movers, cue, mood?.vix, mood?.vixChange, mood?.flows, preOpen),
         )
         TodayUiState(
             mood = reading,

@@ -96,13 +96,22 @@ sealed interface DeskLine {
     data object Empty : DeskLine
 }
 
+/** Western (1,234,567) or Indian (12,34,567) grouping, so that a decimal comma such as "410,5" is not read as 4105. */
+private val grouped = Regex("-?(\\d{1,3}(,\\d{3})+|\\d{1,2}(,\\d{2})*,\\d{3})(\\.\\d+)?")
+
+/** A typed figure such as "1,234.5" or "₹412"; null when it cannot be read. */
+fun deskNumber(typed: String): Double? {
+    val plain = typed.removePrefix("₹")
+    if (',' in plain && !grouped.matches(plain)) return null
+    return plain.replace(",", "").toDoubleOrNull()?.takeIf { it.isFinite() }
+}
+
 /** "BEL entry=412 sl=404" -> words [BEL], named {entry=412, sl=404}. */
 data class DeskOptions(val words: List<String>, val named: Map<String, String>) {
     /** Null when [key] is absent; [DeskProblem] when it cannot be read. */
     fun number(key: String): Double? {
         val typed = named[key] ?: return null
-        return typed.replace(",", "").removePrefix("₹").toDoubleOrNull()?.takeIf { it.isFinite() }
-            ?: throw DeskProblem("$key=$typed is not a number.")
+        return deskNumber(typed) ?: throw DeskProblem("$key=$typed is not a number.")
     }
 }
 

@@ -91,4 +91,12 @@ class DeskCommandsTest {
         assertTrue(help.startsWith("alerts [SYM]\n"))
         assertTrue(help.contains("\n\nalert SYM CONDITION"))
     }
+
+    @Test
+    fun `commas count only where they group thousands`() {
+        assertEquals(123456.5, deskNumber("₹1,23,456.5")!!, 0.0)
+        assertEquals(1234.0, deskNumber("1,234")!!, 0.0)
+        assertNull(deskNumber("410,5"))
+        assertNull(deskNumber("1,2,345"))
+    }
 }

@@ -1,5 +1,8 @@
 package com.abhinavxt.newsforge.core.market
 
+import com.abhinavxt.newsforge.core.quote.MarketBreadth
+import com.abhinavxt.newsforge.core.quote.OvernightCue
+import com.abhinavxt.newsforge.core.scan.MarketMovers
 import java.util.Locale
 
 /** How friendly the tape is to a long trade today. */
@@ -39,6 +42,27 @@ object MarketMoods {
          * own change is still yesterday's.
          */
         val giftNiftyChangePercent: Double? = null,
+    )
+
+    /** [preOpen] drops the index and breadth, which until the open are still the last session's. */
+    fun inputs(
+        breadth: MarketBreadth?,
+        stats: MarketStats?,
+        movers: MarketMovers?,
+        cue: OvernightCue?,
+        vix: Double?,
+        vixChange: Double?,
+        flows: List<InstitutionalFlow>?,
+        preOpen: Boolean,
+    ) = Inputs(
+        // The index universe first; the whole exchange when no quote fetch has run.
+        advances = (breadth?.advances ?: stats?.advances)?.takeUnless { preOpen },
+        declines = (breadth?.declines ?: stats?.declines)?.takeUnless { preOpen },
+        niftyChangePercent = (movers?.indexChangePercent ?: breadth?.medianChangePercent)?.takeUnless { preOpen },
+        giftNiftyChangePercent = cue?.giftNiftyChangePercent,
+        vix = vix,
+        vixChangePercent = vixChange,
+        fiiNetCrore = flows?.let(InstitutionalFlows::fiiNet),
     )
 
     fun read(inputs: Inputs): MoodReading? {
