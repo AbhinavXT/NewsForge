@@ -68,6 +68,7 @@ fun FeedHealthScreen(
     onResetFeed: (String) -> Unit,
     onTestFeed: (String, FeedKind) -> Unit,
     onClearTest: () -> Unit,
+    onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var editing by remember { mutableStateOf<FeedEntity?>(null) }
@@ -83,6 +84,7 @@ fun FeedHealthScreen(
             val failing = state.feeds.count { it.feed.enabled && it.isFailing }
             ScreenHeader(
                 title = "Feeds",
+                onBack = onBack,
                 subtitle = buildString {
                     append("${state.feeds.count { it.feed.enabled }} of ${state.feeds.size} on")
                     if (failing > 0) append(" · $failing failing")

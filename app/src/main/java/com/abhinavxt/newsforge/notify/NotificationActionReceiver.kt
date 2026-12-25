@@ -95,7 +95,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 val source = intent.getStringExtra(EXTRA_SOURCE)?.takeIf { it.isNotBlank() }
                     ?: return null
                 repository.addMute(MuteRule(MuteKind.SOURCE, source))
-                "Muted $source — undo it in Feeds"
+                "Muted $source — undo it in Settings"
             }
 
             AlertAction.SAVE -> {

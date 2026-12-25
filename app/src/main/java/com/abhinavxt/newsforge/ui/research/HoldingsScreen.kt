@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -62,6 +63,7 @@ import com.abhinavxt.newsforge.data.NewsRepository
 import com.abhinavxt.newsforge.data.QuoteRepository
 import com.abhinavxt.newsforge.data.ResearchRepository
 import com.abhinavxt.newsforge.data.StrengthRepository
+import com.abhinavxt.newsforge.ui.components.ChipStrip
 import com.abhinavxt.newsforge.ui.components.EmptyState
 import com.abhinavxt.newsforge.ui.components.Eyebrow
 import com.abhinavxt.newsforge.ui.components.IconCircleButton
@@ -213,8 +215,10 @@ fun HoldingsScreen(
     state: HoldingsUiState,
     vm: HoldingsViewModel,
     onOpenSymbol: (String) -> Unit,
-    onBack: () -> Unit,
+    /** Null on the Portfolio tab, where this is the root. */
+    onBack: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    links: (@Composable RowScope.() -> Unit)? = null,
 ) {
     var editing by remember { mutableStateOf<Holding?>(null) }
     val undo = rememberUndo()
@@ -224,7 +228,7 @@ fun HoldingsScreen(
         snackbarHost = { UndoHost(undo) },
         topBar = {
             ScreenHeader(
-                title = "Holdings",
+                title = if (onBack == null) "Portfolio" else "Holdings",
                 subtitle = "${state.views.size} position${if (state.views.size == 1) "" else "s"} · buy strength for each",
                 onBack = onBack,
                 actions = {
@@ -235,6 +239,7 @@ fun HoldingsScreen(
         },
     ) { padding ->
         LazyColumn(Modifier.padding(padding).fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
+            links?.let { item("links") { ChipStrip(content = it) } }
             item("horizon") {
                 SegmentedControl(
                     options = Horizon.entries.map { it.label },

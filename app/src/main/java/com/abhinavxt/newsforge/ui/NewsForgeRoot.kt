@@ -265,6 +265,42 @@ fun NewsForgeRoot(
         openLink(scored.article.link)
     }
 
+    // The Portfolio tab's root and Tools' pushed Holdings screen; one view model serves both.
+    @Composable
+    fun HoldingsRoute(onBack: (() -> Unit)?) {
+        val holdingsViewModel: com.abhinavxt.newsforge.ui.research.HoldingsViewModel = viewModel(
+            factory = com.abhinavxt.newsforge.ui.research.HoldingsViewModel.factory(
+                holdings = holdingsRepository,
+                research = researchRepository,
+                market = marketDataRepository,
+                candles = candleRepository,
+                quotes = quoteRepository,
+                news = repository,
+                strengths = strengthRepository,
+                alertPrefs = alertPreferences,
+            ),
+        )
+        val holdingsState by holdingsViewModel.uiState.collectAsStateWithLifecycle()
+        com.abhinavxt.newsforge.ui.research.HoldingsScreen(
+            state = holdingsState,
+            vm = holdingsViewModel,
+            onOpenSymbol = pushSymbol,
+            onBack = onBack,
+            links = if (onBack != null) null else ({
+                listOf(
+                    "X-ray" to Detail.Portfolio,
+                    "Zerodha" to Detail.Kite,
+                    "Funds" to Detail.Funds,
+                    "Inside your funds" to Detail.FundXray,
+                    "Journal" to Detail.Journal,
+                    "Paper trading" to Detail.Paper(),
+                ).forEach { (label, detail) ->
+                    com.abhinavxt.newsforge.ui.components.NfChip(label, selected = false, onClick = { nav = Nav.push(nav, detail) })
+                }
+            }),
+        )
+    }
+
     // A tapped event reminder lands on the company's timeline. Consumed immediately so
     // a rotation does not push it a second time.
     LaunchedEffect(openSymbol) {
@@ -1117,24 +1153,21 @@ fun NewsForgeRoot(
                         startSymbol = detail.symbol,
                     )
 
-                    is Detail.Holdings -> {
-                        val holdingsViewModel: com.abhinavxt.newsforge.ui.research.HoldingsViewModel = viewModel(
-                            factory = com.abhinavxt.newsforge.ui.research.HoldingsViewModel.factory(
-                                holdings = holdingsRepository,
-                                research = researchRepository,
-                                market = marketDataRepository,
-                                candles = candleRepository,
-                                quotes = quoteRepository,
-                                news = repository,
-                                strengths = strengthRepository,
-                                alertPrefs = alertPreferences,
-                            ),
-                        )
-                        val holdingsState by holdingsViewModel.uiState.collectAsStateWithLifecycle()
-                        com.abhinavxt.newsforge.ui.research.HoldingsScreen(
-                            state = holdingsState,
-                            vm = holdingsViewModel,
-                            onOpenSymbol = pushSymbol,
+                    is Detail.Holdings -> HoldingsRoute(onBack = { Nav.pop(nav)?.let { nav = it } })
+
+                    is Detail.Feeds -> {
+                        val feedsViewModel: FeedManagerViewModel = viewModel(factory = feedsFactory)
+                        val feedsState by feedsViewModel.uiState.collectAsStateWithLifecycle()
+                        FeedHealthScreen(
+                            state = feedsState,
+                            nowMillis = (state as? FeedUiState.Ready)?.nowMillis
+                                ?: System.currentTimeMillis(),
+                            onToggleFeed = feedsViewModel::setEnabled,
+                            onSaveFeed = feedsViewModel::save,
+                            onDeleteFeed = feedsViewModel::delete,
+                            onResetFeed = feedsViewModel::reset,
+                            onTestFeed = feedsViewModel::test,
+                            onClearTest = feedsViewModel::clearTest,
                             onBack = { Nav.pop(nav)?.let { nav = it } },
                         )
                     }
@@ -1320,24 +1353,10 @@ fun NewsForgeRoot(
                             )
                         }
 
-                        Tab.FEEDS -> {
-                            val feedsViewModel: FeedManagerViewModel = viewModel(factory = feedsFactory)
-                            val feedsState by feedsViewModel.uiState.collectAsStateWithLifecycle()
-                            FeedHealthScreen(
-                                state = feedsState,
-                                nowMillis = (state as? FeedUiState.Ready)?.nowMillis
-                                    ?: System.currentTimeMillis(),
-                                onToggleFeed = feedsViewModel::setEnabled,
-                                onSaveFeed = feedsViewModel::save,
-                                onDeleteFeed = feedsViewModel::delete,
-                                onResetFeed = feedsViewModel::reset,
-                                onTestFeed = feedsViewModel::test,
-                                onClearTest = feedsViewModel::clearTest,
-                            )
-                        }
+                        Tab.PORTFOLIO -> HoldingsRoute(onBack = null)
 
                         Tab.SETTINGS -> {
-                            // The same instances the Desk and Feeds tabs use — view models
+                            // The same instances the Desk tab and the Feeds screen use — view models
                             // are scoped to the activity — so a topic saved here is the one
                             // the Desk tab is already showing when the reader switches back.
                             val feedsViewModel: FeedManagerViewModel = viewModel(factory = feedsFactory)
@@ -1413,7 +1432,7 @@ fun NewsForgeRoot(
                                 onClearDeskTest = deskViewModel::clearTest,
                                 onClearRecentCommands = deskViewModel::clearRecentCommands,
                                 feeds = feedsState,
-                                onManageFeeds = { nav = Nav.selectTab(nav, Tab.FEEDS) },
+                                onManageFeeds = { nav = Nav.push(nav, Detail.Feeds) },
                                 onRemoveMute = feedsViewModel::removeMute,
                                 onRefreshCompanyList = feedsViewModel::refreshCompanyList,
                                 onExportTo = feedsViewModel::exportTo,
@@ -1531,7 +1550,7 @@ private fun NavDock(selected: Tab, onSelect: (Tab) -> Unit) {
  * `NavState` holds a map of lists, which the default saver cannot bundle. Flattening keeps
  * a rotation on a symbol screen from dumping the user back at the News root.
  */
-private val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, String>(
+internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, String>(
     save = { state ->
         buildList {
             add(state.tab.name)
@@ -1568,6 +1587,7 @@ private val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, Str
                         is Detail.ScoreCheck -> add("${tab.name}:SCORECHECK:")
                         is Detail.Backtest -> add("${tab.name}:BACKTEST:")
                         is Detail.Holdings -> add("${tab.name}:HOLDINGS:")
+                        is Detail.Feeds -> add("${tab.name}:FEEDS:")
                         is Detail.Ask -> add("${tab.name}:ASK:")
                         is Detail.StrategyLab -> add("${tab.name}:STRATEGY:${detail.symbol}")
                         is Detail.Value -> add("${tab.name}:VALUE:")
@@ -1625,6 +1645,7 @@ private val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, Str
                 "SCORECHECK" -> Detail.ScoreCheck
                 "BACKTEST" -> Detail.Backtest
                 "HOLDINGS" -> Detail.Holdings
+                "FEEDS" -> Detail.Feeds
                 "ASK" -> Detail.Ask
                 "STRATEGY" -> Detail.StrategyLab(parts[2])
                 "VALUE" -> Detail.Value
@@ -1660,6 +1681,6 @@ private fun tabIcon(tab: Tab): Int = when (tab) {
     Tab.NEWS -> R.drawable.ic_news
     Tab.CALENDAR -> R.drawable.ic_calendar
     Tab.DESK -> R.drawable.ic_desk
-    Tab.FEEDS -> R.drawable.ic_feeds
+    Tab.PORTFOLIO -> R.drawable.ic_briefcase
     Tab.SETTINGS -> R.drawable.ic_settings
 }
