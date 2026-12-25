@@ -286,11 +286,13 @@ object TradeAnswers {
         return e
     }
 
-    fun closed(e: JournalEntry, exit: Double): DeskAnswer {
+    /** [checked] is false when there was no price to hold [exit] against. */
+    fun closed(e: JournalEntry, exit: Double, checked: Boolean = true): DeskAnswer {
         val done = e.copy(exit = exit)
         val result = signed(done.profitRupees ?: 0.0) + done.rMultiple?.let { " (${r(it)})" }.orEmpty()
         return DeskAnswer(
             "Closed: ${e.symbol} ${if (e.long) "" else "short "}${counted(e.quantity, "share")}, ${price(e.entry)} to ${price(exit)}, $result before charges.\n" +
+                (if (checked) "" else "There was no price to check the exit against.\n") +
                 "This is a note in your journal; no order was placed. A mistake is undone on the Journal screen.",
             listOf(e.symbol),
         )
@@ -481,7 +483,8 @@ object TradeAnswers {
             "Paper ${if (t.long) "bought" else "sold short"} ${t.quantity} ${t.symbol} at ${price(t.entry)}" + (if (levels.isEmpty()) "." else ", $levels.")
         } else {
             val at = t.limit?.let { "at ${price(it)}; it waits until the price trades through that" }
-                ?: "at the market, about ${price(t.entry)}; it waits for the next open"
+                ?: ("at the market, about ${price(t.entry)}; it waits for the next " +
+                    if (MarketClock.phase(t.openedAtMillis) == MarketPhase.OPEN) "live price" else "open")
             "Paper order placed: ${side(t)} ${t.quantity} ${t.symbol} $at." + (if (levels.isEmpty()) "" else " With $levels.")
         }
         val lines = listOfNotNull(

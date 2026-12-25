@@ -114,14 +114,15 @@ class TradeCommands(private val app: AppContainer) {
         val known = TradeAnswers.looksLikeId(word, 'j') || trading.journal.value.any { it.symbol.equals(word, ignoreCase = true) }
         val key = if (known) word else lookup.symbol(word, line.command.usage).symbol
         val target = TradeAnswers.closing(trading.journal.value, key)
-        TradeAnswers.checkNear(price, target.symbol, markOrNull(target.symbol))
+        val mark = markOrNull(target.symbol)
+        TradeAnswers.checkNear(price, target.symbol, mark)
         val id = target.id
         return DeskReply.Change {
             ending(TradeAnswers.NOT_CHANGED) {
                 // Read again: it may have been closed or deleted since, and closeTrade would overwrite it.
                 val now = TradeAnswers.closing(trading.journal.value, "j$id")
                 trading.closeTrade(now.id, price, System.currentTimeMillis())
-                TradeAnswers.closed(now, price)
+                TradeAnswers.closed(now, price, checked = mark != null)
             }
         }
     }

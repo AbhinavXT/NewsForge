@@ -43,6 +43,18 @@ class NsePrimerTest {
     }
 
     @Test
+    fun `no answer is not waited for twice, and the next request primes first`() = runBlocking {
+        val none = FetchResult.Failure(-1, "timeout")
+        assertEquals(none, primer.fetch { asks++; none })
+        assertEquals(1, primes)
+        assertEquals(1, asks)
+        assertEquals(ok, primer.fetch { asks++; ok })
+        primer.fetch { asks++; ok }
+        assertEquals(2, primes)
+        assertEquals(3, asks)
+    }
+
+    @Test
     fun `a second refusal is the answer`() = runBlocking {
         assertEquals(refused, primer.fetch { asks++; refused })
         assertEquals(2, asks)

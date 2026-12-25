@@ -168,6 +168,7 @@ class TradeAnswersTest {
     }
 
     @Test fun `prices keep their paise, dates their year, and old figures their day`() {
+        assertTrue("no price to check" in TradeAnswers.closed(open, 41.9, checked = false).text)
         assertTrue("₹2,412.35" in TradeAnswers.closed(open.copy(entry = 2412.35, stop = 2400.0), 2450.0).text)
         val lastYear = open.copy(id = 2L, exit = 410.0, closedAtMillis = session - 365L * 86_400_000)
         assertTrue("Nothing closed today." in TradeAnswers.journal(listOf(lastYear), emptyMap(), null, session).text)
@@ -189,5 +190,9 @@ class TradeAnswersTest {
         assertTrue(which, "t00001 buy 10 BEL at ₹400.00, open\nt00002 buy 10 BEL limit ₹390.00, waiting" in which)
         val placed = TradeAnswers.placed(waiting, 2_186_095.0, Mark(405.0, "NSE", now)).text
         assertTrue(placed, "stop ₹" !in placed && "target" !in placed && "₹21.86 L" in placed && "sent to Zerodha" in placed)
+        fun market(at: String) = waiting.copy(limit = null, openedAtMillis = java.time.Instant.parse(at).toEpochMilli())
+        val price = Mark(405.0, "last close", now)
+        assertTrue("next live price" in TradeAnswers.placed(market("2026-12-24T06:00:00Z"), 1.0, price).text)
+        assertTrue("next open" in TradeAnswers.placed(market("2026-12-24T14:00:00Z"), 1.0, price).text)
     }
 }
