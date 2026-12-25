@@ -78,7 +78,11 @@ fun BigInvestorsScreen(
                     NfChip("Changed this quarter", selected = changedOnly, onClick = { changedOnly = true })
                 }
             }
-            items(held, key = { it.first.name }) { (investor, positions) ->
+            val listed = if (changedOnly) held.filter { (_, positions) -> positions.any { it.change.direction != 0 } } else held
+            if (listed.isEmpty()) item(key = "none") {
+                Text("No changes found in the companies read so far.", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 10.dp))
+            }
+            items(listed, key = { it.first.name }) { (investor, positions) ->
                 val shown = if (changedOnly) positions.filter { it.change.direction != 0 } else positions
                 InvestorCard(investor.name, positions, shown, open == investor.name, { open = if (open == investor.name) null else investor.name }, onOpenSymbol)
             }
@@ -139,7 +143,6 @@ private fun InvestorCard(name: String, all: List<Position>, shown: List<Position
             style = MaterialTheme.typography.bodySmall, color = Chalk500,
         )
         if (!open) return@NfCard
-        if (shown.isEmpty()) Text("Nothing changed in the quarter.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
         shown.forEach { p -> HolderRow(p.symbol, if (p.quarter == newest) null else "Quarter to ${QUARTER.format(p.quarter)}", p.change) { onOpenSymbol(p.symbol) } }
     }
 }
