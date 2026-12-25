@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.ui.learn
 
+import com.abhinavxt.newsforge.core.notify.AlertType
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -203,6 +204,12 @@ object Lessons {
                 "Academic work on momentum, the 52-week high and post-earnings drift.",
             ),
             "Weights here are a starting point, chosen by judgement, not fitted to data.",
+        ),
+        Lesson(
+            "How and when alerts are checked", "Alerts",
+            "No server sends your alerts: this phone looks for them. With the live watch on, about every minute while the market is open (less often before and after) and about every 5 minutes from 12:00 to 13:30. The background sync looks about every 15 minutes whether the watch is on or off.",
+            AlertType.entries.map { it.line },
+            "Android can delay any of these when the phone is idle (Doze). Allow background start in Settings reduces that.",
         ),
     )
 }
