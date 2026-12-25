@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.combine
 import com.abhinavxt.newsforge.ui.today.deskBriefItems
 import com.abhinavxt.newsforge.ui.symbol.tickerForgeItems
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.setValue
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -56,6 +57,7 @@ import androidx.compose.runtime.remember
 import kotlinx.coroutines.flow.map
 import com.abhinavxt.newsforge.ui.today.globalCueItems
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -105,6 +107,8 @@ import com.abhinavxt.newsforge.ui.nav.Detail
 import com.abhinavxt.newsforge.ui.nav.Nav
 import com.abhinavxt.newsforge.ui.nav.NavState
 import com.abhinavxt.newsforge.ui.nav.Tab
+import com.abhinavxt.newsforge.ui.nav.screenKey
+import com.abhinavxt.newsforge.ui.nav.screenKeys
 import com.abhinavxt.newsforge.ui.rollup.SectorsScreen
 import com.abhinavxt.newsforge.ui.board.BoardScreen
 import com.abhinavxt.newsforge.ui.board.BoardViewModel
@@ -172,6 +176,16 @@ fun NewsForgeRoot(
     onStoryLinkConsumed: () -> Unit = {},
 ) {
     var nav by rememberSaveable(stateSaver = NavSaver) { mutableStateOf(NavState()) }
+    // What each screen had saved (scroll, search text), kept while it is covered by another.
+    val screenStates = rememberSaveableStateHolder()
+    val composedScreens = remember { mutableSetOf<String>() }
+    var knownScreens by remember { mutableStateOf(nav.screenKeys()) }
+    LaunchedEffect(nav) {
+        val now = nav.screenKeys()
+        // A screen still animating out is dropped by its own dispose, below.
+        (knownScreens - now - composedScreens).forEach(screenStates::removeState)
+        knownScreens = now
+    }
     var alertsEnabled by rememberSaveable { mutableStateOf(alertPreferences.enabled) }
     var watchEnabled by rememberSaveable { mutableStateOf(watchPreferences.enabled) }
     // Saved as its name rather than the enum: rememberSaveable's default saver only
@@ -384,6 +398,16 @@ fun NewsForgeRoot(
             transitionSpec = { screenTransition(initialState, targetState) },
             label = "screen",
         ) { screen ->
+            val stateKey = screenKey(screen.tab, screen.depth, screen.detail)
+            // Declared before the provider, so it is disposed after the provider has saved.
+            DisposableEffect(stateKey) {
+                composedScreens += stateKey
+                onDispose {
+                    composedScreens -= stateKey
+                    if (stateKey !in nav.screenKeys()) screenStates.removeState(stateKey)
+                }
+            }
+            screenStates.SaveableStateProvider(stateKey) {
             Column(Modifier.fillMaxSize()) {
                 when (val detail = screen.detail) {
                     is Detail.Symbol -> {
@@ -1444,6 +1468,7 @@ fun NewsForgeRoot(
                         }
                     }
                 }
+            }
             }
         }
     }
