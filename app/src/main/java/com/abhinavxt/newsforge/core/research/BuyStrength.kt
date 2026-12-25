@@ -294,7 +294,8 @@ object BuyStrengthScorer {
             redFlags = flags,
             alignment = alignment,
             coverage = coverage,
-            complete = i.insidersRead && i.fundamentals != null && i.snapshot != null,
+            complete = i.insidersRead && i.snapshot != null &&
+                i.fundamentals?.let { i.nowMillis - it.fetchedAtMillis <= DAY_MS } == true,
         )
     }
 

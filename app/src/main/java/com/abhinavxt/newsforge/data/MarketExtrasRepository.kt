@@ -193,9 +193,9 @@ class MarketExtrasRepository(
             val details = opened.map { filing ->
                 async {
                     gate.withPermit {
-                        filing to get(filing.xmlUrl!!, nse = false)
-                            .also { if (it == null) unfetched.set(true) }
-                            ?.let { runCatching { Insiders.disclosure(it.decodeToString(), filing) }.getOrNull() }
+                        val xml = get(filing.xmlUrl!!, nse = false)?.decodeToString()?.takeIf(Insiders::isXbrl)
+                        if (xml == null) unfetched.set(true)
+                        filing to xml?.let { runCatching { Insiders.disclosure(it, filing) }.getOrNull() }
                     }
                 }
             }.awaitAll()

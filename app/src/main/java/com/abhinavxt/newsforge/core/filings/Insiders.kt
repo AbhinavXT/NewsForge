@@ -91,6 +91,9 @@ object Insiders {
         )
     }.sortedByDescending { it.filedAtMillis ?: 0L }
 
+    /** False for the HTML page NSE's archive can answer with in place of a disclosure. */
+    fun isXbrl(text: String): Boolean = "<xbrli:xbrl" in text || "<xbrl" in text
+
     /**
      * The trades in one PIT disclosure's XBRL instance.
      *

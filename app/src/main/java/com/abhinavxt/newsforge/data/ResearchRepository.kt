@@ -82,7 +82,8 @@ class ResearchRepository(
      */
     suspend fun fundamentals(symbol: String, force: Boolean = false): Fundamentals? = withContext(Dispatchers.IO) {
         val key = symbol.trim().uppercase()
-        if (!force) cachedFundamentals(key)?.let { return@withContext it }
+        // A copy held in memory outlives the day; only a current one saves the request.
+        if (!force) cachedFundamentals(key)?.takeIf { clock() - it.fetchedAtMillis <= PAGE_MAX_AGE_MS }?.let { return@withContext it }
         for (consolidated in listOf(true, false)) {
             val html = screener(ScreenerParser.companyUrl(key, consolidated)) ?: continue
             val result = runCatching { ScreenerParser.parse(key, html, clock()) }.getOrNull() ?: continue
