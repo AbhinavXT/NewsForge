@@ -83,13 +83,3 @@ enum class OiRead(val label: String) {
 }
 
 data class SectorFlow(val name: String, val changePercent: Double, val count: Int?)
-
-/** The board once came from TickerForge over the bridge; what it left in the desk log stays hidden. */
-object Boards {
-
-    const val KIND: String = "board"
-
-    private val RETIRED_REQUEST = Regex("/board\\s+nf", RegexOption.IGNORE_CASE)
-
-    fun isRetiredRequest(body: String): Boolean = RETIRED_REQUEST.matches(body.trim())
-}

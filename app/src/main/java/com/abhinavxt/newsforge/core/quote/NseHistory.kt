@@ -6,12 +6,11 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
- * Daily bars from the exchange's own history endpoint, for when there is no desk.
+ * Daily bars from the exchange's own history endpoint, for when the broker has none to give.
  *
- * The OpenBB lesson — one interface, several providers, fall back when one is missing —
- * applied to the one series this app could not get without TickerForge. The desk stays
- * first: its bars are Kite's, adjusted and complete. This is the exchange's unadjusted
- * equity history, good enough for a scan or a chart when nothing better is running.
+ * The OpenBB lesson — one interface, several providers, fall back when one is missing. Kite's
+ * bars are adjusted and complete; this is the exchange's unadjusted equity history, good
+ * enough for a scan or a chart when nothing better is signed in.
  *
  * NSE has served this under two schemas (`CH_CLOSING_PRICE` and `chClosingPrice`), so
  * both spellings are read.

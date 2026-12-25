@@ -203,12 +203,8 @@ data class CalendarEventEntity(
 )
 
 /**
- * A message pushed from the user's own machine over ntfy.
- *
- * Its own table on purpose. Nothing here is ever joined to `article`, ranked by the news
- * ranker, or shown in the brief: an alert you asked your own system to send and a story a
- * publisher chose to print are different kinds of thing, and mixing them would rank yours
- * by a model built for headlines while displacing news it has nothing to do with.
+ * One row of the Desk log. Nothing here is joined to `article` or ranked with the news.
+ * The columns date from when these were pushed messages; `topic` now holds the notice's label.
  */
 @Entity(
     tableName = "desk_message",

@@ -28,8 +28,8 @@ import kotlinx.coroutines.withContext
 /**
  * Prices for the names in the news, from the exchange.
  *
- * The baseline under the desk bridge: it needs nothing running at home, and it is the
- * exchange publishing its own data rather than anything scraped. One request returns a
+ * The baseline under the broker login: it needs no account, and it is the exchange
+ * publishing its own data rather than anything scraped. One request returns a
  * whole index; only the symbols the feed has actually tagged are kept.
  *
  * Held in memory rather than a table, which looks like a shortcut and is not. A quote is
@@ -61,7 +61,7 @@ class QuoteRepository(
     private val sectorOf: (String) -> Sector? = SeedSymbols.SECTORS::sectorOf,
     /**
      * One stock's full quote from the exchange's quote page — VWAP, relative volume — for
-     * readers without the desk. Null in tests and wherever only the index list is wanted.
+     * readers without a broker login. Null in tests and wherever only the index list is wanted.
      */
     private val symbolSource: (suspend (String) -> DeskPayload?)? = null,
 ) {
@@ -77,7 +77,7 @@ class QuoteRepository(
      *
      * The index list says where a stock trades; this says where it trades against VWAP
      * and how busy it is, which every intraday read in the app wants and which otherwise
-     * only the desk supplied. One request per stock, so it is spent on what the reader
+     * only a broker supplied. One request per stock, so it is spent on what the reader
      * follows or is looking at, not on the whole index.
      */
     suspend fun refreshLive(
@@ -102,7 +102,7 @@ class QuoteRepository(
                     Log.w(TAG, "live quote for $symbol failed", e)
                     null
                 } ?: continue
-                live[symbol] = quote
+                put(quote)
             }
             state.update(::overlay)
         }
@@ -110,8 +110,20 @@ class QuoteRepository(
 
     /** Live prices pushed from the reader's own broker login; laid over the index list like a quote-page quote. */
     fun accept(quotes: List<DeskPayload>) {
-        for (q in quotes) live[q.symbol] = q.copy(relativeVolume = live[q.symbol]?.relativeVolume, yearHigh = live[q.symbol]?.yearHigh, yearLow = live[q.symbol]?.yearLow)
+        for (q in quotes) put(q.copy(relativeVolume = q.relativeVolume ?: live[q.symbol]?.relativeVolume, yearHigh = live[q.symbol]?.yearHigh, yearLow = live[q.symbol]?.yearLow))
         state.update(::overlay)
+    }
+
+    /** Keeps [quote] unless the one already held beats it; see [DeskPayload.yieldsTo]. */
+    private fun put(quote: DeskPayload) {
+        val held = live[quote.symbol]
+        if (held == null || held.yieldsTo(quote, clock())) live[quote.symbol] = quote
+    }
+
+    /** [accept], and writes the prices down too. */
+    suspend fun file(quotes: List<DeskPayload>) {
+        accept(quotes)
+        history?.record(quotes)
     }
 
     /** The index list's quotes with any fresher quote-page quote laid over them. */
@@ -122,7 +134,12 @@ class QuoteRepository(
         val out = HashMap(base)
         for ((symbol, quote) in live) {
             val held = out[symbol]
-            if (held == null || (quote.timestampMillis ?: 0L) >= (held.timestampMillis ?: 0L) - LIVE_TOLERANCE_MS) {
+            val wins = when {
+                held == null -> true
+                held.isDelayed != quote.isDelayed -> held.yieldsTo(quote, now)
+                else -> (quote.timestampMillis ?: 0L) >= (held.timestampMillis ?: 0L) - LIVE_TOLERANCE_MS
+            }
+            if (wins) {
                 out[symbol] = quote
             }
         }

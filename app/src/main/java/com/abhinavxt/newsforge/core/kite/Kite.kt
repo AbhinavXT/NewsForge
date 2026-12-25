@@ -1,6 +1,7 @@
 package com.abhinavxt.newsforge.core.kite
 
 import com.abhinavxt.newsforge.core.desk.DeskPayload
+import com.abhinavxt.newsforge.core.quote.NseSymbolQuotes
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.ta.ChartStudies
@@ -16,7 +17,7 @@ import java.time.OffsetDateTime
 import java.time.format.DateTimeFormatter
 
 /** Something held at Zerodha: a delivery holding, or an open position when [product] is set. */
-data class KitePosition(val symbol: String, val quantity: Int, val averagePrice: Double, val lastPrice: Double, val product: String? = null, val pnl: Double) {
+data class KitePosition(val symbol: String, val quantity: Int, val averagePrice: Double, val lastPrice: Double, val product: String? = null, val pnl: Double, val exchange: String? = null) {
     val value: Double get() = quantity * lastPrice
 }
 
@@ -36,7 +37,10 @@ data class KiteAlert(val id: String, val symbol: String, val above: Boolean, val
 data class KiteCost(val needed: Double, val charges: Double)
 
 /** One instrument from the quote call; [openInterest] is in shares, futures only. */
-data class KiteQuote(val last: Double, val previousClose: Double?, val openInterest: Long?, val lastTradeMillis: Long?)
+data class KiteQuote(
+    val last: Double, val previousClose: Double?, val openInterest: Long?, val lastTradeMillis: Long?,
+    val vwap: Double? = null, val volume: Long? = null, val open: Double? = null, val high: Double? = null, val low: Double? = null,
+)
 
 /** Where a trailing stop would sit now. */
 data class TrailingStop(val price: Double, val belowPercent: Double)
@@ -56,7 +60,7 @@ object Kite {
 
     fun positions(json: String): List<KitePosition> = rows(JSONObject(json).optJSONObject("data")?.optJSONArray("net")).mapNotNull { o ->
         if (o.optInt("quantity") == 0) null
-        else KitePosition(o.getString("tradingsymbol"), o.getInt("quantity"), o.optDouble("average_price", 0.0), o.optDouble("last_price", 0.0), o.optString("product"), o.optDouble("pnl", 0.0))
+        else KitePosition(o.getString("tradingsymbol"), o.getInt("quantity"), o.optDouble("average_price", 0.0), o.optDouble("last_price", 0.0), o.optString("product"), o.optDouble("pnl", 0.0), o.optString("exchange"))
     }
 
     fun funds(json: String): List<KiteFund> = rows(JSONObject(json).optJSONArray("data")).map { o ->
@@ -125,8 +129,34 @@ object Kite {
                 o.optJSONObject("ohlc")?.optDouble("close", 0.0)?.takeIf { it > 0 },
                 if (o.has("oi") && !o.isNull("oi")) o.optDouble("oi").takeIf { !it.isNaN() }?.toLong() else null,
                 traded?.atZone(MarketClock.ZONE)?.toInstant()?.toEpochMilli(),
+                vwap = positive(o, "average_price"),
+                volume = positive(o, "volume")?.toLong(),
+                open = positive(o.optJSONObject("ohlc"), "open"),
+                high = positive(o.optJSONObject("ohlc"), "high"),
+                low = positive(o.optJSONObject("ohlc"), "low"),
             )
         }.toMap()
+    }
+
+    /** Zerodha sends zero for what it does not know. */
+    private fun positive(o: JSONObject?, key: String): Double? = o?.optDouble(key, 0.0)?.takeIf { it > 0 }
+
+    /** A quote-call answer as the app's quote. Stamped now, unless the share has not traded today. */
+    fun live(symbol: String, q: KiteQuote, averageDailyVolume: Double?, nowMillis: Long): DeskPayload {
+        fun day(millis: Long) = java.time.Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate()
+        return DeskPayload(
+            symbol = symbol,
+            kind = DeskPayload.KIND_QUOTE,
+            timestampMillis = q.lastTradeMillis?.takeIf { day(it) != day(nowMillis) } ?: nowMillis,
+            ltp = q.last,
+            previousClose = q.previousClose,
+            vwap = q.vwap,
+            dayOpen = q.open,
+            dayHigh = q.high,
+            dayLow = q.low,
+            volume = q.volume,
+            relativeVolume = NseSymbolQuotes.relativeVolume(q.volume, averageDailyVolume, nowMillis),
+        )
     }
 
     /** Futures contracts from Kite's NFO instrument list: underlying, then expiry date, to trading symbol. */

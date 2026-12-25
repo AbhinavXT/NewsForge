@@ -4,11 +4,7 @@
 -->
 <data-extraction-rules>
     <cloud-backup>
-        <!--
-            The ntfy access token. Off-device backup is the part worth avoiding: it
-            leaves a working credential sitting in a Drive archive long after the topic
-            it belongs to has been forgotten.
-        -->
+        <!-- Older versions kept access tokens here; still excluded in case one is left. -->
         <exclude domain="sharedpref" path="desk.xml"/>
         <!-- The reader's Anthropic API key. -->
         <exclude domain="sharedpref" path="assistant.xml"/>

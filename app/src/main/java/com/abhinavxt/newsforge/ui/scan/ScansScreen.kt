@@ -201,8 +201,8 @@ fun ScansScreen(
                 item(key = "hits-empty") {
                     Note(
                         if (results.withHistory == 0) {
-                            "No daily history on the phone yet. Bars arrive from the desk, or from " +
-                                "the exchange when no desk is set up, a few names per sync."
+                            "No daily history on the phone yet. Bars are fetched from Zerodha when you are " +
+                                "signed in, otherwise from NSE, a few names per sync."
                         } else {
                             "Nothing matches on the latest session."
                         },

@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.data.db
 
+import com.abhinavxt.newsforge.core.desk.DeskNotices
 import androidx.room.Dao
 import androidx.room.Embedded
 import androidx.room.Insert
@@ -436,6 +437,14 @@ interface WatchlistDao {
         clearSource(source)
         if (entries.isNotEmpty()) addAll(entries)
     }
+
+    /** Re-files one source's rows under another at [tier]; a row already there wins. */
+    @Transaction
+    suspend fun moveSource(from: String, to: String, tier: String) {
+        val there = entriesFrom(to).mapTo(HashSet()) { it.symbol }
+        addAll(entriesFrom(from).filter { it.symbol !in there }.map { it.copy(source = to, tier = tier, weight = null) })
+        clearSource(from)
+    }
 }
 
 @Dao
@@ -504,38 +513,24 @@ interface CalendarDao {
     suspend fun pruneOlderThan(cutoff: Long): Int
 }
 
+/** The Desk log. Only the app's own rows are read, marked or pruned; older ones stay stored. */
 @Dao
 interface DeskDao {
 
-    @Query("SELECT * FROM desk_message ORDER BY receivedAt DESC LIMIT :limit")
+    @Query("SELECT * FROM desk_message WHERE id LIKE '" + DeskNotices.PREFIX + "%' ORDER BY receivedAt DESC LIMIT :limit")
     fun observeRecent(limit: Int): Flow<List<DeskMessageEntity>>
 
-    @Query("SELECT COUNT(*) FROM desk_message WHERE read = 0")
+    @Query("SELECT COUNT(*) FROM desk_message WHERE read = 0 AND id LIKE '" + DeskNotices.PREFIX + "%'")
     fun observeUnreadCount(): Flow<Int>
 
-    /** Ignore, not replace: a redelivered message must not clear its read flag. */
+    /** Ignore, not replace: a notice seen again must not clear its read flag. Returns -1 for those. */
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAll(messages: List<DeskMessageEntity>): List<Long>
 
-    /**
-     * Every message whose body matches [pattern], newest first — a company's desk events,
-     * which arrive a few a day and would be lost among quote batches in [observeRecent].
-     */
-    @Query("SELECT * FROM desk_message WHERE body LIKE :pattern AND receivedAt >= :since ORDER BY receivedAt DESC LIMIT :limit")
-    fun observeMatching(pattern: String, since: Long, limit: Int): Flow<List<DeskMessageEntity>>
-
-    /**
-     * The ntfy poll watermark. Rows the app stored from the desk's HTTP API are left out:
-     * they are stamped with the phone's clock, and counting them would move the watermark
-     * past ntfy messages that have not been polled yet.
-     */
-    @Query("SELECT MAX(receivedAt) FROM desk_message WHERE id NOT LIKE 'api-%'")
-    suspend fun latestReceivedAt(): Long?
-
-    @Query("UPDATE desk_message SET read = 1 WHERE read = 0")
+    @Query("UPDATE desk_message SET read = 1 WHERE read = 0 AND id LIKE '" + DeskNotices.PREFIX + "%'")
     suspend fun markAllRead()
 
-    @Query("DELETE FROM desk_message WHERE receivedAt < :cutoff")
+    @Query("DELETE FROM desk_message WHERE receivedAt < :cutoff AND id LIKE '" + DeskNotices.PREFIX + "%'")
     suspend fun pruneOlderThan(cutoff: Long): Int
 }
 
@@ -627,6 +622,9 @@ interface ScreenResultDao {
 
     @Query("DELETE FROM screen_result WHERE name = :name")
     suspend fun remove(name: String)
+
+    @Query("DELETE FROM screen_result")
+    suspend fun clear()
 
     @Query("DELETE FROM screen_result WHERE updatedAt < :cutoff")
     suspend fun pruneOlderThan(cutoff: Long): Int

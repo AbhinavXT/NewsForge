@@ -16,7 +16,7 @@ import androidx.compose.ui.unit.dp
 import com.abhinavxt.newsforge.ui.theme.Chalk500
 
 /**
- * What the research screen looks like while the desk is answering.
+ * What the research screen looks like while history is being fetched.
  *
  * Shaped like the thing it replaces — a wide price, a small caption, three figures, a
  * chart of the same height, two indicator strips — so that when the data lands nothing
@@ -25,7 +25,7 @@ import com.abhinavxt.newsforge.ui.theme.Chalk500
  * the whole screen jumps when it does.
  *
  * It also replaces a worse message. The chart used to say "No price history yet" the
- * instant it opened, before the request had crossed the bridge — a true statement about
+ * instant it opened, before the request had gone out — a true statement about
  * this millisecond that reads as a verdict on the company.
  */
 @Composable
@@ -67,10 +67,10 @@ fun ResearchSkeleton(modifier: Modifier = Modifier) {
         SkeletonPane(label = "MACD 12/26/9", height = 56.dp)
 
         // The one line of actual text. A skeleton says something is coming; it cannot say
-        // where from, and "the desk" is the part a reader can do something about when the
+        // where from, and that is the part a reader can do something about when the
         // wait turns out to be permanent.
         Text(
-            text = "Asking the desk for price history…",
+            text = "Fetching price history from Zerodha or NSE…",
             style = MaterialTheme.typography.labelSmall,
             color = Chalk500,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),

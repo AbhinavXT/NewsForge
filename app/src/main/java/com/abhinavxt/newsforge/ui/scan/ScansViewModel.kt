@@ -19,7 +19,6 @@ import com.abhinavxt.newsforge.core.scan.ScanEngine
 import com.abhinavxt.newsforge.core.scan.ScanHit
 import com.abhinavxt.newsforge.core.scan.ScanRule
 import com.abhinavxt.newsforge.data.CandleRepository
-import com.abhinavxt.newsforge.data.DeskRepository
 import com.abhinavxt.newsforge.data.MarketDataRepository
 import com.abhinavxt.newsforge.data.NewsRepository
 import com.abhinavxt.newsforge.data.QuoteRepository
@@ -92,7 +91,6 @@ data class ScansUiState(
  */
 class ScansViewModel(
     private val news: NewsRepository,
-    private val desk: DeskRepository,
     private val quotes: QuoteRepository,
     private val volumes: VolumeHistoryRepository,
     private val candles: CandleRepository,
@@ -160,10 +158,8 @@ class ScansViewModel(
     private val newsMovers = combine(
         news.stories(),
         quotes.quotes(),
-        desk.latestQuotes(),
         volumes.relativeVolumes(),
-    ) { stories, exchange, deskQuotes, relative ->
-        val book = exchange + deskQuotes
+    ) { stories, book, relative ->
         val ratios = HashMap<String, Double>(relative)
         for ((symbol, quote) in book) quote.relativeVolume?.let { ratios[symbol] = it }
         NewsMovers.select(
@@ -319,7 +315,6 @@ class ScansViewModel(
 
         fun factory(
             news: NewsRepository,
-            desk: DeskRepository,
             quotes: QuoteRepository,
             volumes: VolumeHistoryRepository,
             candles: CandleRepository,
@@ -328,7 +323,7 @@ class ScansViewModel(
             tracked: kotlinx.coroutines.flow.Flow<List<com.abhinavxt.newsforge.core.scan.TrackedSignal>>,
             facts: com.abhinavxt.newsforge.data.FactsRepository,
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { ScansViewModel(news, desk, quotes, volumes, candles, market, preferences, tracked, facts) }
+            initializer { ScansViewModel(news, quotes, volumes, candles, market, preferences, tracked, facts) }
         }
     }
 }

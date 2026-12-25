@@ -28,7 +28,6 @@ import com.abhinavxt.newsforge.data.tag.InstrumentRepository
 import com.abhinavxt.newsforge.data.tag.SymbolLexiconProvider
 import com.abhinavxt.newsforge.core.tag.SymbolLexicon
 import com.abhinavxt.newsforge.notify.Notifier
-import com.abhinavxt.newsforge.work.applyDeskSync
 
 /**
  * Manual dependency container.
@@ -77,18 +76,12 @@ class AppContainer(context: Context) {
         VolumeHistoryRepository(database.volumeSampleDao())
     }
 
-    /**
-     * Built after [deskRepository] on purpose: it asks the desk for history, so it needs
-     * something to ask through. Handed the send function rather than the repository so
-     * nothing in the candle store can reach the rest of the bridge.
-     */
     val candleRepository: CandleRepository by lazy {
         CandleRepository(
             dao = database.candleDao(),
-            publish = { line -> deskRepository.send(line) },
-            // The exchange's own history, only when the desk cannot be asked at all.
+            // The exchange's own history, when the broker has none to give.
             fallback = { symbol, bars -> marketDataRepository.history(symbol, bars) },
-            // And today's bars from the exchange's price line when the desk is silent.
+            // And today's bars from the exchange's price line.
             intradayFallback = { symbol, minutes -> marketDataRepository.intraday(symbol, minutes) },
             broker = { symbol, interval, days -> kiteRepository.history(symbol, interval, days) },
         )
@@ -126,7 +119,7 @@ class AppContainer(context: Context) {
             kotlinx.coroutines.flow.combine(repository.watchlist(), holdingsRepository.holdings, quoteRepository.quotes()) { followed, held, quoted ->
                 (followed + held.map { it.symbol } + quoted.keys).toSet()
             }
-        })
+        }, onPositions = { repository.applyPositions(it) })
     }
 
     /** The F&O order-block board, scanned from the reader's Zerodha login. */
@@ -270,7 +263,7 @@ class AppContainer(context: Context) {
             fetcher,
             history = priceHistoryRepository,
             volume = volumeHistoryRepository,
-            // The exchange's quote page: VWAP and relative volume without the desk.
+            // The exchange's quote page: VWAP and relative volume without a broker login.
             symbolSource = { symbol ->
                 marketDataRepository.symbolQuote(symbol)?.let { snapshot ->
                     com.abhinavxt.newsforge.core.quote.NseSymbolQuotes.toPayload(
@@ -283,21 +276,7 @@ class AppContainer(context: Context) {
         )
     }
 
-    /** The desk's HTTP API, for questions; ntfy stays the push channel. */
-    val tickerForgeApi: com.abhinavxt.newsforge.data.TickerForgeApi by lazy {
-        com.abhinavxt.newsforge.data.TickerForgeApi(deskPreferences)
-    }
-
-    val deskRepository: DeskRepository by lazy {
-        DeskRepository(
-            deskDao = database.deskDao(),
-            fetcher = fetcher,
-            history = priceHistoryRepository,
-            candles = candleRepository,
-            preferences = deskPreferences,
-            onSynced = { result -> applyDeskSync(this, result) },
-        )
-    }
+    val deskRepository: DeskRepository by lazy { DeskRepository(database.deskDao()) }
 
     val repository: NewsRepository by lazy {
         NewsRepository(
@@ -309,6 +288,12 @@ class AppContainer(context: Context) {
             notifiedDao = database.notifiedDao(),
             calendarDao = database.calendarDao(),
             screenDao = database.screenResultDao(),
+            positionRows = com.abhinavxt.newsforge.data.PositionRows(
+                database.watchlistDao(),
+                database.screenResultDao(),
+                isAdopted = { alertPreferences.oldDeskAdopted },
+                setAdopted = { alertPreferences.oldDeskAdopted = true },
+            ),
             muteDao = database.muteDao(),
             symbolAlertDao = database.symbolAlertDao(),
             feedPreferences = feedPreferences,

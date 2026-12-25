@@ -9,9 +9,7 @@ import java.util.Locale
 /**
  * Prices for the whole feed, from the exchange's own index endpoint.
  *
- * The desk bridge gives real, licensed, real-time quotes — but only while TickerForge is
- * running, which is not most evenings and not when you are away from the machine. This is
- * the baseline underneath it: NSE publishes every constituent of an index in one response,
+ * The baseline under the reader's broker login, for when there is none: NSE publishes every constituent of an index in one response,
  * with last price and previous close, which is exactly the two numbers a headline needs
  * beside it. One request covers hundreds of symbols.
  *
@@ -21,8 +19,7 @@ import java.util.Locale
  * terms prohibit it. This is the exchange publishing its own data as JSON.
  *
  * What it is not is live. Exchange web data is delayed by regulation, which is why these
- * carry a wider staleness window than a desk quote and why the desk's numbers win
- * wherever both exist.
+ * carry a wider staleness window than a broker quote.
  */
 object ExchangeQuotes {
 
@@ -68,10 +65,12 @@ object ExchangeQuotes {
         // constituents — has no last price and is not a company.
         val last = number(row["lastPrice"]) ?: return@mapNotNull null
 
+        val tradedAt = timestampOf(row["lastUpdateTime"], zone)
         DeskPayload(
             symbol = symbol,
             kind = DeskPayload.KIND_EXCHANGE,
-            timestampMillis = timestampOf(row["lastUpdateTime"], zone) ?: fetchedAtMillis,
+            timestampMillis = tradedAt ?: fetchedAtMillis,
+            timeKnown = tradedAt != null,
             ltp = last,
             previousClose = number(row["previousClose"]),
             dayOpen = number(row["open"]),

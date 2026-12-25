@@ -10,12 +10,11 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
- * One stock's live quote from NSE's own quote page: what the desk used to be needed for.
+ * One stock's live quote from NSE's own quote page: for readers without a broker login.
  *
  * The index list carries price and range but no VWAP; this call carries VWAP (NSE calls
  * it the average price), the order book's resting buy and sell totals, the day's
- * delivery so far, and the circuit band. A reader without TickerForge gets the same
- * intraday read from it, a minute or so delayed.
+ * delivery so far, and the circuit band. It runs a minute or so delayed.
  */
 data class SymbolSnapshot(
     val symbol: String,
@@ -103,12 +102,7 @@ object NseSymbolQuotes {
      * enough to tell a quiet stock from one doing three times its usual business.
      */
     fun toPayload(snapshot: SymbolSnapshot, averageDailyVolume: Double?, nowMillis: Long): DeskPayload {
-        val share = sessionShare(nowMillis)
-        val relative = if (averageDailyVolume != null && averageDailyVolume > 0 && snapshot.volume != null && share != null) {
-            snapshot.volume / (averageDailyVolume * share)
-        } else {
-            null
-        }
+        val relative = relativeVolume(snapshot.volume, averageDailyVolume, nowMillis)
         return DeskPayload(
             symbol = snapshot.symbol,
             kind = DeskPayload.KIND_EXCHANGE,
@@ -123,7 +117,15 @@ object NseSymbolQuotes {
             yearLow = snapshot.yearLow,
             volume = snapshot.volume,
             relativeVolume = relative,
+            timeKnown = snapshot.updatedAtMillis != null,
         )
+    }
+
+    /** Volume against what is normal by this time of day; null when either side is unknown. */
+    fun relativeVolume(volume: Long?, averageDailyVolume: Double?, nowMillis: Long): Double? {
+        val share = sessionShare(nowMillis) ?: return null
+        if (volume == null || averageDailyVolume == null || averageDailyVolume <= 0) return null
+        return volume / (averageDailyVolume * share)
     }
 
     /**

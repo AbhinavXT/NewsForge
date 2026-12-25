@@ -106,7 +106,6 @@ class MainActivity : ComponentActivity() {
                                 researchRepository = container.researchRepository,
                                 ipoRepository = container.ipoRepository,
                                 chartPreferences = container.chartPreferences,
-                                tickerForgeApi = container.tickerForgeApi,
                                 marketExtrasRepository = container.marketExtrasRepository,
                                 strengthRepository = container.strengthRepository,
                                 backtestRepository = container.backtestRepository,
@@ -227,7 +226,7 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_STORY_CLUSTER = "story_cluster"
         const val EXTRA_SYMBOL = "symbol"
 
-        /** Set by a desk-signal notification: the message is not about an article. */
+        /** Set by a notification whose detail is in the Desk log. */
         const val EXTRA_OPEN_DESK = "open_desk"
 
         /** Set by the morning brief's notification. */

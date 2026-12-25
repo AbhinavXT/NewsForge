@@ -2,9 +2,6 @@
 
 package com.abhinavxt.newsforge.ui
 
-import kotlinx.coroutines.flow.combine
-import com.abhinavxt.newsforge.ui.today.deskBriefItems
-import com.abhinavxt.newsforge.ui.symbol.tickerForgeItems
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.setValue
@@ -159,7 +156,6 @@ fun NewsForgeRoot(
     researchRepository: com.abhinavxt.newsforge.data.ResearchRepository,
     ipoRepository: com.abhinavxt.newsforge.data.IpoRepository,
     chartPreferences: com.abhinavxt.newsforge.data.ChartPreferences,
-    tickerForgeApi: com.abhinavxt.newsforge.data.TickerForgeApi,
     marketExtrasRepository: com.abhinavxt.newsforge.data.MarketExtrasRepository,
     strengthRepository: com.abhinavxt.newsforge.data.StrengthRepository,
     backtestRepository: com.abhinavxt.newsforge.data.BacktestRepository,
@@ -203,7 +199,6 @@ fun NewsForgeRoot(
         viewModel(
             factory = FeedViewModel.factory(
                 repository,
-                deskRepository,
                 quoteRepository,
                 priceHistoryRepository,
                 volumeHistoryRepository,
@@ -251,7 +246,6 @@ fun NewsForgeRoot(
             key = "symbol-$symbol",
             factory = SymbolViewModel.factory(
                 repository = repository,
-                deskRepository = deskRepository,
                 quoteRepository = quoteRepository,
                 candleRepository = candleRepository,
                 volumeHistoryRepository = volumeHistoryRepository,
@@ -340,7 +334,7 @@ fun NewsForgeRoot(
         }
     }
 
-    // A desk signal is not about an article, so it opens the log rather than a story.
+    // Some notices are not about an article, so it opens the log rather than a story.
     LaunchedEffect(openDesk) {
         if (openDesk) {
             nav = Nav.selectTab(nav, Tab.DESK)
@@ -384,7 +378,7 @@ fun NewsForgeRoot(
             modifier = Modifier
                 .padding(padding)
                 // Declared as consumed, not merely applied. Everything below this asks the
-                // window for insets of its own — each screen's header, the desk's command
+                // window for insets of its own — each screen's header, the Desk tab's command
                 // bar — and without this they get the full figure back and pad a second
                 // time for a system bar the container has already cleared. That is the
                 // doubled gap above every title, and it is also what would make the
@@ -435,18 +429,11 @@ fun NewsForgeRoot(
                             symbolViewModel.studyState.collectAsStateWithLifecycle()
                         val symbolSignals by
                             symbolViewModel.signalState.collectAsStateWithLifecycle()
-                        val dossierViewModel: com.abhinavxt.newsforge.ui.symbol.DeskDossierViewModel = viewModel(
-                            key = "dossier-${detail.symbol}",
-                            factory = com.abhinavxt.newsforge.ui.symbol.DeskDossierViewModel.factory(
-                                tickerForgeApi, deskRepository, detail.symbol,
-                            ),
-                        )
-                        val dossierState by dossierViewModel.state.collectAsStateWithLifecycle()
                         val indicatorViewModel: com.abhinavxt.newsforge.ui.symbol.IndicatorAlertsViewModel = viewModel(
                             key = "indicators-${detail.symbol}",
                             factory = com.abhinavxt.newsforge.ui.symbol.IndicatorAlertsViewModel.factory(
                                 app.indicatorAlertRepository, candleRepository, detail.symbol,
-                                combine(deskRepository.latestQuote(detail.symbol), quoteRepository.quotes()) { d, e -> d ?: e[detail.symbol] },
+                                remember(detail.symbol) { quoteRepository.quotes().map { it[detail.symbol] } },
                             ),
                         )
                         val indicatorState by indicatorViewModel.state.collectAsStateWithLifecycle()
@@ -515,9 +502,6 @@ fun NewsForgeRoot(
                                         flags = flags,
                                     )
                                 )
-                                // And on the desk, where the journal's R, stats and daily
-                                // loss guard live. The local copy stays: it works offline.
-                                if (tickerForgeApi.isConfigured) dossierViewModel.logTrade(plan, setup)
                             },
                             companyName = symbolMeta?.companyName,
                             startTab = symbolViewModel.openTab,
@@ -600,13 +584,6 @@ fun NewsForgeRoot(
                                     val key by app.assistantRepository.apiKey.collectAsStateWithLifecycle()
                                     com.abhinavxt.newsforge.ui.symbol.EarningsCallCard(detail.symbol, app.earningsCallRepository, key.isNotBlank()) { Links.open(context, it) }
                                 }
-                                tickerForgeItems(
-                                    state = dossierState,
-                                    onRefresh = dossierViewModel::refresh,
-                                    onAddAlert = { dossierViewModel.addAlert(it) },
-                                    onRemoveAlert = { dossierViewModel.removeAlert(it) },
-                                    onDismissMessage = dossierViewModel::clearMessage,
-                                )
                             },
                         )
                     }
@@ -721,7 +698,6 @@ fun NewsForgeRoot(
                         val scansViewModel: com.abhinavxt.newsforge.ui.scan.ScansViewModel = viewModel(
                             factory = com.abhinavxt.newsforge.ui.scan.ScansViewModel.factory(
                                 news = repository,
-                                desk = deskRepository,
                                 quotes = quoteRepository,
                                 volumes = volumeHistoryRepository,
                                 candles = candleRepository,
@@ -759,18 +735,11 @@ fun NewsForgeRoot(
                             ),
                         )
                         val today by todayViewModel.uiState.collectAsStateWithLifecycle()
-                        val deskBriefViewModel: com.abhinavxt.newsforge.ui.today.DeskBriefViewModel = viewModel(
-                            key = "desk-brief",
-                            factory = com.abhinavxt.newsforge.ui.today.DeskBriefViewModel.factory(
-                                tickerForgeApi, deskRepository,
-                            ),
-                        )
-                        val deskBrief by deskBriefViewModel.state.collectAsStateWithLifecycle()
                         val globalCues by marketExtrasRepository.globalCues().collectAsStateWithLifecycle()
                         LaunchedEffect(Unit) { runCatching { marketExtrasRepository.refreshGlobal() } }
                         com.abhinavxt.newsforge.ui.today.TodayScreen(
                             state = today,
-                            onRefresh = { todayViewModel.refresh(); deskBriefViewModel.refresh() },
+                            onRefresh = todayViewModel::refresh,
                             onOpenSymbol = pushSymbol,
                             onOpenJournal = { nav = Nav.push(nav, Detail.Journal) },
                             onSetRisk = todayViewModel::setRisk,
@@ -788,7 +757,6 @@ fun NewsForgeRoot(
                                     )
                                 }
                                 globalCueItems(globalCues)
-                                deskBriefItems(deskBrief, pushSymbol)
                             },
                         )
                     }
@@ -1228,7 +1196,6 @@ fun NewsForgeRoot(
                     is Detail.Journal -> {
                         val journal by tradingPreferences.journal.collectAsStateWithLifecycle()
                         val exchangeQuotes by quoteRepository.quotes().collectAsStateWithLifecycle()
-                        val deskQuotes by deskRepository.latestQuotes().collectAsStateWithLifecycle(emptyMap())
                         val openLogged = remember(journal) { journal.filter { it.open }.map { it.symbol }.toSet() }
                         LaunchedEffect(openLogged) {
                             while (openLogged.isNotEmpty()) {
@@ -1265,7 +1232,7 @@ fun NewsForgeRoot(
                             onSetDayLossLimit = { rupees -> tradingPreferences.update { it.copy(dayLossLimit = rupees) } },
                             entries = journal,
                             stats = setupStats,
-                            quotes = exchangeQuotes + deskQuotes,
+                            quotes = exchangeQuotes,
                             report = remember(journal) { com.abhinavxt.newsforge.core.plan.JournalAnalytics.report(journal) },
                             comparisons = remember(setupStats, liveRecords) {
                                 com.abhinavxt.newsforge.core.plan.JournalAnalytics.compare(setupStats, liveRecords)
@@ -1360,21 +1327,9 @@ fun NewsForgeRoot(
                             )
                             val deskState by deskViewModel.uiState.collectAsStateWithLifecycle()
 
-                            // Scoped to this tab, not to the app: the effect leaves the
-                            // composition when another tab is selected, so the desk is only
-                            // polled while it is the thing being looked at.
-                            LaunchedEffect(lifecycleOwner) {
-                                lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                                    deskViewModel.autoRefreshWhileVisible()
-                                }
-                            }
-
                             DeskScreen(
                                 state = deskState,
-                                onRefresh = deskViewModel::refresh,
                                 onMarkAllRead = deskViewModel::markAllRead,
-                                onOpenLink = { url -> Links.open(context, url) },
-                                onOpenSettings = { nav = Nav.selectTab(nav, Tab.SETTINGS) },
                                 onSend = deskViewModel::send,
                             )
                         }
@@ -1383,8 +1338,7 @@ fun NewsForgeRoot(
 
                         Tab.SETTINGS -> {
                             // The same instances the Desk tab and the Feeds screen use — view models
-                            // are scoped to the activity — so a topic saved here is the one
-                            // the Desk tab is already showing when the reader switches back.
+                            // are scoped to the activity.
                             val feedsViewModel: FeedManagerViewModel = viewModel(factory = feedsFactory)
                             val feedsState by feedsViewModel.uiState.collectAsStateWithLifecycle()
                             val deskViewModel: DeskViewModel = viewModel(
@@ -1452,10 +1406,7 @@ fun NewsForgeRoot(
                                         MarketWatchWorker.cancel(context)
                                     }
                                 },
-                                desk = deskState,
-                                onSaveDesk = deskViewModel::save,
-                                onTestDesk = deskViewModel::test,
-                                onClearDeskTest = deskViewModel::clearTest,
+                                recentCommands = deskState.recentCommands.size,
                                 onClearRecentCommands = deskViewModel::clearRecentCommands,
                                 feeds = feedsState,
                                 onManageFeeds = { nav = Nav.push(nav, Detail.Feeds) },
@@ -1464,8 +1415,6 @@ fun NewsForgeRoot(
                                 onExportTo = feedsViewModel::exportTo,
                                 onImportFrom = feedsViewModel::importFrom,
                                 onClearBackupMessage = feedsViewModel::clearBackupMessage,
-                                tickerForgeApi = tickerForgeApi,
-                                deskPreferences = deskPreferences,
                             )
                         }
                     }

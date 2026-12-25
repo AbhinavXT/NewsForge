@@ -264,7 +264,7 @@ private fun AddIndicatorAlertDialog(anchored: List<Pair<String, String>>, onDism
                 }
                 if (frame != Timeframe.DAY) {
                     Text(
-                        "Checked when each ${frame.label} bar finishes. Without your desk, bars collect from today on, and volume, MFI and volume-average alerts cannot work." +
+                        "Checked when each ${frame.label} bar finishes. Without a Zerodha login, bars collect from today on, and volume, MFI and volume-average alerts cannot work." +
                             if (frame == Timeframe.M1) " One-minute bars reach the phone a minute or two late." else "",
                         style = MaterialTheme.typography.labelSmall,
                         color = Chalk500,

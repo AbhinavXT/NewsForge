@@ -127,4 +127,13 @@ class NavTest {
             state.screenKeys() - Nav.pop(state)!!.screenKeys(),
         )
     }
+
+    @Test
+    fun `state saved by an older version restores, dropping what this one does not know`() {
+        val saved = listOf("DESK", "DESK:SYMBOL:BEL", "DESK:DOSSIER:BEL", "GONE:SYMBOL:ITC", "NEWS:TODAY:", "junk")
+        val restored = NavSaver.restore(saved)!!
+        assertEquals(Tab.DESK, restored.tab)
+        assertEquals(listOf<Detail>(Detail.Symbol("BEL")), restored.stacks[Tab.DESK])
+        assertEquals(listOf<Detail>(Detail.Today), restored.stacks[Tab.NEWS])
+    }
 }

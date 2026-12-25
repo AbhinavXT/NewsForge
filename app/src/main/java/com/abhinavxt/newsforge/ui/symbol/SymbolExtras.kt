@@ -340,7 +340,7 @@ private fun AddPriceAlertDialog(
                 } else {
                     Text(
                         "Fires once, on the first poll the price is on that side of the session's VWAP. " +
-                            "Uses the desk's VWAP, or the exchange's while the market watch runs.",
+                            "Uses Zerodha's VWAP when you are signed in, otherwise the exchange's, while the market watch runs.",
                         style = MaterialTheme.typography.bodySmall,
                         color = Chalk500,
                     )

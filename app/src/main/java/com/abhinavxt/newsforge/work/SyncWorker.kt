@@ -62,9 +62,9 @@ class SyncWorker(
         val repository = container.repository
         return try {
             // Before the refresh, so alerts are judged against current exposure rather
-            // than the last poll's. Still best-effort: a bridge failure must not fail
-            // the news sync, which is what `tolerate` is for.
-            syncDesk(container)
+            // than the last poll's.
+            syncPositions(container)
+            warmCandles(container)
             // Before the refresh: a company listed this week should be taggable in the
             // articles this very sync is about to store, not in tomorrow's.
             tolerate(TAG, "holidays") { container.holidayRepository.refresh() }
@@ -87,6 +87,7 @@ class SyncWorker(
             tolerate(TAG, "evening wrap") { postEveningWrap(container) }
             tolerate(TAG, "thesis checks") { checkTheses(container) }
             tolerate(TAG, "strategy flips") { checkStrategies(container) }
+            tolerate(TAG, "insider and delivery") { checkNotables(container) }
             tolerate(TAG, "option volatility") { recordIv(container) }
             postEventReminders(container)
             // Last: copies of saved stories for offline reading are the least urgent

@@ -109,4 +109,22 @@ class KiteTest {
         assertEquals("2019-12-04T03:45:00Z", java.time.Instant.ofEpochMilli(bars[0].openTimeMillis).toString())
         assertTrue(Kite.candles("""{"status":"error"}""").isEmpty())
     }
+
+    @Test
+    fun `a quote becomes the app's quote, live unless the share has not traded today`() {
+        val q = Kite.quotes(
+            """{"data":{"NSE:BEL":{"last_price":412.5,"average_price":409.0,"volume":3000,"last_trade_time":"2026-01-20 11:00:00",
+            "ohlc":{"open":405,"high":415,"low":404,"close":400}},"NSE:DEAD":{"last_price":10,"average_price":0,"volume":0,"last_trade_time":"2026-01-02 15:00:00"}}}""",
+        )
+        val now = java.time.ZonedDateTime.of(2026, 1, 20, 15, 45, 0, 0, java.time.ZoneId.of("Asia/Kolkata")).toInstant().toEpochMilli()
+        val bel = Kite.live("BEL", q.getValue("NSE:BEL"), averageDailyVolume = 1000.0, nowMillis = now)
+        assertEquals(now, bel.timestampMillis!!)
+        assertEquals(listOf(412.5, 400.0, 409.0, 405.0, 415.0, 404.0), listOf(bel.ltp, bel.previousClose, bel.vwap, bel.dayOpen, bel.dayHigh, bel.dayLow))
+        assertEquals(3000L, bel.volume!!)
+        assertEquals(3.0, bel.relativeVolume!!, 1e-9)
+        val dead = Kite.live("DEAD", q.getValue("NSE:DEAD"), averageDailyVolume = null, nowMillis = now)
+        assertTrue(dead.isStale(now))
+        assertNull(dead.vwap)
+        assertNull(dead.volume)
+    }
 }

@@ -72,7 +72,7 @@ fun TodayScreen(
     onSetRangeBreakAlerts: (Boolean) -> Unit,
     onSetPreOpenAlert: (Boolean) -> Unit,
     onBack: () -> Unit,
-    /** The desk's brief and signals, when TickerForge is connected. */
+    /** Cards the caller adds above the lists. */
     extraItems: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -276,7 +276,7 @@ fun TodayScreen(
                         SwitchRow("Pre-open gap alert", state.settings.preOpenAlert, onSetPreOpenAlert)
                         SwitchRow("Opening-range breakouts", state.settings.rangeBreakAlerts, onSetRangeBreakAlerts)
                         SwitchRow("Live scan alerts", state.settings.liveScanAlerts, onSetLiveScanAlerts)
-                        Note("Live alerts cover followed stocks while the market watch runs. Without the desk, range breaks use the exchange's price line and skip the volume check.")
+                        Note("Live alerts cover followed stocks while the market watch runs. Without a Zerodha login, range breaks use the exchange's price line and skip the volume check.")
                     }
                 }
             }

@@ -50,6 +50,7 @@ object BoardAlerts {
         nowMillis: Long,
         quiet: Boolean,
         enabled: Boolean,
+        max: Int = MAX_PER_BOARD,
     ): List<Alert> {
         if (!enabled || quiet || followed.isEmpty()) return emptyList()
         // Only a board built during the session. A closing board repeats flags
@@ -73,7 +74,7 @@ object BoardAlerts {
                 if (key !in alreadyNotified) out += Alert(row, Kind.REVERSAL, key)
             }
         }
-        return out.take(MAX_PER_BOARD)
+        return out.take(max)
     }
 
     /** Keyed apart from cluster ids and desk messages, which share the notified table. */

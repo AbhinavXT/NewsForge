@@ -5,6 +5,7 @@ import com.abhinavxt.newsforge.di.AppContainer
 import com.abhinavxt.newsforge.work.MarketWatchWorker
 import com.abhinavxt.newsforge.work.SyncScheduler
 import kotlin.concurrent.thread
+import kotlinx.coroutines.runBlocking
 
 class NewsForgeApp : Application() {
 
@@ -14,8 +15,12 @@ class NewsForgeApp : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
-        // Left behind by the version that ran TickerForge in Python; nothing reads them now.
-        thread(name = "old-files") { for (old in listOf("chaquopy", "tickerforge")) filesDir.resolve(old).deleteRecursively() }
+        // Left behind by the version that ran Python inside the app; nothing reads them now.
+        thread(name = "old-files") {
+            runBlocking { container.repository.adoptOldDeskRows() }
+            for (old in listOf("chaquopy", "tickerforge")) filesDir.resolve(old).deleteRecursively()
+            container.deskPreferences.forgetBridge()
+        }
         // Touched first: every clock check below and in the workers reads the list it loads.
         container.holidayRepository
         com.abhinavxt.newsforge.data.BacktestRepository.loadApplied(this)
