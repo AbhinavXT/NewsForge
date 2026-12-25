@@ -9,6 +9,7 @@ import com.abhinavxt.newsforge.core.quote.EarningsHistory
 import com.abhinavxt.newsforge.core.quote.ResultsStory
 import com.abhinavxt.newsforge.core.quote.SymbolSnapshot
 import com.abhinavxt.newsforge.core.research.BuyStrength
+import com.abhinavxt.newsforge.core.research.BuyStrengthScorer
 import com.abhinavxt.newsforge.core.research.Fundamentals
 import com.abhinavxt.newsforge.core.research.PredictionReport
 import com.abhinavxt.newsforge.core.research.PredictionReview
@@ -171,18 +172,22 @@ class StrengthRepository(
         val symbols = (held + guard { news.watchlist().first() }.orEmpty()).map { it.uppercase() }.distinct().take(MAX_SWEEP)
         if (symbols.isEmpty()) return Sweep(0, emptyList())
         warm()
-        val scored = symbols.mapNotNull { symbol ->
+        val gathered = symbols.mapNotNull { symbol ->
             val bars = guard { candles.series(symbol, com.abhinavxt.newsforge.core.quote.CandleInterval.DAY).first() }.orEmpty()
-            scoreHeld(symbol, bars, quotes.quotes().value[symbol])
+            heldInputs(symbol, bars, quotes.quotes().value[symbol])
         }
+        val scored = gathered.map { BuyStrengthScorer.score(it.first) to it.second }
         record(scored)
-        val changes = keepSnapshots(scored.map { StrengthSnapshot.of(it.first, today) }, held)
+        val changes = keepSnapshots(gathered.map { StrengthSnapshot.of(BuyStrengthScorer.alertScore(it.first), today) }, held)
         prefs.edit().putString(SWEPT, today).apply()
         return Sweep(scored.size, changes)
     }
 
     /** One stock's swing score from [bars] and what the phone already holds, with the price it was given at. */
-    private suspend fun scoreHeld(symbol: String, bars: List<Candle>, quote: DeskPayload?): Pair<BuyStrength, Double?>? {
+    private suspend fun scoreHeld(symbol: String, bars: List<Candle>, quote: DeskPayload?): Pair<BuyStrength, Double?>? =
+        heldInputs(symbol, bars, quote)?.let { BuyStrengthScorer.score(it.first) to it.second }
+
+    private suspend fun heldInputs(symbol: String, bars: List<Candle>, quote: DeskPayload?): Pair<StrengthInputs, Double?>? {
         if (bars.size < MIN_SWEEP_BARS) return null
         // A quote read at ten in the morning must not be scored as the day's close.
         val snapshot = market.snapshots().value[symbol]?.takeIf { com.abhinavxt.newsforge.core.quote.SnapshotFreshness.usable(it.fetchedAtMillis, clock()) }
@@ -191,7 +196,7 @@ class StrengthRepository(
             symbol, bars, com.abhinavxt.newsforge.core.scan.ScanRule.BUILT_IN, newerThanMillis = clock() - 5 * DAY_MS,
         )
         val inputs = inputs(symbol, bars, technicals, snapshot, quote, research?.cachedFundamentals(symbol), hits, deep = false)
-        return com.abhinavxt.newsforge.core.research.BuyStrengthScorer.score(inputs) to (snapshot?.ltp ?: quote?.ltp ?: technicals?.last)
+        return inputs to (snapshot?.ltp ?: quote?.ltp ?: technicals?.last)
     }
 
     private val marketState = MutableStateFlow(StrengthChanges.decode(prefs.getString(MARKET, null)).values.toList())

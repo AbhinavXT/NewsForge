@@ -298,6 +298,13 @@ object BuyStrengthScorer {
         )
     }
 
+    /**
+     * The score band-change alerts compare: never with insider filings, which are read only for
+     * stocks the reader happens to look at, so that looking cannot move a band.
+     */
+    fun alertScore(i: StrengthInputs): BuyStrength =
+        score(i.copy(insiderTrades = emptyList(), sast = emptyList(), pledge = null, insidersRead = false))
+
     /** Bands set so that a plain stock with nothing going for or against it reads neutral. */
     fun verdict(score: Int): Verdict = when {
         score >= 70 -> Verdict.STRONG
