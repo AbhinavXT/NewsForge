@@ -32,6 +32,7 @@ import com.abhinavxt.newsforge.data.NewsRepository
 import com.abhinavxt.newsforge.data.PriceHistoryRepository
 import com.abhinavxt.newsforge.data.QuoteRepository
 import com.abhinavxt.newsforge.data.VolumeHistoryRepository
+import com.abhinavxt.newsforge.data.brokerTargets
 import com.abhinavxt.newsforge.data.model.ScoredArticle
 import com.abhinavxt.newsforge.ui.chart.ChartRange
 import com.abhinavxt.newsforge.ui.feed.PriceBook
@@ -490,30 +491,6 @@ class SymbolViewModel(
             }
         }
     }
-
-    /**
-     * Pulls readable targets out of the broker notes in this company's timeline.
-     *
-     * Only stories the categoriser already called a broker call, rather than every
-     * headline mentioning a rupee figure. That category has its own tests and its own
-     * false-positive discipline; running the parser over everything would mean redoing
-     * that work here, worse.
-     */
-    private fun brokerTargets(stories: List<ScoredArticle>): List<BrokerTarget> =
-        stories.asSequence()
-            .filter { it.article.category == Category.PRICE_TARGET }
-            .mapNotNull { scored ->
-                TargetPrices.parse(scored.article.title)?.let { price ->
-                    BrokerTarget(
-                        price = price,
-                        publishedAt = scored.article.publishedAt,
-                        source = scored.article.sourceName,
-                        title = scored.article.title,
-                        link = scored.article.link,
-                    )
-                }
-            }
-            .toList()
 
     fun setRange(selected: ChartRange) {
         range.value = selected
