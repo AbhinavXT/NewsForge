@@ -813,11 +813,13 @@ internal suspend fun postLiveSetups(container: AppContainer) {
                 ?: " (exchange bars: no volume check)"
             val title = "$symbol ${if (hit.up) "broke above" else "broke below"} its opening range"
             val detail = String.format(
-                java.util.Locale.US, "5-min close ₹%,.2f %s the first 15 minutes' %s of ₹%,.2f%s.",
+                java.util.Locale.US, "5-min close at %s: ₹%,.2f %s the first 15 minutes' %s of ₹%,.2f%s.",
+                java.time.Instant.ofEpochMilli(com.abhinavxt.newsforge.core.scan.Intraday.brokeAt(hit))
+                    .atZone(MarketClock.ZONE).toLocalTime().toString(),
                 hit.price, if (hit.up) "over" else "under", if (hit.up) "high" else "low", hit.level, volume,
             )
             log(container, listOf(DeskNotice(key, "Set-up", title, detail)))
-            if (open && LiveAlertGate.hears(symbol, title, mutes, levels) && key !in notified && container.notifier.postSetup(key, symbol, title, detail)) {
+            if (open && com.abhinavxt.newsforge.core.scan.Intraday.isFresh(hit, now) && LiveAlertGate.hears(symbol, title, mutes, levels) && key !in notified && container.notifier.postSetup(key, symbol, title, detail)) {
                 sent += key
                 budget--
             }
