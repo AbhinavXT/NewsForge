@@ -301,7 +301,7 @@ private fun TradeRow(t: BtTrade) = Row(Modifier.fillMaxWidth().padding(horizonta
 }
 
 @Composable
-private fun Curve(rule: List<Double>, hold: List<Double>) {
+internal fun Curve(rule: List<Double>, hold: List<Double>) {
     val up = QuoteUp
     val grey = Chalk500
     val hair = Hairline

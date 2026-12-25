@@ -145,6 +145,13 @@ class NavTest {
     }
 
     @Test
+    fun `the auto trader route is saved and restored`() {
+        val state = NavState(Tab.NEWS, mapOf(Tab.NEWS to listOf(Detail.Tools, Detail.AutoTrader)))
+        val saved = with(NavSaver) { SaverScope { true }.save(state) }!!
+        assertEquals(state, NavSaver.restore(saved))
+    }
+
+    @Test
     fun `the Zerodha screen saved by an older version does not turn into a login`() {
         assertEquals(Detail.Kite, NavSaver.restore(listOf("NEWS", "NEWS:KITE:"))!!.current)
     }

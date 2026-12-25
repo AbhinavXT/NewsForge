@@ -122,6 +122,9 @@ sealed interface Detail {
     /** FII/DII cash flows and sector rotation. */
     data object Flows : Detail
 
+    /** The paper-only automatic trader. */
+    data object AutoTrader : Detail
+
     /** Paper trades: positions opened from the planner with no money at risk. */
     data class Paper(val symbol: String? = null) : Detail
 }
