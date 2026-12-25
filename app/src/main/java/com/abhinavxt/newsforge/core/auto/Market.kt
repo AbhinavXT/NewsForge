@@ -23,6 +23,11 @@ class Market(series: Map<String, List<Candle>>) {
         Stock(byDay.values.toList(), byDay.keys.toLongArray())
     }
 
+    val symbols: List<String> = stocks.keys.sorted()
+
+    /** The stock's bars, oldest first and one a day, as every rule here reads them. */
+    fun bars(symbol: String): List<Candle> = stocks[symbol]?.bars.orEmpty()
+
     /** Epoch days, oldest first: trading days on which at least half the stocks have a bar. */
     val sessions: List<Long> = stocks.values.flatMap { it.days.asList() }.groupingBy { it }.eachCount()
         .filter { (day, n) -> n * 2 >= stocks.size && MarketClock.isTradingDay(LocalDate.ofEpochDay(day)) }

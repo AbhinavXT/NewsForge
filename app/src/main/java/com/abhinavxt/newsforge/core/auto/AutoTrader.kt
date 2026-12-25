@@ -317,7 +317,8 @@ object AutoTrader {
 
     private fun reserve(trades: List<PaperTrade>): Double = trades.filter { it.open }.sumOf { PaperCosts.toClose(it) }
 
-    private fun percent(t: PaperTrade): Double? = t.realised?.let { it / t.cost * 100 }
+    /** A closed trade's result in per cent of what it cost, after charges. */
+    internal fun percent(t: PaperTrade): Double? = t.realised?.let { it / t.cost * 100 }
 
     private fun strategyOf(t: PaperTrade): Strategy? = Watched.decode(t.setup).firstOrNull()?.strategy
 
