@@ -13,6 +13,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,10 +34,12 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -77,6 +81,7 @@ import com.abhinavxt.newsforge.ui.components.Delta
 import com.abhinavxt.newsforge.ui.components.EmptyState
 import com.abhinavxt.newsforge.ui.components.Eyebrow
 import com.abhinavxt.newsforge.ui.components.IconBadge
+import com.abhinavxt.newsforge.ui.components.IconCircleButton
 import com.abhinavxt.newsforge.ui.components.KeyValue
 import com.abhinavxt.newsforge.ui.components.Monogram
 import com.abhinavxt.newsforge.ui.components.NfCard
@@ -158,6 +163,7 @@ fun SymbolScreen(
     // One place kept per tab, so coming back to the news does not start it again.
     val places = StockTab.entries.associateWith { rememberLazyListState() }
     val last = state.quote?.ltp ?: chart.price?.last
+    var alertsOpen by rememberSaveable(state.symbol) { mutableStateOf(false) }
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
@@ -174,17 +180,33 @@ fun SymbolScreen(
                         size = 38.dp,
                     )
                 },
-                actions = { FollowButton(state.tier, onSetTier) },
+                actions = {
+                    val armed = priceAlerts.any { it.triggeredAt == null }
+                    IconCircleButton(
+                        icon = R.drawable.ic_ipo,
+                        contentDescription = if (armed) "Alerts, price alert set" else "Alerts",
+                        onClick = { alertsOpen = true },
+                        container = if (armed) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                        tint = if (armed) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                    )
+                    FollowButton(state.tier, onSetTier)
+                },
             )
         },
     ) { padding ->
         Column(Modifier.padding(padding).imePadding().fillMaxSize()) {
             PriceBar(state, chart.price)
             val open: (StockTab) -> Unit = { scope.launch { if (swipeTabs) pager.animateScrollToPage(it.ordinal) else pager.scrollToPage(it.ordinal) } }
-            // Scrolls by itself to keep the open tab in view; seven names do not fit a phone.
-            SecondaryScrollableTabRow(pager.targetPage, Modifier.padding(top = 4.dp), containerColor = Color.Transparent, edgePadding = ScreenGutter, minTabWidth = 0.dp) {
-                StockTab.entries.forEach { tab ->
-                    Tab(tab.ordinal == pager.targetPage, { open(tab) }, text = { Text(tab.label) }, unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant)
+            // A fifth of the width each, so all five show; scrollable so large fonts grow instead of clipping.
+            BoxWithConstraints(Modifier.padding(top = 4.dp)) {
+                SecondaryScrollableTabRow(pager.targetPage, containerColor = Color.Transparent, edgePadding = 0.dp, minTabWidth = maxWidth / StockTab.entries.size) {
+                    StockTab.entries.forEach { tab ->
+                        Tab(tab.ordinal == pager.targetPage, { open(tab) }, unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant) {
+                            Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
+                                Text(tab.label, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                            }
+                        }
+                    }
                 }
             }
             HorizontalPager(pager, Modifier.fillMaxSize(), userScrollEnabled = swipeTabs) { page ->
@@ -235,8 +257,6 @@ fun SymbolScreen(
 
                         StockTab.SCORE -> scoreItems()
 
-                        StockTab.OWNERS -> ownerItems()
-
                         StockTab.TRADE -> {
                             if (onLogTrade != null && riskRupees > 0) item(key = "planner") {
                                 TradePlannerCard(
@@ -260,48 +280,10 @@ fun SymbolScreen(
                             tradeItems()
                         }
 
-                        StockTab.ALERTS -> {
-                            // Only while followed: the level decides how the watchlist treats a company,
-                            // and for one that is not on it there is nothing to decide.
-                            if (state.tier != null) item(key = "news-level") {
-                                Column(Modifier.padding(horizontal = ScreenGutter)) {
-                                    HeaderLabel("News alerts")
-                                    SegmentedControl(
-                                        options = CompanyAlertLevel.entries.map { it.label },
-                                        selectedIndex = CompanyAlertLevel.entries.indexOf(state.alertLevel),
-                                        onSelect = { onSetAlertLevel(CompanyAlertLevel.entries[it]) },
-                                        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                                    )
-                                }
-                            }
-                            item(key = "price-alerts") {
-                                // One tap sets an alert at a level the trader already watches.
-                                val presets = buildList {
-                                    state.quote?.dayHigh?.let { add("Day high" to it) }
-                                    state.quote?.dayLow?.let { add("Day low" to it) }
-                                    planner.previousLow?.let { add("Prev. low" to it) }
-                                    signals.pivots?.let {
-                                        add("R1" to it.r1)
-                                        add("S1" to it.s1)
-                                    }
-                                    planner.blockBottom?.let { add("Demand zone" to it) }
-                                }
-                                PriceAlertsCard(
-                                    alerts = priceAlerts,
-                                    lastPrice = last,
-                                    nowMillis = state.nowMillis,
-                                    onAdd = onAddPriceAlert,
-                                    onRemove = onRemovePriceAlert,
-                                    onRearm = onRearmPriceAlert,
-                                    presets = presets,
-                                )
-                            }
-                            alertItems()
-                        }
-
                         StockTab.COMPANY -> {
                             companyItems()
                             item(key = "results") { ResultsHistoryCard(earnings) }
+                            ownerItems()
                         }
 
                         StockTab.NEWS -> {
@@ -352,9 +334,49 @@ fun SymbolScreen(
             }
         }
     }
+    if (alertsOpen) ModalBottomSheet(onDismissRequest = { alertsOpen = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        LazyColumn(Modifier.fillMaxWidth().imePadding(), contentPadding = PaddingValues(bottom = 24.dp)) {
+            // Only while followed: the level decides how the watchlist treats a company,
+            // and for one that is not on it there is nothing to decide.
+            if (state.tier != null) item(key = "news-level") {
+                Column(Modifier.padding(horizontal = ScreenGutter)) {
+                    HeaderLabel("News alerts")
+                    SegmentedControl(
+                        options = CompanyAlertLevel.entries.map { it.label },
+                        selectedIndex = CompanyAlertLevel.entries.indexOf(state.alertLevel),
+                        onSelect = { onSetAlertLevel(CompanyAlertLevel.entries[it]) },
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                    )
+                }
+            }
+            item(key = "price-alerts") {
+                // One tap sets an alert at a level the trader already watches.
+                val presets = buildList {
+                    state.quote?.dayHigh?.let { add("Day high" to it) }
+                    state.quote?.dayLow?.let { add("Day low" to it) }
+                    planner.previousLow?.let { add("Prev. low" to it) }
+                    signals.pivots?.let {
+                        add("R1" to it.r1)
+                        add("S1" to it.s1)
+                    }
+                    planner.blockBottom?.let { add("Demand zone" to it) }
+                }
+                PriceAlertsCard(
+                    alerts = priceAlerts,
+                    lastPrice = last,
+                    nowMillis = state.nowMillis,
+                    onAdd = onAddPriceAlert,
+                    onRemove = onRemovePriceAlert,
+                    onRearm = onRearmPriceAlert,
+                    presets = presets,
+                )
+            }
+            alertItems()
+        }
+    }
 }
 
-private enum class StockTab(val label: String) { OVERVIEW("Overview"), SCORE("Score"), TRADE("Trade"), ALERTS("Alerts"), COMPANY("Company"), OWNERS("Owners"), NEWS("News") }
+private enum class StockTab(val label: String) { OVERVIEW("Overview"), NEWS("News"), SCORE("Score"), TRADE("Trade"), COMPANY("Company") }
 
 /** Whether this company is followed, and as what; one tap away on every tab. */
 @Composable
