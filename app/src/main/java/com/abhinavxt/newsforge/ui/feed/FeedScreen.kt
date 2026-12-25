@@ -219,7 +219,7 @@ fun FeedScreen(
                     Shortcut("Today", R.drawable.ic_today, Accent, onOpenToday),
                     Shortcut("Ask", R.drawable.ic_send, AccentViolet, onOpenAsk),
                     Shortcut("Scans", R.drawable.ic_scan, CatOrder, onOpenScans),
-                    Shortcut("Portfolio", R.drawable.ic_bookmark, CatResults, onOpenPortfolio),
+                    Shortcut("X-ray", R.drawable.ic_pie, CatResults, onOpenPortfolio),
                     Shortcut("Research", R.drawable.ic_research, CatViews, onOpenResearch),
                     Shortcut("Board", R.drawable.ic_board, CatDeal, onOpenBoard),
                     Shortcut("Sectors", R.drawable.ic_chart, CatGlobal, onOpenSectors),
