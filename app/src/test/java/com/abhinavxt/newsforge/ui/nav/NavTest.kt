@@ -89,4 +89,42 @@ class NavTest {
         val restored = NavSaver.restore(listOf("FEEDS", "FEEDS:SYMBOL:INFY", "NEWS:SYMBOL:TATASTEEL"))
         assertEquals(NavState(Tab.NEWS, mapOf(Tab.NEWS to listOf<Detail>(symbol))), restored)
     }
+
+    @Test
+    fun pushAndTabSwitchDropNoScreenState() {
+        val one = Nav.push(NavState(), symbol)
+        val two = Nav.push(one, other)
+        assertEquals(emptySet<String>(), one.screenKeys() - two.screenKeys())
+        assertEquals(emptySet<String>(), two.screenKeys() - Nav.selectTab(two, Tab.DESK).screenKeys())
+    }
+
+    @Test
+    fun popDropsOnlyThePoppedScreen() {
+        val state = Nav.push(Nav.push(NavState(), symbol), other)
+        assertEquals(
+            setOf(screenKey(Tab.NEWS, 2, other)),
+            state.screenKeys() - Nav.pop(state)!!.screenKeys(),
+        )
+    }
+
+    @Test
+    fun reselectingATabDropsItsStackButNotItsRootOrOtherTabs() {
+        var state = Nav.push(NavState(), symbol)
+        state = Nav.pushOn(state, Tab.DESK, symbol)
+        state = Nav.push(state, other)
+        assertEquals(
+            setOf(screenKey(Tab.DESK, 1, symbol), screenKey(Tab.DESK, 2, other)),
+            state.screenKeys() - Nav.selectTab(state, Tab.DESK).screenKeys(),
+        )
+    }
+
+    @Test
+    fun theSameDestinationTwiceInAStackHasTwoKeys() {
+        val state = Nav.push(Nav.push(Nav.push(NavState(), symbol), other), symbol)
+        assertEquals(Tab.entries.size + 3, state.screenKeys().size)
+        assertEquals(
+            setOf(screenKey(Tab.NEWS, 3, symbol)),
+            state.screenKeys() - Nav.pop(state)!!.screenKeys(),
+        )
+    }
 }

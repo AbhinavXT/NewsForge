@@ -137,6 +137,14 @@ data class NavState(
     val current: Detail? get() = stacks[tab]?.lastOrNull()
 }
 
+/** Names one screen's saved state. Depth keeps a destination opened twice in a stack apart. */
+fun screenKey(tab: Tab, depth: Int, detail: Detail?): String = "${tab.name}/$depth/$detail"
+
+/** Every screen that can still be gone back or switched to: each tab's root and its stack. */
+fun NavState.screenKeys(): Set<String> = Tab.entries.flatMapTo(mutableSetOf()) { tab ->
+    (listOf(null) + stacks[tab].orEmpty()).mapIndexed { depth, detail -> screenKey(tab, depth, detail) }
+}
+
 /**
  * Navigation as pure state transitions.
  *
