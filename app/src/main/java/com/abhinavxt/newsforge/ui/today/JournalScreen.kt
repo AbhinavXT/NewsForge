@@ -1,5 +1,7 @@
 package com.abhinavxt.newsforge.ui.today
 
+import com.abhinavxt.newsforge.ui.components.UndoHost
+import com.abhinavxt.newsforge.ui.components.rememberUndo
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -66,6 +68,8 @@ fun JournalScreen(
     onSetDayLossLimit: (Double) -> Unit = {},
     onClose: (Long, Double) -> Unit,
     onDelete: (Long) -> Unit,
+    /** Puts a deleted trade back at its old place in [entries]. */
+    onRestore: (JournalEntry, Int) -> Unit,
     onSetQuantity: (Long, Int) -> Unit = { _, _ -> },
     onSetMistakes: (Long, Set<Mistake>) -> Unit = { _, _ -> },
     /** Setup and stop, null for none; imported trades arrive with neither. */
@@ -83,9 +87,17 @@ fun JournalScreen(
     val open = entries.filter { it.open }.sortedByDescending { it.openedAtMillis }
     val closed = entries.filter { !it.open }.sortedByDescending { it.closedAtMillis ?: 0L }
 
+    val undo = rememberUndo()
+    val delete = { entry: JournalEntry ->
+        val index = entries.indexOf(entry)
+        onDelete(entry.id)
+        undo.offer("${entry.symbol} trade deleted") { onRestore(entry, index) }
+    }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { UndoHost(undo) },
         topBar = {
             ScreenHeader(
                 title = "Journal",
@@ -140,7 +152,7 @@ fun JournalScreen(
                     TextButton(onClick = { closing = entry.id }) { Text("Close") }
                     TextButton(onClick = { planning = entry.id }) { Text("Stop") }
                     TextButton(onClick = { resizing = entry.id }) { Text("Shares") }
-                    TextButton(onClick = { onDelete(entry.id) }) { Text("Delete") }
+                    TextButton(onClick = { delete(entry) }) { Text("Delete") }
                 }
             }
 
@@ -149,7 +161,7 @@ fun JournalScreen(
                 TradeCard(entry, null, onOpenSymbol) {
                     TextButton(onClick = { reviewing = entry.id }) { Text("Review") }
                     TextButton(onClick = { planning = entry.id }) { Text("Stop") }
-                    TextButton(onClick = { onDelete(entry.id) }) { Text("Delete") }
+                    TextButton(onClick = { delete(entry) }) { Text("Delete") }
                 }
             }
         }

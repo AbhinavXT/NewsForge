@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.data
 
+import com.abhinavxt.newsforge.core.plan.putBack
 import android.content.Context
 import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.plan.PaperBook
@@ -46,6 +47,9 @@ class PaperRepository(context: Context, name: String = "paper") {
 
     @Synchronized
     fun delete(id: Long) = write(state.value.first, state.value.second.filterNot { it.id == id })
+
+    @Synchronized
+    fun putBack(trade: PaperTrade, index: Int) = write(state.value.first, state.value.second.putBack(index, trade) { it.id == trade.id })
 
     @Synchronized
     fun reset(startCash: Double) = write(startCash, emptyList())

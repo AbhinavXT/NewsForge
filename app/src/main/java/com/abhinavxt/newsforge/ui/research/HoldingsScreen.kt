@@ -1,5 +1,7 @@
 package com.abhinavxt.newsforge.ui.research
 
+import com.abhinavxt.newsforge.ui.components.UndoHost
+import com.abhinavxt.newsforge.ui.components.rememberUndo
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -136,7 +138,9 @@ class HoldingsViewModel(
 
     fun save(h: Holding) = holdings.upsert(h)
 
-    fun remove(symbol: String) = holdings.remove(symbol)
+    /** Returns what was typed in for [symbol], or null when there was nothing to remove. */
+    fun remove(symbol: String): Holding? =
+        holdings.holdings.value.firstOrNull { it.symbol.equals(symbol, ignoreCase = true) }?.also { holdings.remove(symbol) }
 
     fun refresh() {
         job?.cancel()
@@ -213,9 +217,11 @@ fun HoldingsScreen(
     modifier: Modifier = Modifier,
 ) {
     var editing by remember { mutableStateOf<Holding?>(null) }
+    val undo = rememberUndo()
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { UndoHost(undo) },
         topBar = {
             ScreenHeader(
                 title = "Holdings",
@@ -284,7 +290,10 @@ fun HoldingsScreen(
             initial = h,
             onDismiss = { editing = null },
             onSave = { vm.save(it); editing = null },
-            onRemove = if (h.symbol.isNotEmpty()) ({ vm.remove(h.symbol); editing = null }) else null,
+            onRemove = if (h.symbol.isNotEmpty()) ({
+                vm.remove(h.symbol)?.let { removed -> undo.offer("${removed.symbol} holding removed") { vm.save(removed) } }
+                editing = null
+            }) else null,
         )
     }
 }

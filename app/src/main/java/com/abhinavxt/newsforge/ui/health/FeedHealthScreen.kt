@@ -5,6 +5,8 @@
 
 package com.abhinavxt.newsforge.ui.health
 
+import com.abhinavxt.newsforge.ui.components.UndoHost
+import com.abhinavxt.newsforge.ui.components.rememberUndo
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.PaddingValues
@@ -71,9 +73,12 @@ fun FeedHealthScreen(
     var editing by remember { mutableStateOf<FeedEntity?>(null) }
     var adding by remember { mutableStateOf(false) }
 
+    val undo = rememberUndo()
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { UndoHost(undo) },
         topBar = {
             val failing = state.feeds.count { it.feed.enabled && it.isFailing }
             ScreenHeader(
@@ -128,6 +133,7 @@ fun FeedHealthScreen(
             },
             onDelete = {
                 onDeleteFeed(target.id)
+                undo.offer("${target.name} feed deleted") { onSaveFeed(target) }
                 editing = null
                 onClearTest()
             },

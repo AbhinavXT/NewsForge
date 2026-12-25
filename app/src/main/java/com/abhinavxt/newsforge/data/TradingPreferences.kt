@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.data
 
+import com.abhinavxt.newsforge.core.plan.putBack
 import android.content.Context
 import com.abhinavxt.newsforge.core.plan.Journal
 import com.abhinavxt.newsforge.core.kite.KiteFill
@@ -98,6 +99,9 @@ class TradingPreferences(context: Context) {
 
     @Synchronized
     fun deleteTrade(id: Long) = saveJournal(journalState.value.filterNot { it.id == id })
+
+    @Synchronized
+    fun putBackTrade(entry: JournalEntry, index: Int) = saveJournal(journalState.value.putBack(index, entry) { it.id == entry.id })
 
     @Synchronized
     fun track(signals: List<TrackedSignal>) {
