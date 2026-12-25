@@ -24,7 +24,7 @@ class TradeAnswersTest {
         assertEquals(SizeAsk("BEL", 412.0, 404.0, null), TradeAnswers.size(words("BEL 412 404"), usage))
         val text = TradeAnswers.sized("BEL", TradeAnswers.size(words("BEL entry=412 sl=404"), usage), null, 2000.0, 0.0, null, false).text
         assertTrue(text, "250 shares to buy" in text)
-        assertTrue(text, "₹1,03,000" in text || "₹103,000" in text)
+        assertTrue(text, "₹1.03 L" in text)
         assertTrue(text, "1R ₹420" in text)
     }
 
@@ -90,7 +90,7 @@ class TradeAnswersTest {
     @Test fun `paper orders say they are practice and cannot be repeated or closed twice`() {
         val t = PaperTrade(1_000_054_321L, "BEL", true, 100, 405.2, 398.0, null, now)
         val placed = TradeAnswers.placed(t, 459_480.0, Mark(405.0, "NSE", now)).text
-        assertTrue(placed, "Paper bought 100 BEL" in placed && "target none" in placed && "no order was placed" in placed)
+        assertTrue(placed, "Paper bought 100 BEL" in placed && "target" !in placed && "nothing was sent to Zerodha" in placed)
         assertEquals(t, TradeAnswers.paperTarget(listOf(t), "t54321"))
         assertTrue("already closed" in refusal { TradeAnswers.paperTarget(listOf(t.copy(exit = 410.0)), "BEL") })
         val closed = TradeAnswers.paperClosed(t, 40, Mark(420.0, "Zerodha", now), now).text
@@ -176,5 +176,18 @@ class TradeAnswersTest {
         assertTrue(text, "On 24 Dec +" in text && "1 stock." in text && "No quantity, so not counted: TCS." in text)
         assertEquals(false, "could not" in TradeAnswers.accountNote(session + 1, session, "timeout"))
         assertTrue("could not" in TradeAnswers.accountNote(session - 1, session, "timeout"))
+    }
+
+    @Test fun `ids that match nothing, choices, levels not given and large totals read plainly`() {
+        assertTrue("No open trade with id j99" in refusal { TradeAnswers.closing(emptyList(), "j99") })
+        assertTrue("`paper`" in refusal { TradeAnswers.paperTarget(emptyList(), "t99") })
+        assertEquals("Price has to be above 0.", refusal { TradeAnswers.close(words("BEL 0"), usage) })
+        assertTrue(refusal { TradeAnswers.close(words("BEL abc"), usage) }.first().isUpperCase())
+        val open = PaperTrade(100001L, "BEL", true, 10, 400.0, null, null, now)
+        val waiting = open.copy(id = 100002L, pending = true, limit = 390.0)
+        val which = refusal { TradeAnswers.paperTarget(listOf(open, waiting), "BEL") }
+        assertTrue(which, "t00001 buy 10 BEL at ₹400.00, open\nt00002 buy 10 BEL limit ₹390.00, waiting" in which)
+        val placed = TradeAnswers.placed(waiting, 2_186_095.0, Mark(405.0, "NSE", now)).text
+        assertTrue(placed, "stop ₹" !in placed && "target" !in placed && "₹21.86 L" in placed && "sent to Zerodha" in placed)
     }
 }

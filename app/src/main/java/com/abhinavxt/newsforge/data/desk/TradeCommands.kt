@@ -111,7 +111,7 @@ class TradeCommands(private val app: AppContainer) {
     private suspend fun close(line: DeskLine.Run): DeskReply {
         val (word, price) = TradeAnswers.close(line.args, line.command.usage)
         // A ticker or alias is settled first; never a fuzzy match.
-        val known = TradeAnswers.idDigits(word, 'j') != null || trading.journal.value.any { it.symbol.equals(word, ignoreCase = true) }
+        val known = TradeAnswers.looksLikeId(word, 'j') || trading.journal.value.any { it.symbol.equals(word, ignoreCase = true) }
         val key = if (known) word else lookup.symbol(word, line.command.usage).symbol
         val target = TradeAnswers.closing(trading.journal.value, key)
         TradeAnswers.checkNear(price, target.symbol, markOrNull(target.symbol))
@@ -182,7 +182,7 @@ class TradeCommands(private val app: AppContainer) {
     private suspend fun paperClose(args: List<String>, usage: String): DeskReply {
         val (word, quantity) = TradeAnswers.paperClose(args, usage)
         val trades = paperBook.book.value.second
-        val known = TradeAnswers.idDigits(word, 't') != null || trades.any { it.symbol.equals(word, ignoreCase = true) }
+        val known = TradeAnswers.looksLikeId(word, 't') || trades.any { it.symbol.equals(word, ignoreCase = true) }
         val target = TradeAnswers.paperTarget(trades, if (known) word else lookup.symbol(word, usage).symbol)
         val mark = if (target.pending) null else markOrNull(target.symbol)
         return DeskReply.Change {

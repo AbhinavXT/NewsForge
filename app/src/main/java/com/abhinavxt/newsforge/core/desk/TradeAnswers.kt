@@ -72,7 +72,7 @@ object TradeAnswers {
     private fun date(millis: Long) = Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate()
 
     private fun price(v: Double) = exactRupees(v)
-    private fun money(v: Double) = PaperBook.rupees(v)
+    private fun money(v: Double) = PaperBook.compact(v)
     private fun signed(v: Double) = (if (v > 0) "+" else "") + money(v)
     private fun r(v: Double) = String.format(Locale.US, "%+.1fR", v)
     private fun percent(v: Double) = String.format(Locale.US, "%+.2f%%", v)
@@ -93,7 +93,7 @@ object TradeAnswers {
     private fun read(args: List<String>, usage: String, vararg keys: String): DeskOptions {
         val options = DeskCommands.options(args)
         args.filter { it.indexOf('=') > 0 }.groupingBy { it.substringBefore('=').lowercase(Locale.ROOT) }.eachCount()
-            .entries.firstOrNull { it.value > 1 }?.let { throw DeskProblem("${it.key}= is given twice. $usage") }
+            .entries.firstOrNull { it.value > 1 }?.let { throw DeskProblem("${capital(it.key)}= is given twice. $usage") }
         val odd = options.named.keys.firstOrNull { it !in keys }
         if (odd != null) {
             if (odd == "reason") throw DeskProblem("The journal keeps no reason; add a note on the Journal screen.")
@@ -103,12 +103,18 @@ object TradeAnswers {
         return options
     }
 
-    private fun DeskOptions.positive(key: String): Double? =
-        number(key)?.also { if (!(it > 0)) throw DeskProblem("$key has to be above 0.") }
+    private fun capital(text: String) = text.replaceFirstChar { it.uppercase() }
+
+    private fun DeskOptions.positive(key: String): Double? {
+        // The shared reader starts its refusal with the key as typed.
+        val n = try { number(key) } catch (e: DeskProblem) { throw DeskProblem(capital(e.message.orEmpty())) }
+        if (n != null && !(n > 0)) throw DeskProblem("${capital(key)} has to be above 0.")
+        return n
+    }
 
     private fun DeskOptions.shares(): Int? {
         val n = positive("qty") ?: return null
-        if (n != Math.floor(n) || n > Int.MAX_VALUE) throw DeskProblem("qty has to be a whole number of shares.")
+        if (n != Math.floor(n) || n > Int.MAX_VALUE) throw DeskProblem("Qty has to be a whole number of shares.")
         return n.toInt()
     }
 
@@ -163,7 +169,7 @@ object TradeAnswers {
     fun paperNew(long: Boolean, args: List<String>, usage: String): PaperNew {
         val o = read(args, usage, "qty", "sl", "target", "limit", "trail")
         val intraday = o.words.any { it.equals("intraday", ignoreCase = true) }
-        if (o.words.count { it.equals("intraday", ignoreCase = true) } > 1) throw DeskProblem("intraday is given twice. $usage")
+        if (o.words.count { it.equals("intraday", ignoreCase = true) } > 1) throw DeskProblem("Intraday is given twice. $usage")
         val words = o.words.filterNot { it.equals("intraday", ignoreCase = true) }
         stray(words, 1, usage)
         val quantity = o.shares()
@@ -256,18 +262,26 @@ object TradeAnswers {
 
     // ---- close ----
 
+    /** Shaped like an id of [letter]'s kind, however short, so it is never looked up as a stock. */
+    fun looksLikeId(word: String, letter: Char): Boolean =
+        word.length > 1 && word[0].equals(letter, ignoreCase = true) && word.drop(1).all(Char::isDigit)
+
     /** The one open trade [word] means: an id, or a ticker with a single open trade. */
     fun closing(journal: List<JournalEntry>, word: String): JournalEntry {
         val digits = idDigits(word, 'j')
         val matched = journal.filter { if (digits != null) it.id.toString().endsWith(digits) else it.symbol.equals(word, ignoreCase = true) }
         val open = matched.filter { it.open }
         if (open.size > 1) {
-            val which = open.joinToString("; ") { (if (digits != null) "j${it.id}" else journalId(it.id)) + " (${it.symbol} ${it.quantity} at ${price(it.entry)}, ${day(it.openedAtMillis)})" }
-            throw DeskProblem("Which one? $which. Use `close ID PRICE`.")
+            val which = open.joinToString("\n") {
+                (if (digits != null) "j${it.id}" else journalId(it.id)) +
+                    " ${if (it.long) "buy" else "short"} ${it.quantity} ${it.symbol} at ${price(it.entry)}, open since ${day(it.openedAtMillis)}"
+            }
+            throw DeskProblem("Which one?\n$which\nUse `close ID PRICE`.")
         }
+        if (matched.isEmpty() && looksLikeId(word, 'j')) throw DeskProblem("No open trade with id $word. `journal` lists the open ones.")
         val e = open.singleOrNull() ?: matched.maxByOrNull { it.closedAtMillis ?: 0 }
             ?.let { throw DeskProblem("That trade was closed on ${day(it.closedAtMillis ?: it.openedAtMillis)} at ${price(it.exit ?: it.entry)}.") }
-            ?: throw DeskProblem(if (digits != null) "No trade $word in the journal." else "No ${word.uppercase()} trade in the journal.")
+            ?: throw DeskProblem("No ${word.uppercase()} trade in the journal.")
         if (e.product.isNotEmpty()) throw DeskProblem("Zerodha filled this trade; its exit is read from there.")
         return e
     }
@@ -384,13 +398,16 @@ object TradeAnswers {
         val matched = trades.filter { if (digits != null) it.id.toString().endsWith(digits) else it.symbol.equals(word, ignoreCase = true) }
         val open = matched.filter { it.open }
         if (open.size > 1) {
-            val which = open.joinToString("; ") { (if (digits != null) "t${it.id}" else paperId(it.id)) + " (${it.symbol} ${it.quantity})" }
-            throw DeskProblem("Which one? $which. Use `paper close ID`.")
+            val which = open.joinToString("\n") {
+                val at = if (!it.pending) "at ${price(it.entry)}, open" else "${it.limit?.let { l -> "limit ${price(l)}" } ?: "at the market"}, waiting"
+                (if (digits != null) "t${it.id}" else paperId(it.id)) + " ${side(it)} ${it.quantity} ${it.symbol} $at"
+            }
+            throw DeskProblem("Which one?\n$which\nUse `paper close ID`.")
         }
         return open.singleOrNull() ?: throw DeskProblem(
             when {
                 matched.isNotEmpty() -> "That paper trade is already closed."
-                digits != null -> "No paper trade $word."
+                looksLikeId(word, 't') -> "No open paper trade with id $word. `paper` lists the open ones."
                 else -> "No open paper trade in ${word.uppercase()}."
             },
         )
@@ -456,20 +473,22 @@ object TradeAnswers {
     }
 
     fun placed(t: PaperTrade, cashLeft: Double, mark: Mark): DeskAnswer {
-        val levels = "stop ${t.stop?.let(::price) ?: "none"}, target ${t.target?.let(::price) ?: "none"}" +
-            t.trail?.let { ", trailing ${price(it)}" }.orEmpty() + if (t.intraday) ", intraday" else ""
+        val levels = listOfNotNull(
+            t.stop?.let { "stop ${price(it)}" }, t.target?.let { "target ${price(it)}" },
+            t.trail?.let { "trailing ${price(it)}" }, "intraday".takeIf { t.intraday },
+        ).joinToString(", ")
         val head = if (!t.pending) {
-            "Paper ${if (t.long) "bought" else "sold short"} ${t.quantity} ${t.symbol} at ${price(t.entry)}, $levels."
+            "Paper ${if (t.long) "bought" else "sold short"} ${t.quantity} ${t.symbol} at ${price(t.entry)}" + (if (levels.isEmpty()) "." else ", $levels.")
         } else {
             val at = t.limit?.let { "at ${price(it)}; it waits until the price trades through that" }
                 ?: "at the market, about ${price(t.entry)}; it waits for the next open"
-            "Paper order placed: ${side(t)} ${t.quantity} ${t.symbol} $at. With $levels."
+            "Paper order placed: ${side(t)} ${t.quantity} ${t.symbol} $at." + (if (levels.isEmpty()) "" else " With $levels.")
         }
         val lines = listOfNotNull(
             head,
             "Cash left ${money(cashLeft)}. Id ${paperId(t.id)}. Price used: ${stamped(mark)}.",
             "No stop: nothing will close it for you.".takeIf { t.stop == null && t.trail == null },
-            "Practice only; no order was placed. Undo with `paper close ${paperId(t.id)}`.",
+            "Practice only; nothing was sent to Zerodha. Undo with `paper close ${paperId(t.id)}`.",
         )
         return DeskAnswer(lines.joinToString("\n"), listOf(t.symbol))
     }
@@ -486,7 +505,7 @@ object TradeAnswers {
         val left = if (shares < t.quantity) " ${t.quantity - shares} still open." else ""
         return DeskAnswer(
             "Paper ${if (t.long) "sold" else "bought back"} $shares ${t.symbol} at ${price(exit)}, $result.$left\n" +
-                "Price used: ${stamped(mark)}. Practice only; no order was placed.",
+                "Price used: ${stamped(mark)}. Practice only; nothing was sent to Zerodha.",
             listOf(t.symbol),
         )
     }
@@ -545,7 +564,7 @@ object TradeAnswers {
             val next = s.next?.let { "next ${DAY.format(it)}" } ?: "no date"
             "${s.fund}: ${money(s.amount)} ${s.frequency}, ${if (s.active) next else "paused"}"
         }
-        return DeskAnswer((listOf("${sips.size} SIPs at Zerodha.") + capped(lines) + listOfNotNull(note)).joinToString("\n"))
+        return DeskAnswer((listOf("${counted(sips.size, "SIP")} at Zerodha.") + capped(lines) + listOfNotNull(note)).joinToString("\n"))
     }
 
     fun auto(page: AutoPageState): DeskAnswer {

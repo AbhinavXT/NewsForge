@@ -40,7 +40,7 @@ object PaperOrders {
         val rupees = exactRupees(entry)
         return when {
             shares <= 0 -> PaperOrder.Bad("Not a single share fits that.")
-            !(shares * entry <= cash) -> PaperOrder.Bad("Not enough cash: that takes ${PaperBook.rupees(shares * entry)} of ${PaperBook.rupees(cash)}.")
+            !(shares * entry <= cash) -> PaperOrder.Bad("Not enough cash: that takes ${PaperBook.compact(shares * entry)} of ${PaperBook.compact(cash)}.")
             ask.trail != null && !(ask.trail > 0) -> PaperOrder.Bad("The trail has to be above 0.")
             ask.stop != null && !(if (ask.long) ask.stop < entry else ask.stop > entry) ->
                 PaperOrder.Bad("A $side's stop must be ${if (ask.long) "below" else "above"} $rupees.")
