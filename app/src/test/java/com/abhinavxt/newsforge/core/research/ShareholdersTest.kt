@@ -92,6 +92,16 @@ class ShareholdersTest {
     }
 
     @Test
+    fun namesCompaniesWhoseQuarterBeforeIsUnread() {
+        val book = mapOf(
+            "BOTH" to listOf(quarter(sep), quarter(jun)),
+            "ONE" to listOf(quarter(sep)),
+            "GAP" to listOf(quarter(sep), quarter(LocalDate.of(2025, 9, 30))),
+        )
+        assertEquals(listOf("ONE", "GAP"), Shareholders.lackingPrevious(book))
+    }
+
+    @Test
     fun knowsWhichQuarterMustBeFiled() {
         assertEquals(sep, Shareholders.due(LocalDate.of(2026, 12, 25)))
         assertEquals(jun, Shareholders.due(LocalDate.of(2026, 10, 20)))

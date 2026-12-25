@@ -82,12 +82,20 @@ class ShareholderRepository(
     }
 
     /** Reads the newest filing of every one of [symbols], or of every company when null, that is not held, and the one before it wherever a known investor turns up. */
-    fun start(symbols: (suspend () -> Collection<String>)?) {
+    fun start(symbols: (suspend () -> Collection<String>)?) = scan { read(symbols?.invoke()) }
+
+    /** Companies [startPrevious] would read; those already asked about this run have no earlier filing to give. */
+    fun lackingPrevious(book: Map<String, List<QuarterHolders>>): List<String> = Shareholders.lackingPrevious(book).filter { it !in asked }
+
+    /** Reads the quarter before for every company read, to find who has sold out. */
+    fun startPrevious() = scan { readPrevious() }
+
+    private fun scan(work: suspend () -> String?) {
         if (job?.isActive == true) return
         scanState.value = HolderScan(running = true)
         job = scope.launch {
             val problem = try {
-                read(symbols?.invoke())
+                work()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -119,7 +127,24 @@ class ShareholderRepository(
                 if (wantsPrevious(filing) && asked.add(filing.symbol) && !refresh(filing.symbol)) asked.remove(filing.symbol)
                 if (isNew) scanState.update { it.copy(done = it.done + 1) }
             } else if (++failures >= MAX_FAILURES) {
-                return "NSE stopped answering. What was read is kept; start again in a few minutes."
+                return STOPPED
+            }
+        }
+        return null
+    }
+
+    private suspend fun readPrevious(): String? {
+        load()
+        val todo = lackingPrevious(bookState.value)
+        scanState.update { it.copy(done = 0, total = todo.size) }
+        var failures = 0
+        for (symbol in todo) {
+            if (refresh(symbol)) {
+                failures = 0
+                asked.add(symbol)
+                scanState.update { it.copy(done = it.done + 1) }
+            } else if (++failures >= MAX_FAILURES) {
+                return STOPPED
             }
         }
         return null
@@ -170,6 +195,7 @@ class ShareholderRepository(
     private companion object {
         const val TAG = "Shareholders"
         const val MAX_FAILURES = 4
+        const val STOPPED = "NSE stopped answering. What was read is kept; start again in a few minutes."
         const val LIST_MAX_AGE_MS = 6L * 60 * 60 * 1000
         val IST: ZoneId = ZoneId.of("Asia/Kolkata")
         val DMY: DateTimeFormatter = DateTimeFormatter.ofPattern("dd-MM-yyyy")
