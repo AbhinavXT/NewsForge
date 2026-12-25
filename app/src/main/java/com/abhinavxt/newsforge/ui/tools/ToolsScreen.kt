@@ -54,7 +54,7 @@ enum class Tool(val group: ToolGroup, val title: String, val blurb: String, @Dra
     FUND_XRAY(ToolGroup.PORTFOLIO, "Inside your funds", "How much your funds repeat each other, and what you really own across funds and shares", R.drawable.ic_pie),
     KITE(ToolGroup.PORTFOLIO, "Zerodha", "Your holdings, positions and SIPs, live prices, and where a trailing stop would sit", R.drawable.ic_briefcase),
     PAPER(ToolGroup.TRADING, "Paper trading", "Virtual cash with real charges: limit orders, trailing stops, and what your trades teach you", R.drawable.ic_chart),
-    AUTO_TRADER(ToolGroup.TRADING, "Auto trader", "Pretend money: tests trading rules on past prices and trades on paper the ones that hold up", R.drawable.ic_payoff, shown = false),
+    AUTO_TRADER(ToolGroup.TRADING, "Auto trader", "Pretend money: tests trading rules on past prices and trades on paper those that pass, or as a trial the best that did not", R.drawable.ic_payoff, shown = false),
     REPLAY(ToolGroup.TRADING, "Replay the past", "Trade a hidden stock's history one day at a time, then see if you beat holding it", R.drawable.ic_refresh),
     OPTIONS(ToolGroup.TRADING, "Option chain & payoff", "Strike-by-strike OI, IV and prices; build a spread and see its expiry payoff", R.drawable.ic_payoff),
     STRATEGY(ToolGroup.TRADING, "Strategy tester", "Test 17 trading rules on five years of any stock or a whole index, and get told when one flips", R.drawable.ic_chart),

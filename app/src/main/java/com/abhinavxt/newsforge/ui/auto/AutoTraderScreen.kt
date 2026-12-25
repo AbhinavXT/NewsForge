@@ -142,6 +142,7 @@ fun AutoTraderScreen(page: AutoPageState, actions: AutoActions, onOpenSymbol: (S
                     "If no strategy passes its test, try the best one anyway, marked \"${AutoTrader.TRIAL_LABEL}\".",
                     style = MaterialTheme.typography.bodySmall, color = Chalk500,
                 )
+                Text(AutoPage.TRIAL_WARNING, style = MaterialTheme.typography.bodySmall)
             }
             Switch(checked = trial, onCheckedChange = null)
         }
@@ -231,22 +232,23 @@ private fun LazyListScope.live(state: AutoState, onOpenSymbol: (String) -> Unit)
                 Fact("Started with", PaperBook.rupees(state.settings.money))
                 Fact("Cash free to spend", PaperBook.rupees(pot.cash))
                 Fact("Change since the start", AutoPage.percent(pot.changePercent), tone(pot.changePercent))
-                Fact("Nifty 50 over the same time", pot.indexPercent?.let(AutoPage::percent) ?: "not known yet")
+                Fact("Nifty 50 over the same days", pot.indexPercent?.let(AutoPage::percent) ?: pot.noIndex.orEmpty())
                 Fact("Worst fall", "${AutoPage.number(pot.worstFall)}%")
                 if (state.trades.any(AutoTrader::isTrial)) {
                     Text("The pot includes trial trades.", style = MaterialTheme.typography.labelSmall, color = Chalk500)
                 }
                 val lines = AutoPage.lines(state)
                 if (lines.pot.isNotEmpty()) {
-                    val said = "Chart: your pot ${AutoPage.percent((lines.pot.last() - 1) * 100)}, Nifty 50 ${AutoPage.percent((lines.index.last() - 1) * 100)}"
+                    val span = "${AutoPage.date(lines.from)} to ${AutoPage.date(lines.to)}"
+                    val said = "Chart, $span: your pot ${AutoPage.percent((lines.pot.last() - 1) * 100)}, Nifty 50 ${AutoPage.percent((lines.index.last() - 1) * 100)}"
                     Box(Modifier.semantics { contentDescription = said }) { Curve(lines.pot, lines.index) }
-                    Text("Thick line: your pot. Thin line: Nifty 50.", style = MaterialTheme.typography.labelSmall, color = Chalk500)
+                    Text("Thick line: your pot. Thin line: Nifty 50. $span.", style = MaterialTheme.typography.labelSmall, color = Chalk500)
                 }
                 Text("As of the last close. These are not live prices.", style = MaterialTheme.typography.labelSmall, color = Chalk500)
             }
         }
     }
-    listOf(false to "Proven strategies", true to AutoTrader.TRIAL_LABEL).forEach { (trial, name) ->
+    listOf(false to AutoPage.PASSED, true to AutoTrader.TRIAL_LABEL).forEach { (trial, name) ->
         val r = AutoPage.results(state, trial) ?: return@forEach
         item(key = "results-$trial") {
             Card {
@@ -258,7 +260,7 @@ private fun LazyListScope.live(state: AutoState, onOpenSymbol: (String) -> Unit)
                 Fact("Closed, after charges", AutoPage.gain(r.afterCharges), tone(r.afterCharges))
                 Fact("Open trades", "${r.open}")
                 Fact("Open, so far", AutoPage.gain(r.openResult), tone(r.openResult))
-                Fact("Set aside to close them", PaperBook.rupees(r.setAside))
+                if (r.setAside > 0) Fact("Charges still to take off", PaperBook.rupees(r.setAside))
                 Strategy.entries.forEach { s ->
                     AutoTrader.record(state, trial, s)?.let {
                         Fact(s.label, "${it.trades} closed, ${AutoPage.percent(it.averagePercent)} each", tone(it.averagePercent))

@@ -3,6 +3,7 @@ package com.abhinavxt.newsforge.core.auto
 import com.abhinavxt.newsforge.core.plan.PaperTrade
 import com.abhinavxt.newsforge.core.strategy.Strategy
 import com.abhinavxt.newsforge.core.strategy.Watched
+import com.abhinavxt.newsforge.ui.tools.Tool
 import java.time.LocalDate
 import java.time.ZoneOffset
 import org.junit.Assert.assertEquals
@@ -47,7 +48,7 @@ class AutoPageTest {
             headline(state().copy(report = report(proven))),
         )
         assertEquals("Paused by you", headline(state(proven).copy(pause = Pause.READER)))
-        assertEquals("Paused: the pot fell 15% or more from its best", headline(state(proven).copy(pause = Pause.FALL)))
+        assertEquals("Paused: the pot fell too far from its best", headline(state(proven).copy(pause = Pause.FALL)))
         assertEquals("Trading 1 strategy", headline(state(proven, sessions = 70)))
         assertEquals("Not buying: it has to learn again first", headline(state(proven, sessions = 71)))
     }
@@ -129,6 +130,66 @@ class AutoPageTest {
         assertTrue(AutoPage.chosen(state(failed), Strategy.PRICE_SMA).startsWith("Trial, not proven"))
         assertEquals("38% chance this is luck", AutoPage.chosen(state(), Strategy.PRICE_SMA))
         assertEquals("Not tested", AutoPage.chosen(state(), Strategy.MOMENTUM))
+    }
+
+    @Test
+    fun commasAndOtherScriptsAreNotReadAsNumbers() {
+        val form = AutoPage.Form.of(AutoSettings())
+        val comma = "Use a point for decimals, not a comma"
+        assertEquals(comma, form.copy(risk = "0,5").riskTyped.error)
+        assertEquals(comma, form.copy(pauseFall = "7,5").pauseFallTyped.error)
+        assertEquals(comma, form.copy(maxOpen = "1,0").maxOpenTyped.error)
+        assertEquals(0.5, form.copy(risk = " 0.5 ").riskTyped.value!!, 0.0)
+        assertEquals("Use numbers only", form.copy(pauseFall = "7 5").pauseFallTyped.error)
+        // Arabic-Indic, Devanagari and full-width digits.
+        listOf("\u0665\u0660\u0660\u0660\u0660", "\u0967\u0966\u0966\u0966\u0966", "\uFF15").forEach {
+            assertEquals("Use numbers only", form.copy(money = it).moneyTyped.error)
+            assertEquals("Use numbers only", form.copy(risk = it).riskTyped.error)
+        }
+        assertNotNull(form.copy(money = "9".repeat(400)).moneyTyped.error)
+    }
+
+    @Test
+    fun theNiftyIsComparedOnlyOverTheSameDays() {
+        fun pot(vararg index: Double?) = AutoPage.pot(
+            AutoState.start(AutoSettings(money = 100_000.0), listOf("AAA")).copy(
+                days = index.mapIndexed { i, v -> DayValue(learned + i, 100_000.0, 0.0, v) },
+            ),
+        )
+        assertEquals(10.0, pot(20_000.0, null, 22_000.0).indexPercent!!, 1e-9)
+        assertNull(pot(20_000.0, null, 22_000.0).noIndex)
+        assertNull(pot(null, 20_000.0, 22_000.0).indexPercent)
+        assertEquals("Not compared: no Nifty figure for 2 Mar", pot(null, 20_000.0, 22_000.0).noIndex)
+        assertNull(pot(20_000.0, 22_000.0, null).indexPercent)
+        assertEquals("Not compared: no Nifty figure for 4 Mar", pot(20_000.0, 22_000.0, null).noIndex)
+        assertEquals("Needs two days of trading", pot(20_000.0).noIndex)
+    }
+
+    @Test
+    fun anEmptyStockListSaysSoAndWhatToDo() {
+        val empty = AutoState.start(AutoSettings(list = StockList.FOLLOWED), emptyList())
+        val status = AutoPage.status(AutoPageState(empty, Learning(0, 0)))
+        assertEquals("No stocks to trade", status.headline)
+        assertEquals(listOf("The Followed list is empty. Follow some stocks, or choose another list in Settings."), status.notes)
+        assertEquals("No stocks to trade", headline(state(proven).copy(symbols = emptyList())))
+    }
+
+    @Test
+    fun noNextDateWhileLearning() {
+        val notes = AutoPage.status(AutoPageState(state(), Learning(3, 50))).notes
+        assertTrue(notes.toString(), notes.none { it.startsWith("Looks again") })
+    }
+
+    @Test
+    fun trialWordingPromisesNothing() {
+        assertEquals(
+            "A trial pick turns up almost every time, even when prices are pure chance. Treat it as practice, not a reason to use real money.",
+            AutoPage.TRIAL_WARNING,
+        )
+        assertTrue(AutoPage.TRIAL_WARNING in AutoPage.status(AutoPageState(state(failed))).notes)
+        assertTrue(AutoPage.TRIAL_WARNING !in AutoPage.status(AutoPageState(state(proven))).notes)
+        assertEquals("Passed their test", AutoPage.PASSED)
+        assertTrue("as a trial the best that did not" in Tool.AUTO_TRADER.blurb)
     }
 
     @Test

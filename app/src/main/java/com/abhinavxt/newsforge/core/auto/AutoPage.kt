@@ -41,12 +41,14 @@ object AutoPage {
 
     data class Pot(
         val value: Double, val cash: Double, val changePercent: Double, val worstFall: Double,
-        /** The Nifty's change over the same days; null until two of them have it. */
+        /** The Nifty's change over the same days as [changePercent]; null when that cannot be known. */
         val indexPercent: Double?,
+        /** Why there is no [indexPercent]. */
+        val noIndex: String?,
     )
 
     /** The pot and the Nifty, each as a multiple of where it began; empty when there is too little to draw. */
-    data class Lines(val pot: List<Double>, val index: List<Double>)
+    data class Lines(val pot: List<Double>, val index: List<Double>, val from: Long = 0, val to: Long = 0)
 
     fun status(page: AutoPageState): Status {
         val state = page.state ?: return Status("Not started")
@@ -58,10 +60,21 @@ object AutoPage {
             Status(headline, listOfNotNull(*notes, prices), canResume)
 
         val exits = "Open trades still sell by their own rule.".takeIf { state.trades.any { t -> t.open && !t.pending } }
+        if (state.symbols.isEmpty()) {
+            val fix = when (state.settings.list) {
+                StockList.FOLLOWED -> "Follow some stocks, or choose another list in Settings."
+                StockList.HELD -> "Add your holdings, or choose another list in Settings."
+                else -> "Choose another list in Settings."
+            }
+            return status(
+                "No stocks to trade", "The ${state.settings.list.label} list is empty. $fix", exits,
+                canResume = state.pause != null,
+            )
+        }
         if (state.pause != null) {
             val headline =
                 if (state.pause == Pause.READER) "Paused by you"
-                else "Paused: the pot fell ${number(state.settings.pauseFall)}% or more from its best"
+                else "Paused: the pot fell too far from its best"
             return status(headline, "Nothing new is bought until you resume.", exits, learning, canResume = true)
         }
         val report = state.report ?: return if (learning != null) status(learning, SLOW_LEARNING)
@@ -76,7 +89,7 @@ object AutoPage {
             return status(
                 if (trial) "${AutoTrader.TRIAL_LABEL}: trying $count" else "Trading $count",
                 picks.joinToString(", ") { it.rule.title },
-                "It failed its test, so take its results as practice only.".takeIf { trial },
+                TRIAL_WARNING.takeIf { trial },
                 learning,
             )
         }
@@ -85,8 +98,13 @@ object AutoPage {
             report.verdicts.any { it.failed == null } -> "what passed has since fallen short in live trading"
             else -> "no strategy passed its test"
         }
-        return status("Holding cash: $why", "Holding cash is a normal answer.", nextLearning(state, report), exits, learning)
+        return status("Holding cash: $why", "Holding cash is a normal answer.", if (learning == null) nextLearning(state, report) else null, exits, learning)
     }
+
+    const val TRIAL_WARNING =
+        "A trial pick turns up almost every time, even when prices are pure chance. Treat it as practice, not a reason to use real money."
+    /** The heading over live results of picks that were not trials. */
+    const val PASSED = "Passed their test"
 
     private const val SLOW_LEARNING =
         "With NSE prices alone this takes about 7 hours in the background; under 10 minutes with a Zerodha login that includes price history."
@@ -131,13 +149,21 @@ object AutoPage {
 
     fun pot(state: AutoState): Pot {
         val value = AutoTrader.value(state)
-        val index = state.days.mapNotNull { it.index }
+        // The pot's change runs from the first day to the latest, so the Nifty must have both.
+        val first = state.days.firstOrNull()?.index
+        val last = state.days.lastOrNull()?.index
+        val index = if (state.days.size < 2 || first == null || last == null) null else (last / first - 1) * 100
         return Pot(
             value = value,
             cash = AutoTrader.freeCash(state),
             changePercent = (value / state.settings.money - 1) * 100,
             worstFall = abs(Backtester.drawdown(listOf(state.settings.money) + state.days.map { it.value }).first),
-            indexPercent = if (index.size < 2) null else (index.last() / index.first() - 1) * 100,
+            indexPercent = index,
+            noIndex = when {
+                index != null -> null
+                state.days.size < 2 -> "Needs two days of trading"
+                else -> "Not compared: no Nifty figure for ${date((if (first == null) state.days.first() else state.days.last()).day)}"
+            },
         )
     }
 
@@ -145,7 +171,10 @@ object AutoPage {
     fun lines(state: AutoState): Lines {
         val days = state.days.filter { it.index != null }
         if (days.size < 2) return Lines(emptyList(), emptyList())
-        return Lines(days.map { it.value / days.first().value }, days.map { it.index!! / days.first().index!! })
+        return Lines(
+            days.map { it.value / days.first().value }, days.map { it.index!! / days.first().index!! },
+            days.first().day, days.last().day,
+        )
     }
 
     fun lastClose(state: AutoState, symbol: String): Double? = state.closes[symbol]?.lastOrNull()?.second
@@ -198,12 +227,15 @@ object AutoPage {
     /** A number typed by the reader, or why it cannot be used. */
     data class Typed(val value: Double?, val error: String?)
 
-    private val NUMBER = Regex("-?(\\d+(\\.\\d*)?|\\.\\d+)")
+    // Not \d: on Android it also takes other scripts' digits, which toDouble cannot read.
+    private val NUMBER = Regex("-?([0-9]+(\\.[0-9]*)?|\\.[0-9]+)")
 
-    fun typed(text: String, min: Double, max: Double, whole: Boolean = false): Typed {
-        val clean = text.filterNot { it == ',' || it == '₹' || it.isWhitespace() }
+    /** [rupees] allows the commas and sign of an amount; elsewhere a comma may have been meant as a decimal point. */
+    fun typed(text: String, min: Double, max: Double, whole: Boolean = false, rupees: Boolean = false): Typed {
+        val clean = if (rupees) text.filterNot { it == ',' || it == '₹' || it.isWhitespace() } else text.trim()
         fun no(why: String) = Typed(null, why)
         if (clean.isEmpty()) return no("Enter a number")
+        if (!rupees && ',' in clean) return no("Use a point for decimals, not a comma")
         if (!NUMBER.matches(clean)) return no("Use numbers only")
         val value = clean.toDouble()
         return when {
@@ -217,7 +249,7 @@ object AutoPage {
 
     /** The settings form as typed. */
     data class Form(val money: String, val maxOpen: String, val risk: String, val pauseFall: String) {
-        val moneyTyped get() = typed(money, 10_000.0, 1_000_000_000.0)
+        val moneyTyped get() = typed(money, 10_000.0, 1_000_000_000.0, rupees = true)
         val maxOpenTyped get() = typed(maxOpen, 1.0, 50.0, whole = true)
         val riskTyped get() = typed(risk, 0.1, 10.0)
         val pauseFallTyped get() = typed(pauseFall, 1.0, 100.0)
