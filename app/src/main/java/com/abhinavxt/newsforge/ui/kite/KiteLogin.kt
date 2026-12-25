@@ -26,6 +26,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -137,5 +138,6 @@ private fun LoginPage(apiKey: String, modifier: Modifier, onProblem: (String) ->
         }
     },
     onRelease = WebView::destroy,
-    modifier = modifier,
+    // A web view paints outside its own box, over the title.
+    modifier = modifier.clipToBounds(),
 )
