@@ -52,6 +52,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import com.abhinavxt.newsforge.ui.today.globalCueItems
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -1167,13 +1168,29 @@ fun NewsForgeRoot(
                         )
                     }
 
-                    // Not reachable until the trader's storage gives this a real state and actions.
-                    is Detail.AutoTrader -> com.abhinavxt.newsforge.ui.auto.AutoTraderScreen(
-                        page = com.abhinavxt.newsforge.core.auto.AutoPageState(null),
-                        actions = com.abhinavxt.newsforge.ui.auto.AutoActions.NONE,
-                        onOpenSymbol = pushSymbol,
-                        onBack = { Nav.pop(nav)?.let { nav = it } },
-                    )
+                    is Detail.AutoTrader -> {
+                        val trader = app.autoTrader
+                        val page by trader.page.collectAsStateWithLifecycle()
+                        // In the app's scope, so leaving the page does not stop what was asked.
+                        val actions = remember(trader) {
+                            fun run(block: suspend () -> Unit): suspend () -> Unit = { app.appScope.launch { block() }.join() }
+                            com.abhinavxt.newsforge.ui.auto.AutoActions(
+                                start = { s -> run { trader.start(s) }() },
+                                change = { s -> run { trader.change(s) }() },
+                                setPaused = { on -> run { trader.setPaused(on) }() },
+                                learnAgain = run { trader.learnAgain() },
+                                reset = run { trader.reset() },
+                                undoReset = run { trader.undoReset() },
+                            )
+                        }
+                        LaunchedEffect(Unit) { app.appScope.launch { trader.tick() } }
+                        com.abhinavxt.newsforge.ui.auto.AutoTraderScreen(
+                            page = page,
+                            actions = actions,
+                            onOpenSymbol = pushSymbol,
+                            onBack = { Nav.pop(nav)?.let { nav = it } },
+                        )
+                    }
 
                     is Detail.Paper -> com.abhinavxt.newsforge.ui.paper.PaperScreen(
                         app = app,

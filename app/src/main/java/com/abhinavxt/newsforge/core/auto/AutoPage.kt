@@ -25,6 +25,12 @@ data class AutoPageState(
     val learning: Learning? = null,
     /** A finished session (epoch day) whose prices have not arrived. */
     val pricesDue: Long? = null,
+    /** Why something the reader asked could not be done, or the saved trader could not be read. */
+    val problem: String? = null,
+    /** Set after a reset, while it can still be taken back. */
+    val canUndo: Boolean = false,
+    /** Set until the saved trader has been read, so that setup is not shown in its place. */
+    val loading: Boolean = false,
 )
 
 /** The page's sentences and figures, kept here so they can be tested. */
@@ -57,8 +63,9 @@ object AutoPage {
         val prices = page.pricesDue?.let {
             "Prices for ${date(it)} have not arrived." + if (state.lastSession > 0) " Figures are as of ${date(state.lastSession)}." else ""
         }
+        val stuck = STUCK.takeIf { state.job?.stopped == true }
         fun status(headline: String, vararg notes: String?, canResume: Boolean = false) =
-            Status(headline, listOfNotNull(*notes, prices), canResume)
+            Status(headline, listOfNotNull(*notes, stuck, prices), canResume)
 
         val exits = "Open trades still sell by their own rule.".takeIf { state.trades.any { t -> t.open && !t.pending } }
         if (state.symbols.isEmpty()) {
@@ -78,7 +85,8 @@ object AutoPage {
                 else "Paused: the pot fell too far from its best"
             return status(headline, "Nothing new is bought until you resume.", exits, learning, canResume = true)
         }
-        val report = state.report ?: return if (learning != null) status(learning, SLOW_LEARNING)
+        val report = state.report ?: return if (stuck != null) status("Learning stopped")
+        else if (learning != null) status(learning, SLOW_LEARNING)
         else status("Waiting to learn", "Learning starts by itself when prices can be fetched.")
         if (sessionsSince(state, report.learnedThrough) > AutoTrader.PICKS_LAPSE_AFTER) {
             return status("Not buying: it has to learn again first", "Its choices are too old to act on.", exits, learning)
@@ -108,6 +116,10 @@ object AutoPage {
         "A trial pick turns up almost every time, even when prices are pure chance. Treat it as practice, not a reason to use real money."
     /** The heading over live results of picks that were not trials. */
     const val PASSED = "Passed their test"
+
+    const val STUCK =
+        "Price history for most of the stocks could not be read, so it has stopped trying. Check your connection or log in to Zerodha, " +
+            "then tap Learn again now, or choose another list in Settings."
 
     private const val SLOW_LEARNING =
         "With NSE prices alone this takes about 7 hours in the background; under 10 minutes with a Zerodha login that includes price history."

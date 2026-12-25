@@ -292,7 +292,7 @@ class KiteRepository(
             val open = interval == CandleInterval.DAY && MarketClock.phase(now.toInstant().toEpochMilli()) == MarketPhase.OPEN
             bars = Kite.candles(json).filterNot { open && Instant.ofEpochMilli(it.openTimeMillis).atZone(MarketClock.ZONE).toLocalDate() == now.toLocalDate() }
         }
-        problem?.let { Log.w(TAG, "no history for $symbol: $it") }
+        problem?.let { Log.w(TAG, "no history from Zerodha: $it") }
         return bars?.takeIf { it.isNotEmpty() }
     }
 

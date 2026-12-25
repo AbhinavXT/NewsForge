@@ -48,6 +48,23 @@ data class DayValue(val day: Long, val value: Double, val invested: Double, val 
 
 enum class Pause { READER, FALL }
 
+/**
+ * A learning under way. It reads bars up to [through] only, however long it takes; [id] is when it
+ * began, so work done for an earlier one is never applied.
+ */
+data class LearnJob(
+    val id: Long, val through: Long, val symbols: List<String>,
+    /** Given up, because most of the list had no history; the reader has to ask again. */
+    val stopped: Boolean = false,
+)
+
+/** Stocks whose prices were asked for while the latest finished session was [day], and those that did not answer. */
+data class Asked(
+    val day: Long, val symbols: Set<String> = emptySet(), val unanswered: Set<String> = emptySet(),
+    /** Rounds in a row that brought nothing, and when the next may be tried. */
+    val failures: Int = 0, val nextAt: Long = 0,
+)
+
 data class AutoState(
     val settings: AutoSettings,
     val symbols: List<String>,
@@ -67,6 +84,12 @@ data class AutoState(
     /** Each held or ordered stock's latest processed bars (session and close), oldest first. */
     val closes: Map<String, List<Pair<Long, Double>>>,
     val log: List<Pair<Long, String>>,
+    val job: LearnJob? = null,
+    val asked: Asked? = null,
+    /** Small bonuses NSE told of, by stock: (session, shares per old share). */
+    val factors: Map<String, List<Pair<Long, Double>>> = emptyMap(),
+    /** Stocks whose stored bars were downloaded since only final ones are kept; no others are read. */
+    val verified: Set<String> = emptySet(),
 ) {
     /** This state with [next] as its trades, and whatever closed on the way added to [realised]. */
     fun withTrades(next: List<PaperTrade>): AutoState {
@@ -104,6 +127,15 @@ data class AutoState(
         line("pause", pause?.name)
         dropped.entries.sortedBy { it.key.name }.forEach { line("drop", it.key.name, it.value) }
         closes.entries.sortedBy { it.key }.forEach { c -> line("close", c.key, *c.value.flatMap { listOf(it.first, it.second) }.toTypedArray()) }
+        job?.let { line("job", it.id, it.through, *it.symbols.toTypedArray()) }
+        if (job?.stopped == true) line("stopped", 1)
+        asked?.let {
+            line("asked", it.day, *it.symbols.sorted().toTypedArray())
+            line("unanswered", *it.unanswered.sorted().toTypedArray())
+            line("wait", it.failures, it.nextAt)
+        }
+        factors.entries.sortedBy { it.key }.forEach { f -> line("factor", f.key, *f.value.flatMap { listOf(it.first, it.second) }.toTypedArray()) }
+        line("verified", *verified.sorted().toTypedArray())
         line("realised", realised)
         line("trades", trades.size)
         days.forEach { line("day", it.day, it.value, it.invested, it.index) }
@@ -189,6 +221,16 @@ data class AutoState(
                     c[0] to c.drop(1).chunked(2) { it[0].toLong() to finite(it[1]).also { close -> require(close > 0) } }
                 },
                 log = all("log").map { it[0].toLong() to it[1] },
+                job = all("job").firstOrNull()?.let { j -> LearnJob(j[0].toLong(), j[1].toLong(), j.drop(2).filter { it.isNotEmpty() }, stopped = records.any { it.first == "stopped" }) },
+                asked = all("asked").firstOrNull()?.let { a ->
+                    val wait = all("wait").firstOrNull()
+                    Asked(
+                        a[0].toLong(), a.drop(1).filter { it.isNotEmpty() }.toSet(), all("unanswered").firstOrNull().orEmpty().filter { it.isNotEmpty() }.toSet(),
+                        wait?.get(0)?.toInt() ?: 0, wait?.get(1)?.toLong() ?: 0,
+                    )
+                },
+                verified = all("verified").firstOrNull().orEmpty().filter { it.isNotEmpty() }.toSet(),
+                factors = all("factor").associate { f -> f[0] to f.drop(1).chunked(2) { it[0].toLong() to finite(it[1]).also { n -> require(n > 0) } } },
             )
         }.getOrNull()
     }
