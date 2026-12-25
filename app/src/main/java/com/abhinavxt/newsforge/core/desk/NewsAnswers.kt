@@ -2,6 +2,7 @@ package com.abhinavxt.newsforge.core.desk
 
 import com.abhinavxt.newsforge.core.filings.InsiderFiling
 import com.abhinavxt.newsforge.core.filings.InsiderTrade
+import com.abhinavxt.newsforge.core.filings.Insiders
 import com.abhinavxt.newsforge.core.filings.PledgeReading
 import com.abhinavxt.newsforge.core.market.DeliveryDay
 import com.abhinavxt.newsforge.core.market.DeliveryHistory
@@ -21,6 +22,13 @@ import kotlin.math.abs
 object NewsAnswers {
 
     data class Headline(val title: String, val outlet: String?, val atMillis: Long?, val symbols: List<String> = emptyList())
+
+    /** NSE is asked about one stock at a time, several requests each: more than this outlasts the command. */
+    private const val INSIDER_STOCKS = 10
+
+    /** The stocks bare `insider` asks about: held ones first, then followed. */
+    fun insiderStocks(held: Collection<String>, mine: Collection<String>): List<String> =
+        Notables.insiderBatch(held, mine, cursor = 0, max = INSIDER_STOCKS).symbols
 
     private val DAY = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
     private val TIME = DateTimeFormatter.ofPattern("d MMM HH:mm", Locale.ENGLISH)
@@ -48,26 +56,40 @@ object NewsAnswers {
         return DeskAnswer((listOf(head) + lines + more(stories.size - shown.size)).joinToString("\n"), shown.flatMap { it.symbols }.distinct())
     }
 
-    fun insider(symbol: String, trades: List<InsiderTrade>, unread: Int, pledge: PledgeReading?, unanswered: Boolean): DeskAnswer {
+    /** [unopened] of the [unread] filings were never asked for. */
+    fun insider(
+        symbol: String,
+        trades: List<InsiderTrade>,
+        unread: Int,
+        unopened: Int,
+        pledge: PledgeReading?,
+        unanswered: Boolean,
+        pledgeUnanswered: Boolean,
+    ): DeskAnswer {
         val lines = ArrayList<String>()
         when {
             unanswered -> lines += "NSE did not answer for $symbol, so its insider trades are not known."
-            trades.isEmpty() && unread > 0 ->
-                lines += "NSE lists $unread insider ${plural(unread, "filing")} on $symbol in 90 days, but the detail could not be read."
+            trades.isEmpty() && unread > 0 -> {
+                lines += "NSE lists $unread insider ${plural(unread, "filing")} on $symbol in 90 days, but no detail was read."
+                lines += unreadLines(unread, unopened)
+            }
             trades.isEmpty() -> lines += "No insider trades filed on $symbol in the last 90 days."
             else -> {
-                val net = net(trades)?.let { (bought, sold) ->
-                    ": bought ${crore(bought)}, sold ${crore(sold)}, net ${signed(bought - sold)}"
+                val net = Insiders.net(trades)?.let { net ->
+                    val bought = Insiders.net(trades.filter { it.buy == true }) ?: 0.0
+                    val sold = Insiders.net(trades.filter { it.buy == false })?.let { -it } ?: 0.0
+                    ": bought ${crore(bought)}, sold ${crore(sold)}, net ${signed(net)}"
                 }.orEmpty()
                 lines += "$symbol insiders, newest filings in 90 days$net."
                 val notices = Notables.insiders(trades, setOf(symbol), Long.MIN_VALUE)
                 lines += notices.take(6).map { "${it.title}: ${it.body}" }
                 lines += more(notices.size - 6)
-                if (unread > 0) lines += "$unread ${plural(unread, "filing")} could not be read."
+                lines += unreadLines(unread, unopened)
             }
         }
         lines += when {
-            pledge == null -> "No pledge figure came back from NSE."
+            pledgeUnanswered -> "NSE did not answer for $symbol's pledge figures."
+            pledge == null -> "NSE listed no pledge figure for $symbol."
             else -> listOfNotNull(
                 pledge.promoterHoldingPercent?.let { "Promoters hold ${percent(it)}" },
                 pledge.pledgedPercent?.let { "${percent(it)} of the promoters' stake is pledged" },
@@ -76,44 +98,51 @@ object NewsAnswers {
         return DeskAnswer(lines.joinToString("\n"), listOf(symbol))
     }
 
-    /** [checked] are the stocks NSE was asked about; [left] more were over the limit. */
+    /** [checked] are the stocks NSE was asked about; [left] more were over the limit. [unopened] are among [unread]. */
     fun insiderMine(
         checked: List<String>,
         left: Int,
         trades: List<InsiderTrade>,
         unread: List<InsiderFiling>,
+        unopened: List<InsiderFiling>,
         pledges: Map<String, PledgeReading>,
         unanswered: Set<String>,
+        pledgesUnanswered: Set<String>,
     ): DeskAnswer {
         val bySymbol = trades.groupBy { it.symbol }
         val found = checked.mapNotNull { symbol ->
             val own = bySymbol[symbol].orEmpty()
             val pledged = pledges[symbol]?.pledgedPercent?.takeIf { it > 0 }
             if (own.isEmpty() && pledged == null) return@mapNotNull null
-            val net = net(own)
+            val net = Insiders.net(own)
             val parts = listOfNotNull(
                 own.count { it.buy == true }.takeIf { it > 0 }?.let { "$it ${plural(it, "buy")}" },
                 own.count { it.buy == false }.takeIf { it > 0 }?.let { "$it ${plural(it, "sell")}" },
                 own.count { it.buy == null }.takeIf { it > 0 }?.let { "$it other" },
-                net?.let { "net ${signed(it.first - it.second)}" },
+                net?.let { "net ${signed(it)}" },
                 pledged?.let { "${percent(it)} pledged" },
             )
-            Triple(symbol, abs(net?.let { it.first - it.second } ?: 0.0), "$symbol: ${parts.joinToString(", ")}")
+            Triple(symbol, abs(net ?: 0.0), "$symbol: ${parts.joinToString(", ")}")
         }.sortedByDescending { it.second }
 
         val answered = checked.size - unanswered.size
         val lines = ArrayList<String>()
-        lines += when {
-            found.isNotEmpty() -> "Insider trades and pledges on your stocks, newest filings in 90 days:"
-            answered == 0 -> "NSE did not answer, so no insider trades are known."
-            else -> "No insider trades or pledges came back for $answered of your stocks in 90 days."
+        if (answered == 0) lines += "NSE did not answer for the filings, so no insider trades are known."
+        if (found.isNotEmpty()) {
+            lines += "Insider trades and pledges on your stocks, newest filings in 90 days:"
+        } else if (answered > 0) {
+            lines += "No insider trades or pledges came back for $answered of your stocks in 90 days."
         }
         lines += found.take(8).map { it.third }
         lines += more(found.size - 8)
-        val unreadable = unread.map { it.symbol }.distinct().filter { it !in bySymbol }
+        val unreadable = (unread - unopened.toSet()).map { it.symbol }.distinct().filter { it !in bySymbol }
+        if (unopened.isNotEmpty()) lines += notOpened(unopened.size)
         if (unreadable.isNotEmpty()) lines += "Filing detail could not be read for ${names(unreadable)}."
         if (unanswered.isNotEmpty() && answered > 0) lines += "NSE did not answer for ${names(unanswered.sorted())}."
-        if (left > 0) lines += "$left more not checked: ${checked.size} stocks at a time. `insider SYM` checks one."
+        if (pledgesUnanswered.isNotEmpty()) {
+            lines += "NSE did not answer for the pledge figures of ${names(pledgesUnanswered.sorted())}."
+        }
+        if (left > 0) lines += "Checked ${checked.size} of ${checked.size + left}, held ones first. For another, type `insider SYM`."
         return DeskAnswer(lines.joinToString("\n"), checked)
     }
 
@@ -196,12 +225,12 @@ object NewsAnswers {
         return "Recent trap: $caught ${rupees(t.price)} on ${date(t.openTimeMillis)}."
     }
 
-    /** Bought and sold, in rupees; null when no trade carries both a side and a value. */
-    private fun net(trades: List<InsiderTrade>): Pair<Double, Double>? {
-        val valued = trades.filter { it.buy != null && it.valueRupees != null }
-        if (valued.isEmpty()) return null
-        return valued.filter { it.buy == true }.sumOf { it.valueRupees!! } to valued.filter { it.buy == false }.sumOf { it.valueRupees!! }
-    }
+    private fun unreadLines(unread: Int, unopened: Int): List<String> = listOfNotNull(
+        (unread - unopened).takeIf { it > 0 }?.let { "$it ${plural(it, "filing")} could not be read." },
+        unopened.takeIf { it > 0 }?.let(::notOpened),
+    )
+
+    private fun notOpened(n: Int) = "$n ${plural(n, "filing")} not read: only the newest are opened."
 
     private fun crore(rupees: Double) = String.format(Locale.US, "₹%,.2f Cr", rupees / 1e7)
 

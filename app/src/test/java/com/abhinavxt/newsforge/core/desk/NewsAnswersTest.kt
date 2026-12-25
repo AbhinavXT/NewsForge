@@ -43,11 +43,13 @@ class NewsAnswersTest {
     }
 
     @Test fun noAnswerIsNotNoTrades() {
-        val failed = NewsAnswers.insider("BEL", emptyList(), 0, null, unanswered = true).text
+        fun one(unread: Int, unanswered: Boolean) =
+            NewsAnswers.insider("BEL", emptyList(), unread, 0, null, unanswered, pledgeUnanswered = false).text
+        val failed = one(0, true)
         assertTrue(failed.startsWith("NSE did not answer for BEL"))
         assertFalse(failed.contains("No insider trades"))
-        assertTrue(NewsAnswers.insider("BEL", emptyList(), 0, null, false).text.startsWith("No insider trades filed"))
-        assertTrue(NewsAnswers.insider("BEL", emptyList(), 2, null, false).text.contains("could not be read"))
+        assertTrue(one(0, false).startsWith("No insider trades filed"))
+        assertTrue(one(2, false).contains("could not be read"))
     }
 
     @Test fun insiderNetAndPledge() {
@@ -55,7 +57,9 @@ class NewsAnswersTest {
             "BEL",
             listOf(trade("BEL", true, 1e7, "A"), trade("BEL", false, 3e7, "B")),
             0,
+            0,
             PledgeReading("BEL", 51.2, 12.0, "30-Sep-2026"),
+            false,
             false,
         ).text
         assertTrue(text, text.contains("bought ₹1.00 Cr, sold ₹3.00 Cr, net -₹2.00 Cr"))
@@ -65,13 +69,46 @@ class NewsAnswersTest {
     @Test fun insiderForYoursCutsAndCounts() {
         val checked = (10..39).map { "S$it" }
         val trades = checked.take(12).map { trade(it, true, 1e7) }
-        val text = NewsAnswers.insiderMine(checked, 5, trades, emptyList(), emptyMap(), setOf("S39")).text
+        val text = mineText(checked, left = 5, trades = trades, unanswered = setOf("S39"))
         assertTrue(text, text.contains("S10: 1 buy, net +₹1.00 Cr"))
         assertTrue(text, text.contains("and 4 more"))
         assertTrue(text, text.contains("NSE did not answer for S39."))
-        assertTrue(text, text.contains("5 more not checked"))
-        val none = NewsAnswers.insiderMine(listOf("BEL"), 0, emptyList(), emptyList(), emptyMap(), setOf("BEL")).text
-        assertEquals("NSE did not answer, so no insider trades are known.", none)
+        val none = mineText(listOf("BEL"), unanswered = setOf("BEL"))
+        assertEquals("NSE did not answer for the filings, so no insider trades are known.", none)
+    }
+
+    private fun mineText(
+        checked: List<String>,
+        left: Int = 0,
+        trades: List<InsiderTrade> = emptyList(),
+        pledges: Map<String, PledgeReading> = emptyMap(),
+        unanswered: Set<String> = emptySet(),
+    ) = NewsAnswers.insiderMine(checked, left, trades, emptyList(), emptyList(), pledges, unanswered, emptySet()).text
+
+    @Test fun bareInsiderAsksAboutTenHeldFirstAndSaysSo() {
+        val mine = (10..33).map { "S$it" }
+        val checked = NewsAnswers.insiderStocks(held = listOf("S33", "S32"), mine = mine)
+        assertEquals(listOf("S32", "S33") + mine.take(8), checked)
+        val text = mineText(checked, left = mine.size - checked.size)
+        assertTrue(text, text.contains("Checked 10 of 24, held ones first. For another, type `insider SYM`."))
+    }
+
+    @Test fun aPledgeDoesNotHideThatNoFilingListCame() {
+        val text = mineText(listOf("BEL"), pledges = mapOf("BEL" to PledgeReading("BEL", 51.0, 12.0, null)), unanswered = setOf("BEL"))
+        assertTrue(text, text.startsWith("NSE did not answer for the filings"))
+        assertTrue(text, text.contains("BEL: 12.0% pledged"))
+    }
+
+    @Test fun filingsPastTheCapAreNotCalledUnreadable() {
+        val text = NewsAnswers.insider("BEL", listOf(trade("BEL", true, 1e7)), 3, 3, null, false, false).text
+        assertTrue(text, text.contains("3 filings not read: only the newest are opened."))
+        assertFalse(text, text.contains("could not be read"))
+    }
+
+    @Test fun anUnansweredPledgeRequestIsNotNoPledge() {
+        val failed = NewsAnswers.insider("BEL", emptyList(), 0, 0, null, false, pledgeUnanswered = true).text
+        assertTrue(failed, failed.contains("NSE did not answer for BEL's pledge figures."))
+        assertFalse(failed, failed.contains("listed no pledge"))
     }
 
     @Test fun deliveryAgainstUsual() {

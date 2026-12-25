@@ -12,10 +12,10 @@ import org.junit.Test
 
 class InsiderBookTest {
 
-    /** Every request is answered here, none leaves the machine; BEL's filing list is a block page. */
+    /** Every request is answered here, none leaves the machine; BEL's lists are block pages. */
     private val client = OkHttpClient.Builder().addInterceptor { chain ->
         val url = chain.request().url.toString()
-        val body = if ("corporates-pit-gg" in url && "symbol=BEL" in url) "<html>blocked</html>" else "[]"
+        val body = if ("symbol=BEL" in url) "<html>blocked</html>" else "[]"
         Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
             .body(body.toResponseBody("application/json".toMediaType())).build()
     }.build()
@@ -23,6 +23,7 @@ class InsiderBookTest {
     @Test fun anUnreadableFilingListIsNotAnEmptyOne() = runBlocking {
         val book = MarketExtrasRepository(FeedFetcher(client)).insiderBook(listOf("BEL", "HAL"))
         assertEquals(setOf("BEL"), book.unanswered)
+        assertEquals(setOf("BEL"), book.pledgesUnanswered)
         assertEquals(0, book.trades.size)
     }
 }

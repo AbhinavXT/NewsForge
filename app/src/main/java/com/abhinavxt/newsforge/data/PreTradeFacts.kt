@@ -1,6 +1,7 @@
 package com.abhinavxt.newsforge.data
 
 import com.abhinavxt.newsforge.core.calendar.EventType
+import com.abhinavxt.newsforge.core.filings.Insiders
 import com.abhinavxt.newsforge.core.plan.LossLimit
 import com.abhinavxt.newsforge.core.plan.PreTrade
 import com.abhinavxt.newsforge.core.quote.Candle
@@ -31,8 +32,7 @@ suspend fun preTradeFacts(app: AppContainer, symbol: String): PreTrade.Companion
             .filter { it.symbol.equals(symbol, ignoreCase = true) && it.type == EventType.RESULTS }
             .map { ChronoUnit.DAYS.between(day(now), day(it.dateMillis)).toInt() }.filter { it >= 0 }.minOrNull(),
         market = guard { MarketTypes.of(closeBars(app.factsRepository.nifty())).lastOrNull() },
-        insiderNet = guard { app.marketExtrasRepository.insiderBook(listOf(symbol)) }?.trades
-            ?.mapNotNull { t -> t.valueRupees?.let { v -> t.buy?.let { if (it) v else -v } } }?.takeIf { it.isNotEmpty() }?.sum(),
+        insiderNet = guard { app.marketExtrasRepository.insiderBook(listOf(symbol)) }?.trades?.let(Insiders::net),
         bars = guard { app.candleRepository.dailyBars(symbol) }.orEmpty(),
         open = journal.filter { it.open && !it.symbol.equals(symbol, ignoreCase = true) }.distinctBy { it.symbol }.associate { e ->
             e.symbol to (e.long to guard { app.candleRepository.series(e.symbol, CandleInterval.DAY).first() }.orEmpty())

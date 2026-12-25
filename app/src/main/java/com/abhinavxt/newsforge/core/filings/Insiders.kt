@@ -74,6 +74,10 @@ object Insiders {
 
     private val ZONE = java.time.ZoneId.of("Asia/Kolkata")
 
+    /** Bought less sold, in rupees; null when no trade carries both a side and a value. */
+    fun net(trades: List<InsiderTrade>): Double? =
+        trades.mapNotNull { t -> t.valueRupees?.let { v -> t.buy?.let { if (it) v else -v } } }.takeIf { it.isNotEmpty() }?.sum()
+
     /** `api/corporates-pit-gg` rows. */
     fun filings(rows: List<Map<String, String?>>): List<InsiderFiling> = rows.mapNotNull { row ->
         val symbol = row["symbol"]?.trim()?.uppercase(Locale.US)?.takeIf(String::isNotEmpty) ?: return@mapNotNull null

@@ -7,7 +7,6 @@ import com.abhinavxt.newsforge.core.desk.DeskLine
 import com.abhinavxt.newsforge.core.desk.DeskReply
 import com.abhinavxt.newsforge.core.desk.NewsAnswers
 import com.abhinavxt.newsforge.core.desk.NewsAnswers.Headline
-import com.abhinavxt.newsforge.core.desk.Notables
 import com.abhinavxt.newsforge.core.market.DeliveryHistory
 import com.abhinavxt.newsforge.core.ta.OrderBlocks
 import com.abhinavxt.newsforge.data.NewsRepository
@@ -55,16 +54,21 @@ class NewsCommands(private val app: AppContainer) {
         if (word != null) {
             val symbol = lookup.symbol(word, line.command.usage).symbol
             val book = app.marketExtrasRepository.insiderBook(listOf(symbol))
-            return NewsAnswers.insider(symbol, book.trades, book.unread.size, book.pledges[symbol], symbol in book.unanswered)
+            return NewsAnswers.insider(
+                symbol, book.trades, book.unread.size, book.unopened.size, book.pledges[symbol],
+                symbol in book.unanswered, symbol in book.pledgesUnanswered,
+            )
         }
         val mine = lookup.mine()
         if (mine.isEmpty()) return DeskAnswer(NOTHING_OF_YOURS)
-        // Held stocks first, and no more of them than NSE is asked about in one go.
         val view = app.repository.watchlistView().first()
         val held = view.desk.keys + app.holdingsRepository.holdings.value.map { it.symbol }
-        val checked = Notables.insiderBatch(held, mine, cursor = 0).symbols
+        val checked = NewsAnswers.insiderStocks(held, mine)
         val book = app.marketExtrasRepository.insiderBook(checked)
-        return NewsAnswers.insiderMine(checked, mine.size - checked.size, book.trades, book.unread, book.pledges, book.unanswered)
+        return NewsAnswers.insiderMine(
+            checked, mine.size - checked.size, book.trades, book.unread, book.unopened, book.pledges,
+            book.unanswered, book.pledgesUnanswered,
+        )
     }
 
     /** NSE's files cover every stock at once, so neither form asks about one stock at a time. */
