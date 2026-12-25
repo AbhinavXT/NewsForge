@@ -2,6 +2,7 @@
 
 package com.abhinavxt.newsforge.data
 
+import kotlinx.coroutines.NonCancellable
 import android.util.Log
 import com.abhinavxt.newsforge.core.backup.FeedBackup
 import com.abhinavxt.newsforge.core.backup.FeedMergeResult
@@ -757,7 +758,8 @@ class NewsRepository(
     suspend fun alreadyNotified(since: Long): Set<String> =
         withContext(ioDispatcher) { notifiedDao.recent(since).toSet() }
 
-    suspend fun markNotified(clusterIds: List<String>) = withContext(ioDispatcher) {
+    /** Not cancellable: it records what was just posted, and unrecorded it would ring again. */
+    suspend fun markNotified(clusterIds: List<String>) = withContext(NonCancellable + ioDispatcher) {
         val at = clock()
         notifiedDao.mark(clusterIds.map { NotifiedEntity(it, at) })
     }

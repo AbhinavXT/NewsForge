@@ -713,7 +713,6 @@ internal suspend fun checkLinks(container: AppContainer) {
     store.refreshOldest(followed)
     val links = store.links().filter { it.symbol in followed }
     val notified = repository.alreadyNotified(now - LINK_DEDUPE_MS)
-    val sent = ArrayList<String>()
 
     val today = com.abhinavxt.newsforge.core.scan.ScanDigest.dayOf(now)
     if (links.isNotEmpty() && store.lastMaterialDay != today) {
@@ -722,7 +721,7 @@ internal suspend fun checkLinks(container: AppContainer) {
             val key = "material#${move.material.name}#${move.percent > 0}"
             if (key in notified) continue
             val (title, detail, symbol) = com.abhinavxt.newsforge.core.links.LinkAlerts.material(move, links) ?: continue
-            if (container.notifier.postSetup(key, symbol, title, detail)) sent += key
+            if (container.notifier.postSetup(key, symbol, title, detail)) repository.markNotified(listOf(key))
         }
     }
 
@@ -740,11 +739,10 @@ internal suspend fun checkLinks(container: AppContainer) {
         val partner = story.symbols.firstOrNull() ?: continue
         val why = com.abhinavxt.newsforge.core.links.LinkAlerts.partner(partner, links) ?: continue
         if (container.notifier.postSetup(key, partner, story.title, why)) {
-            sent += key
+            repository.markNotified(listOf(key))
             budget--
         }
     }
-    if (sent.isNotEmpty()) repository.markNotified(sent)
 }
 
 private const val LINK_DEDUPE_MS = 7L * 24 * 60 * 60 * 1000
@@ -807,7 +805,6 @@ internal suspend fun postLiveSetups(container: AppContainer) {
     val mutes = container.repository.muteRulesNow()
     val levels = container.repository.alertLevelsNow()
     var budget = MAX_LIVE_ALERTS
-    val sent = ArrayList<String>()
 
     // Once per five-minute bar, not per one-minute tick: each check fetches bars.
     if (settings.rangeBreakAlerts && now - lastRangeCheckAt >= RANGE_CHECK_GAP_MS) {
@@ -831,7 +828,7 @@ internal suspend fun postLiveSetups(container: AppContainer) {
             )
             log(container, listOf(DeskNotice(key, "Set-up", title, detail)))
             if (open && com.abhinavxt.newsforge.core.scan.Intraday.isFresh(hit, now) && LiveAlertGate.hears(symbol, title, mutes, levels) && key !in notified && container.notifier.postSetup(key, symbol, title, detail)) {
-                sent += key
+                container.repository.markNotified(listOf(key))
                 budget--
             }
         }
@@ -857,14 +854,13 @@ internal suspend fun postLiveSetups(container: AppContainer) {
                 log(container, listOf(DeskNotice(key, "Set-up", "$symbol: ${hit.rule.name}", detail)))
                 if (!open || budget == 0 || key in notified || !LiveAlertGate.hears(symbol, "$symbol: ${hit.rule.name}", mutes, levels)) continue
                 if (container.notifier.postSetup(key, symbol, "$symbol: ${hit.rule.name}", detail)) {
-                    sent += key
+                    container.repository.markNotified(listOf(key))
                     budget--
                 }
             }
         }
         trading.track(tracked)
     }
-    if (sent.isNotEmpty()) container.repository.markNotified(sent)
 }
 
 /** Records the close's scan hits on the whole universe, for the live record. */
