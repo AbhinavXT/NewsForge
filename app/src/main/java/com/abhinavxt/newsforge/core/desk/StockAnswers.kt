@@ -6,6 +6,7 @@ import com.abhinavxt.newsforge.core.plan.JournalEntry
 import com.abhinavxt.newsforge.core.plan.PaperTrade
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.quote.PriceAlerts
+import com.abhinavxt.newsforge.core.quote.PriceSummaries
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.rank.MarketPhase
 import com.abhinavxt.newsforge.core.scan.DaySwings
@@ -13,8 +14,8 @@ import com.abhinavxt.newsforge.core.scan.Formula
 import com.abhinavxt.newsforge.core.scan.IndicatorAlerts
 import com.abhinavxt.newsforge.core.scan.Intraday
 import com.abhinavxt.newsforge.core.scan.ScanInput
-import com.abhinavxt.newsforge.core.scan.SymbolSignalsBuilder
 import com.abhinavxt.newsforge.core.ta.Confluence
+import com.abhinavxt.newsforge.core.ta.Range
 import com.abhinavxt.newsforge.core.ta.Studies
 import com.abhinavxt.newsforge.core.ta.Timeframe
 import java.time.Instant
@@ -39,6 +40,7 @@ object StockAnswers {
     private fun rupees(v: Double) = PriceAlerts.rupees(v)
     private fun date(millis: Long) = DATE.format(Instant.ofEpochMilli(millis))
     private fun day(millis: Long): LocalDate = Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate()
+    private fun startOfDay(millis: Long) = day(millis).atStartOfDay(MarketClock.ZONE).toInstant().toEpochMilli()
     private fun two(v: Double) = String.format(Locale.US, "%.2f", v)
     private fun one(v: Double) = String.format(Locale.US, "%.1f", v)
     private fun side(price: Double, level: Double) = if (price > level) "above" else if (price < level) "below" else "at"
@@ -60,23 +62,29 @@ object StockAnswers {
     }
 
     /** [bars] up to the last finished session, so a half-formed day is never read as one. */
-    fun finished(bars: List<Candle>, now: Long): List<Candle> {
-        val session = SymbolSignalsBuilder.completedSession(bars, now) ?: return emptyList()
-        return bars.filter { it.openTimeMillis <= session.openTimeMillis }
-    }
+    fun finished(bars: List<Candle>, now: Long): List<Candle> =
+        bars.filter { MarketClock.isFinalDaily(it.openTimeMillis, now) }
 
-    /** [quote] is null when [seen] is the last close. */
+    /** Whether a session that had finished by [at] is absent from the end of [bars]. */
+    private fun behind(bars: List<Candle>, at: Long): Boolean =
+        bars.isNotEmpty() && day(bars.last().openTimeMillis) < MarketClock.lastFinal(at).first
+
+    /**
+     * [quote] is null when [seen] is the last close, and [daily] must then hold final bars only.
+     * A quote's gaps and the 52-week range are filled as the stock page fills them.
+     */
     fun price(symbol: String, seen: Seen, quote: DeskPayload?, daily: List<Candle>, now: Long): DeskAnswer {
         val done = finished(daily, now)
         val bar = done.lastOrNull()
-        val change = if (quote != null) quote.changePercent else {
+        val summary = quote?.let { PriceSummaries.of(it, sameSession(daily, it)) }
+        val change = if (summary != null) summary.changePercent else {
             done.getOrNull(done.size - 2)?.close?.takeIf { it > 0 }?.let { (seen.last - it) / it * 100 }
         }
         val lines = mutableListOf(
             "$symbol ${rupees(seen.last)}${change?.let { ", " + AskContext.pct(it) }.orEmpty()} (${stamp(seen, now)})",
         )
-        val low = if (quote != null) quote.dayLow else bar?.low
-        val high = if (quote != null) quote.dayHigh else bar?.high
+        val low = if (summary != null) summary.low else bar?.low
+        val high = if (summary != null) summary.high else bar?.high
         lines += if (low != null && high != null) "Day range ${rupees(low)} to ${rupees(high)}" else "Day range not known."
         if (quote != null) {
             lines += quote.vwap?.let { "VWAP ${rupees(it)}: price ${side(seen.last, it)} it" } ?: "VWAP not known."
@@ -90,21 +98,31 @@ object StockAnswers {
                 "Volume against normal not known."
             }
         }
-        val yearHigh = quote?.yearHigh
-        val yearLow = quote?.yearLow
-        val year = daily.filter { it.openTimeMillis >= now - 365 * DAY_MS }
-        if (yearHigh != null && yearLow != null) {
-            lines += "52-week range ${rupees(yearLow)} to ${rupees(yearHigh)}"
-        } else if (year.isNotEmpty()) {
-            // Short history is named for what it is rather than passed off as a year.
-            val label = if (year.first().openTimeMillis <= now - 350 * DAY_MS) "52-week range" else "Range since ${date(year.first().openTimeMillis)}"
-            lines += "$label ${rupees(year.minOf { it.low })} to ${rupees(year.maxOf { it.high })}"
-        }
+        yearLine(quote, daily, now)?.let { lines += it }
         return answer(symbol, lines)
     }
 
+    /** The bars [quote]'s gaps may be filled from: none of another day, and no previous close across a hole. */
+    private fun sameSession(daily: List<Candle>, quote: DeskPayload): List<Candle> {
+        val at = quote.timestampMillis ?: return emptyList()
+        val newest = daily.lastOrNull()?.takeIf { day(it.openTimeMillis) == day(at) } ?: return emptyList()
+        return if (behind(daily.dropLast(1), startOfDay(at))) listOf(newest) else daily
+    }
+
+    private fun yearLine(quote: DeskPayload?, daily: List<Candle>, now: Long): String? {
+        val stored = Range.over(daily, now)
+        val oldest = daily.firstOrNull()?.openTimeMillis
+        val yearHeld = oldest != null && oldest <= now - 350 * DAY_MS
+        if (stored != null && yearHeld) return "52-week range ${rupees(stored.low)} to ${rupees(stored.high)}"
+        val high = quote?.yearHigh
+        val low = quote?.yearLow
+        if (high != null && low != null && high > low) return "52-week range ${rupees(low)} to ${rupees(high)}"
+        // Short history is named for what it is rather than passed off as a year.
+        return stored?.let { "Range since ${date(oldest!!)} ${rupees(it.low)} to ${rupees(it.high)}" }
+    }
+
     fun levels(symbol: String, daily: List<Candle>, five: List<Candle>, seen: Seen?, now: Long): DeskAnswer {
-        val session = SymbolSignalsBuilder.completedSession(daily, now)
+        val session = finished(daily, now).lastOrNull()
             ?: throw DeskProblem("No finished session for $symbol on the phone yet.")
         val p = Studies.pivots(session)
         val lines = mutableListOf<String>()
@@ -130,7 +148,7 @@ object StockAnswers {
         lines += "Pivot ${rupees(p.pivot)} · CPR ${rupees(p.cpr.first)} to ${rupees(p.cpr.second)}$cpr"
         lines += "S1 ${rupees(p.s1)} · S2 ${rupees(p.s2)} · S3 ${rupees(p.s3)}"
         lines += "Session of ${date(session.openTimeMillis)}: high ${rupees(session.high)}, low ${rupees(session.low)}"
-        if (day(session.openTimeMillis) < day(MarketClock.lastCloseMillis(now))) {
+        if (behind(listOf(session), now)) {
             lines += "Nothing newer than that session is on the phone."
         }
         lines += openingRange(five, seen, now)
@@ -164,14 +182,20 @@ object StockAnswers {
         return IndicatorAlerts.FRAMES.firstOrNull { it.label.lowercase(Locale.ROOT) == typed }
     }
 
-    /** Finished daily bars with the live price laid on them, and what that leaves the newest bar as. */
+    /**
+     * Finished daily bars with the live price laid on them, and what that leaves the newest bar as.
+     * The price is left off where sessions before its day are missing: the averages would skip them.
+     */
     fun dayBars(daily: List<Candle>, seen: Seen?, quote: DeskPayload?, now: Long): Pair<List<Candle>, String> {
         val done = finished(daily, now)
-        val bars = IndicatorAlerts.withLive(done, quote, now)
+        val at = quote?.timestampMillis
+        val hole = at != null && behind(done, startOfDay(at))
+        val bars = if (hole) done else IndicatorAlerts.withLive(done, quote, now)
         val upTo = when {
             bars !== done && seen != null -> "with the price from ${stamp(seen, now)}"
             done.isEmpty() -> "no finished session"
-            else -> "to the close of ${date(done.last().openTimeMillis)}"
+            else -> "to the close of ${date(done.last().openTimeMillis)}" +
+                if (hole || behind(done, now)) " (later sessions could not be read)" else ""
         }
         return bars to upTo
     }
@@ -251,7 +275,8 @@ object StockAnswers {
                 } else {
                     "$symbol trailing stop ${rupees(trail.price)}, ${one(trail.belowPercent)}% under ${rupees(seen.last)} $at."
                 }
-                lines += "3 ATRs under the recent high, from daily bars to ${date(daily.last().openTimeMillis)}."
+                val missed = if (behind(daily, now)) " Later sessions could not be read." else ""
+                lines += "3 ATRs under the recent high, from daily bars to ${date(daily.last().openTimeMillis)}.$missed"
             }
             daily.size < TRAIL_BARS -> lines += "$symbol needs $TRAIL_BARS daily bars for a trailing stop; the phone has ${daily.size}."
             else -> lines += "The trailing stop for $symbol could not be worked out."

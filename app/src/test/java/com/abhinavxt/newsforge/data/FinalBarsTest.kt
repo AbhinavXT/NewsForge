@@ -7,6 +7,7 @@ import com.abhinavxt.newsforge.core.auto.LearnReport
 import com.abhinavxt.newsforge.core.auto.StockList
 import com.abhinavxt.newsforge.core.desk.DeskNotice
 import com.abhinavxt.newsforge.core.desk.DeskPayload
+import com.abhinavxt.newsforge.core.desk.lastClose
 import com.abhinavxt.newsforge.core.plan.PaperTrade
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.quote.CandleInterval
@@ -107,6 +108,19 @@ class FinalBarsTest {
         }
         runBlocking { AutoTraderRepository(store, sources, folder.newFolder(), clock = { now }).tick() }
         return AutoState.decode(text)!!
+    }
+
+    @Test
+    fun aBarFetchedMidSessionIsNeverCalledTheLastClose() = runBlocking {
+        candles.topUp("AAA")
+        now = at(tuesday, 20, 0)
+        answering = false
+        suspend fun close() = lastClose(candles.dailyBars("AAA", upToLastClose = true), now)
+        assertEquals(182.0 to MarketClock.closeMillis(monday), close())
+        answering = true
+        exchange = listOf(bar(monday, 182.0), bar(tuesday, 183.23))
+        candles.topUp("AAA")
+        assertEquals(183.23 to MarketClock.closeMillis(tuesday), close())
     }
 
     @Test

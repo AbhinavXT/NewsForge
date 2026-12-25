@@ -3,6 +3,7 @@ package com.abhinavxt.newsforge.data.desk
 import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.desk.DeskProblem
 import com.abhinavxt.newsforge.core.desk.lastClose
+import com.abhinavxt.newsforge.core.quote.CandleInterval
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.rank.MarketPhase
 import com.abhinavxt.newsforge.core.tag.SymbolEntry
@@ -43,7 +44,8 @@ class DeskLookup(private val app: AppContainer) {
         if (last != null && at != null && day(at) >= session) {
             return DeskPrice(quote, last, if (quote.isDelayed) "NSE" else "Zerodha", at)
         }
-        val (close, closedAt) = lastClose(app.candleRepository.dailyBars(key), now)
+        app.candleRepository.request(key, CandleInterval.DAY)
+        val (close, closedAt) = lastClose(app.candleRepository.dailyBars(key, upToLastClose = true), now)
             ?: throw DeskProblem("No price for $key from Zerodha or NSE, and none kept on the phone.")
         return DeskPrice(null, close, "last close", closedAt)
     }

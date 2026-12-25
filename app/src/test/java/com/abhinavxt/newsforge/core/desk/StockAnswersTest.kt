@@ -137,6 +137,55 @@ class StockAnswersTest {
         assertTrue(none, "No open logged or paper trade in BEL." in none)
     }
 
+    private fun on(date: String, close: Double = 100.0) = Candle(at(date, 9, 15), close, close + 2, close - 2, close, 1000.0)
+
+    private fun live(date: String) = quote(null).copy(timestampMillis = at(date, 11, 42))
+
+    private fun dayNote(bars: List<Candle>, date: String): Pair<Int, String> {
+        val (read, note) = StockAnswers.dayBars(bars, nse.copy(atMillis = at(date, 11, 42)), live(date), at(date, 11, 45))
+        return read.size to note
+    }
+
+    @Test
+    fun `missing sessions keep the quote off the series`() {
+        val (size, note) = dayNote(listOf(on("2026-12-18"), on("2026-12-21")), "2026-12-24")
+        assertEquals(2, size)
+        assertEquals("to the close of 21 Dec (later sessions could not be read)", note)
+    }
+
+    @Test
+    fun `a weekend or a holiday is not a missing session`() {
+        // Friday to Monday.
+        assertEquals(2, dayNote(listOf(on("2026-12-18")), "2026-12-21").first)
+        val holidays = MarketClock.holidays
+        try {
+            MarketClock.holidays = setOf(LocalDate.parse("2026-12-23"))
+            assertEquals(2, dayNote(listOf(on("2026-12-22")), "2026-12-24").first)
+        } finally {
+            MarketClock.holidays = holidays
+        }
+    }
+
+    @Test
+    fun `stored bars give the 52-week range only once a year is held`() {
+        val exchange = quote(398.0).copy(yearHigh = 500.0, yearLow = 50.0)
+        assertTrue("52-week range ₹50.00 to ₹500.00" in StockAnswers.price("BEL", nse, exchange, daily(30), now).text)
+        val held = StockAnswers.price("BEL", nse, exchange, daily(360), now).text
+        assertTrue(held, "52-week range ₹98.00 to ₹461.00" in held)
+    }
+
+    @Test
+    fun `a quote without a range or previous close is filled from the day's bars`() {
+        val bare = quote(398.0).copy(previousClose = null, dayLow = null, dayHigh = null)
+        val whole = StockAnswers.price("BEL", nse, bare, listOf(on("2026-12-23", 320.0), on("2026-12-24", 399.0)), now).text
+        assertTrue(whole, "+25.00%" in whole)
+        assertTrue(whole, "Day range ₹397.00 to ₹401.00" in whole)
+        val hole = StockAnswers.price("BEL", nse, bare, listOf(on("2026-12-18", 320.0), on("2026-12-24", 399.0)), now).text
+        assertTrue(hole, hole.startsWith("BEL ₹400.00 (NSE"))
+        val stale = StockAnswers.price("BEL", nse, bare, listOf(on("2026-12-23", 320.0)), now).text
+        assertTrue(stale, "Day range not known." in stale)
+    }
+
     @Test
     fun `chart offers the chart even with no price`() {
         val answer = StockAnswers.chart("BEL", null, now)

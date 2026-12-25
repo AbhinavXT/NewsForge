@@ -29,13 +29,17 @@ class StockCommands(private val app: AppContainer) {
     private suspend fun price(line: DeskLine.Run): DeskReply {
         val symbol = symbol(line)
         val price = lookup.price(symbol)
-        val daily = app.candleRepository.dailyBars(symbol)
+        // A live quote's gaps come from today's forming bar; a last close only from finished ones.
+        val daily = if (price.quote == null) finalBars(symbol) else {
+            app.candleRepository.request(symbol, CandleInterval.DAY)
+            app.candleRepository.dailyBars(symbol)
+        }
         return DeskReply.Say(StockAnswers.price(symbol, price.seen(), price.quote, daily, now()))
     }
 
     private suspend fun levels(line: DeskLine.Run): DeskReply {
         val symbol = symbol(line)
-        val daily = app.candleRepository.dailyBars(symbol, upToLastClose = true)
+        val daily = finalBars(symbol)
         val five = bars(symbol, CandleInterval.FIVE_MINUTE)
         return DeskReply.Say(StockAnswers.levels(symbol, daily, five, priceOrNull(symbol)?.seen(), now()))
     }
@@ -73,7 +77,7 @@ class StockCommands(private val app: AppContainer) {
         return DeskReply.Say(
             StockAnswers.exit(
                 symbol = symbol,
-                daily = app.candleRepository.dailyBars(symbol),
+                daily = finalBars(symbol),
                 seen = price.seen(),
                 journal = app.tradingPreferences.journal.value.filter { it.symbol.equals(symbol, ignoreCase = true) },
                 paper = app.paperRepository.book.value.second.filter { it.symbol.equals(symbol, ignoreCase = true) },
@@ -92,8 +96,14 @@ class StockCommands(private val app: AppContainer) {
 
     private suspend fun dayBars(symbol: String): Pair<List<Candle>, String> {
         val price = priceOrNull(symbol)
-        val daily = app.candleRepository.dailyBars(symbol)
+        val daily = finalBars(symbol)
         return StockAnswers.dayBars(daily, price?.seen(), price?.quote, now())
+    }
+
+    /** Asked for first: a series a few days old would otherwise be read with sessions missing. */
+    private suspend fun finalBars(symbol: String): List<Candle> {
+        app.candleRepository.request(symbol, CandleInterval.DAY)
+        return app.candleRepository.dailyBars(symbol, upToLastClose = true)
     }
 
     private suspend fun bars(symbol: String, interval: CandleInterval): List<Candle> {
