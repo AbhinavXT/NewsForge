@@ -3,6 +3,7 @@ package com.abhinavxt.newsforge.data
 import android.content.Context
 import com.abhinavxt.newsforge.core.auto.StockList
 import com.abhinavxt.newsforge.core.desk.DeskNotice
+import com.abhinavxt.newsforge.core.market.RelativeStrength
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.scan.ScanDigest
 import kotlinx.coroutines.flow.first
@@ -55,8 +56,14 @@ interface AutoSources {
     /** Adds the finished session [day] to every stock of [index], from one request. */
     suspend fun indexSession(index: String, day: Long)
 
-    /** Asks for one stock's latest bars, or all that are kept; false when nothing answered. */
-    suspend fun topUp(symbol: String, full: Boolean): Boolean
+    /** Asks for one stock's latest bars, or all that are kept. Says when the newest that came opens; null when nothing answered. */
+    suspend fun topUp(symbol: String, full: Boolean): Long?
+
+    /** When the newest daily bar stored on the phone opens, however it got there. */
+    suspend fun newestStored(symbol: String): Long?
+
+    /** The Nifty's closes fetched now, never from memory; empty when NSE does not answer. */
+    suspend fun niftyNow(): Map<LocalDate, Double>
 
     /** The stored five-year history when it already reaches [upTo]; asks nothing. */
     fun storedLong(symbol: String, upTo: Long): List<Candle>?
@@ -105,6 +112,10 @@ class LiveAutoSources(
     }
 
     override suspend fun topUp(symbol: String, full: Boolean) = candles.topUp(symbol, full)
+
+    override suspend fun newestStored(symbol: String) = candles.newestStored(symbol)
+
+    override suspend fun niftyNow() = RelativeStrength.closes(market.indexYear("NIFTY 50"))
 
     override fun storedLong(symbol: String, upTo: Long) = strategies.stored(symbol, upTo)
 

@@ -69,16 +69,16 @@ class CandleRepository(
         return listOfNotNull(dao.newestOpenTime(symbol, interval.wireName), unfinished).maxOrNull()
     }
 
-    private suspend fun fetchBroker(symbol: String, interval: CandleInterval, quiet: Boolean = false, full: Boolean = false): Boolean {
-        val source = broker ?: return false
+    private suspend fun fetchBroker(symbol: String, interval: CandleInterval, quiet: Boolean = false, full: Boolean = false): Long? {
+        val source = broker ?: return null
         val key = "$symbol/${interval.wireName}"
         val newest = dao.newestOpenTime(symbol, interval.wireName)
         val days = if (!full && key in brokerFilled && newest != null) ((clock() - newest) / DAY_MS).toInt() + 1 else (keepMillis(interval) / DAY_MS).toInt()
         val bars = source(symbol, interval, days)
-        if (bars.isNullOrEmpty()) return false
+        if (bars.isNullOrEmpty()) return null
         storeBars(listOf(CandleBatch(symbol, interval, bars)), quiet)
         brokerFilled += key
-        return true
+        return bars.maxOf { it.openTimeMillis }
     }
 
     /** Per symbol and size, when the exchange's line was last fetched. */
@@ -180,19 +180,23 @@ class CandleRepository(
     }
 
     /**
-     * Asks for one stock's latest daily bars whatever is held; false when nothing came back.
+     * Asks for one stock's latest daily bars whatever is held, and says when the newest one that
+     * came opens; null when nothing did.
      * Not logged by name: the stock may be one the reader holds.
      */
-    suspend fun topUp(symbol: String, full: Boolean = false): Boolean = withContext(ioDispatcher) {
+    suspend fun topUp(symbol: String, full: Boolean = false): Long? = withContext(ioDispatcher) {
         val wanted = symbol.trim().uppercase()
-        if (fetchBroker(wanted, CandleInterval.DAY, quiet = true, full = full)) return@withContext true
+        fetchBroker(wanted, CandleInterval.DAY, quiet = true, full = full)?.let { return@withContext it }
         val newest = dao.newestOpenTime(wanted, CandleInterval.DAY.wireName)
         val bars = if (full || newest == null || clock() - newest > LONG_GAP_MS) defaultBars(CandleInterval.DAY) else TOP_UP_BARS
         val fetched = fallback?.invoke(wanted, bars)
-        if (fetched.isNullOrEmpty()) return@withContext false
+        if (fetched.isNullOrEmpty()) return@withContext null
         storeBars(listOf(CandleBatch(wanted, CandleInterval.DAY, fetched)), quiet = true)
-        true
+        fetched.maxOf { it.openTimeMillis }
     }
+
+    /** When the newest daily bar written down opens, by whichever version wrote it. */
+    suspend fun newestStored(symbol: String): Long? = dao.newestOpenTime(symbol.trim().uppercase(), CandleInterval.DAY.wireName)
 
     /** Stores daily bars read elsewhere; those older than are kept are dropped. */
     suspend fun keep(symbol: String, bars: List<Candle>) {
@@ -259,7 +263,7 @@ class CandleRepository(
         val fresh = newest != null &&
             clock() - newest < staleAfterMillis(interval) &&
             held >= bars / 2
-        if (fresh || fetchBroker(wanted, interval)) return@withContext
+        if (fresh || fetchBroker(wanted, interval) != null) return@withContext
         if (interval == CandleInterval.DAY) fetchFallback(wanted, bars) else fetchIntradayFallback(wanted, interval)
     }
 
@@ -329,7 +333,7 @@ class CandleRepository(
 
     /** Pulls a year of daily bars from [fallback] and stores them; quiet on failure. */
     private suspend fun fetchFallback(symbol: String, bars: Int) {
-        if (fetchBroker(symbol, CandleInterval.DAY)) return
+        if (fetchBroker(symbol, CandleInterval.DAY) != null) return
         val source = fallback ?: return
         val fetched = try {
             source(symbol, bars)

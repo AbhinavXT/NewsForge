@@ -52,7 +52,11 @@ enum class Pause { READER, FALL }
  * A learning under way. It reads bars up to [through] only, however long it takes; [id] is when it
  * began, so work done for an earlier one is never applied.
  */
-data class LearnJob(val id: Long, val through: Long, val symbols: List<String>)
+data class LearnJob(
+    val id: Long, val through: Long, val symbols: List<String>,
+    /** Given up, because most of the list had no history; the reader has to ask again. */
+    val stopped: Boolean = false,
+)
 
 /** Stocks whose prices were asked for while the latest finished session was [day], and those that did not answer. */
 data class Asked(
@@ -124,6 +128,7 @@ data class AutoState(
         dropped.entries.sortedBy { it.key.name }.forEach { line("drop", it.key.name, it.value) }
         closes.entries.sortedBy { it.key }.forEach { c -> line("close", c.key, *c.value.flatMap { listOf(it.first, it.second) }.toTypedArray()) }
         job?.let { line("job", it.id, it.through, *it.symbols.toTypedArray()) }
+        if (job?.stopped == true) line("stopped", 1)
         asked?.let {
             line("asked", it.day, *it.symbols.sorted().toTypedArray())
             line("unanswered", *it.unanswered.sorted().toTypedArray())
@@ -216,7 +221,7 @@ data class AutoState(
                     c[0] to c.drop(1).chunked(2) { it[0].toLong() to finite(it[1]).also { close -> require(close > 0) } }
                 },
                 log = all("log").map { it[0].toLong() to it[1] },
-                job = all("job").firstOrNull()?.let { j -> LearnJob(j[0].toLong(), j[1].toLong(), j.drop(2).filter { it.isNotEmpty() }) },
+                job = all("job").firstOrNull()?.let { j -> LearnJob(j[0].toLong(), j[1].toLong(), j.drop(2).filter { it.isNotEmpty() }, stopped = records.any { it.first == "stopped" }) },
                 asked = all("asked").firstOrNull()?.let { a ->
                     val wait = all("wait").firstOrNull()
                     Asked(

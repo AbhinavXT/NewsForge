@@ -104,7 +104,7 @@ class SyncWorker(
                     val reasons = container.holdingsRepository.holdings.value.associate { it.symbol to it.reasonText }
                     container.notifier.postStrengthChanges(sweep.changes.map { it.copy(thesis = reasons[it.symbol]) })
                 }
-                if (com.abhinavxt.newsforge.core.rank.MarketClock.phase(System.currentTimeMillis()) == com.abhinavxt.newsforge.core.rank.MarketPhase.POST_CLOSE) {
+                if (com.abhinavxt.newsforge.core.rank.MarketClock.isClosedAndSettled(System.currentTimeMillis())) {
                     val left = container.strengthRepository.sweepMarket()
                     // Once a day, when the last of the market is scored: judge the older scores and learn from them.
                     if (left == 0) container.strengthRepository.reviewDaily()?.let { container.backtestRepository.learn(it) }

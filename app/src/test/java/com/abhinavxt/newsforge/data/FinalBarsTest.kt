@@ -77,6 +77,8 @@ class FinalBarsTest {
         override suspend fun bars(symbols: Collection<String>) = candles.dailySeries(symbols, finalOnly = true).first()
         override suspend fun indexSession(index: String, day: Long) = Unit
         override suspend fun topUp(symbol: String, full: Boolean) = candles.topUp(symbol, full)
+        override suspend fun newestStored(symbol: String) = candles.newestStored(symbol)
+        override suspend fun niftyNow() = emptyMap<LocalDate, Double>()
         override fun storedLong(symbol: String, upTo: Long): List<Candle>? = null
         override suspend fun longBars(symbol: String, upTo: Long) = emptyList<Candle>()
         override suspend fun keep(symbol: String, bars: List<Candle>) = Unit
@@ -139,6 +141,11 @@ class FinalBarsTest {
         val waiting = step(after = monday, verified = emptySet())
         assertEquals("not used while it cannot be checked", monday.toEpochDay(), waiting.lastSession)
         answering = true
+        // An answer that stops at Monday leaves the old Tuesday bar where it was, so it is still not used.
+        exchange = listOf(bar(monday, 182.0))
+        val short = step(after = monday, verified = emptySet())
+        assertEquals(monday.toEpochDay(), short.lastSession)
+        assertFalse("AAA" in short.verified)
         now = at(tuesday, 16, 30)
         exchange = listOf(bar(monday, 182.0), bar(tuesday, 183.23))
         val state = step(after = monday, verified = emptySet())
@@ -159,6 +166,13 @@ class FinalBarsTest {
         assertEquals(listOf(182.0), stored())
         candles.addSession(listOf(quote(15, 30)))
         assertEquals(listOf(182.0, 183.23), stored())
+    }
+
+    @Test
+    fun onceADayWorkWaitsForTodaysFinalBar() {
+        assertFalse(MarketClock.isClosedAndSettled(at(tuesday, 15, 45)))
+        assertTrue(MarketClock.isClosedAndSettled(at(tuesday, 16, 0)))
+        assertFalse("not the next morning", MarketClock.isClosedAndSettled(at(tuesday, 9, 0)))
     }
 
     @Test

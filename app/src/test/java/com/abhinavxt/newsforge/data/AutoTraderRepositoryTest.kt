@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.data
 
+import com.abhinavxt.newsforge.core.auto.AutoPage
 import com.abhinavxt.newsforge.core.auto.AutoRun
 import com.abhinavxt.newsforge.core.auto.AutoSettings
 import com.abhinavxt.newsforge.core.auto.AutoState
@@ -7,6 +8,7 @@ import com.abhinavxt.newsforge.core.auto.Judged
 import com.abhinavxt.newsforge.core.auto.LearnReport
 import com.abhinavxt.newsforge.core.auto.StockList
 import com.abhinavxt.newsforge.core.desk.DeskNotice
+import com.abhinavxt.newsforge.core.plan.PaperTrade
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.scan.ScanDigest
@@ -86,11 +88,20 @@ class AutoTraderRepositoryTest {
             return symbols.mapNotNull { s -> all[s]?.let { bars -> s to bars.filter { ScanDigest.dayOf(it.openTimeMillis) <= today } } }.toMap()
         }
         override suspend fun indexSession(index: String, day: Long) = Unit
-        override suspend fun topUp(symbol: String, full: Boolean): Boolean {
+        /** The last session stored for each stock, when the test keeps track of it. */
+        val has = HashMap<String, Long>()
+        /** What a top-up brings: by default nothing answers. */
+        var onTopUp: (String) -> Long? = { null }
+        /** When NSE stopped answering: closes up to then are still in memory. */
+        var niftyUpTo = Long.MAX_VALUE
+        override suspend fun topUp(symbol: String, full: Boolean): Long? {
             topUps++
             if (loginEnds) hasHistory = false
-            return false
+            return onTopUp(symbol)
         }
+        override suspend fun newestStored(symbol: String): Long? = null
+        override suspend fun niftyNow() =
+            if (online) days.filter { it <= niftyUpTo }.associate { LocalDate.ofEpochDay(it) to 1000.0 } else emptyMap()
         override fun storedLong(symbol: String, upTo: Long) = all[symbol]?.takeIf { symbol in stored }
 
         override suspend fun longBars(symbol: String, upTo: Long): List<Candle> {
@@ -358,6 +369,74 @@ class AutoTraderRepositoryTest {
         sources.now = evening(days[602])
         repo.tick()
         assertEquals(7 * 4, sources.topUps)
+    }
+
+    @Test
+    fun closesLeftInMemoryDoNotMakeABlockedNseLookAlive() = runBlocking {
+        val sources = Sources(6)
+        sources.failing += listOf("S5", "S6")
+        sources.niftyUpTo = days[699]
+        val repo = learning(sources, Store())
+        repeat(3) {
+            sources.now = evening(days[699])
+            repo.learnSome(Long.MAX_VALUE)
+        }
+        assertEquals(4, repo.page.value.learning!!.stocksRead)
+        for (day in 702..712) {
+            sources.now = evening(days[day])
+            repo.learnSome(Long.MAX_VALUE)
+        }
+        assertEquals("the other two are still waited for", 4, repo.page.value.learning!!.stocksRead)
+    }
+
+    @Test
+    fun aLearningThatCannotReadMostOfTheListStopsAndSaysSo() = runBlocking {
+        val sources = Sources(6)
+        sources.failing += listOf("S1", "S2", "S3", "S4")
+        val store = Store()
+        val repo = learning(sources, store)
+        for (day in 700..760) {
+            sources.now = evening(days[day])
+            repo.learnSome(Long.MAX_VALUE)
+        }
+        assertTrue(AutoState.decode(store.text)!!.job!!.stopped)
+        assertTrue("${sources.longReads} reads", sources.longReads <= 20)
+        assertNull(repo.page.value.learning)
+        assertTrue(AutoPage.status(repo.page.value).notes.contains(AutoPage.STUCK))
+        sources.failing.clear()
+        repo.learnAgain()
+        repeat(5) { repo.learnSome(Long.MAX_VALUE) }
+        assertNotNull(AutoState.decode(store.text)!!.report)
+    }
+
+    @Test
+    fun fortyFiveHeldStocksOnlineOnlyFourHoursAnEveningStayWithinTwoSessions() = runBlocking {
+        val sources = Sources(45)
+        val at = days[600]
+        sources.all.keys.forEach { sources.has[it] = at }
+        // NSE answers, but has each day's bar only from the next day on.
+        sources.onTopUp = { symbol ->
+            val last = days[days.indexOf(AutoRun.lastFinished(sources.now)) - 1]
+            sources.has[symbol] = last
+            sources.all.getValue(symbol).last { ScanDigest.dayOf(it.openTimeMillis) <= last }.openTimeMillis
+        }
+        val behind = object : AutoSources by sources {
+            override suspend fun bars(symbols: Collection<String>) = symbols.associateWith { s ->
+                sources.all.getValue(s).filter { ScanDigest.dayOf(it.openTimeMillis) <= sources.has.getValue(s) }
+            }
+        }
+        val held = sources.all.keys.mapIndexed { i, s -> PaperTrade(i + 1L, s, true, 1, 100.0, 1.0, null, evening(at), setup = "PRICE_SMA:10.0", firstStop = 1.0) }
+        val store = Store(AutoState.decode(trading(sources, 600))!!.copy(trades = held).encode())
+        val repo = AutoTraderRepository(store, behind, folder.root.resolve("f"), clock = { sources.now })
+        for (day in 601..606) {
+            val from = evening(days[day]) - 2 * 3_600_000L
+            for (sync in 0..16) {
+                sources.now = from + sync * 15 * 60_000L
+                repo.tick()
+            }
+        }
+        val state = AutoState.decode(store.text)!!
+        assertTrue("${days[606] - state.lastSession} days behind", state.lastSession >= days[604])
     }
 
     /** Not a phone, but it says whether fifty stocks over five years is near any limit. */

@@ -98,6 +98,10 @@ object MarketClock {
     /** Whether the daily bar opening at [openMillis] was final at [atMillis]: the one rule for what may be stored as history. */
     fun isFinalDaily(openMillis: Long, atMillis: Long): Boolean = atMillis >= finalMillis(dayOf(openMillis))
 
+    /** After today's close and once today's bar is final: when work done once a day on closing prices may run. */
+    fun isClosedAndSettled(nowMillis: Long): Boolean =
+        phase(nowMillis) == MarketPhase.POST_CLOSE && isFinalDaily(lastCloseMillis(nowMillis), nowMillis)
+
     /** The latest session (by the calendar) whose bar is final at [nowMillis], and when it became so. */
     fun lastFinal(nowMillis: Long): Pair<LocalDate, Long> {
         var day = dayOf(nowMillis)
