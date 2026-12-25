@@ -140,16 +140,18 @@ object Insiders {
     fun sast(rows: List<Map<String, String?>>): List<SastDeal> = rows.mapNotNull { row ->
         val symbol = row["symbol"]?.trim()?.uppercase(Locale.US)?.takeIf(String::isNotEmpty) ?: return@mapNotNull null
         val acquisition = !row["acqSaleType"].orEmpty().contains("sale", ignoreCase = true)
+        val acquirer = row["acquirerName"].orEmpty().trim()
         SastDeal(
             symbol = symbol,
             company = row["company"].orEmpty().trim(),
-            acquirer = row["acquirerName"].orEmpty().trim(),
+            acquirer = acquirer,
             acquisition = acquisition,
             shares = num(if (acquisition) row["noOfShareAcq"] else row["noOfShareSale"])?.toLong(),
             afterPercent = num(row["totAftShare"]),
             changePercent = num(if (acquisition) row["totAcqShare"] else row["totSaleShare"]),
             mode = row["acquisitionMode"].orEmpty().trim(),
-            promoter = row["promoterType"]?.trim().equals("Y", ignoreCase = true),
+            // NSE's flag has been wrong (MARUTI, Dec 2026: "Y" where the filing says no); SEBI does not count a mutual fund as a promoter.
+            promoter = row["promoterType"]?.trim().equals("Y", ignoreCase = true) && !acquirer.contains("mutual fund", ignoreCase = true),
             filedAtMillis = time(row["timestamp"] ?: row["sysTime"]),
             link = row["attachement"]?.trim()?.takeIf { it.startsWith("http") },
         )

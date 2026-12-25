@@ -1,0 +1,30 @@
+[
+ {
+  "symbol": "MARUTI",
+  "company": "Maruti Suzuki India Limited",
+  "acquirerName": "ICICI Prudential Mutual Fund",
+  "acqSaleType": "Sale",
+  "promoterType": "Y",
+  "noOfShareAcq": null,
+  "noOfShareSale": "6306431",
+  "totAcqShare": null,
+  "totSaleShare": "2.01",
+  "totAftShare": "3.01",
+  "acquisitionMode": "Open Market",
+  "timestamp": "02-Dec-2026 15:00"
+ },
+ {
+  "symbol": "MARUTI",
+  "company": "Maruti Suzuki India Limited",
+  "acquirerName": "Life Insurance Corporation of India",
+  "acqSaleType": "Acquisition",
+  "promoterType": "N",
+  "noOfShareAcq": "51750",
+  "noOfShareSale": null,
+  "totAcqShare": "0.01",
+  "totSaleShare": null,
+  "totAftShare": "5.01",
+  "acquisitionMode": "Others",
+  "timestamp": "12-Jun-2026 10:50"
+ }
+]
