@@ -66,11 +66,22 @@ class MorningBriefRepository(
 
     private val building = Mutex()
 
+    /** Whether the last brief put together had the exchange's prices. */
+    @Volatile
+    var pricesRead = false
+        private set
+
     /** Today's brief, reused for half an hour unless [force]; null when neither news nor prices could be read. */
-    suspend fun build(force: Boolean = false): MorningBrief? = building.withLock {
+    /**
+     * @param bounces false skips the daily bars behind the bounce odds, for a caller that does not show them;
+     *   what that builds is not kept.
+     */
+    suspend fun build(force: Boolean = false, bounces: Boolean = true): MorningBrief? = building.withLock {
         val now = clock()
         state.value?.takeIf { !force && now - it.builtAtMillis < MAX_AGE_MS }?.let { return@withLock it }
-        withContext(Dispatchers.Default) { assemble(now) }?.also {
+        val built = withContext(Dispatchers.Default) { assemble(now, bounces) }
+        if (!bounces) return@withLock built
+        built?.also {
             state.value = it
             // A list made during the session has already seen the moves it would be judged on.
             if (MarketClock.phase(now) != MarketPhase.OPEN) {
@@ -111,12 +122,13 @@ class MorningBriefRepository(
         EveningWrap.of(day, MarketMoversBuilder.indexChange(rows, INDEX), EveningWrap.focusOf(prefs.getString(KEY_FOCUS, null), day), held, moves, next)
     }
 
-    private suspend fun assemble(now: Long): MorningBrief? = coroutineScope {
+    private suspend fun assemble(now: Long, bounces: Boolean): MorningBrief? = coroutineScope {
         val cueJob = async { guard { market.refreshCue(); market.overnightCue().value } }
         val moodJob = async { guard { market.refreshMood(); market.moodInputs().value } }
         val globalJob = async { guard { extras.refreshGlobal() }.orEmpty() }
         val rows = guard { market.indexRows(INDEX) }.orEmpty()
         val movers = MarketMoversBuilder.all(rows, INDEX).associateBy { it.symbol }
+        pricesRead = movers.isNotEmpty()
         // NSE did not answer: today's brief with prices beats a newer one without them.
         if (movers.isEmpty()) state.value?.takeIf { b -> b.day == tradingDay(now) && b.focus.any { it.change != null } }?.let { return@coroutineScope it }
 
@@ -150,7 +162,7 @@ class MorningBriefRepository(
                 val lead = f.stories.firstOrNull()
                 val move = f.change ?: 0.0
                 val why = if (kotlin.math.abs(move) >= MorningBriefs.MOVE_PERCENT) whyMoved(f.symbol, rising = move > 0) else null
-                val bounce = movers[f.symbol]?.takeIf { move <= -DaySwings.FALL_PERCENT }?.let { m ->
+                val bounce = movers[f.symbol]?.takeIf { bounces && move <= -DaySwings.FALL_PERCENT }?.let { m ->
                     // The bars may already hold the day being judged; the usual range must not include it.
                     val bars = guard { candles.dailyBars(f.symbol) }.orEmpty().filter { dayOf(it.openTimeMillis) < dayOf(since) }
                     val usual = DaySwings.averageRange(bars) ?: return@let null

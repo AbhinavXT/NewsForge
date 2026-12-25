@@ -1,6 +1,7 @@
 package com.abhinavxt.newsforge.data
 
 import android.util.Log
+import com.abhinavxt.newsforge.core.feed.NseSession
 import com.abhinavxt.newsforge.core.market.BlockDeal
 import com.abhinavxt.newsforge.core.market.BlockDeals
 import com.abhinavxt.newsforge.core.market.Derivatives
@@ -26,6 +27,7 @@ import com.abhinavxt.newsforge.core.scan.MarketMoversBuilder
 import com.abhinavxt.newsforge.data.net.FeedFetcher
 import com.abhinavxt.newsforge.data.net.FetchResult
 import com.abhinavxt.newsforge.data.net.NseJson
+import com.abhinavxt.newsforge.data.net.NsePrimer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -215,6 +217,18 @@ class MarketDataRepository(
     @Volatile
     private var cueAt = 0L
 
+    /** When [overnightCue] was last read. */
+    val cueAtMillis: Long get() = cueAt
+
+    /** When the pulse's breadth and indices were each last read; a failed call keeps the older ones. */
+    @Volatile
+    var statsAtMillis = 0L
+        private set
+
+    @Volatile
+    var indicesAtMillis = 0L
+        private set
+
     /** The F&O pre-open auction; kept as the last good snapshot when NSE has nothing. */
     suspend fun refreshPreOpen(category: String = PreOpens.DEFAULT_CATEGORY): PreOpenSnapshot? = withContext(Dispatchers.IO) {
         val bytes = get(PreOpens.url(category)) ?: return@withContext preOpenState.value
@@ -339,6 +353,8 @@ class MarketDataRepository(
         if (stats == null && indices.isNullOrEmpty() && active == null && turnover.isNullOrEmpty() && movers.isEmpty()) {
             return@withContext
         }
+        if (stats != null) statsAtMillis = clock()
+        if (!indices.isNullOrEmpty()) indicesAtMillis = clock()
         pulseState.value = ExchangePulse(
             stats = stats ?: held?.stats,
             indices = indices?.takeIf { it.isNotEmpty() } ?: held?.indices.orEmpty(),
@@ -431,9 +447,19 @@ class MarketDataRepository(
         return result.bytes
     }
 
+    private val primer = NsePrimer { fetcher.primeNse() }
+
     private suspend fun get(url: String): ByteArray? {
         val result = try {
-            fetcher.fetch(url = url, validators = null, referer = FeedFetcher.NSE_HOME, prime = true)
+            primer.fetch {
+                val answer = fetcher.fetch(url = url, validators = null, referer = FeedFetcher.NSE_HOME)
+                // A refusal page can arrive as a 200; every address asked here answers JSON.
+                if (answer is FetchResult.Success && NseSession.isBlocked(answer.bytes)) {
+                    FetchResult.Failure(NseSession.REJECTED_STATUS, NseSession.REJECTED_MESSAGE)
+                } else {
+                    answer
+                }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
