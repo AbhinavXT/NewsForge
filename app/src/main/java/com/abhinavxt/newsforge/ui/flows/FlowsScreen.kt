@@ -1,5 +1,7 @@
 package com.abhinavxt.newsforge.ui.flows
 
+import com.abhinavxt.newsforge.ui.components.UpdatedAgo
+import com.abhinavxt.newsforge.ui.components.NfPullToRefresh
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -13,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -70,6 +71,7 @@ data class FlowsUiState(
     val summary: FlowSummary? = null,
     val rotation: List<SectorRotation> = emptyList(),
     val loadingRotation: Boolean = true,
+    val rotationAtMillis: Long? = null,
 )
 
 class FlowsViewModel(private val repo: FlowsRepository) : ViewModel() {
@@ -77,7 +79,7 @@ class FlowsViewModel(private val repo: FlowsRepository) : ViewModel() {
     private val loading = MutableStateFlow(true)
 
     val state: StateFlow<FlowsUiState> = combine(repo.days, rotation, loading) { d, r, l ->
-        FlowsUiState(d, FlowHistory.summary(d), r, l)
+        FlowsUiState(d, FlowHistory.summary(d), r, l, repo.rotationAtMillis)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FlowsUiState())
 
     init { refresh(false) }
@@ -86,7 +88,7 @@ class FlowsViewModel(private val repo: FlowsRepository) : ViewModel() {
         viewModelScope.launch { runCatching { repo.refreshFlows() } }
         viewModelScope.launch {
             loading.value = true
-            rotation.value = runCatching { repo.rotation(force) }.getOrDefault(rotation.value)
+            rotation.value = runCatching { repo.rotation(force) }.getOrDefault(emptyList()).ifEmpty { rotation.value }
             loading.value = false
         }
     }
@@ -114,50 +116,52 @@ fun FlowsScreen(state: FlowsUiState, onRefresh: () -> Unit, onBack: () -> Unit) 
             )
         },
     ) { padding ->
-        LazyColumn(Modifier.padding(padding).fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-            item(key = "flows-title") { SectionTitle("FII / DII cash market") }
-            item(key = "flows") { FlowCard(state) }
-            item(key = "rrg-title") { SectionTitle("Sector rotation against the Nifty", count = state.rotation.size) }
-            item(key = "rrg") {
-                NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp)) {
-                    if (state.rotation.isEmpty()) {
-                        if (state.loadingRotation) LinearProgressIndicator(Modifier.fillMaxWidth())
-                        Text(
-                            if (state.loadingRotation) "Reading a year of sector indices…" else "NSE didn't send the index history. Try refreshing.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Chalk500,
-                            modifier = Modifier.padding(top = 6.dp),
-                        )
-                    } else {
-                        RotationChart(state.rotation)
-                        Text(
-                            "Right of centre: stronger than the Nifty. Above centre: gaining on it. Sectors usually turn clockwise — " +
-                                "improving, leading, weakening, lagging. Tails show the last five weeks.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Chalk500,
-                            modifier = Modifier.padding(top = 6.dp),
-                        )
+        NfPullToRefresh(state.loadingRotation, onRefresh, Modifier.padding(padding)) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+                item(key = "flows-title") { SectionTitle("FII / DII cash market") }
+                item(key = "flows") { FlowCard(state) }
+                item(key = "rrg-title") { SectionTitle("Sector rotation against the Nifty", count = state.rotation.size) }
+                item(key = "rrg") {
+                    NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp)) {
+                        if (state.rotation.isEmpty()) {
+                            Text(
+                                if (state.loadingRotation) "Reading a year of sector indices…" else "NSE didn't send the index history. Try refreshing.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Chalk500,
+                                modifier = Modifier.padding(top = 6.dp),
+                            )
+                        } else {
+                            state.rotationAtMillis?.let { UpdatedAgo(it) }
+                            RotationChart(state.rotation)
+                            Text(
+                                "Right of centre: stronger than the Nifty. Above centre: gaining on it. Sectors usually turn clockwise — " +
+                                    "improving, leading, weakening, lagging. Tails show the last five weeks.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Chalk500,
+                                modifier = Modifier.padding(top = 6.dp),
+                            )
+                        }
                     }
                 }
-            }
-            for (q in Quadrant.entries) {
-                val inQ = state.rotation.filter { it.quadrant == q }.sortedByDescending { it.now.ratio + it.now.momentum }
-                if (inQ.isEmpty()) continue
-                item(key = "q-${q.name}") {
-                    Column(Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 6.dp)) {
-                        Text(q.label, style = MaterialTheme.typography.titleSmall, color = quadrantColor(q), fontWeight = FontWeight.Bold)
-                        Text(q.blurb, style = MaterialTheme.typography.labelSmall, color = Chalk500)
+                for (q in Quadrant.entries) {
+                    val inQ = state.rotation.filter { it.quadrant == q }.sortedByDescending { it.now.ratio + it.now.momentum }
+                    if (inQ.isEmpty()) continue
+                    item(key = "q-${q.name}") {
+                        Column(Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 6.dp)) {
+                            Text(q.label, style = MaterialTheme.typography.titleSmall, color = quadrantColor(q), fontWeight = FontWeight.Bold)
+                            Text(q.blurb, style = MaterialTheme.typography.labelSmall, color = Chalk500)
+                        }
                     }
-                }
-                items(inQ, key = { "s-${it.name}" }) { s ->
-                    Row(Modifier.fillMaxWidth().padding(horizontal = ScreenGutter + 2.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(s.label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                        Text(
-                            String.format(Locale.US, "RS %.1f · mom %.1f", s.now.ratio, s.now.momentum),
-                            style = NumStyle, color = Chalk500, modifier = Modifier.padding(end = 10.dp),
-                        )
-                        s.month?.let {
-                            Text(String.format(Locale.US, "%+.1f%% 4w", it), style = NumStyle, color = if (it >= 0) QuoteUp else QuoteDown)
+                    items(inQ, key = { "s-${it.name}" }) { s ->
+                        Row(Modifier.fillMaxWidth().padding(horizontal = ScreenGutter + 2.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(s.label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                            Text(
+                                String.format(Locale.US, "RS %.1f · mom %.1f", s.now.ratio, s.now.momentum),
+                                style = NumStyle, color = Chalk500, modifier = Modifier.padding(end = 10.dp),
+                            )
+                            s.month?.let {
+                                Text(String.format(Locale.US, "%+.1f%% 4w", it), style = NumStyle, color = if (it >= 0) QuoteUp else QuoteDown)
+                            }
                         }
                     }
                 }

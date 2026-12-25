@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.ui.today
 
+import com.abhinavxt.newsforge.ui.components.NfPullToRefresh
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -98,183 +99,185 @@ fun TodayScreen(
             )
         },
     ) { padding ->
-        LazyColumn(
-            Modifier.padding(padding).fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 24.dp),
-        ) {
-            item(key = "mood") { MoodCard(state) }
-            extraItems()
-            pulseItems(state)
+        NfPullToRefresh(state.refreshing, onRefresh, Modifier.padding(padding)) {
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 24.dp),
+            ) {
+                item(key = "mood") { MoodCard(state) }
+                extraItems()
+                pulseItems(state)
 
-            item(key = "journal") {
-                NfCard(
-                    modifier = Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp),
-                    onClick = onOpenJournal,
-                    contentPadding = PaddingValues(14.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Trade journal", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            val best = state.setupStats.firstOrNull()
-                            Text(
-                                buildString {
-                                    append("${state.openTrades} open")
-                                    best?.let {
-                                        append(" · ${it.setup}: ${it.trades} trades, ")
-                                        append("%.0f%% wins, %+.2fR avg".format(Locale.US, it.winRate * 100, it.averageR))
-                                    }
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Chalk500,
-                            )
+                item(key = "journal") {
+                    NfCard(
+                        modifier = Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp),
+                        onClick = onOpenJournal,
+                        contentPadding = PaddingValues(14.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Trade journal", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                val best = state.setupStats.firstOrNull()
+                                Text(
+                                    buildString {
+                                        append("${state.openTrades} open")
+                                        best?.let {
+                                            append(" · ${it.setup}: ${it.trades} trades, ")
+                                            append("%.0f%% wins, %+.2fR avg".format(Locale.US, it.winRate * 100, it.averageR))
+                                        }
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Chalk500,
+                                )
+                            }
+                            Text("›", style = MaterialTheme.typography.titleLarge, color = Chalk500)
                         }
-                        Text("›", style = MaterialTheme.typography.titleLarge, color = Chalk500)
                     }
                 }
-            }
 
-            // Pre-open gappers.
-            val gappers = state.gappers
-            item(key = "gap-title") {
-                SectionTitle(
-                    "Pre-open gaps",
-                    count = gappers.size,
-                    trailing = state.preOpen?.stampedAt?.let { { Text(it, style = MaterialTheme.typography.labelSmall, color = Chalk500) } },
-                )
-            }
-            if (gappers.isEmpty()) {
-                item(key = "gap-empty") {
-                    Note(
-                        if (state.preOpen == null) {
-                            "The pre-open auction runs 09:00–09:08. Its gaps show here from then."
-                        } else {
-                            "No F&O stock is gapping 2 % or more."
-                        }
+                // Pre-open gappers.
+                val gappers = state.gappers
+                item(key = "gap-title") {
+                    SectionTitle(
+                        "Pre-open gaps",
+                        count = gappers.size,
+                        trailing = state.preOpen?.stampedAt?.let { { Text(it, style = MaterialTheme.typography.labelSmall, color = Chalk500) } },
                     )
                 }
-            } else {
-                item(key = "gap-strip") {
-                    state.preOpen?.let { snap ->
-                        StatStrip(
-                            listOf(
-                                Stat("Gap up", gappers.count { it.row.gapPercent > 0 }.toString(), color = QuoteUp),
-                                Stat("Gap down", gappers.count { it.row.gapPercent < 0 }.toString(), color = QuoteDown),
-                                Stat("On news", gappers.count { it.headline != null }.toString()),
-                                Stat("Adv / dec", "${snap.advances} / ${snap.declines}"),
-                            ),
-                            Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp),
+                if (gappers.isEmpty()) {
+                    item(key = "gap-empty") {
+                        Note(
+                            if (state.preOpen == null) {
+                                "The pre-open auction runs 09:00–09:08. Its gaps show here from then."
+                            } else {
+                                "No F&O stock is gapping 2 % or more."
+                            }
+                        )
+                    }
+                } else {
+                    item(key = "gap-strip") {
+                        state.preOpen?.let { snap ->
+                            StatStrip(
+                                listOf(
+                                    Stat("Gap up", gappers.count { it.row.gapPercent > 0 }.toString(), color = QuoteUp),
+                                    Stat("Gap down", gappers.count { it.row.gapPercent < 0 }.toString(), color = QuoteDown),
+                                    Stat("On news", gappers.count { it.headline != null }.toString()),
+                                    Stat("Adv / dec", "${snap.advances} / ${snap.declines}"),
+                                ),
+                                Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp),
+                            )
+                        }
+                    }
+                    val shown = if (showAllGappers) gappers else gappers.take(8)
+                    items(shown, key = { "gap-${it.row.symbol}" }) { gapper -> GapperRow(gapper) { onOpenSymbol(gapper.row.symbol) } }
+                    if (gappers.size > 8) {
+                        item(key = "gap-more") {
+                            TextButton(
+                                onClick = { showAllGappers = !showAllGappers },
+                                modifier = Modifier.padding(horizontal = ScreenGutter),
+                            ) { Text(if (showAllGappers) "Show fewer" else "Show all ${gappers.size}") }
+                        }
+                    }
+                }
+
+                // Your list, live.
+                if (state.live.isNotEmpty()) {
+                    item(key = "live-title") { SectionTitle("Your list now", count = state.live.size) }
+                    item(key = "live-note") {
+                        Note("Busiest first. VWAP side, volume against normal and the order book, from the exchange.")
+                    }
+                    items(state.live.take(15), key = { "live-${it.symbol}" }) { row -> LiveLine(row) { onOpenSymbol(row.symbol) } }
+                }
+
+                // Game plan.
+                item(key = "plan-title") { SectionTitle("Game plan", count = state.plans.size) }
+                if (state.plans.isEmpty()) {
+                    item(key = "plan-empty") { Note("Follow a few stocks to get their levels and warnings here each morning.") }
+                }
+                items(state.plans, key = { "plan-${it.symbol}" }) { card -> PlanCard(card) { onOpenSymbol(card.symbol) } }
+
+                // Leaders and laggards.
+                state.movers?.takeIf { it.leaders.isNotEmpty() }?.let { movers ->
+                    item(key = "lead-title") {
+                        SectionTitle(
+                            "Against ${movers.index}",
+                            trailing = movers.indexChangePercent?.let { { Delta(it) } },
+                        )
+                    }
+                    item(key = "lead-tabs") {
+                        ChipStrip {
+                            NfChip("Leaders", selected = leaderTab, onClick = { leaderTab = true }, accent = QuoteUp)
+                            NfChip("Laggards", selected = !leaderTab, onClick = { leaderTab = false }, accent = QuoteDown)
+                        }
+                    }
+                    val list = if (leaderTab) movers.leaders else movers.laggards
+                    items(list, key = { "lead-${it.symbol}" }) { mover ->
+                        SymbolLine(
+                            symbol = mover.symbol,
+                            middle = movers.relative(mover)?.let { "%+.1f pts".format(Locale.US, it) },
+                            middleColor = if ((movers.relative(mover) ?: 0.0) >= 0) QuoteUp else QuoteDown,
+                            change = mover.changePercent,
+                            onClick = { onOpenSymbol(mover.symbol) },
                         )
                     }
                 }
-                val shown = if (showAllGappers) gappers else gappers.take(8)
-                items(shown, key = { "gap-${it.row.symbol}" }) { gapper -> GapperRow(gapper) { onOpenSymbol(gapper.row.symbol) } }
-                if (gappers.size > 8) {
-                    item(key = "gap-more") {
-                        TextButton(
-                            onClick = { showAllGappers = !showAllGappers },
-                            modifier = Modifier.padding(horizontal = ScreenGutter),
-                        ) { Text(if (showAllGappers) "Show fewer" else "Show all ${gappers.size}") }
+
+                // The exchange's lists, futures open interest and positioning.
+                exchangeItems(state, onOpenSymbol)
+
+                // Delivery.
+                if (state.delivery.isNotEmpty()) {
+                    item(key = "del-title") {
+                        SectionTitle(
+                            "Delivery, your list",
+                            trailing = state.deliveryDate?.let { { Text(it, style = MaterialTheme.typography.labelSmall, color = Chalk500) } },
+                        )
+                    }
+                    item(key = "del-note") {
+                        Note("Share of the last session's volume taken as delivery. High delivery on an up day is buying meant to be held.")
+                    }
+                    items(state.delivery.take(12), key = { "del-${it.symbol}" }) { row ->
+                        SymbolLine(
+                            symbol = row.symbol,
+                            middle = "%.0f%% delivered".format(Locale.US, row.deliveryPercent),
+                            middleColor = if (row.deliveryPercent >= 60 && (row.changePercent ?: 0.0) > 0) QuoteUp else Chalk500,
+                            change = row.changePercent,
+                            onClick = { onOpenSymbol(row.symbol) },
+                        )
                     }
                 }
-            }
 
-            // Your list, live.
-            if (state.live.isNotEmpty()) {
-                item(key = "live-title") { SectionTitle("Your list now", count = state.live.size) }
-                item(key = "live-note") {
-                    Note("Busiest first. VWAP side, volume against normal and the order book, from the exchange.")
+                // Block deals.
+                item(key = "block-title") { SectionTitle("Block deals today", count = state.blockDeals.size) }
+                if (state.blockDeals.isEmpty()) {
+                    item(key = "block-empty") { Note("None reported. The block windows are 08:45–09:00 and 14:05–14:20.") }
                 }
-                items(state.live.take(15), key = { "live-${it.symbol}" }) { row -> LiveLine(row) { onOpenSymbol(row.symbol) } }
-            }
-
-            // Game plan.
-            item(key = "plan-title") { SectionTitle("Game plan", count = state.plans.size) }
-            if (state.plans.isEmpty()) {
-                item(key = "plan-empty") { Note("Follow a few stocks to get their levels and warnings here each morning.") }
-            }
-            items(state.plans, key = { "plan-${it.symbol}" }) { card -> PlanCard(card) { onOpenSymbol(card.symbol) } }
-
-            // Leaders and laggards.
-            state.movers?.takeIf { it.leaders.isNotEmpty() }?.let { movers ->
-                item(key = "lead-title") {
-                    SectionTitle(
-                        "Against ${movers.index}",
-                        trailing = movers.indexChangePercent?.let { { Delta(it) } },
+                items(state.blockDeals.take(10)) { deal ->
+                    SymbolLine(
+                        symbol = deal.symbol,
+                        middle = "₹%,.1f cr".format(Locale.US, deal.valueRupees / 1e7),
+                        change = deal.changePercent,
+                        onClick = { onOpenSymbol(deal.symbol) },
                     )
                 }
-                item(key = "lead-tabs") {
-                    ChipStrip {
-                        NfChip("Leaders", selected = leaderTab, onClick = { leaderTab = true }, accent = QuoteUp)
-                        NfChip("Laggards", selected = !leaderTab, onClick = { leaderTab = false }, accent = QuoteDown)
+
+                // Bulk and block deals from the daily files.
+                dealItems(state, onOpenSymbol)
+
+                // Settings.
+                item(key = "set-title") { SectionTitle("Trading settings") }
+                item(key = "settings") {
+                    Column(Modifier.padding(horizontal = ScreenGutter)) {
+                        SettingRow("Risk per trade", "₹%,.0f".format(Locale.US, state.settings.riskRupees)) { editing = "risk" }
+                        SettingRow(
+                            "Capital per trade",
+                            if (state.settings.maxCapital > 0) "₹%,.0f".format(Locale.US, state.settings.maxCapital) else "No cap",
+                        ) { editing = "capital" }
+                        SwitchRow("Pre-open gap alert", state.settings.preOpenAlert, onSetPreOpenAlert)
+                        SwitchRow("Opening-range breakouts", state.settings.rangeBreakAlerts, onSetRangeBreakAlerts)
+                        SwitchRow("Live scan alerts", state.settings.liveScanAlerts, onSetLiveScanAlerts)
+                        Note("Live alerts cover followed stocks while the market watch runs. Without the desk, range breaks use the exchange's price line and skip the volume check.")
                     }
-                }
-                val list = if (leaderTab) movers.leaders else movers.laggards
-                items(list, key = { "lead-${it.symbol}" }) { mover ->
-                    SymbolLine(
-                        symbol = mover.symbol,
-                        middle = movers.relative(mover)?.let { "%+.1f pts".format(Locale.US, it) },
-                        middleColor = if ((movers.relative(mover) ?: 0.0) >= 0) QuoteUp else QuoteDown,
-                        change = mover.changePercent,
-                        onClick = { onOpenSymbol(mover.symbol) },
-                    )
-                }
-            }
-
-            // The exchange's lists, futures open interest and positioning.
-            exchangeItems(state, onOpenSymbol)
-
-            // Delivery.
-            if (state.delivery.isNotEmpty()) {
-                item(key = "del-title") {
-                    SectionTitle(
-                        "Delivery, your list",
-                        trailing = state.deliveryDate?.let { { Text(it, style = MaterialTheme.typography.labelSmall, color = Chalk500) } },
-                    )
-                }
-                item(key = "del-note") {
-                    Note("Share of the last session's volume taken as delivery. High delivery on an up day is buying meant to be held.")
-                }
-                items(state.delivery.take(12), key = { "del-${it.symbol}" }) { row ->
-                    SymbolLine(
-                        symbol = row.symbol,
-                        middle = "%.0f%% delivered".format(Locale.US, row.deliveryPercent),
-                        middleColor = if (row.deliveryPercent >= 60 && (row.changePercent ?: 0.0) > 0) QuoteUp else Chalk500,
-                        change = row.changePercent,
-                        onClick = { onOpenSymbol(row.symbol) },
-                    )
-                }
-            }
-
-            // Block deals.
-            item(key = "block-title") { SectionTitle("Block deals today", count = state.blockDeals.size) }
-            if (state.blockDeals.isEmpty()) {
-                item(key = "block-empty") { Note("None reported. The block windows are 08:45–09:00 and 14:05–14:20.") }
-            }
-            items(state.blockDeals.take(10)) { deal ->
-                SymbolLine(
-                    symbol = deal.symbol,
-                    middle = "₹%,.1f cr".format(Locale.US, deal.valueRupees / 1e7),
-                    change = deal.changePercent,
-                    onClick = { onOpenSymbol(deal.symbol) },
-                )
-            }
-
-            // Bulk and block deals from the daily files.
-            dealItems(state, onOpenSymbol)
-
-            // Settings.
-            item(key = "set-title") { SectionTitle("Trading settings") }
-            item(key = "settings") {
-                Column(Modifier.padding(horizontal = ScreenGutter)) {
-                    SettingRow("Risk per trade", "₹%,.0f".format(Locale.US, state.settings.riskRupees)) { editing = "risk" }
-                    SettingRow(
-                        "Capital per trade",
-                        if (state.settings.maxCapital > 0) "₹%,.0f".format(Locale.US, state.settings.maxCapital) else "No cap",
-                    ) { editing = "capital" }
-                    SwitchRow("Pre-open gap alert", state.settings.preOpenAlert, onSetPreOpenAlert)
-                    SwitchRow("Opening-range breakouts", state.settings.rangeBreakAlerts, onSetRangeBreakAlerts)
-                    SwitchRow("Live scan alerts", state.settings.liveScanAlerts, onSetLiveScanAlerts)
-                    Note("Live alerts cover followed stocks while the market watch runs. Without the desk, range breaks use the exchange's price line and skip the volume check.")
                 }
             }
         }

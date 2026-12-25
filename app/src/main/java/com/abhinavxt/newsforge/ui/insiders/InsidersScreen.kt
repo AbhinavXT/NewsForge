@@ -1,5 +1,7 @@
 package com.abhinavxt.newsforge.ui.insiders
 
+import com.abhinavxt.newsforge.ui.components.PullFill
+import com.abhinavxt.newsforge.ui.components.NfPullToRefresh
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -9,7 +11,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -144,19 +145,20 @@ fun InsidersScreen(
                     onBack = onBack,
                     actions = { IconCircleButton(R.drawable.ic_refresh, "Refresh", onClick = onRefresh) },
                 )
-                if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
             }
         },
     ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize()) {
-            ChipStrip {
-                for (t in InsiderTab.entries) NfChip(t.label, selected = state.tab == t, onClick = { onSetTab(t) })
-            }
-            when (state.tab) {
-                InsiderTab.TRADES -> TradesList(book, state.followed.isEmpty(), onOpenSymbol, onOpenLink)
-                InsiderTab.SAST -> SastList(book, state.followed, state.allMarket, onToggleAllMarket, onOpenSymbol, onOpenLink)
-                InsiderTab.ACTIONS -> ActionsList(state.actions, state.followed, onOpenSymbol)
-                InsiderTab.PLEDGES -> PledgeList(book, onOpenSymbol)
+        NfPullToRefresh(state.loading, onRefresh, Modifier.padding(padding)) {
+            Column(Modifier.fillMaxSize()) {
+                ChipStrip {
+                    for (t in InsiderTab.entries) NfChip(t.label, selected = state.tab == t, onClick = { onSetTab(t) })
+                }
+                when (state.tab) {
+                    InsiderTab.TRADES -> TradesList(book, state.followed.isEmpty(), onOpenSymbol, onOpenLink)
+                    InsiderTab.SAST -> SastList(book, state.followed, state.allMarket, onToggleAllMarket, onOpenSymbol, onOpenLink)
+                    InsiderTab.ACTIONS -> ActionsList(state.actions, state.followed, onOpenSymbol)
+                    InsiderTab.PLEDGES -> PledgeList(book, onOpenSymbol)
+                }
             }
         }
     }
@@ -166,11 +168,13 @@ fun InsidersScreen(
 private fun TradesList(book: InsiderBook?, noneFollowed: Boolean, onOpenSymbol: (String) -> Unit, onOpenLink: (String) -> Unit) {
     val trades = book?.trades.orEmpty()
     if (trades.isEmpty() && book?.unread.isNullOrEmpty()) {
-        EmptyState(
-            icon = R.drawable.ic_research,
-            title = if (noneFollowed) "Nothing followed yet" else "No insider trades in 90 days",
-            body = "Insider trades are filed with NSE within two trading days. Promoters buying in the open market is the one worth noticing.",
-        )
+        PullFill {
+            EmptyState(
+                icon = R.drawable.ic_research,
+                title = if (noneFollowed) "Nothing followed yet" else "No insider trades in 90 days",
+                body = "Insider trades are filed with NSE within two trading days. Promoters buying in the open market is the one worth noticing.",
+            )
+        }
         return
     }
     val net = trades.filter { it.promoter && it.buy != null && it.valueRupees != null }
@@ -321,7 +325,7 @@ internal fun SastCard(d: SastDeal, onOpenSymbol: (String) -> Unit, onOpenLink: (
 private fun ActionsList(actions: List<UpcomingEvent>, followed: Set<String>, onOpenSymbol: (String) -> Unit) {
     val sorted = actions.sortedWith(compareByDescending<UpcomingEvent> { it.symbol.uppercase(Locale.US) in followed }.thenBy { it.dateMillis })
     if (sorted.isEmpty()) {
-        EmptyState(icon = R.drawable.ic_calendar, title = "No corporate actions ahead", body = "Dividends, splits, bonuses and buybacks arrive from NSE's corporate-actions feed.")
+        PullFill { EmptyState(icon = R.drawable.ic_calendar, title = "No corporate actions ahead", body = "Dividends, splits, bonuses and buybacks arrive from NSE's corporate-actions feed.") }
         return
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -350,7 +354,7 @@ private fun ActionsList(actions: List<UpcomingEvent>, followed: Set<String>, onO
 private fun PledgeList(book: InsiderBook?, onOpenSymbol: (String) -> Unit) {
     val rows = book?.pledges.orEmpty().entries.sortedByDescending { it.value.pledgedPercent ?: 0.0 }
     if (rows.isEmpty()) {
-        EmptyState(icon = R.drawable.ic_research, title = "No pledge data", body = "Follow stocks to see how much of their promoters' holding is pledged.")
+        PullFill { EmptyState(icon = R.drawable.ic_research, title = "No pledge data", body = "Follow stocks to see how much of their promoters' holding is pledged.") }
         return
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {

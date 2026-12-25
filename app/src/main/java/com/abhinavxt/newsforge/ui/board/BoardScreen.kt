@@ -1,5 +1,7 @@
 package com.abhinavxt.newsforge.ui.board
 
+import com.abhinavxt.newsforge.ui.components.PullFill
+import com.abhinavxt.newsforge.ui.components.NfPullToRefresh
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,12 +16,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -99,27 +99,20 @@ fun BoardScreen(
                 subtitle = board?.let { builtLabel(it, state.nowMillis) } ?: "F&O order blocks & liquidity",
                 onBack = onBack,
                 actions = {
-                    if (state.requesting) {
-                        Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    } else if (state.configured) {
+                    if (state.configured) {
                         IconCircleButton(
                             icon = R.drawable.ic_refresh,
                             contentDescription = "Ask the desk for a fresh board",
                             onClick = onRefresh,
+                            enabled = !state.requesting,
                         )
                     }
                 },
             )
         },
     ) { padding ->
-        when {
-            !state.configured -> EmptyState(
+        if (!state.configured) {
+            EmptyState(
                 icon = R.drawable.ic_board,
                 title = "The board comes from your desk",
                 body = "Connect the TickerForge bridge and the desk will send its F&O " +
@@ -128,22 +121,23 @@ fun BoardScreen(
                 onAction = onOpenSettings,
                 modifier = Modifier.padding(padding),
             )
-
-            board == null -> EmptyState(
-                icon = R.drawable.ic_board,
-                title = if (state.requesting) "Asking the desk…" else "No board yet",
-                body = state.error ?: "The desk builds it from the F&O list. It needs a Kite " +
-                    "session on the desk and a TickerForge that knows /board nf.",
-                actionLabel = if (state.requesting) null else "Ask the desk",
-                onAction = onRefresh,
-                modifier = Modifier.padding(padding),
-            )
-
-            else -> {
+        } else NfPullToRefresh(state.requesting, onRefresh, Modifier.padding(padding)) {
+            if (board == null) {
+                PullFill {
+                    EmptyState(
+                        icon = R.drawable.ic_board,
+                        title = if (state.requesting) "Asking the desk…" else "No board yet",
+                        body = state.error ?: "The desk builds it from the F&O list. It needs a Kite " +
+                            "session on the desk and a TickerForge that knows /board nf.",
+                        actionLabel = if (state.requesting) null else "Ask the desk",
+                        onAction = onRefresh,
+                    )
+                }
+            } else {
                 val side = if (sideIndex == 0) BoardSide.BULL else BoardSide.BEAR
                 val rows = board.rows(side)
                 LazyColumn(
-                    Modifier.padding(padding).fillMaxSize(),
+                    Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = 20.dp),
                 ) {
                     state.error?.let { message ->

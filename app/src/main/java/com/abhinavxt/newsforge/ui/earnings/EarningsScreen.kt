@@ -1,5 +1,7 @@
 package com.abhinavxt.newsforge.ui.earnings
 
+import com.abhinavxt.newsforge.ui.components.PullFill
+import com.abhinavxt.newsforge.ui.components.NfPullToRefresh
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -9,7 +11,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -181,36 +182,38 @@ fun EarningsScreen(
                     onBack = onBack,
                     actions = { IconCircleButton(R.drawable.ic_refresh, "Refresh", onClick = onRefresh) },
                 )
-                if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
             }
         },
     ) { padding ->
-        if (!state.loading && state.upcoming.isEmpty() && state.reported.isEmpty()) {
-            EmptyState(
-                icon = R.drawable.ic_calendar,
-                title = "No results on the calendar",
-                body = "Results dates come from NSE's board-meeting filings and fill in as companies announce them.",
-                modifier = Modifier.padding(padding),
-            )
-            return@Scaffold
-        }
-        LazyColumn(Modifier.padding(padding).fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-            item(key = "up-title") { SectionTitle("Coming up", count = state.upcoming.size) }
-            item(key = "up-note") {
-                Text(
-                    "Typical move is the average size of the first session's move after past results, either way. Size positions held over the date for it.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Chalk500,
-                    modifier = Modifier.padding(horizontal = ScreenGutter, vertical = 2.dp),
-                )
+        NfPullToRefresh(state.loading, onRefresh, Modifier.padding(padding)) {
+            if (!state.loading && state.upcoming.isEmpty() && state.reported.isEmpty()) {
+                PullFill {
+                    EmptyState(
+                        icon = R.drawable.ic_calendar,
+                        title = "No results on the calendar",
+                        body = "Results dates come from NSE's board-meeting filings and fill in as companies announce them.",
+                    )
+                }
+                return@NfPullToRefresh
             }
-            items(state.upcoming, key = { "up-${it.symbol}" }) { row -> UpcomingCard(row, state.nowMillis, onOpenSymbol) }
-            // Below the calendar, which is fixed while this list grows as stories arrive:
-            // inserting above would push the screen down under the reader's thumb.
-            if (state.reported.isNotEmpty()) {
-                item(key = "rep-title") { SectionTitle("Just reported", count = state.reported.size) }
-                item(key = "rep-table") { table(state.reported) }
-                items(state.reported, key = { "rep-${it.symbol}" }) { r -> ReportedCard(r, onOpenSymbol, onOpenLink) }
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+                item(key = "up-title") { SectionTitle("Coming up", count = state.upcoming.size) }
+                item(key = "up-note") {
+                    Text(
+                        "Typical move is the average size of the first session's move after past results, either way. Size positions held over the date for it.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Chalk500,
+                        modifier = Modifier.padding(horizontal = ScreenGutter, vertical = 2.dp),
+                    )
+                }
+                items(state.upcoming, key = { "up-${it.symbol}" }) { row -> UpcomingCard(row, state.nowMillis, onOpenSymbol) }
+                // Below the calendar, which is fixed while this list grows as stories arrive:
+                // inserting above would push the screen down under the reader's thumb.
+                if (state.reported.isNotEmpty()) {
+                    item(key = "rep-title") { SectionTitle("Just reported", count = state.reported.size) }
+                    item(key = "rep-table") { table(state.reported) }
+                    items(state.reported, key = { "rep-${it.symbol}" }) { r -> ReportedCard(r, onOpenSymbol, onOpenLink) }
+                }
             }
         }
     }

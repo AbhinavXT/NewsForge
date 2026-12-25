@@ -62,4 +62,12 @@ class RelativeTimeTest {
         assertEquals("just now", RelativeTime.ago(now, now))
         assertEquals(false, RelativeTime.ago(now - 30 * 3_600_000, now).endsWith("ago"))
     }
+
+    @Test
+    fun updatedLineAges() {
+        assertEquals("Updated just now", RelativeTime.updated(now, now))
+        // Fetched after the label last read the clock.
+        assertEquals("Updated just now", RelativeTime.updated(now + 20_000, now))
+        assertEquals("Updated 5m ago", RelativeTime.updated(now - 5 * minute, now))
+    }
 }

@@ -117,6 +117,8 @@ class MorningBriefRepository(
         val globalJob = async { guard { extras.refreshGlobal() }.orEmpty() }
         val rows = guard { market.indexRows(INDEX) }.orEmpty()
         val movers = MarketMoversBuilder.all(rows, INDEX).associateBy { it.symbol }
+        // NSE did not answer: today's brief with prices beats a newer one without them.
+        if (movers.isEmpty()) state.value?.takeIf { b -> b.day == tradingDay(now) && b.focus.any { it.change != null } }?.let { return@coroutineScope it }
 
         val followed = guard { news.watchlistSymbols().keys }.orEmpty()
         val held = holdings.symbols()

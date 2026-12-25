@@ -1,5 +1,8 @@
 package com.abhinavxt.newsforge.ui.scan
 
+import com.abhinavxt.newsforge.ui.components.UpdatedAgo
+import com.abhinavxt.newsforge.ui.components.PullFill
+import com.abhinavxt.newsforge.ui.components.NfPullToRefresh
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
@@ -9,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -79,6 +81,8 @@ data class SwingsUiState(
     /** Already up hard off today's low. */
     val running: List<Mover> = emptyList(),
     val swingers: List<Swinger> = emptyList(),
+    /** When the prices above were fetched. */
+    val atMillis: Long? = null,
 )
 
 class SwingsViewModel(private val app: AppContainer, private val clock: () -> Long = System::currentTimeMillis) : ViewModel() {
@@ -116,7 +120,7 @@ class SwingsViewModel(private val app: AppContainer, private val clock: () -> Lo
             ))
         }
         val running = all.filter { m -> (offLow(m) ?: 0.0) >= DaySwings.RUN_PERCENT && (m.placeInDay ?: 0.0) >= 0.5 }.sortedByDescending { offLow(it) }.take(MAX_RUNNING)
-        mutable.update { it.copy(falls = falls, running = running) }
+        mutable.update { it.copy(falls = falls, running = running, atMillis = clock()) }
 
         val gate = Semaphore(PARALLEL)
         // News first: it is what the reader came for, and each answer shows as it lands.
@@ -195,33 +199,35 @@ fun SwingsScreen(
             )
         },
     ) { padding ->
-        if (state.failed) {
-            EmptyState(R.drawable.ic_chart, "NSE did not answer", Modifier.padding(padding), body = "Check the connection and try again.", actionLabel = "Try again", onAction = onRefresh)
-            return@Scaffold
-        }
-        LazyColumn(Modifier.padding(padding).fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
-            if (state.loading) item(key = "loading") { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = ScreenGutter)) }
-            item(key = "falls-title") { SectionTitle("Fell hard, and why", count = state.falls.size, accent = QuoteDown) }
-            if (state.falls.isEmpty() && !state.loading) item(key = "no-falls") { Note("Nothing in the Nifty 500 fell 4% or more.") }
-            items(state.falls, key = { "fall-" + it.mover.symbol }) { FallCard(it, onOpenResearch, onOpenLink) }
-            if (state.running.isNotEmpty()) {
-                item(key = "running-title") { SectionTitle("Running off the low", count = state.running.size, accent = QuoteUp) }
-                item(key = "running-note") { Note("Up 5% or more from the day's low and still in the upper half of the range.") }
-                items(state.running, key = { "run-" + it.symbol }) { m ->
-                    StockCard(m, onOpenResearch) { Note2("₹%,.0f → ₹%,.0f, %+.1f%% off the low".format(Locale.US, m.dayLow, m.last, offLow(m))) }
+        NfPullToRefresh(state.loading, onRefresh, Modifier.padding(padding)) {
+            if (state.failed) {
+                PullFill { EmptyState(R.drawable.ic_chart, "NSE did not answer", body = "Check the connection and try again.", actionLabel = "Try again", onAction = onRefresh) }
+                return@NfPullToRefresh
+            }
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
+                state.atMillis?.let { item(key = "updated") { UpdatedAgo(it) } }
+                item(key = "falls-title") { SectionTitle("Fell hard, and why", count = state.falls.size, accent = QuoteDown) }
+                if (state.falls.isEmpty() && !state.loading) item(key = "no-falls") { Note("Nothing in the Nifty 500 fell 4% or more.") }
+                items(state.falls, key = { "fall-" + it.mover.symbol }) { FallCard(it, onOpenResearch, onOpenLink) }
+                if (state.running.isNotEmpty()) {
+                    item(key = "running-title") { SectionTitle("Running off the low", count = state.running.size, accent = QuoteUp) }
+                    item(key = "running-note") { Note("Up 5% or more from the day's low and still in the upper half of the range.") }
+                    items(state.running, key = { "run-" + it.symbol }) { m ->
+                        StockCard(m, onOpenResearch) { Note2("₹%,.0f → ₹%,.0f, %+.1f%% off the low".format(Locale.US, m.dayLow, m.last, offLow(m))) }
+                    }
                 }
-            }
-            item(key = "swing-title") { SectionTitle("Could swing 5% next session", count = state.swingers.size, accent = Accent) }
-            item(key = "swing-note") {
-                Note("Stocks that move this much most often, with the chance of a 5% run from low to high in one day. An average stock's is 3%. It says how far, not which way first.")
-            }
-            items(state.swingers, key = { "swing-" + it.mover.symbol }) { s ->
-                StockCard(s.mover, onOpenResearch, "${percent(s.chance)} chance") {
-                    Note2("Usual day's range %.1f%% · ran 5%% on %d of the last %d sessions".format(Locale.US, s.averageRange, s.runDays, s.sessions))
+                item(key = "swing-title") { SectionTitle("Could swing 5% next session", count = state.swingers.size, accent = Accent) }
+                item(key = "swing-note") {
+                    Note("Stocks that move this much most often, with the chance of a 5% run from low to high in one day. An average stock's is 3%. It says how far, not which way first.")
                 }
-            }
-            item(key = "method") {
-                Note("Chances are measured from 151 NSE stocks over the two years to December 2026, and checked on months they were not fitted to. They are odds, not advice: most of these will not bounce or run.")
+                items(state.swingers, key = { "swing-" + it.mover.symbol }) { s ->
+                    StockCard(s.mover, onOpenResearch, "${percent(s.chance)} chance") {
+                        Note2("Usual day's range %.1f%% · ran 5%% on %d of the last %d sessions".format(Locale.US, s.averageRange, s.runDays, s.sessions))
+                    }
+                }
+                item(key = "method") {
+                    Note("Chances are measured from 151 NSE stocks over the two years to December 2026, and checked on months they were not fitted to. They are odds, not advice: most of these will not bounce or run.")
+                }
             }
         }
     }

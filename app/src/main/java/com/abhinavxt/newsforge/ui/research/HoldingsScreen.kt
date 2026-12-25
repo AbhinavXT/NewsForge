@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.ui.research
 
+import com.abhinavxt.newsforge.ui.components.NfPullToRefresh
 import com.abhinavxt.newsforge.ui.components.UndoHost
 import com.abhinavxt.newsforge.ui.components.rememberUndo
 import androidx.compose.foundation.clickable
@@ -17,7 +18,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -238,55 +238,56 @@ fun HoldingsScreen(
             )
         },
     ) { padding ->
-        LazyColumn(Modifier.padding(padding).fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
-            links?.let { item("links") { ChipStrip(content = it) } }
-            item("horizon") {
-                SegmentedControl(
-                    options = Horizon.entries.map { it.label },
-                    selectedIndex = state.horizon.ordinal,
-                    onSelect = { vm.setHorizon(Horizon.entries[it]) },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 6.dp),
-                )
-            }
-            if (state.running) item("loading") { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 6.dp)) }
-            if (state.views.isEmpty() && !state.running) {
-                item("empty") {
-                    EmptyState(
-                        icon = R.drawable.ic_bookmark,
-                        title = "No holdings yet",
-                        body = "Add what you hold (quantity and average price are optional) to see each one's buy strength, " +
-                            "the weakest first, and get a note after the close when one changes band.",
-                        actionLabel = "Add a holding",
-                        onAction = { editing = Holding("") },
+        NfPullToRefresh(state.running, vm::refresh, Modifier.padding(padding)) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
+                links?.let { item("links") { ChipStrip(content = it) } }
+                item("horizon") {
+                    SegmentedControl(
+                        options = Horizon.entries.map { it.label },
+                        selectedIndex = state.horizon.ordinal,
+                        onSelect = { vm.setHorizon(Horizon.entries[it]) },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 6.dp),
                     )
                 }
-            }
-            state.health?.let { h -> item("health") { HealthStrip(h) } }
-            item("alerts") {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = ScreenGutter + 2.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Band-change alerts", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            "After the close, when a holding or followed stock moves up or down a band, and which pillar moved it.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Chalk500,
+                if (state.views.isEmpty() && !state.running) {
+                    item("empty") {
+                        EmptyState(
+                            icon = R.drawable.ic_bookmark,
+                            title = "No holdings yet",
+                            body = "Add what you hold (quantity and average price are optional) to see each one's buy strength, " +
+                                "the weakest first, and get a note after the close when one changes band.",
+                            actionLabel = "Add a holding",
+                            onAction = { editing = Holding("") },
                         )
                     }
-                    Switch(checked = state.alerts, onCheckedChange = vm::setAlerts)
                 }
-            }
-            val weak = state.health?.weakest.orEmpty()
-            if (weak.isNotEmpty()) {
-                item("weak-title") { SectionTitle("Needs a look", count = weak.size, accent = QuoteDown) }
-                items(weak, key = { "w-" + it.symbol }) { v -> HoldingRow(v, onOpenSymbol) { editing = v.holding } }
-            }
-            val rest = state.views.filter { it !in weak }
-            if (rest.isNotEmpty()) {
-                item("all-title") { SectionTitle(if (weak.isEmpty()) "All holdings" else "The rest", count = rest.size) }
-                items(rest, key = { "h-" + it.symbol }) { v -> HoldingRow(v, onOpenSymbol) { editing = v.holding } }
+                state.health?.let { h -> item("health") { HealthStrip(h) } }
+                item("alerts") {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = ScreenGutter + 2.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Band-change alerts", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "After the close, when a holding or followed stock moves up or down a band, and which pillar moved it.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Chalk500,
+                            )
+                        }
+                        Switch(checked = state.alerts, onCheckedChange = vm::setAlerts)
+                    }
+                }
+                val weak = state.health?.weakest.orEmpty()
+                if (weak.isNotEmpty()) {
+                    item("weak-title") { SectionTitle("Needs a look", count = weak.size, accent = QuoteDown) }
+                    items(weak, key = { "w-" + it.symbol }) { v -> HoldingRow(v, onOpenSymbol) { editing = v.holding } }
+                }
+                val rest = state.views.filter { it !in weak }
+                if (rest.isNotEmpty()) {
+                    item("all-title") { SectionTitle(if (weak.isEmpty()) "All holdings" else "The rest", count = rest.size) }
+                    items(rest, key = { "h-" + it.symbol }) { v -> HoldingRow(v, onOpenSymbol) { editing = v.holding } }
+                }
             }
         }
     }

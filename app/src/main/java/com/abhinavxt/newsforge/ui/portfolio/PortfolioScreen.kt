@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.ui.portfolio
 
+import com.abhinavxt.newsforge.ui.components.NfPullToRefresh
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -15,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -156,62 +156,63 @@ fun PortfolioScreen(app: AppContainer, onOpenSymbol: (String) -> Unit, onBack: (
             )
         },
     ) { padding ->
-        LazyColumn(Modifier.padding(padding).fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-            note?.let { n -> item(key = "note") { Text(n, color = Accent, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 4.dp)) } }
-            if (busy && xray == null) item(key = "busy") { LinearProgressIndicator(Modifier.fillMaxWidth().padding(ScreenGutter)) }
-            val x = xray
-            if (x == null && busy) return@LazyColumn
-            if (x == null || (x.stocks.isEmpty() && !busy)) {
-                item(key = "empty") {
-                    NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 6.dp)) {
-                        Text("Nothing to X-ray yet", style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            "Import your broker's tradebook CSV with + (Zerodha Console → Reports → Tradebook, equity, all dates; other brokers' " +
-                                "CSVs with symbol, date, buy/sell, quantity and price columns work too). Or add holdings on the Holdings page for a " +
-                                "concentration and risk read without returns or tax.",
-                            style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(top = 4.dp),
-                        )
+        NfPullToRefresh(busy, { reload++ }, Modifier.padding(padding)) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+                note?.let { n -> item(key = "note") { Text(n, color = Accent, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 4.dp)) } }
+                val x = xray
+                if (x == null && busy) return@LazyColumn
+                if (x == null || (x.stocks.isEmpty() && !busy)) {
+                    item(key = "empty") {
+                        NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 6.dp)) {
+                            Text("Nothing to X-ray yet", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "Import your broker's tradebook CSV with + (Zerodha Console → Reports → Tradebook, equity, all dates; other brokers' " +
+                                    "CSVs with symbol, date, buy/sell, quantity and price columns work too). Or add holdings on the Holdings page for a " +
+                                    "concentration and risk read without returns or tax.",
+                                style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
+                    }
+                    return@LazyColumn
+                }
+                item(key = "returns") { ReturnsCard(x) }
+                if (x.missingPrices.isNotEmpty()) {
+                    item(key = "missing") {
+                        Text("No price yet for ${x.missingPrices.joinToString()}; valued at cost.", style = MaterialTheme.typography.labelSmall, color = Chalk500,
+                            modifier = Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 2.dp))
                     }
                 }
-                return@LazyColumn
-            }
-            item(key = "returns") { ReturnsCard(x) }
-            if (x.missingPrices.isNotEmpty()) {
-                item(key = "missing") {
-                    Text("No price yet for ${x.missingPrices.joinToString()}; valued at cost.", style = MaterialTheme.typography.labelSmall, color = Chalk500,
-                        modifier = Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 2.dp))
+                if (x.adjustments.isNotEmpty()) {
+                    item(key = "adjust") {
+                        Text("Adjusted for splits and bonuses: ${x.adjustments.joinToString()}. Older ones aren't detected.", style = MaterialTheme.typography.labelSmall, color = Chalk500,
+                            modifier = Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 2.dp))
+                    }
                 }
-            }
-            if (x.adjustments.isNotEmpty()) {
-                item(key = "adjust") {
-                    Text("Adjusted for splits and bonuses: ${x.adjustments.joinToString()}. Older ones aren't detected.", style = MaterialTheme.typography.labelSmall, color = Chalk500,
-                        modifier = Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 2.dp))
+                item(key = "conc-title") { SectionTitle("Concentration") }
+                item(key = "conc") { ConcentrationCard(x, onOpenSymbol) }
+                x.risk?.let { r -> item(key = "risk-title") { SectionTitle("Risk, last year") }; item(key = "risk") { RiskCard(r, x.value) } }
+                income?.let { i ->
+                    item(key = "income-title") { SectionTitle("Dividends") }
+                    item(key = "income") { IncomeCard(i, x) }
                 }
-            }
-            item(key = "conc-title") { SectionTitle("Concentration") }
-            item(key = "conc") { ConcentrationCard(x, onOpenSymbol) }
-            x.risk?.let { r -> item(key = "risk-title") { SectionTitle("Risk, last year") }; item(key = "risk") { RiskCard(r, x.value) } }
-            income?.let { i ->
-                item(key = "income-title") { SectionTitle("Dividends") }
-                item(key = "income") { IncomeCard(i, x) }
-            }
-            if (x.fromTradebook) {
-                item(key = "tax-title") { SectionTitle("Capital gains (estimate)") }
-                item(key = "tax") { TaxCard(x.years) }
-                item(key = "harvest-title") { SectionTitle("Tax-loss harvesting", count = x.harvest.size) }
-                if (x.harvest.isEmpty()) {
-                    item(key = "harvest-none") { Text("No open lot is under water.", style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(horizontal = ScreenGutter + 2.dp)) }
+                if (x.fromTradebook) {
+                    item(key = "tax-title") { SectionTitle("Capital gains (estimate)") }
+                    item(key = "tax") { TaxCard(x.years) }
+                    item(key = "harvest-title") { SectionTitle("Tax-loss harvesting", count = x.harvest.size) }
+                    if (x.harvest.isEmpty()) {
+                        item(key = "harvest-none") { Text("No open lot is under water.", style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(horizontal = ScreenGutter + 2.dp)) }
+                    }
+                    // No key: one order filled in parts gives identical lots, and duplicate keys crash.
+                    items(x.harvest.take(12)) { h -> HarvestRow(h, onOpenSymbol) }
+                    item(key = "clear") { TextButton(onClick = { app.portfolioRepository.clear(); note = "Tradebook cleared." }, modifier = Modifier.padding(horizontal = ScreenGutter)) { Text("Clear imported trades") } }
                 }
-                // No key: one order filled in parts gives identical lots, and duplicate keys crash.
-                items(x.harvest.take(12)) { h -> HarvestRow(h, onOpenSymbol) }
-                item(key = "clear") { TextButton(onClick = { app.portfolioRepository.clear(); note = "Tradebook cleared." }, modifier = Modifier.padding(horizontal = ScreenGutter)) { Text("Clear imported trades") } }
-            }
-            item(key = "disclaim") {
-                Text(
-                    "Tax: 20% short-term, 12.5% long-term above ₹1.25 lakh a year, before surcharge and cess; grandfathering and STT ignored. " +
-                        "A wash sale isn't barred in India today, but check with your adviser before selling only to book a loss.",
-                    style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 10.dp),
-                )
+                item(key = "disclaim") {
+                    Text(
+                        "Tax: 20% short-term, 12.5% long-term above ₹1.25 lakh a year, before surcharge and cess; grandfathering and STT ignored. " +
+                            "A wash sale isn't barred in India today, but check with your adviser before selling only to book a loss.",
+                        style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 10.dp),
+                    )
+                }
             }
         }
     }
