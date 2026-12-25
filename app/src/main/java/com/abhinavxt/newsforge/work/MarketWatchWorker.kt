@@ -195,6 +195,7 @@ class MarketWatchWorker(
                 )
                 .setBackoffCriteria(BackoffPolicy.LINEAR, 5, TimeUnit.MINUTES)
                 .build()
+            PauseWatchWorker.schedule(context)
             // REPLACE, not KEEP: the delay is recomputed each time, and keeping a stale
             // one would pin the watch to yesterday's start.
             WorkManager.getInstance(context)
@@ -219,6 +220,7 @@ class MarketWatchWorker(
 
         fun cancel(context: Context) {
             WorkManager.getInstance(context).cancelUniqueWork(UNIQUE_NAME)
+            PauseWatchWorker.cancel(context)
         }
     }
 }
