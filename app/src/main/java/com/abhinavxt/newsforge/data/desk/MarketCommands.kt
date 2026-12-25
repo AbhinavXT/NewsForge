@@ -67,17 +67,18 @@ class MarketCommands(private val app: AppContainer) {
     }
 
     private suspend fun morningBrief(): DeskAnswer {
-        val brief = app.morningBriefRepository.build()
+        val brief = app.morningBriefRepository.build(bounces = false)
             ?: throw DeskProblem("The brief could not be built: nothing could be read.")
         val mood = app.marketDataRepository.moodInputs().value
+        val pricesRead = app.morningBriefRepository.pricesRead
         val missing = listOfNotNull(
-            "the exchange's prices".takeIf { brief.focus.isNotEmpty() && brief.focus.all { it.change == null } },
+            "the exchange's prices".takeIf { !pricesRead },
             "Gift Nifty".takeIf { app.marketDataRepository.overnightCue().value == null },
             "India VIX".takeIf { mood?.vix == null },
             "FII and DII flows".takeIf { mood?.flows.isNullOrEmpty() },
             "world markets".takeIf { app.marketExtrasRepository.globalCues().value.isEmpty() },
         )
-        return MarketAnswers.brief(brief, missing, now())
+        return MarketAnswers.brief(brief, missing, pricesRead, now())
     }
 
     private suspend fun stockBrief(word: String): DeskAnswer = coroutineScope {
@@ -124,34 +125,38 @@ class MarketCommands(private val app: AppContainer) {
             async { part { data.refreshCue() } }
         }
         val now = now()
-        val session = MarketAnswers.sessionOf(now)
-        fun current(at: Long) = MarketAnswers.sessionOf(at) == session
+        fun recent(at: Long) = MarketAnswers.recent(at, now)
         val pulse = data.pulse().value
         val mood = data.moodInputs().value
-        val cue = data.overnightCue().value
-        // Breadth and movers left over from an earlier session say nothing about this one.
-        val breadth = app.quoteRepository.breadth().value?.takeIf { current(it.atMillis) }
-        val movers = app.quoteRepository.movers().value?.takeIf { current(it.takenAtMillis) }
-        if (pulse == null && mood == null && cue == null && breadth == null) {
+        // A live quote: one kept from an earlier read is no cue for this open.
+        val cue = data.overnightCue().value?.takeIf { now - data.cueAtMillis <= MarketAnswers.RECENT_MILLIS }
+        val breadth = app.quoteRepository.breadth().value?.takeIf { recent(it.atMillis) }
+        val movers = app.quoteRepository.movers().value?.takeIf { recent(it.takenAtMillis) }
+        val stats = pulse?.stats?.takeIf { recent(data.statsAtMillis) }
+        val indices = pulse?.indices.orEmpty().takeIf { recent(data.indicesAtMillis) }.orEmpty()
+        val vix = mood?.takeIf { recent(it.atMillis) }
+        // Published once a day, so kept whenever they were read, and dated in the answer.
+        val flows = mood?.flows.orEmpty()
+        if (indices.isEmpty() && stats == null && breadth == null && vix?.vix == null && cue == null && flows.isEmpty()) {
             throw DeskProblem("The exchange's market figures could not be read.")
         }
         val reading = MarketMoods.read(
             MarketMoods.inputs(
-                breadth, pulse?.stats?.takeIf { current(pulse.atMillis) }, movers, cue,
-                mood?.vix, mood?.vixChange, mood?.flows,
+                breadth, stats, movers, cue, vix?.vix, vix?.vixChange, flows,
                 preOpen = MarketClock.phase(now) == MarketPhase.PRE_OPEN,
             ),
         )
         val missing = listOfNotNull(
-            "the indices".takeIf { pulse?.indices.isNullOrEmpty() },
-            "breadth".takeIf { breadth == null && pulse?.stats == null },
-            "India VIX".takeIf { mood?.vix == null },
-            "FII flows".takeIf { mood?.flows.isNullOrEmpty() },
+            "the indices".takeIf { indices.isEmpty() },
+            "exchange-wide breadth".takeIf { stats == null },
+            "a recent index price list".takeIf { breadth == null || movers == null },
+            "India VIX".takeIf { vix?.vix == null },
+            "FII flows".takeIf { flows.isEmpty() },
             "Gift Nifty".takeIf { cue == null },
         )
         return MarketAnswers.market(
-            reading, pulse?.indices.orEmpty(), pulse?.atMillis?.takeIf { pulse.indices.isNotEmpty() },
-            mood?.flows?.firstOrNull { it.category.contains("FII", ignoreCase = true) }?.date, missing, now,
+            reading, indices, data.indicesAtMillis.takeIf { indices.isNotEmpty() },
+            flows.firstOrNull { it.category.contains("FII", ignoreCase = true) }?.date, missing, now,
         )
     }
 

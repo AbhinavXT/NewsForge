@@ -25,8 +25,10 @@ import com.abhinavxt.newsforge.core.quote.SectorBreadth
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.rank.MarketPhase
 import com.abhinavxt.newsforge.core.scan.MarketMovers
+import com.abhinavxt.newsforge.core.scan.MarketMoversBuilder
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -35,6 +37,7 @@ object MarketAnswers {
     private const val MAX_LINES = 12
     private const val MIN_GAP = 1.0
     private const val CALENDAR_DAYS = 14L
+    private val PRE_OPEN = LocalTime.of(9, 0)
 
     private val DATE = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
     private val DAY_DATE = DateTimeFormatter.ofPattern("EEE d MMM", Locale.ENGLISH)
@@ -49,6 +52,15 @@ object MarketAnswers {
     fun sessionOf(millis: Long): LocalDate = when (MarketClock.phase(millis)) {
         MarketPhase.OPEN, MarketPhase.POST_CLOSE -> date(millis)
         else -> date(MarketClock.lastCloseMillis(millis))
+    }
+
+    const val RECENT_MILLIS = 15L * 60 * 1000
+
+    /** Read in the last quarter hour, or, with the market shut, after the close of the session still current. */
+    fun recent(millis: Long, now: Long): Boolean {
+        if (now - millis <= RECENT_MILLIS) return true
+        val session = sessionOf(now)
+        return MarketClock.phase(now) != MarketPhase.OPEN && millis >= MarketClock.closeMillis(session)
     }
 
     /** "as of 14:02" for today's figures, else the session they are from. */
@@ -96,8 +108,10 @@ object MarketAnswers {
                 if (if (long) price > stop else price < stop) return null
                 return "$symbol opens at ${rupees(price)}, through the ${rupees(stop)} stop of your $kind trade."
             }
-            journal.filter { it.open && it.hasStop }.mapNotNull { through("logged", it.symbol, it.long, it.stop) } +
-                paper.filter { it.open && !it.pending }.mapNotNull { t -> t.stop?.let { through("paper", t.symbol, t.long, it) } }
+            // A trade entered after the auction cannot have gapped through its stop.
+            val auction = day.atTime(PRE_OPEN).atZone(MarketClock.ZONE).toInstant().toEpochMilli()
+            journal.filter { it.open && it.hasStop && it.openedAtMillis < auction }.mapNotNull { through("logged", it.symbol, it.long, it.stop) } +
+                paper.filter { it.open && !it.pending && it.openedAtMillis < auction }.mapNotNull { t -> t.stop?.let { through("paper", t.symbol, t.long, it) } }
         }
         val body = if (gappers.isEmpty()) {
             listOf("No F&O stock gaps ${MIN_GAP.toInt()}% or more.")
@@ -115,10 +129,12 @@ object MarketAnswers {
 
     // brief
 
-    fun brief(brief: MorningBrief, missing: List<String>, now: Long): DeskAnswer = answer(
+    fun brief(brief: MorningBrief, missing: List<String>, pricesRead: Boolean, now: Long): DeskAnswer = answer(
         listOf("Brief for ${DATE.format(brief.day)}. Moves: ${stamp(brief.builtAtMillis, now)}.") +
             brief.market +
-            MorningBriefs.lines(brief).ifEmpty { listOf("No stock stands out.") } +
+            MorningBriefs.lines(brief).ifEmpty {
+                listOf(if (pricesRead) "No stock stands out." else "The prices could not be read, so no stock was picked.")
+            } +
             missingLine(missing),
         brief.focus.map { it.symbol },
     )
@@ -211,7 +227,12 @@ object MarketAnswers {
         val lows = movers.newLows.take(5)
         fun list(of: List<com.abhinavxt.newsforge.core.scan.Mover>) = of.joinToString(", ") { "${it.symbol} ${pct(it.changePercent)}" }
         fun names(of: List<com.abhinavxt.newsforge.core.scan.Mover>, all: Int) =
-            if (of.isEmpty()) "none" else of.joinToString(", ") { it.symbol } + if (all > of.size) " and ${all - of.size} more" else ""
+            if (of.isEmpty()) "none" else of.joinToString(", ") { it.symbol } + when {
+                all <= of.size -> ""
+                // The source stops at its own limit, so a full list may have left some out.
+                all >= MarketMoversBuilder.MAX_PER_LIST -> " and at least ${all - of.size} more"
+                else -> " and ${all - of.size} more"
+            }
         return answer(
             listOf(
                 "${movers.index}, ${stamp(movers.takenAtMillis, now)}.",

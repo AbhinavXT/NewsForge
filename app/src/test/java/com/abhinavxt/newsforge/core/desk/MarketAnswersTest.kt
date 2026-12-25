@@ -6,6 +6,9 @@ import com.abhinavxt.newsforge.core.ipo.IpoBoard
 import com.abhinavxt.newsforge.core.ipo.IpoListing
 import com.abhinavxt.newsforge.core.ipo.IpoStatus
 import com.abhinavxt.newsforge.core.market.FlowDay
+import com.abhinavxt.newsforge.core.market.MorningBrief
+import com.abhinavxt.newsforge.core.scan.MarketMovers
+import com.abhinavxt.newsforge.core.scan.Mover
 import com.abhinavxt.newsforge.core.market.PreOpenRow
 import com.abhinavxt.newsforge.core.market.PreOpenSnapshot
 import com.abhinavxt.newsforge.core.plan.JournalEntry
@@ -32,13 +35,50 @@ class MarketAnswersTest {
         null, stamp, 1, 1, now,
     )
 
-    private val trade = JournalEntry(1, "BEL", "", true, 405.0, 398.0, 10, now)
+    private val trade = JournalEntry(1, "BEL", "", true, 405.0, 398.0, 10, millis(23))
 
     @Test
     fun `pre-open names yours and a stop the gap goes through`() {
         val text = MarketAnswers.preOpen(snapshot("24-Dec-2026 09:07:59"), setOf("TCS"), listOf(trade), emptyList(), true, now).text
         assertTrue(text, "Yours: TCS +1.00%" in text)
         assertTrue(text, "through the ₹398.00 stop of your logged trade" in text)
+    }
+
+    @Test
+    fun `a trade entered after the auction is not judged against it`() {
+        val later = trade.copy(openedAtMillis = millis(24, 11))
+        val text = MarketAnswers.preOpen(snapshot("24-Dec-2026 09:07:59"), emptySet(), listOf(later), emptyList(), true, now).text
+        assertFalse(text, "stop of your" in text)
+    }
+
+    @Test
+    fun `figures from hours earlier are not recent`() {
+        assertTrue(MarketAnswers.recent(now - 10 * 60_000, now))
+        assertFalse(MarketAnswers.recent(millis(24, 10), now))
+        // After the close only figures read after it are the session's.
+        assertTrue(MarketAnswers.recent(millis(24, 16), millis(24, 20)))
+        assertFalse(MarketAnswers.recent(millis(24, 11), millis(24, 20)))
+        // Yesterday's, once today's market is open.
+        assertFalse(MarketAnswers.recent(millis(23, 20), now))
+    }
+
+    @Test
+    fun `an empty brief without prices says so`() {
+        val empty = MorningBrief(LocalDate.of(2026, 12, 24), now, emptyList(), emptyList())
+        assertTrue("could not be read" in MarketAnswers.brief(empty, emptyList(), false, now).text)
+        assertTrue("No stock stands out." in MarketAnswers.brief(empty, emptyList(), true, now).text)
+    }
+
+    @Test
+    fun `a list cut at the source says at least`() {
+        val high = Mover("BEL", 1.0, 1.0, null, null, null, null, null)
+        val movers = MarketMovers(
+            "NIFTY 500", now, 500, emptyList(), emptyList(), List(15) { high }, List(7) { high }, emptyList(), emptyList(),
+            leaders = listOf(high), laggards = listOf(high),
+        )
+        val text = MarketAnswers.movers(movers, now).text
+        assertTrue(text, "and at least 10 more" in text)
+        assertTrue(text, "BEL and 2 more" in text)
     }
 
     @Test
