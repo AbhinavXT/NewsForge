@@ -139,8 +139,11 @@ object PaperBook {
     /**
      * Every trade carried forward to the latest quotes: waiting orders filled, trailing stops
      * pulled up, stops and targets closed, intraday positions squared off.
+     *
+     * [wholeDay] says the quotes are finished sessions, so an order filled at the open also
+     * faces that day's range.
      */
-    fun advance(trades: List<PaperTrade>, quotes: Map<String, DeskPayload>, nowMillis: Long): List<PaperTrade> = trades.map { t ->
+    fun advance(trades: List<PaperTrade>, quotes: Map<String, DeskPayload>, nowMillis: Long, wholeDay: Boolean = false): List<PaperTrade> = trades.map { t ->
         val q = quotes[t.symbol]
         val ltp = q?.ltp?.takeIf { it > 0 }
         val stamp = q?.timestampMillis ?: nowMillis
@@ -148,7 +151,11 @@ object PaperBook {
             !t.open || q == null || ltp == null || stamp < t.openedAtMillis -> t
             // A quote read on a shut day is the last session's, which may predate the trade.
             MarketClock.phase(stamp) == MarketPhase.WEEKEND -> t
-            t.pending -> fill(t, q, ltp, stamp)
+            t.pending -> {
+                val filled = fill(t, q, ltp, stamp)
+                // A limit may have filled after the day's low: only a market order is known to be in from the open.
+                if (wholeDay && !filled.pending && t.limit == null) carry(filled, q, ltp, stamp, nowMillis, fromOpen = true) else filled
+            }
             else -> carry(t, q, ltp, stamp, nowMillis)
         }
     }
@@ -170,13 +177,13 @@ object PaperBook {
         return t.copy(pending = false, entry = price, openedAtMillis = stamp, best = price, worst = price)
     }
 
-    private fun carry(t: PaperTrade, q: DeskPayload, ltp: Double, stamp: Long, nowMillis: Long): PaperTrade {
+    private fun carry(t: PaperTrade, q: DeskPayload, ltp: Double, stamp: Long, nowMillis: Long, fromOpen: Boolean = false): PaperTrade {
         val sameDay = istDay(stamp) == istDay(t.openedAtMillis)
         if (t.intraday && !sameDay) {
             // The app slept through the square-off; the close it missed is the nearest price to it.
             return t.copy(exit = slipped(q.previousClose?.takeIf { it > 0 } ?: ltp, buying = !t.long), closedAtMillis = squareOffAt(t.openedAtMillis), exitReason = "Square-off")
         }
-        val ranged = !sameDay && minuteOfDay(stamp) >= OPEN_MINUTE
+        val ranged = fromOpen || (!sameDay && minuteOfDay(stamp) >= OPEN_MINUTE)
         if (ranged && t.sellAfter != null && istDay(stamp) > istDay(t.sellAfter)) {
             return t.copy(exit = slipped(q.dayOpen?.takeIf { it > 0 } ?: ltp, buying = !t.long), closedAtMillis = nowMillis, exitReason = "Strategy sold")
         }
@@ -207,6 +214,22 @@ object PaperBook {
         val stop = t.stop!!
         val open = q.dayOpen?.takeIf { it > 0 } ?: return stop
         return if (t.long) minOf(stop, open) else maxOf(stop, open)
+    }
+
+    /**
+     * [t] after a split or bonus that gave [factor] shares for each one held: more shares at
+     * lower prices, for the same money put in. Shares are whole, so a fraction is dropped and
+     * its cost stays with the rest, which counts against the trade rather than for it.
+     */
+    fun rescaled(t: PaperTrade, factor: Double): PaperTrade {
+        if (factor <= 0 || factor == 1.0) return t
+        // The 1e-9 keeps 3 shares at 4 for 3 from flooring to 3.
+        val shares = (t.quantity * factor + 1e-9).toInt().coerceAtLeast(1)
+        return t.copy(
+            quantity = shares, entry = t.cost / shares, stop = t.stop?.div(factor), target = t.target?.div(factor),
+            limit = t.limit?.div(factor), trail = t.trail?.div(factor), best = t.best?.div(factor), worst = t.worst?.div(factor),
+            firstStop = t.firstStop?.div(factor),
+        )
     }
 
     /** A market order's price: a little worse than the last trade, always. */

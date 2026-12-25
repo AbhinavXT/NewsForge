@@ -142,4 +142,49 @@ class PaperBookTest {
         val full = trade.copy(pending = true, limit = 98.0, trail = 2.0, intraday = true, best = 104.0, worst = 97.0, note = "early", stop = 99.0, firstStop = 95.0)
         assertEquals(listOf(full), PaperBook.decode(PaperBook.encode(1.0, listOf(full))).second)
     }
+    @Test
+    fun wholeDayChecksTheEntryDaysLow() {
+        val order = trade.copy(openedAtMillis = opened + 8 * 3_600_000L, pending = true, target = null)
+        val morning = opened + 86_400_000L
+        val quotes = mapOf("INFY" to quote(101.0, 90.0, 105.0, morning).copy(dayOpen = 100.0))
+        assertTrue(PaperBook.advance(listOf(order), quotes, morning).single().open)
+        val stopped = PaperBook.advance(listOf(order), quotes, morning, wholeDay = true).single()
+        assertEquals("Stop", stopped.exitReason)
+        assertEquals(PaperBook.slipped(95.0, buying = false), stopped.exit!!, 1e-9)
+    }
+
+    @Test
+    fun aRescaledTradeKeepsItsCost() {
+        val split = PaperBook.rescaled(trade.copy(trail = 5.0, best = 104.0), 5.0)
+        assertEquals(50, split.quantity)
+        assertEquals(20.0, split.entry, 1e-9)
+        assertEquals(19.0, split.stop!!, 1e-9)
+        assertEquals(22.0, split.target!!, 1e-9)
+        assertEquals(1.0, split.trail!!, 1e-9)
+        assertEquals(20.8, split.best!!, 1e-9)
+        assertEquals(1000.0, split.cost, 1e-9)
+        // 1 bonus for 2 on 25 shares is 37.5: 37 are kept and the money stays.
+        val bonus = PaperBook.rescaled(trade.copy(quantity = 25), 1.5)
+        assertEquals(37, bonus.quantity)
+        assertEquals(2500.0, bonus.cost, 1e-9)
+    }
+
+    @Test
+    fun chargePartsAddUpToTheTotal() {
+        val held = trade.copy(quantity = 1000, exit = 110.0, closedAtMillis = opened + 2 * 86_400_000L)
+        val parts = PaperCosts.parts(held).toMap()
+        assertEquals(210.0, parts.getValue("Securities transaction tax"), 1e-6)
+        assertEquals(15.34, parts.getValue("Depository fee"), 1e-9)
+        assertEquals(held.charges, parts.values.sum(), 1e-9)
+        assertTrue(PaperCosts.parts(trade).isEmpty())
+    }
+
+    @Test
+    fun toCloseMatchesTheChargeOfTheClosedTrade() {
+        val closed = trade.copy(exit = 110.0, closedAtMillis = opened + 86_400_000L)
+        assertEquals(closed.charges, PaperCosts.toClose(trade, 110.0), 1e-9)
+        // ₹1,25,000 each way: STT 250, stamp 18.75, fees 7.925, GST 1.4265, DP 15.34, halved, plus 5 bp of slippage.
+        assertEquals((250 + 18.75 + 7.925 + 1.4265 + 15.34) / 2 / 125_000 * 10_000 + 5, PaperCosts.sideBps(125_000.0), 1e-6)
+    }
+
 }

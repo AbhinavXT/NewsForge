@@ -116,9 +116,7 @@ data class WalkForward(val windows: List<WalkWindow>, val equity: List<Double>, 
 
         fun run(bars: List<Candle>, strategy: Strategy, params: List<Double>, exits: Exits): WalkForward? {
             if (bars.size < TRAIN + TEST) return null
-            // Every other step: the search runs once per window, on a phone.
-            val axes = strategy.params.zip(params).mapIndexed { i, (p, v) -> if (i < 2) Heatmap.around(p, v).filterIndexed { n, _ -> n % 2 == 1 || n == 0 } else listOf(v) }
-            val tries = axes.fold(listOf(emptyList<Double>())) { all, axis -> all.flatMap { head -> axis.map { head + it } } }.filter { strategy.problem(it) == null }
+            val tries = tries(strategy, params)
             val windows = ArrayList<WalkWindow>()
             val returns = ArrayList<Double>()
             var start = 0
@@ -138,6 +136,13 @@ data class WalkForward(val windows: List<WalkWindow>, val equity: List<Double>, 
             val equity = returns.runningFold(1.0) { a, r -> a * (1 + r) }
             val hold = (bars[TRAIN + returns.size - 1].close / bars[TRAIN - 1].close - 1) * 100
             return WalkForward(windows, equity, Backtester.stats(equity, returns, emptyList()), hold, stability(windows.map { it.params }))
+        }
+
+        /** The settings searched around [params]. */
+        fun tries(strategy: Strategy, params: List<Double>): List<List<Double>> {
+            // Every other step: the search runs once per window, on a phone.
+            val axes = strategy.params.zip(params).mapIndexed { i, (p, v) -> if (i < 2) Heatmap.around(p, v).filterIndexed { n, _ -> n % 2 == 1 || n == 0 } else listOf(v) }
+            return axes.fold(listOf(emptyList<Double>())) { all, axis -> all.flatMap { head -> axis.map { head + it } } }.filter { strategy.problem(it) == null }
         }
 
         private fun stability(picks: List<List<Double>>): String {
