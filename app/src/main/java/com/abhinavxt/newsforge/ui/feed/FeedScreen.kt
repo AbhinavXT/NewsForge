@@ -993,7 +993,12 @@ internal fun SearchField(
     val focus = remember { FocusRequester() }
     // Opening search is a request to type; making the reader tap the field a second time
     // to get a keyboard is a step that exists only because nobody asked for focus.
-    LaunchedEffect(Unit) { if (autoFocus) focus.requestFocus() }
+    // Once only: coming back to an open search is a return to its results, not to the keyboard.
+    var focused by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (autoFocus && !focused) focus.requestFocus()
+        focused = true
+    }
     val update: (String) -> Unit = {
         text = it
         lastSent = it
