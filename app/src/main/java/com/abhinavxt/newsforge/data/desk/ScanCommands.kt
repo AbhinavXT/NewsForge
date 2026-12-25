@@ -9,6 +9,7 @@ import com.abhinavxt.newsforge.core.desk.DeskReply
 import com.abhinavxt.newsforge.core.desk.ScanAnswers
 import com.abhinavxt.newsforge.core.plan.StrategyRecord
 import com.abhinavxt.newsforge.core.scan.Formula
+import com.abhinavxt.newsforge.core.scan.ScanResults
 import com.abhinavxt.newsforge.core.scan.ScanRule
 import com.abhinavxt.newsforge.data.ScanRunner
 import com.abhinavxt.newsforge.di.AppContainer
@@ -72,7 +73,12 @@ class ScanCommands(private val app: AppContainer) {
 
     private suspend fun ran(label: String, rules: List<ScanRule>): DeskAnswer {
         val results = runner.run(rules)
-        val answer = ScanAnswers.scan(label, rules, results, System.currentTimeMillis())
+        val stored = app.candleRepository.dailySeries(results.fresh.keys, finalOnly = true).first()
+        val strength = rules.any { rule -> rule.formula?.facts.orEmpty().any { it in ScanResults.STRENGTH_FACTS } }
+        // Asked again only when no stock got a figure, to tell a missing Nifty from short histories.
+        val strengthUnread = strength && results.fresh.isNotEmpty() && results.fresh.values.none { it.strength } &&
+            app.factsRepository.nifty().isEmpty()
+        val answer = ScanAnswers.scan(label, rules, results, ScanAnswers.unfinished(results, stored), strengthUnread)
         // Without the index's list the run covers the followed stocks only, which must not pass for the index.
         val index = app.scanPreferences.current().universe.index
         if (index == null || app.scanPreferences.members(index).first.isNotEmpty()) return answer

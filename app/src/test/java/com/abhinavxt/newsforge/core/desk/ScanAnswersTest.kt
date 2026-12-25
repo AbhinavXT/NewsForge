@@ -62,11 +62,38 @@ class ScanAnswersTest {
     @Test
     fun scanSaysWhichDayItRunsToAndTellsNothingFoundFromNothingRead() {
         val none = rule("none", "close > 500")
-        val found = ScanAnswers.scan("none", listOf(none), results(none), now).text
-        assertTrue(found, found.startsWith("No stock passes none.") && "Bars to 3 Mar." in found)
+        val found = ScanAnswers.scan("none", listOf(none), results(none)).text
+        assertTrue(found, found.startsWith("No stock passes none.") && "Bars to 3 Mar." in found && "3 of 3 stocks could be judged." in found && "may not" !in found)
         val later = now + 30L * 24 * 60 * 60 * 1000
         val stale = ScanResults.of(series.keys, series, emptyMap(), listOf(none), emptyMap(), later)
-        assertTrue(ScanAnswers.scan("none", listOf(none), stale, later).text.startsWith("No recent price history"))
+        assertTrue(ScanAnswers.scan("none", listOf(none), stale).text.startsWith("No recent price history"))
+    }
+
+    @Test
+    fun onlyStocksReallyJudgedAreCounted() {
+        val none = rule("none", "close > 500")
+        val old = series.getValue("AAA").map { it.copy(openTimeMillis = it.openTimeMillis - 30L * 24 * 60 * 60 * 1000) }
+        val mixed = ScanResults.of(series.keys + "OLD", series + ("OLD" to old), emptyMap(), listOf(none), emptyMap(), now)
+        assertTrue("3 of 4 stocks could be judged." in ScanAnswers.scan("none", listOf(none), mixed).text)
+
+        val debt = ScanRule.SCREENS.first { it.id == "screen:debt-free" }
+        val page = ScanResults.of(setOf("PPP"), emptyMap(), mapOf("PPP" to old.takeLast(1)), listOf(debt), emptyMap(), now)
+        assertTrue(ScanAnswers.scan("d", listOf(debt), page).text.startsWith("No recent price history"))
+        assertTrue(ScanAnswers.scan("d", listOf(debt), results(debt)).text.startsWith("None of the 3"))
+
+        val strong = rule("strong", "rs > 75")
+        val unread = ScanAnswers.scan("strong", listOf(strong), results(strong), strengthUnread = true).text
+        assertTrue(unread, "Relative strength could not be read" in unread && "No stock passes" !in unread)
+    }
+
+    @Test
+    fun aBarNeverWrittenDownMayNotBeTheClose() {
+        val none = rule("none", "close > 500")
+        val got = results(none)
+        val stored = series + ("AAA" to series.getValue("AAA").dropLast(1))
+        val partial = ScanAnswers.unfinished(got, stored)
+        assertEquals(setOf("AAA"), partial)
+        assertTrue("may not be the close" in ScanAnswers.scan("none", listOf(none), got, partial).text)
     }
 
     @Test
@@ -90,6 +117,7 @@ class ScanAnswersTest {
         val old = ScanAnswers.board(held, BoardSide.BULL, true, 5 to 200, null, now)
         assertTrue(old.text, "1 h ago" in old.text && "5 of 200" in old.text && "Bearish" !in old.text)
         assertEquals(listOf("AAA"), old.symbols)
+        assertTrue("The last try: boom" in ScanAnswers.board(held, null, true, 0 to 0, "boom", now).text)
     }
 
     private val watched = listOf(Watched(Strategy.DONCHIAN, listOf(20.0, 10.0)))
@@ -111,6 +139,7 @@ class ScanAnswersTest {
         val records = StrategyRecord.of(watched, listOf(rising), emptyList(), emptyList())
         assertEquals(records, ScanAnswers.comparing("channel", records))
         assertThrows(DeskProblem::class.java) { ScanAnswers.comparing("BEL TCS", records) }
-        assertTrue("Too early" in ScanAnswers.compare(records, listOf(rising)).text)
+        val text = ScanAnswers.compare(records, listOf(rising)).text
+        assertTrue(text, "Too early" in text && "Yours is before them" in text)
     }
 }

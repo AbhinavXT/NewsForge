@@ -27,10 +27,22 @@ object ScanAnswers {
 
     private fun date(millis: Long) = DATE.format(Instant.ofEpochMilli(millis))
 
-    private fun barsTo(newest: Long, nowMillis: Long): String {
-        // A bar read mid-session stays in memory after the close, so today's is never called the close.
-        val today = if (date(newest) == date(nowMillis)) " Today's bar may have been read during the session, so it is not necessarily the close." else ""
-        return "Bars to ${date(newest)}.$today"
+    /** Names whose newest bar is later than the newest one [stored]: only final bars are ever written down. */
+    fun unfinished(results: ScanResults, stored: Map<String, List<Candle>>): Set<String> = results.fresh.filter { (symbol, fresh) ->
+        val kept = stored[symbol]?.lastOrNull()?.openTimeMillis
+        symbol !in results.paged && (kept == null || day(kept) < day(fresh.lastMillis))
+    }.keys
+
+    private fun day(millis: Long) = Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate()
+
+    private fun judged(rules: List<ScanRule>, results: ScanResults) = results.fresh.count { (symbol, fresh) ->
+        rules.all { rule ->
+            val facts = rule.formula?.facts.orEmpty()
+            fresh.bars >= rule.minBars &&
+                (symbol !in results.paged || rule.accountsOnly) &&
+                (!rule.needsAccounts || fresh.accounts) &&
+                (fresh.strength || facts.none { it in ScanResults.STRENGTH_FACTS })
+        }
     }
 
     // Scans
@@ -91,15 +103,32 @@ object ScanAnswers {
         }
     }
 
-    fun scan(label: String, rules: List<ScanRule>, results: ScanResults, nowMillis: Long): DeskAnswer {
+    /**
+     * [unfinished] are names whose newest bar may not be the close; [strengthUnread] that a rule
+     * asked for relative strength and the Nifty's closes could not be read.
+     */
+    fun scan(
+        label: String,
+        rules: List<ScanRule>,
+        results: ScanResults,
+        unfinished: Set<String> = emptySet(),
+        strengthUnread: Boolean = false,
+    ): DeskAnswer {
         if (results.universe == 0) return DeskAnswer("No stocks to scan. Follow some, or choose an index on the Scans screen.")
         val accounts = rules.any { it.needsAccounts }
         val known = if (accounts) " Accounts known for ${results.withAccounts} of ${results.universe}." else ""
-        val newest = results.newestBarMillis
-        if (newest == null && results.paged.isEmpty()) {
+        val unread = "Relative strength could not be read: the Nifty's closes did not arrive."
+        if (results.fresh.isEmpty()) {
             return DeskAnswer("No recent price history on the phone for these ${results.universe} stocks, so nothing could be scanned. It fills in with syncs.$known")
         }
+        val newest = results.fresh.filterKeys { it !in results.paged }.values.maxOfOrNull { it.lastMillis }
         val hits = passing(rules, results)
+        // An "or" can pass a stock that could not be judged on every part.
+        val judged = maxOf(judged(rules, results), hits.size)
+        if (judged == 0) {
+            val why = if (strengthUnread) unread else "They lack the recent history or company accounts it needs."
+            return DeskAnswer("None of the ${results.universe} stocks could be judged on $label. $why$known")
+        }
         val shown = hits.take(SHOWN)
         val rows = shown.map { hit ->
             val change = hit.changePercent?.let { " ${AskContext.pct(it)}" }.orEmpty()
@@ -116,8 +145,13 @@ object ScanAnswers {
             else -> "${hits.size} stocks pass $label."
         }
         val more = (hits.size - shown.size).takeIf { it > 0 }?.let { "and $it more" }
-        val read = "${results.withHistory} of ${results.universe} stocks have enough history."
-        val foot = listOfNotNull(newest?.let { barsTo(it, nowMillis) }, read).joinToString(" ") + known
+        val partial = if (unfinished.isEmpty()) null else "Some newest bars were read before they were final, so they may not be the close."
+        val foot = listOfNotNull(
+            newest?.let { "Bars to ${date(it)}." },
+            partial,
+            "$judged of ${results.universe} stocks could be judged.",
+            unread.takeIf { strengthUnread },
+        ).joinToString(" ") + known
         return DeskAnswer((listOf(head) + rows + listOfNotNull(more, foot)).joinToString("\n"), shown.map { it.symbol })
     }
 
@@ -160,8 +194,12 @@ object ScanAnswers {
                 symbols += row.symbol
             }
         }
-        if (!loggedIn) lines += "The Board needs a Zerodha login to scan again."
-        else (scanning ?: error)?.let { lines += it }
+        if (!loggedIn) {
+            lines += "The Board needs a Zerodha login to scan again."
+        } else {
+            scanning?.let { lines += it }
+            error?.let { lines += "The last try: $it" }
+        }
         return DeskAnswer(lines.joinToString("\n"), symbols)
     }
 
@@ -253,6 +291,7 @@ object ScanAnswers {
         } else {
             "Tested on ${series.size} of your stocks, bars to ${date(newest)}."
         }
-        return DeskAnswer((blocks + tested).joinToString("\n"))
+        val charges = "Test and Paper are after charges; Yours is before them."
+        return DeskAnswer((blocks + tested + charges).joinToString("\n"))
     }
 }
