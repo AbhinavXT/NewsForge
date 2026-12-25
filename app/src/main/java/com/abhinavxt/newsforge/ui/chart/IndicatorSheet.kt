@@ -12,15 +12,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -39,6 +36,7 @@ import com.abhinavxt.newsforge.core.ta.ChartStudies
 import com.abhinavxt.newsforge.core.ta.Placement
 import com.abhinavxt.newsforge.core.ta.StudyDef
 import com.abhinavxt.newsforge.core.ta.StudyInstance
+import com.abhinavxt.newsforge.ui.components.NfBottomSheet
 import com.abhinavxt.newsforge.ui.components.ScreenGutter
 import com.abhinavxt.newsforge.ui.feed.SearchField
 import com.abhinavxt.newsforge.ui.theme.Accent
@@ -51,7 +49,6 @@ import com.abhinavxt.newsforge.ui.theme.QuoteDown
  * with a search over names and descriptions. Tapping a study adds it; a star pins it to
  * the favourites; an added study opens its inputs.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun IndicatorSheet(
     active: List<StudyInstance>,
@@ -70,7 +67,7 @@ fun IndicatorSheet(
     }
     val counts = active.groupingBy { it.id }.eachCount()
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    NfBottomSheet(onDismiss) {
         Column(Modifier.fillMaxHeight(0.92f)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = ScreenGutter), verticalAlignment = Alignment.CenterVertically) {
                 Text("Indicators", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
