@@ -22,8 +22,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.abhinavxt.newsforge.ui.components.ChipStrip
 import com.abhinavxt.newsforge.ui.components.Eyebrow
 import com.abhinavxt.newsforge.ui.components.NfCard
+import com.abhinavxt.newsforge.ui.components.NfChip
 import com.abhinavxt.newsforge.ui.components.ScreenGutter
 import com.abhinavxt.newsforge.ui.components.ScreenHeader
 import com.abhinavxt.newsforge.ui.components.SegmentedControl
@@ -210,19 +212,27 @@ fun LearnScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
-        topBar = { ScreenHeader(title = "What moves a stock", subtitle = "And how the buy-strength score reads it", onBack = onBack) },
+        topBar = { ScreenHeader(title = "Learn the market", subtitle = "Every term explained, and what moves a stock", onBack = onBack) },
     ) { padding ->
-        var ratios by rememberSaveable { mutableStateOf(false) }
+        var signals by rememberSaveable { mutableStateOf(false) }
+        var group by rememberSaveable { mutableStateOf<String?>(null) }
         var query by rememberSaveable { mutableStateOf("") }
         LazyColumn(Modifier.padding(padding).fillMaxSize().imePadding(), contentPadding = PaddingValues(bottom = 32.dp)) {
             item("tabs") {
-                SegmentedControl(listOf("Signals", "Ratios"), if (ratios) 1 else 0, { ratios = it == 1 }, Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 6.dp))
+                SegmentedControl(listOf("Glossary", "Signals"), if (signals) 1 else 0, { signals = it == 1 }, Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 6.dp))
             }
-            if (ratios) {
+            if (!signals) {
                 item("search") {
-                    OutlinedTextField(query, { query = it }, label = { Text("Find a ratio: roe, debt, moat") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 4.dp))
+                    OutlinedTextField(query, { query = it }, label = { Text("Find a term: rsi, p/e, ebit, ipo") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 4.dp))
                 }
-                val found = Glossary.find(query)
+                // A search looks everywhere, whichever topic was being browsed.
+                if (query.isBlank()) item("groups") {
+                    ChipStrip {
+                        NfChip("All", selected = group == null, onClick = { group = null })
+                        Glossary.GROUPS.forEach { NfChip(it, selected = group == it, onClick = { group = it }) }
+                    }
+                }
+                val found = Glossary.find(query).filter { query.isNotBlank() || group == null || it.group == group }
                 if (found.isEmpty()) item("none") { Text("Nothing here is called that.", color = Chalk500, modifier = Modifier.padding(ScreenGutter)) }
                 items(found, key = { "g:${it.name}" }) { TermCard(it) }
             } else items(Lessons.ALL, key = { it.title }) { lesson -> LessonCard(lesson, startOpen = lesson == Lessons.ALL.first()) }
@@ -259,8 +269,9 @@ private fun TermCard(term: Term) {
         Text("${term.name} (${term.short})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 2.dp))
         Text(term.meaning, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
         if (open) {
-            Text(term.formula, style = NumStyle, modifier = Modifier.padding(top = 8.dp))
+            if (term.formula.isNotEmpty()) Text(term.formula, style = NumStyle, modifier = Modifier.padding(top = 8.dp))
             for ((label, text) in listOf("Why it matters" to term.why, "What moves it" to term.drivers, "Rule of thumb" to term.rule, "Careful" to term.caveat)) {
+                if (text.isEmpty()) continue
                 Text(label, style = MaterialTheme.typography.labelMedium, color = Chalk500, modifier = Modifier.padding(top = 8.dp))
                 Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
