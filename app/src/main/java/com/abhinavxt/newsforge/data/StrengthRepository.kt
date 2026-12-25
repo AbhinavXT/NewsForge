@@ -63,6 +63,27 @@ class StrengthRepository(
     private val prefs = context.applicationContext.getSharedPreferences("score_ledger", Context.MODE_PRIVATE)
     private val ledgerLock = Mutex()
 
+    /** Fully answered insider reads, with the day each was made. */
+    private val insiderReads = java.util.concurrent.ConcurrentHashMap<String, Pair<String, InsiderBook>>()
+    private val readTried = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    private fun keptInsiders(key: String): InsiderBook? = insiderReads[key]?.takeIf { it.first == ScoreLedger.dayOf(clock()) }?.second
+
+    fun hasInsiders(symbol: String): Boolean = keptInsiders(symbol.uppercase()) != null
+
+    /** False for a while after [markRead], so a source that will not answer is not asked on every refresh. */
+    fun readDue(symbol: String): Boolean = clock() - (readTried[symbol.uppercase()] ?: 0L) >= RETRY_MS
+
+    fun markRead(symbol: String) {
+        readTried[symbol.uppercase()] = clock()
+    }
+
+    private suspend fun readInsiders(key: String): InsiderBook? {
+        val book = guard { extras.insiderBook(listOf(key)) }
+        if (book?.complete == true) insiderReads[key] = ScoreLedger.dayOf(clock()) to book
+        return book?.takeIf { it.complete } ?: keptInsiders(key) ?: book
+    }
+
     /** The day's exchange files, fetched at most as often as the repository allows. */
     suspend fun warm() {
         guard { market.refreshFlags() }
@@ -72,7 +93,8 @@ class StrengthRepository(
 
     /**
      * @param deep also read insider trades, takeover-code deals and pledges: four or more
-     *   requests, so for one report at a time, not a ranking.
+     *   requests, so for one stock at a time, not a ranking. A fully answered read is kept for
+     *   the day and used either way, so every screen scores the stock on the same filings.
      */
     suspend fun inputs(
         symbol: String,
@@ -87,7 +109,7 @@ class StrengthRepository(
         val key = symbol.uppercase()
         val storiesJob = async { guard { news.storiesForSymbol(key).first() }.orEmpty() }
         val eventsJob = async { guard { news.eventsForSymbol(key).first() }.orEmpty() }
-        val insidersJob = if (deep) async { guard { extras.insiderBook(listOf(key)) } } else null
+        val insidersJob = if (deep) async { readInsiders(key) } else null
         val stories = storiesJob.await()
         val flags = market.tradeFlags().value
         val derivatives = market.derivatives().value
@@ -95,7 +117,7 @@ class StrengthRepository(
         val nifty = market.pulse().value?.indices?.firstOrNull { it.name.equals("NIFTY 50", true) }?.changePercent
         val results = stories.filter { it.article.category == Category.RESULTS && ResultHeadlines.isReport(it.article.title, it.article.summary) }
             .map { ResultsStory(it.article.publishedAt, it.article.title, it.article.sourceName) }
-        val insiders = insidersJob?.await()
+        val insiders = insidersJob?.await() ?: keptInsiders(key)
         StrengthInputs(
             symbol = key,
             nowMillis = clock(),
@@ -118,6 +140,7 @@ class StrengthRepository(
             insiderTrades = insiders?.trades.orEmpty(),
             sast = insiders?.sast.orEmpty(),
             pledge = insiders?.pledges?.get(key),
+            insidersRead = insiders?.complete == true,
             bulkDeals = derivatives.bulkDeals.filter { it.symbol == key },
             events = eventsJob.await(),
             fnoBan = key in flags.fnoBan,
@@ -262,7 +285,7 @@ class StrengthRepository(
     suspend fun record(scores: List<Pair<BuyStrength, Double?>>) = withContext(Dispatchers.IO) {
         val day = ScoreLedger.dayOf(clock())
         val fresh = scores.mapNotNull { (s, price) ->
-            price?.takeIf { it > 0 }?.let { ScoreMark(s.symbol, day, s.score, s.verdict, it, StrengthSnapshot.of(s, day).pillars) }
+            price?.takeIf { it > 0 }?.let { ScoreMark(s.symbol, day, s.score, s.verdict, it, StrengthSnapshot.of(s, day).pillars, s.complete) }
         }
         if (fresh.isEmpty()) return@withContext
         ledgerLock.withLock {
@@ -344,5 +367,6 @@ class StrengthRepository(
         private const val MARKET_MARKED = "market_marked"
         private const val PARALLEL = 4
         private const val DAY_MS = 24L * 60 * 60 * 1000
+        private const val RETRY_MS = 30L * 60 * 1000
     }
 }

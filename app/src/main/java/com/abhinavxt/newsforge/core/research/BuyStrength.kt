@@ -139,6 +139,8 @@ data class BuyStrength(
     val alignment: Alignment?,
     /** Share of the weighted evidence that had data, 0–1. */
     val coverage: Double,
+    /** False while the accounts, the live quote or the insider filings are still unread. */
+    val complete: Boolean = false,
 ) {
     val factors: List<Factor> get() = pillars.flatMap { it.factors }
     val reasonsFor: List<Factor>
@@ -195,6 +197,8 @@ data class StrengthInputs(
     val insiderTrades: List<InsiderTrade> = emptyList(),
     val sast: List<SastDeal> = emptyList(),
     val pledge: PledgeReading? = null,
+    /** True when [insiderTrades], [sast] and [pledge] come from a fully answered read. */
+    val insidersRead: Boolean = false,
     val bulkDeals: List<BulkDeal> = emptyList(),
     val events: List<UpcomingEvent> = emptyList(),
     val fnoBan: Boolean = false,
@@ -290,6 +294,7 @@ object BuyStrengthScorer {
             redFlags = flags,
             alignment = alignment,
             coverage = coverage,
+            complete = i.insidersRead && i.fundamentals != null && i.snapshot != null,
         )
     }
 

@@ -32,6 +32,17 @@ class ScoreLedgerTest {
     }
 
     @Test
+    fun partialScoreNeverReplacesACompleteOneOfTheSameDay() {
+        val full = ScoreMark("A", "2026-12-01", 60, Verdict.FAVOURABLE, 100.0, complete = true)
+        val partial = full.copy(score = 40, verdict = Verdict.WEAK, complete = false)
+        assertEquals(listOf(full), ScoreLedger.record(listOf(full), listOf(partial)))
+        assertEquals(listOf(full), ScoreLedger.record(listOf(partial), listOf(full)))
+        val next = partial.copy(day = "2026-12-02")
+        assertEquals(listOf(full, next), ScoreLedger.record(listOf(full), listOf(next)))
+        assertEquals(listOf(full, partial.copy(symbol = "B")), ScoreLedger.decode(ScoreLedger.encode(listOf(full, partial.copy(symbol = "B")))))
+    }
+
+    @Test
     fun forwardReturnsByBand() {
         val start = LocalDate.of(2026, 11, 2)
         // Price rises 1 a session from 100 after the mark's day.

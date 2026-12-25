@@ -159,27 +159,48 @@ class HoldingsViewModel(
             val horizon = state.value.horizon
             val gate = Semaphore(PARALLEL)
             val open = MarketClock.phase(clock()) == MarketPhase.OPEN
-            val views: List<HoldingView> = coroutineScope {
+            val views = coroutineScope {
                 all.map { h -> async { gate.withPermit { view(h, h.symbol in desk, horizon, open) } } }.awaitAll()
+            }.toMutableList()
+            show(views)
+            record(views, horizon)
+            // Then what the quick scores lacked, one stock at a time: NSE refuses bursts.
+            guard { strengths.warm() }
+            for (i in views.indices) {
+                val v = views[i]
+                views[i] = view(all[i], v.fromDesk, horizon, open, read = v.strength?.complete != true && strengths.readDue(v.symbol))
+                show(views)
             }
-            val sorted = views.sortedWith(compareBy<HoldingView>({ it.strength == null }, { it.strength?.score ?: 0 }))
-            state.update { it.copy(running = false, views = sorted, health = Holdings.health(sorted)) }
-            guard { strengths.record(views.mapNotNull { v -> v.strength?.takeIf { horizon == Horizon.SWING }?.let { it to v.last } }) }
+            record(views, horizon)
         }
     }
 
-    private suspend fun view(h: Holding, fromDesk: Boolean, horizon: Horizon, open: Boolean): HoldingView {
+    private fun show(views: List<HoldingView>) {
+        val sorted = views.sortedWith(compareBy<HoldingView>({ it.strength == null }, { it.strength?.score ?: 0 }))
+        state.update { it.copy(running = false, views = sorted, health = Holdings.health(sorted)) }
+    }
+
+    private suspend fun record(views: List<HoldingView>, horizon: Horizon) {
+        if (horizon != Horizon.SWING) return
+        guard { strengths.record(views.mapNotNull { v -> v.strength?.let { it to v.last } }) }
+    }
+
+    /** @param read also fetch what the phone does not hold, as the stock's own page does. */
+    private suspend fun view(h: Holding, fromDesk: Boolean, horizon: Horizon, open: Boolean, read: Boolean = false): HoldingView {
         val symbol = h.symbol
         val bars = guard { candles.dailyBars(symbol) }.orEmpty()
         val held = quotes.quotes().value[symbol]
-        val snapshot = market.snapshots().value[symbol] ?: if (open || held == null) guard { market.symbolQuote(symbol) } else null
-        val quote = held ?: snapshot?.let { NseSymbolQuotes.toPayload(it, guard { candles.averageDailyVolume(symbol) }, clock()) }
+        val snapshot = market.snapshots().value[symbol] ?: if (open || held == null || read) guard { market.symbolQuote(symbol) } else null
+        // The same order as the stock's page, or the two score it differently.
+        val quote = snapshot?.let { NseSymbolQuotes.toPayload(it, guard { candles.averageDailyVolume(symbol) }, clock()) } ?: held
         val live = snapshot?.ltp ?: quote?.ltp
         val technicals = Technicals.from(bars, live)
         val hits = if (bars.isEmpty()) emptyList() else ScanEngine.run(symbol, bars, ScanRule.BUILT_IN, newerThanMillis = clock() - FRESH_BAR_MS)
-        val fundamentals = research.cachedFundamentals(symbol)
-        val strength: BuyStrength? = guard { strengths.inputs(symbol, bars, technicals, snapshot, quote, fundamentals, hits, deep = false) }
+        val fundamentals = if (read) guard { research.fundamentals(symbol) } else research.cachedFundamentals(symbol)
+        val deep = read && !strengths.hasInsiders(symbol)
+        val strength: BuyStrength? = guard { strengths.inputs(symbol, bars, technicals, snapshot, quote, fundamentals, hits, deep) }
             ?.let { BuyStrengthScorer.score(it, horizon) }
+        if (read) strengths.markRead(symbol)
         return HoldingView(h, live ?: technicals?.last, quote?.changePercent, strength, fromDesk)
     }
 
@@ -372,6 +393,9 @@ private fun HoldingRow(v: HoldingView, onOpen: (String) -> Unit, onEdit: () -> U
                 style = NumStyle,
                 color = if (pnl >= 0) QuoteUp else QuoteDown,
             )
+        }
+        if (s != null && !s.complete) {
+            Text("Partial score: not all of its data has been read", style = MaterialTheme.typography.labelSmall, color = Chalk500)
         }
         s?.redFlags?.firstOrNull()?.let { f ->
             Text("⚑ ${f.label}: ${f.detail}", style = MaterialTheme.typography.bodySmall, color = QuoteDown, modifier = Modifier.padding(top = 4.dp))
