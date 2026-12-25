@@ -44,6 +44,8 @@ data class InsiderBook(
     val sast: List<SastDeal>,
     val pledges: Map<String, PledgeReading>,
     val atMillis: Long,
+    /** Names NSE's filing list could not be read for: not the same as having filed nothing. */
+    val unanswered: Set<String> = emptySet(),
 )
 
 /**
@@ -157,9 +159,9 @@ class MarketExtrasRepository(
                     gate.withPermit {
                         get("$NSE_API/corporates-pit-gg?index=equities&symbol=${enc(symbol)}", nse = true)
                             ?.let { runCatching { Insiders.filings(ExtraJson.nseList(it)) }.getOrNull() }
-                            .orEmpty()
-                            .filter { (it.filedAtMillis ?: 0L) >= since }
-                            .take(PER_SYMBOL)
+                            ?.filter { (it.filedAtMillis ?: 0L) >= since }
+                            ?.take(PER_SYMBOL)
+                            .let { symbol to it }
                     }
                 }
             }
@@ -177,7 +179,8 @@ class MarketExtrasRepository(
                     ?.let { runCatching { Insiders.sast(ExtraJson.nseList(it)) }.getOrNull() }
                     .orEmpty()
             }
-            val filings = filingsJob.awaitAll().flatten().sortedByDescending { it.filedAtMillis ?: 0L }
+            val asked = filingsJob.awaitAll()
+            val filings = asked.flatMap { it.second.orEmpty() }.sortedByDescending { it.filedAtMillis ?: 0L }
             val opened = filings.filter { it.xmlUrl != null }.take(MAX_DISCLOSURES)
             val details = opened.map { filing ->
                 async {
@@ -194,6 +197,7 @@ class MarketExtrasRepository(
                 sast = sastJob.await(),
                 pledges = pledgeJob.awaitAll().mapNotNull { (s, p) -> p?.let { s to it } }.toMap(),
                 atMillis = clock(),
+                unanswered = asked.filter { it.second == null }.map { it.first }.toSet(),
             )
         }
     }

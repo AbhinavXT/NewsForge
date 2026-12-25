@@ -1,0 +1,28 @@
+package com.abhinavxt.newsforge.data
+
+import com.abhinavxt.newsforge.data.net.FeedFetcher
+import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class InsiderBookTest {
+
+    /** Every request is answered here, none leaves the machine; BEL's filing list is a block page. */
+    private val client = OkHttpClient.Builder().addInterceptor { chain ->
+        val url = chain.request().url.toString()
+        val body = if ("corporates-pit-gg" in url && "symbol=BEL" in url) "<html>blocked</html>" else "[]"
+        Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+            .body(body.toResponseBody("application/json".toMediaType())).build()
+    }.build()
+
+    @Test fun anUnreadableFilingListIsNotAnEmptyOne() = runBlocking {
+        val book = MarketExtrasRepository(FeedFetcher(client)).insiderBook(listOf("BEL", "HAL"))
+        assertEquals(setOf("BEL"), book.unanswered)
+        assertEquals(0, book.trades.size)
+    }
+}
