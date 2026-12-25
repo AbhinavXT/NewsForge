@@ -2,6 +2,9 @@
 
 package com.abhinavxt.newsforge.ui
 
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.setValue
@@ -1533,6 +1536,17 @@ private fun screenTransition(from: Screen, to: Screen): ContentTransform {
  */
 @Composable
 private fun NavDock(selected: Tab, onSelect: (Tab) -> Unit) {
+    val density = LocalDensity.current
+    // Five labels share one row: past this scale "Calendar" and "Portfolio" no longer fit.
+    CompositionLocalProvider(LocalDensity provides Density(density.density, minOf(density.fontScale, DOCK_MAX_FONT_SCALE))) {
+        DockRow(selected, onSelect)
+    }
+}
+
+private const val DOCK_MAX_FONT_SCALE = 1.25f
+
+@Composable
+private fun DockRow(selected: Tab, onSelect: (Tab) -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
@@ -1583,6 +1597,7 @@ private fun NavDock(selected: Tab, onSelect: (Tab) -> Unit) {
                     )
                     Text(
                         text = tab.label,
+                        maxLines = 1,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
                         color = tint,
