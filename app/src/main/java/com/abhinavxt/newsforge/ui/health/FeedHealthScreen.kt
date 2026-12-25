@@ -128,6 +128,8 @@ fun FeedHealthScreen(
             existingUrls = state.feeds.map { it.feed.url }.toSet() - target.url,
             onTest = onTestFeed,
             onSave = {
+                // A pending Undo would overwrite what was just typed.
+                undo.dismiss()
                 onSaveFeed(it)
                 editing = null
                 adding = false

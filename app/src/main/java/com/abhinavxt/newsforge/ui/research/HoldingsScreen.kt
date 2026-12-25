@@ -294,7 +294,8 @@ fun HoldingsScreen(
         HoldingDialog(
             initial = h,
             onDismiss = { editing = null },
-            onSave = { vm.save(it); editing = null },
+            // A pending Undo would overwrite what was just typed.
+            onSave = { undo.dismiss(); vm.save(it); editing = null },
             onRemove = if (h.symbol.isNotEmpty()) ({
                 vm.remove(h.symbol)?.let { removed -> undo.offer("${removed.symbol} holding removed") { vm.save(removed) } }
                 editing = null
