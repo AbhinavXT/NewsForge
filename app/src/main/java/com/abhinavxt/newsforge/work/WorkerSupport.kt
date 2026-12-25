@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.work
 
+import com.abhinavxt.newsforge.core.notify.LiveAlertGate
 import com.abhinavxt.newsforge.core.kite.LoginPrompt
 import com.abhinavxt.newsforge.core.notify.WatchTier
 import com.abhinavxt.newsforge.core.notify.AlertCandidate
@@ -342,14 +343,16 @@ private suspend fun announceBoard(container: AppContainer, board: BoardSnapshot)
     log(container, BoardAlerts.select(board, followed, emptySet(), now, quiet = false, enabled = true, max = Int.MAX_VALUE).map {
         DeskNotice(it.key, "Board", it.title, "${it.row.side.label} · score ${it.row.score}")
     })
+    val mutes = repository.muteRulesNow()
+    val levels = repository.alertLevelsNow()
     val chosen = BoardAlerts.select(
         board = board,
-        followed = followed,
+        followed = followed.filterTo(HashSet()) { LiveAlertGate.hears(it, "", mutes, levels) },
         alreadyNotified = repository.alreadyNotified(now - STORY_DEDUPE_WINDOW_MS),
         nowMillis = now,
         quiet = NotificationPolicy.isQuiet(now, settings),
         enabled = settings.enabled,
-    )
+    ).filter { LiveAlertGate.hears(it.symbol, it.title, mutes, levels) }
     if (chosen.isEmpty()) return
     val symbols = chosen.map { it.symbol }.distinct()
     val headlines = repository.stories(symbols).first()
@@ -758,9 +761,14 @@ internal suspend fun checkPreOpen(container: AppContainer) {
     val lines = snapshot.gappers(minPercent = 1.0, max = 200)
         .filter { it.symbol in followed }
         .take(6)
-        .map { String.format(java.util.Locale.US, "%s %+.1f%% · ₹%,.2f", it.symbol, it.gapPercent, it.price) }
-    if (lines.isNotEmpty()) log(container, listOf(DeskNotice("preopen#$day", "Pre-open", "Pre-open gaps in your list", lines.joinToString("\n"))))
-    if (lines.isEmpty() || container.notifier.postScanDigest("Pre-open gaps in your list", lines, morning = true)) {
+        .map { it.symbol to String.format(java.util.Locale.US, "%s %+.1f%% · ₹%,.2f", it.symbol, it.gapPercent, it.price) }
+    val open = LiveAlertGate.open(container.alertPreferences.settings(), now)
+    val mutes = container.repository.muteRulesNow()
+    val levels = container.repository.alertLevelsNow()
+    val ring = lines.filter { (symbol, line) -> LiveAlertGate.hears(symbol, line, mutes, levels) }.map { it.second }
+    if (lines.isNotEmpty()) log(container, listOf(DeskNotice("preopen#$day", "Pre-open", "Pre-open gaps in your list", lines.joinToString("\n") { it.second })))
+    // Held back by the switch or quiet hours, the day stays unmarked for a later run in the window.
+    if (lines.isEmpty() || (open && (ring.isEmpty() || container.notifier.postScanDigest("Pre-open gaps in your list", ring, morning = true)))) {
         trading.lastPreOpenDay = day
     }
 }
@@ -784,6 +792,9 @@ internal suspend fun postLiveSetups(container: AppContainer) {
     val day = java.time.Instant.ofEpochMilli(now).atZone(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE).toLocalDate()
     val since = day.atStartOfDay(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE).toInstant().toEpochMilli()
     val notified = container.repository.alreadyNotified(since)
+    val open = LiveAlertGate.open(container.alertPreferences.settings(), now)
+    val mutes = container.repository.muteRulesNow()
+    val levels = container.repository.alertLevelsNow()
     var budget = MAX_LIVE_ALERTS
     val sent = ArrayList<String>()
 
@@ -806,7 +817,7 @@ internal suspend fun postLiveSetups(container: AppContainer) {
                 hit.price, if (hit.up) "over" else "under", if (hit.up) "high" else "low", hit.level, volume,
             )
             log(container, listOf(DeskNotice(key, "Set-up", title, detail)))
-            if (key !in notified && container.notifier.postSetup(key, symbol, title, detail)) {
+            if (open && LiveAlertGate.hears(symbol, title, mutes, levels) && key !in notified && container.notifier.postSetup(key, symbol, title, detail)) {
                 sent += key
                 budget--
             }
@@ -831,7 +842,7 @@ internal suspend fun postLiveSetups(container: AppContainer) {
                 val detail = "${hit.rule.description} — at ₹${String.format(java.util.Locale.US, "%,.2f", hit.close)}" +
                     (hit.changePercent?.let { String.format(java.util.Locale.US, ", %+.1f%% today", it) }.orEmpty())
                 log(container, listOf(DeskNotice(key, "Set-up", "$symbol: ${hit.rule.name}", detail)))
-                if (budget == 0 || key in notified) continue
+                if (!open || budget == 0 || key in notified || !LiveAlertGate.hears(symbol, "$symbol: ${hit.rule.name}", mutes, levels)) continue
                 if (container.notifier.postSetup(key, symbol, "$symbol: ${hit.rule.name}", detail)) {
                     sent += key
                     budget--
