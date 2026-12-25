@@ -2,6 +2,7 @@ package com.abhinavxt.newsforge.data
 
 import android.util.Log
 import com.abhinavxt.newsforge.core.feed.FeedParser
+import com.abhinavxt.newsforge.core.model.Category
 import com.abhinavxt.newsforge.core.research.CompanyMatch
 import com.abhinavxt.newsforge.core.research.Fundamentals
 import com.abhinavxt.newsforge.core.links.Industries
@@ -10,6 +11,7 @@ import com.abhinavxt.newsforge.core.links.Listed
 import com.abhinavxt.newsforge.core.quote.BrokerTarget
 import com.abhinavxt.newsforge.core.quote.TargetPrices
 import com.abhinavxt.newsforge.core.research.ScreenerParser
+import com.abhinavxt.newsforge.data.model.ScoredArticle
 import com.abhinavxt.newsforge.data.net.FeedFetcher
 import com.abhinavxt.newsforge.data.net.FetchResult
 import com.abhinavxt.newsforge.data.tag.SymbolDirectory
@@ -240,3 +242,27 @@ class ResearchRepository(
             name.replace(Regex("""(?i)\b(ltd|limited|ltd\.)\.?\s*$"""), "").trim().trimEnd('.', ',')
     }
 }
+
+/**
+ * Pulls readable targets out of the broker notes in this company's timeline.
+ *
+ * Only stories the categoriser already called a broker call, rather than every
+ * headline mentioning a rupee figure. That category has its own tests and its own
+ * false-positive discipline; running the parser over everything would mean redoing
+ * that work here, worse.
+ */
+internal fun brokerTargets(stories: List<ScoredArticle>): List<BrokerTarget> =
+    stories.asSequence()
+        .filter { it.article.category == Category.PRICE_TARGET }
+        .mapNotNull { scored ->
+            TargetPrices.parse(scored.article.title)?.let { price ->
+                BrokerTarget(
+                    price = price,
+                    publishedAt = scored.article.publishedAt,
+                    source = scored.article.sourceName,
+                    title = scored.article.title,
+                    link = scored.article.link,
+                )
+            }
+        }
+        .toList()
