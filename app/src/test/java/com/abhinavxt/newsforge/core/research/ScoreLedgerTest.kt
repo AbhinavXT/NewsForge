@@ -43,6 +43,13 @@ class ScoreLedgerTest {
     }
 
     @Test
+    fun theAfterCloseSweepReplacesTheDaysEarlierMark() {
+        val earlier = ScoreMark("A", "2026-12-01", 60, Verdict.FAVOURABLE, 100.0, complete = true)
+        val close = earlier.copy(score = 40, verdict = Verdict.WEAK, price = 95.0, complete = false)
+        assertEquals(listOf(close), ScoreLedger.record(listOf(earlier), listOf(close), afterClose = true))
+    }
+
+    @Test
     fun forwardReturnsByBand() {
         val start = LocalDate.of(2026, 11, 2)
         // Price rises 1 a session from 100 after the mark's day.

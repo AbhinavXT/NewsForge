@@ -75,11 +75,14 @@ object ScoreLedger {
 
     fun dayOf(millis: Long): String = Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate().toString()
 
-    /** Adds [fresh], replacing any mark for the same stock on the same day, except a complete one with a partial one. */
-    fun record(existing: List<ScoreMark>, fresh: List<ScoreMark>): List<ScoreMark> {
+    /**
+     * Adds [fresh], replacing any mark for the same stock on the same day, except a complete one with a
+     * partial one. [afterClose] is the sweep on the day's final prices, which replaces either.
+     */
+    fun record(existing: List<ScoreMark>, fresh: List<ScoreMark>, afterClose: Boolean = false): List<ScoreMark> {
         if (fresh.isEmpty()) return existing
         val full = existing.filter { it.complete }.map { it.symbol to it.day }.toSet()
-        val added = fresh.filter { it.complete || (it.symbol to it.day) !in full }
+        val added = fresh.filter { afterClose || it.complete || (it.symbol to it.day) !in full }
         val keys = added.map { it.symbol to it.day }.toSet()
         return (existing.filterNot { (it.symbol to it.day) in keys } + added)
             .sortedBy { it.day }

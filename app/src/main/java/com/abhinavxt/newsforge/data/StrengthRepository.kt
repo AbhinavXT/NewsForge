@@ -177,7 +177,7 @@ class StrengthRepository(
             heldInputs(symbol, bars, quotes.quotes().value[symbol])
         }
         val scored = gathered.map { BuyStrengthScorer.score(it.first) to it.second }
-        record(scored)
+        record(scored, afterClose = true)
         val changes = keepSnapshots(gathered.map { StrengthSnapshot.of(BuyStrengthScorer.alertScore(it.first), today) }, held)
         prefs.edit().putString(SWEPT, today).apply()
         return Sweep(scored.size, changes)
@@ -251,7 +251,7 @@ class StrengthRepository(
         if (MarketClock.isClosedAndSettled(now)) {
             val last = prefs.getString(MARKET_MARKED, null)
             if (last == null || last == session || LocalDate.parse(last).plusDays(7) <= LocalDate.parse(session)) {
-                record(scored)
+                record(scored, afterClose = true)
                 prefs.edit().putString(MARKET_MARKED, session).apply()
             }
         }
@@ -288,14 +288,14 @@ class StrengthRepository(
 
     // ---- Ledger -------------------------------------------------------------------------
 
-    suspend fun record(scores: List<Pair<BuyStrength, Double?>>) = withContext(Dispatchers.IO) {
+    suspend fun record(scores: List<Pair<BuyStrength, Double?>>, afterClose: Boolean = false) = withContext(Dispatchers.IO) {
         val day = ScoreLedger.dayOf(clock())
         val fresh = scores.mapNotNull { (s, price) ->
             price?.takeIf { it > 0 }?.let { ScoreMark(s.symbol, day, s.score, s.verdict, it, StrengthSnapshot.of(s, day).pillars, s.complete) }
         }
         if (fresh.isEmpty()) return@withContext
         ledgerLock.withLock {
-            val merged = ScoreLedger.record(marks(), fresh)
+            val merged = ScoreLedger.record(marks(), fresh, afterClose)
             prefs.edit().putString(KEY, ScoreLedger.encode(merged)).apply()
         }
     }
