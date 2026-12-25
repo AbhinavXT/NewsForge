@@ -302,7 +302,8 @@ object Formula {
         Fact.of(raw)?.let { return Operand.Known(it) }
         val m = SERIES.matchEntire(raw) ?: return "“$raw” isn't a value I know"
         val series = Series.of(m.groupValues[1]) ?: return "“${m.groupValues[1]}” isn't a value I know"
-        val given = m.groupValues[2].toIntOrNull()
+        // Digits too many for an Int are still a period, and one to refuse.
+        val given = m.groupValues[2].takeIf { it.isNotEmpty() }?.let { it.toIntOrNull() ?: Int.MAX_VALUE }
         if (series == Series.AVWAP) return if (given != null && dateOf(given) != null) Operand.Of(series, given) else "avwap() needs a date, like avwap(20260115)"
         if (given != null && series.defaultPeriod == null) return "${series.word} takes no period"
         val period = given ?: series.defaultPeriod

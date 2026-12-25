@@ -17,12 +17,14 @@ import com.abhinavxt.newsforge.core.scan.Scan
 import com.abhinavxt.newsforge.core.scan.ScanSide
 import com.abhinavxt.newsforge.core.scan.ScanEngine
 import com.abhinavxt.newsforge.core.scan.ScanHit
+import com.abhinavxt.newsforge.core.scan.ScanResults
 import com.abhinavxt.newsforge.core.scan.ScanRule
 import com.abhinavxt.newsforge.data.CandleRepository
 import com.abhinavxt.newsforge.data.MarketDataRepository
 import com.abhinavxt.newsforge.data.NewsRepository
 import com.abhinavxt.newsforge.data.QuoteRepository
 import com.abhinavxt.newsforge.data.ScanPreferences
+import com.abhinavxt.newsforge.data.ScanRunner
 import com.abhinavxt.newsforge.data.ScanSettings
 import com.abhinavxt.newsforge.data.ScanUniverse
 import com.abhinavxt.newsforge.data.VolumeHistoryRepository
@@ -46,18 +48,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-
-/** What the scans found across the universe, and how much of it could be scanned. */
-data class ScanResults(
-    val universe: Int = 0,
-    /** Names with enough daily history on the phone to be judged at all. */
-    val withHistory: Int = 0,
-    /** Every rule's hits on the newest bar, keyed by rule id. */
-    val hits: Map<String, List<ScanHit>> = emptyMap(),
-    val loaded: Boolean = false,
-    /** Names whose accounts have been read, for a screen that asks about them. */
-    val withAccounts: Int = 0,
-)
 
 data class ScansUiState(
     val settings: ScanSettings = ScanSettings(),
@@ -104,6 +94,7 @@ class ScansViewModel(
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
+    private val runner = ScanRunner(news, candles, market, preferences, facts, clock)
     private val selected = MutableStateFlow(ScanRule.PRESETS.first().id)
     private val options = MutableStateFlow<OptionChainSummary?>(null)
     private val optionsSymbol = MutableStateFlow(ScansUiState.OPTION_SYMBOLS.first())
@@ -137,21 +128,7 @@ class ScansViewModel(
     }
 
     private val results = combine(series, rules, pages.debounce(1_000)) { (symbols, bars), all, _ ->
-        val now = clock()
-        val onAccounts = all.filter { it.accountsOnly }
-        val priced = if (onAccounts.isEmpty()) emptyMap() else facts?.pagePrices(symbols - bars.keys).orEmpty()
-        val known = facts?.of(all, bars + priced).orEmpty()
-        val hits = (bars + priced).flatMap { (symbol, own) ->
-            ScanEngine.run(symbol, own, if (symbol in priced) onAccounts else all, newerThanMillis = now - FRESH_BAR_MS, facts = known[symbol].orEmpty())
-        }.groupBy { it.rule.id }
-            .mapValues { (_, list) -> ScanEngine.ranked(list) }
-        ScanResults(
-            universe = symbols.size,
-            withHistory = bars.count { it.value.size >= MIN_HISTORY },
-            hits = hits,
-            loaded = true,
-            withAccounts = known.count { com.abhinavxt.newsforge.core.scan.Formula.Fact.MARKET_CAP in it.value },
-        )
+        runner.evaluate(symbols, bars, all)
     }.flowOn(Dispatchers.Default)
 
     /** The selected rule's track record over everything held — recomputed only when either changes. */
@@ -312,12 +289,6 @@ class ScansViewModel(
     companion object {
         private const val CLOCK_TICK_MS = 60_000L
         private const val WARM_ON_OPEN = 8
-
-        /** Same cut-off the digests use, for the same reason. */
-        private const val FRESH_BAR_MS = 5L * 24 * 60 * 60 * 1000
-
-        /** Bars needed before most scans can judge a name; below this it is "filling in". */
-        const val MIN_HISTORY = 60
 
         fun factory(
             news: NewsRepository,

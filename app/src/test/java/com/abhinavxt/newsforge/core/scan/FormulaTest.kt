@@ -89,6 +89,7 @@ class FormulaTest {
         assertTrue(Formula.parse("3 > 2") is Formula.Parsed.Error)
         assertTrue((Formula.parse("macd(3) > 0") as Formula.Parsed.Error).message.contains("no period"))
         assertTrue(Formula.parse("sma(0) > 1") is Formula.Parsed.Error)
+        assertTrue(Formula.parse("sma(99999999999) > 1") is Formula.Parsed.Error)
     }
 
     @Test

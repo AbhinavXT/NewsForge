@@ -169,6 +169,14 @@ class KiteRepository(
 
     /** Reads the account again and copies the shares into the app's Holdings. Returns what went wrong, or null. */
     suspend fun refresh(): String? = attempt {
+        loadAccount()
+        readTrades()
+    }
+
+    /** [refresh] without importing today's trades into the journal. */
+    suspend fun readAccount(): String? = attempt { loadAccount() }
+
+    private suspend fun loadAccount() {
         val heldJson = get("portfolio/holdings")
         val positionsJson = get("portfolio/positions")
         val held = Kite.holdings(heldJson)
@@ -180,7 +188,6 @@ class KiteRepository(
         val free = optional { listOfNotNull(Kite.freeCash(get("user/margins"))) }.firstOrNull()
         accountState.value = KiteAccount(held, positions, funds, sips, free, System.currentTimeMillis())
         copyToHoldings(held)
-        readTrades()
     }
 
     @Volatile private var positionsReadAt = 0L

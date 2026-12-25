@@ -1390,7 +1390,7 @@ fun NewsForgeRoot(
 
                         Tab.DESK -> {
                             val deskViewModel: DeskViewModel = viewModel(
-                                factory = DeskViewModel.factory(deskRepository, deskPreferences),
+                                factory = DeskViewModel.factory(deskRepository, app.deskTerminal, deskPreferences),
                             )
                             val deskState by deskViewModel.uiState.collectAsStateWithLifecycle()
 
@@ -1398,6 +1398,9 @@ fun NewsForgeRoot(
                                 state = deskState,
                                 onMarkAllRead = deskViewModel::markAllRead,
                                 onSend = deskViewModel::send,
+                                onCancel = deskViewModel::cancel,
+                                onOpenSymbol = pushSymbol,
+                                onOpenChart = { nav = Nav.push(nav, Detail.Chart(it)) },
                             )
                         }
 
@@ -1409,7 +1412,7 @@ fun NewsForgeRoot(
                             val feedsViewModel: FeedManagerViewModel = viewModel(factory = feedsFactory)
                             val feedsState by feedsViewModel.uiState.collectAsStateWithLifecycle()
                             val deskViewModel: DeskViewModel = viewModel(
-                                factory = DeskViewModel.factory(deskRepository, deskPreferences),
+                                factory = DeskViewModel.factory(deskRepository, app.deskTerminal, deskPreferences),
                             )
                             val deskState by deskViewModel.uiState.collectAsStateWithLifecycle()
                             SettingsScreen(

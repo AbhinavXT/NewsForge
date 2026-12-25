@@ -120,6 +120,7 @@ fun ScreenHeader(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     onBack: (() -> Unit)? = null,
+    subtitleLines: Int = 1,
     eyebrow: (@Composable () -> Unit)? = null,
     /** Drawn before the title: a monogram on a symbol's screen. */
     badge: (@Composable () -> Unit)? = null,
@@ -170,7 +171,7 @@ fun ScreenHeader(
                     text = subtitle,
                     style = MaterialTheme.typography.labelMedium,
                     color = Chalk500,
-                    maxLines = 1,
+                    maxLines = subtitleLines,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 3.dp),
                 )

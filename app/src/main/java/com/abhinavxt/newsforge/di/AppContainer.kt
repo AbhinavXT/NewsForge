@@ -23,6 +23,14 @@ import com.abhinavxt.newsforge.data.SavedArticles
 import com.abhinavxt.newsforge.data.VolumeHistoryRepository
 import com.abhinavxt.newsforge.data.WatchPreferences
 import com.abhinavxt.newsforge.data.db.NewsForgeDatabase
+import com.abhinavxt.newsforge.data.desk.CompanyCommands
+import com.abhinavxt.newsforge.data.desk.DeskTerminal
+import com.abhinavxt.newsforge.data.desk.ListCommands
+import com.abhinavxt.newsforge.data.desk.MarketCommands
+import com.abhinavxt.newsforge.data.desk.NewsCommands
+import com.abhinavxt.newsforge.data.desk.ScanCommands
+import com.abhinavxt.newsforge.data.desk.StockCommands
+import com.abhinavxt.newsforge.data.desk.TradeCommands
 import com.abhinavxt.newsforge.data.net.FeedFetcher
 import com.abhinavxt.newsforge.data.tag.InstrumentRepository
 import com.abhinavxt.newsforge.data.tag.SymbolLexiconProvider
@@ -314,6 +322,14 @@ class AppContainer(context: Context) {
     }
 
     val deskRepository: DeskRepository by lazy { DeskRepository(database.deskDao()) }
+
+    private val deskHandlers by lazy {
+        StockCommands(this).handlers + CompanyCommands(this).handlers + NewsCommands(this).handlers +
+            ScanCommands(this).handlers + MarketCommands(this).handlers + ListCommands(this).handlers +
+            TradeCommands(this).handlers
+    }
+
+    val deskTerminal: DeskTerminal by lazy { DeskTerminal(deskRepository, appScope, { deskHandlers }) }
 
     val repository: NewsRepository by lazy {
         NewsRepository(

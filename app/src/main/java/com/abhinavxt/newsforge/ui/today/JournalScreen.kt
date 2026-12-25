@@ -249,10 +249,7 @@ internal fun TradeCard(
                 )
                 Eyebrow("${entry.setup.ifBlank { "Untagged" }} · ${DATE.format(Instant.ofEpochMilli(entry.openedAtMillis))}")
             }
-            val r = entry.rMultiple ?: mark?.let { m ->
-                val risk = kotlin.math.abs(entry.entry - entry.stop)
-                if (risk > 0) entry.pointsAt(m) / risk else null
-            }
+            val r = entry.rMultiple ?: mark?.let(entry::rAt)
             r?.let {
                 Text(
                     "%+.2fR".format(Locale.US, it) + if (entry.open) " now" else "",

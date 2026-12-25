@@ -41,6 +41,9 @@ import androidx.compose.ui.unit.dp
 import com.abhinavxt.newsforge.R
 import com.abhinavxt.newsforge.core.plan.Journal
 import com.abhinavxt.newsforge.core.plan.JournalAnalytics
+import com.abhinavxt.newsforge.core.plan.PaperAsk
+import com.abhinavxt.newsforge.core.plan.PaperOrder
+import com.abhinavxt.newsforge.core.plan.PaperOrders
 import com.abhinavxt.newsforge.core.plan.PaperBook
 import com.abhinavxt.newsforge.core.plan.PaperStats
 import com.abhinavxt.newsforge.core.plan.PaperTrade
@@ -543,14 +546,20 @@ private fun NewTradeDialog(app: AppContainer, cash: Double, startSymbol: String?
     LaunchedEffect(Unit) { if (symbol.isNotBlank() && ltp == null) fetch() }
     val live = MarketClock.phase(System.currentTimeMillis()) == MarketPhase.OPEN
     val price = ltp?.takeIf { quoted == symbol.trim().uppercase() }
-    val e = if (limitOrder) limit.toDoubleOrNull()?.takeIf { it > 0 && price != null } else price?.let { PaperBook.slipped(it, buying = long) }
+    val e = if (limitOrder) limit.toDoubleOrNull()?.takeIf { it > 0 && price != null } else price?.let { PaperOrders.entry(it, long, null) }
     val st = stop.toDoubleOrNull()
     val tg = target.toDoubleOrNull()
-    val suggested = e?.let { PaperBook.sizeFor(it, st, riskRupees(risk), cash) }
+    val suggested = e?.let { PaperBook.sizeFor(it, st, PaperOrders.riskRupees(risk.riskRupees), cash) }
     val q = if (qty.isBlank()) suggested ?: 0 else qty.toIntOrNull() ?: 0
-    val valid = e != null && q > 0 && q * e <= cash && okOrBlank(trail) &&
-        (if (st == null) stop.isBlank() else if (long) st < e else st > e) &&
-        (if (tg == null) target.isBlank() else if (long) tg > e else tg < e)
+    fun order(now: Long): PaperOrder? = if (price == null || e == null) null else PaperOrders.place(
+        PaperAsk(
+            symbol = quoted, long = long, price = price, quantity = if (qty.isBlank()) null else qty.toIntOrNull() ?: 0,
+            stop = st, target = tg, limit = e.takeIf { limitOrder }, trail = trail.toDoubleOrNull(), intraday = intraday, setup = setup.trim(),
+        ),
+        cash, PaperOrders.riskRupees(risk.riskRupees), live, now,
+    )
+    // A field that cannot be read is not the same as one left blank.
+    val valid = order(0) is PaperOrder.Ok && okOrBlank(trail) && (st != null || stop.isBlank()) && (tg != null || target.isBlank())
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("New paper trade") },
@@ -599,21 +608,9 @@ private fun NewTradeDialog(app: AppContainer, cash: Double, startSymbol: String?
         confirmButton = {
             TextButton(
                 enabled = valid,
-                onClick = {
-                    val now = System.currentTimeMillis()
-                    val waits = limitOrder || !live
-                    onOpen(
-                        PaperTrade(
-                            id = now, symbol = quoted, long = long, quantity = q, entry = e!!, stop = st, target = tg, openedAtMillis = now, setup = setup.trim(),
-                            pending = waits, limit = if (limitOrder) e else null, trail = trail.toDoubleOrNull(), intraday = intraday,
-                            best = if (waits) null else e, worst = if (waits) null else e,
-                        ),
-                    )
-                },
+                onClick = { (order(System.currentTimeMillis()) as? PaperOrder.Ok)?.let { onOpen(it.trade) } },
             ) { Text(if (limitOrder || !live) "Place order" else "Open") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
-
-private fun riskRupees(s: com.abhinavxt.newsforge.data.TradingSettings): Double = s.riskRupees.takeIf { it > 0 } ?: 5000.0

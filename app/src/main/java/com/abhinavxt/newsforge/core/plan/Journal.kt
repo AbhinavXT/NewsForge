@@ -34,12 +34,13 @@ data class JournalEntry(
     /** Profit per share in the trade's direction. */
     fun pointsAt(price: Double): Double = if (long) price - entry else entry - price
 
+    /** Where [price] stands in R; null without a stop. */
+    fun rAt(price: Double): Double? = if (hasStop) pointsAt(price) / riskPerShare else null
+
     /** The result in R: one R is what the stop would have cost. */
     val rMultiple: Double?
         get() {
-            val out = exit ?: return null
-            if (riskPerShare < 1e-9) return null
-            return pointsAt(out) / riskPerShare
+            return rAt(exit ?: return null)
         }
 
     /** After the broker's charges, when they are known. */

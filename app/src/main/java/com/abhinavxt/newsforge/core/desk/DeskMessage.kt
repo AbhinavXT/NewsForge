@@ -8,6 +8,9 @@ data class DeskMessage(
     val title: String?,
     val body: String,
     val atMillis: Long,
+    /** Words in [body] that open a company. */
+    val symbols: List<String> = emptyList(),
+    val chart: String? = null,
 )
 
 /** Something the app noticed, to be logged once: [key] is what makes it the same thing twice. */

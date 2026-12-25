@@ -1,13 +1,17 @@
 package com.abhinavxt.newsforge.data
 
-import com.abhinavxt.newsforge.core.desk.DeskCommands
+import com.abhinavxt.newsforge.core.desk.DeskAnswer
 import com.abhinavxt.newsforge.core.desk.DeskMessage
 import com.abhinavxt.newsforge.core.desk.DeskNotice
 import com.abhinavxt.newsforge.core.desk.DeskNotices
+import com.abhinavxt.newsforge.core.desk.DeskSpans
+import com.abhinavxt.newsforge.core.desk.answerId
+import com.abhinavxt.newsforge.core.desk.questionId
 import com.abhinavxt.newsforge.data.db.DeskDao
 import com.abhinavxt.newsforge.data.db.DeskMessageEntity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import java.util.concurrent.atomic.AtomicLong
 
 /** The Desk tab's log: what the app itself noticed, and what was typed there. */
 class DeskRepository(
@@ -16,7 +20,10 @@ class DeskRepository(
 ) {
     fun recent(limit: Int = 200): Flow<List<DeskMessage>> = deskDao.observeRecent(limit).map { rows ->
         rows.filter { DeskNotices.owns(it.id) }
-            .map { DeskMessage(it.id, it.topic, it.title, it.body, it.receivedAt) }
+            .map {
+                val (symbols, chart) = DeskSpans.decode(it.tags)
+                DeskMessage(it.id, it.topic, it.title, it.body, it.receivedAt, symbols, chart)
+            }
     }
 
     fun unreadCount(): Flow<Int> = deskDao.observeUnreadCount()
@@ -32,16 +39,26 @@ class DeskRepository(
         return notices.filterIndexed { i, _ -> rowIds.getOrNull(i)?.let { it != -1L } == true }
     }
 
-    /** Files a typed line and its answer. */
-    suspend fun command(line: String) {
+    private val lastKey = AtomicLong()
+
+    /** The next question's key: the time, moved on when two share a millisecond. */
+    fun newKey(): String {
         val now = clock()
-        deskDao.insertAll(
-            listOf(
-                row(DeskNotice("command#$now", "You", null, line), now, read = true),
-                // A millisecond later, so newest first puts the answer above its question.
-                row(DeskNotice("answer#$now", "Answer", null, DeskCommands.answer(line)), now + 1, read = true),
-            )
-        )
+        return lastKey.updateAndGet { maxOf(now, it + 1) }.toString()
+    }
+
+    /** Files a typed line and returns its key. */
+    suspend fun question(line: String, key: String = newKey()): String {
+        val row = row(DeskNotice("", "You", null, line), key.toLong(), read = true)
+        deskDao.insertAll(listOf(row.copy(id = questionId(key))))
+        return key
+    }
+
+    suspend fun answer(key: String, line: String, answer: DeskAnswer) {
+        // At least a millisecond later, so newest first puts the answer above its question.
+        val at = maxOf(clock(), key.toLong() + 1)
+        val row = row(DeskNotice("", "Answer", line, answer.text), at, read = true)
+        deskDao.insertAll(listOf(row.copy(id = answerId(key), tags = DeskSpans.encode(answer))))
     }
 
     private fun row(notice: DeskNotice, at: Long, read: Boolean) = DeskMessageEntity(

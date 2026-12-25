@@ -12,6 +12,7 @@ import com.abhinavxt.newsforge.core.desk.BoardSnapshot
 import com.abhinavxt.newsforge.core.desk.DeskNotice
 import com.abhinavxt.newsforge.core.desk.Notables
 import com.abhinavxt.newsforge.core.desk.ScreenResult
+import com.abhinavxt.newsforge.data.askLiveQuotes
 import com.abhinavxt.newsforge.core.notify.CompanyAlertLevel
 import com.abhinavxt.newsforge.core.notify.NotificationPolicy
 import com.abhinavxt.newsforge.core.quote.PriceAlerts
@@ -519,13 +520,7 @@ internal suspend fun syncLiveQuotes(container: AppContainer) {
         container.indicatorAlertRepository.armedSymbols() + container.paperRepository.openSymbols() + container.scanPaperRepository.openSymbols() + container.strategyPaperRepository.openSymbols() +
         container.tradingPreferences.openSymbols()
     val wanted = (alerting + container.repository.watchlistSymbols().keys).map { it.uppercase() }.distinct()
-    val priced = tolerate(TAG_QUOTES, "broker quotes") {
-        if (!container.kiteRepository.checkLogin()) return@tolerate emptySet()
-        val quotes = container.kiteRepository.liveQuotes(wanted, container.candleRepository::averageDailyVolume)
-        container.quoteRepository.file(quotes)
-        quotes.mapTo(HashSet()) { it.symbol }
-    }.orEmpty()
-    container.quoteRepository.refreshLive(wanted.filter { it !in priced })
+    askLiveQuotes(container, wanted)
 }
 
 /**
