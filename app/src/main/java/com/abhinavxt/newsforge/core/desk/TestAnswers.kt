@@ -160,8 +160,8 @@ object TestAnswers {
         val x = ask.params[0]
         val y = ask.params[1]
         val width = maxOf(3, h.ys.maxOf { number(it).length })
-        val grid = listOf(" ".repeat(width) + h.xs.joinToString("") { number(it).padStart(4) + " " }) + h.ys.map { down ->
-            number(down).padStart(width) + h.xs.joinToString("") { across ->
+        val grid = listOf(" ".repeat(width + 1) + h.xs.joinToString("") { number(it).padStart(4) + " " }) + h.ys.map { down ->
+            number(down).padStart(width) + " " + h.xs.joinToString("") { across ->
                 val cell = h.at(across, down)!!
                 (cell.score?.let { "%.1f".format(Locale.US, it) } ?: "-").padStart(4) + if (across == x && down == y) "*" else " "
             }
