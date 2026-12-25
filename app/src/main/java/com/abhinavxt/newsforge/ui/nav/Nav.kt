@@ -5,7 +5,7 @@ enum class Tab(val label: String) {
     NEWS("Markets"),
     CALENDAR("Calendar"),
     DESK("Desk"),
-    FEEDS("Feeds"),
+    PORTFOLIO("Portfolio"),
     SETTINGS("Settings"),
 }
 
@@ -56,6 +56,9 @@ sealed interface Detail {
     data class Options(val symbol: String = "NIFTY") : Detail
 
     data object Heatmap : Detail
+
+    /** The news sources: switch, add and edit them. */
+    data object Feeds : Detail
 
     /** Stocks on one rebased chart; [symbols] are the ones it opens with. */
     data class Compare(val symbols: List<String> = emptyList()) : Detail
@@ -138,8 +141,8 @@ data class NavState(
  * Navigation as pure state transitions.
  *
  * Written out rather than delegated to navigation-compose. That library earns its keep
- * with deep links, typed arguments and complex nested graphs; this app has three tabs and
- * one detail screen taking a single string. What it does buy here is testability — the
+ * with deep links, typed arguments and complex nested graphs; this app has a few tabs and
+ * detail screens taking a string or two. What it does buy here is testability — the
  * awkward cases below (re-selecting a tab, back at a root) are exactly the ones that get
  * silently wrong, and they are covered.
  */

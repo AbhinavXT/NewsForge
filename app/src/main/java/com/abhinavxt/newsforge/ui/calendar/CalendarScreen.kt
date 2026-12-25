@@ -103,7 +103,7 @@ fun CalendarScreen(
                     EmptyState(
                         icon = R.drawable.ic_calendar,
                         title = "No dated events yet",
-                        body = "Enable an NSE feed under Feeds — that is where dates come from.",
+                        body = "Enable an NSE feed under Settings › Feeds — that is where dates come from.",
                     )
                 }
             } else {

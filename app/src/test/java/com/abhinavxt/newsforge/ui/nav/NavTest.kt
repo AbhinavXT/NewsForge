@@ -1,5 +1,7 @@
 package com.abhinavxt.newsforge.ui.nav
 
+import androidx.compose.runtime.saveable.SaverScope
+import com.abhinavxt.newsforge.ui.NavSaver
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -58,14 +60,14 @@ class NavTest {
     @Test
     fun selectingADifferentTabDoesNotClearTheOneYouLeft() {
         var state = Nav.push(NavState(), symbol)
-        state = Nav.selectTab(state, Tab.FEEDS)
+        state = Nav.selectTab(state, Tab.PORTFOLIO)
         state = Nav.selectTab(state, Tab.NEWS)
         assertEquals(symbol, state.current)
     }
 
     @Test
     fun backFromAnotherTabsRootReturnsToNews() {
-        val state = Nav.pop(NavState(tab = Tab.FEEDS))
+        val state = Nav.pop(NavState(tab = Tab.PORTFOLIO))
         assertEquals(Tab.NEWS, state?.tab)
     }
 
@@ -73,5 +75,18 @@ class NavTest {
     fun backAtTheNewsRootHandsOffToTheSystem() {
         // Returning a state here instead of null would trap the user in the app.
         assertNull(Nav.pop(NavState()))
+    }
+
+    @Test
+    fun feedsSurvivesSaveAndRestore() {
+        val state = Nav.pushOn(NavState(), Tab.SETTINGS, Detail.Feeds)
+        val saved = with(NavSaver) { SaverScope { true }.save(state) }!!
+        assertEquals(state, NavSaver.restore(saved))
+    }
+
+    @Test
+    fun stateSavedWithTheOldFeedsTabStillRestores() {
+        val restored = NavSaver.restore(listOf("FEEDS", "FEEDS:SYMBOL:INFY", "NEWS:SYMBOL:TATASTEEL"))
+        assertEquals(NavState(Tab.NEWS, mapOf(Tab.NEWS to listOf<Detail>(symbol))), restored)
     }
 }
