@@ -98,11 +98,12 @@ internal suspend fun postScanDigests(container: AppContainer) {
 
         val rules = digestRules(settings)
         val series = container.candleRepository.dailySeries(scanUniverse(container)).first()
+        val facts = container.factsRepository.of(rules, series)
         val hits = series.flatMap { (symbol, candles) ->
             com.abhinavxt.newsforge.core.scan.ScanEngine.run(
-                symbol, candles, rules, newerThanMillis = now - FRESH_BAR_MS,
+                symbol, candles, rules, newerThanMillis = now - FRESH_BAR_MS, facts = facts[symbol].orEmpty(),
             )
-        }
+        }.groupBy { it.rule.id }.values.flatMap(com.abhinavxt.newsforge.core.scan.ScanEngine::ranked)
         if (!morning) trackDigestHits(container, hits, now)
         if (!morning && settings.paperTrade) {
             val book = container.scanPaperRepository
@@ -131,6 +132,70 @@ internal suspend fun postMorningBrief(container: AppContainer) {
     val brief = briefs.build(force = true) ?: return
     if (container.notifier.postMorningBrief(com.abhinavxt.newsforge.core.market.MorningBriefs.lines(brief))) briefs.lastSentDay = digest.dayOf(now)
 }
+
+/** Sends the evening wrap once, after the close of each trading day; kept for the next sync when NSE has not answered. */
+internal suspend fun postEveningWrap(container: AppContainer) {
+    val briefs = container.morningBriefRepository
+    val now = System.currentTimeMillis()
+    val digest = com.abhinavxt.newsforge.core.scan.ScanDigest
+    if (!briefs.wrapNotify.value || !digest.isDue(com.abhinavxt.newsforge.core.scan.ScanDigest.Kind.CLOSE, now, briefs.lastWrapDay)) return
+    val wrap = briefs.wrap() ?: return
+    if (wrap.empty || container.notifier.postEveningWrap(wrap.lines())) briefs.lastWrapDay = digest.dayOf(now)
+}
+
+/** Sets company news on a holding beside the reason the reader wrote for owning it. */
+internal suspend fun checkTheses(container: AppContainer) {
+    val holdings = container.holdingsRepository.holdings.value.filter { it.reasonText != null }
+    val preferences = container.alertPreferences
+    val settings = preferences.settings()
+    val now = System.currentTimeMillis()
+    if (holdings.isEmpty() || !settings.enabled || preferences.armedAt == 0L || NotificationPolicy.isQuiet(now, settings)) return
+    val repository = container.repository
+    val mutes = repository.muteRulesNow()
+    val stories = repository.alertCandidates(publishedSince = now - DAY_MS, fetchedAfter = preferences.armedAt)
+        .filterNot { MuteRules.isMuted(it.sourceName, it.title, it.symbols, mutes) }
+    val day = com.abhinavxt.newsforge.core.scan.ScanDigest.dayOf(now)
+    val nudges = com.abhinavxt.newsforge.core.research.ThesisCheck.nudges(holdings, stories, day, repository.alreadyNotified(now - STORY_DEDUPE_WINDOW_MS))
+    repository.markNotified(nudges.filter { container.notifier.postThesis(it) }.map { it.key })
+}
+
+/** After the close: which followed or held stocks a watched strategy now wants in, or out of. */
+internal suspend fun checkStrategies(container: AppContainer) {
+    val strategies = container.strategyRepository
+    val now = System.currentTimeMillis()
+    val digest = com.abhinavxt.newsforge.core.scan.ScanDigest
+    if (strategies.watched.value.isEmpty() || !container.alertPreferences.settings().enabled || !digest.isDue(com.abhinavxt.newsforge.core.scan.ScanDigest.Kind.CLOSE, now, strategies.lastDay)) return
+    val today = digest.dayOf(now)
+    val symbols = container.holdingsRepository.symbols() + container.repository.watchlistSymbols().keys
+    // Only stocks whose bar for today has arrived; the rest are looked at on the next run that has them.
+    val series = symbols.associateWith { container.candleRepository.dailyBars(it, upToLastClose = true) }
+        .filterValues { bars -> bars.lastOrNull()?.let { digest.dayOf(it.openTimeMillis) } == today }
+    if (series.isEmpty()) return
+    val flips = strategies.flips(series)
+    if (flips.isNotEmpty()) container.notifier.postScanDigest("${flips.size} strategy ${if (flips.size == 1) "flip" else "flips"} today", flips.map { it.line }, morning = false, id = com.abhinavxt.newsforge.notify.Notifier.FLIPS_ID)
+    strategies.lastDay = today
+}
+
+/** One implied-volatility reading after each close, for the indices and the reader's own F&O stocks. */
+internal suspend fun recordIv(container: AppContainer) {
+    val iv = container.ivRepository
+    val now = System.currentTimeMillis()
+    val day = com.abhinavxt.newsforge.core.scan.ScanDigest.dayOf(now)
+    if (iv.lastDay == day || com.abhinavxt.newsforge.core.rank.MarketClock.phase(now) != com.abhinavxt.newsforge.core.rank.MarketPhase.POST_CLOSE) return
+    val market = container.marketDataRepository
+    market.refreshDerivatives()
+    val own = container.holdingsRepository.symbols() + container.repository.watchlistSymbols().keys
+    val stocks = own.filter { it in market.derivatives().value.futures }.take(MAX_IV_STOCKS)
+    var answered = false
+    for (symbol in listOf("NIFTY", "BANKNIFTY") + stocks) {
+        if (iv.refresh(symbol).lastOrNull()?.date?.toEpochDay() == day) answered = true
+    }
+    if (answered) iv.lastDay = day
+}
+
+/** Each stock is two or three requests. */
+private const val MAX_IV_STOCKS = 10
+private const val DAY_MS = 24L * 60 * 60 * 1000
 
 /** The rules a digest reports: the reader's choice, else the presets, plus their own pipes. */
 internal fun digestRules(settings: com.abhinavxt.newsforge.data.ScanSettings): List<com.abhinavxt.newsforge.core.scan.ScanRule> {
@@ -691,10 +756,11 @@ internal suspend fun postLiveSetups(container: AppContainer) {
         val quotes = container.quoteRepository.quotes().value + container.deskRepository.latestQuotes().first()
         val series = container.candleRepository.dailySeries(followed).first()
         val tracked = ArrayList<com.abhinavxt.newsforge.core.scan.TrackedSignal>()
+        val facts = container.factsRepository.of(rules, series)
         for ((symbol, daily) in series) {
             val live = com.abhinavxt.newsforge.core.scan.Intraday.withLiveBar(daily, quotes[symbol], now)
             if (live === daily) continue
-            val hits = com.abhinavxt.newsforge.core.scan.ScanEngine.run(symbol, live, rules, newerThanMillis = since)
+            val hits = com.abhinavxt.newsforge.core.scan.ScanEngine.run(symbol, live, rules, newerThanMillis = since, facts = facts[symbol].orEmpty())
                 .filter { it.streak == 1 }
             for (hit in hits) {
                 tracked += com.abhinavxt.newsforge.core.scan.SignalTracker.fromHit(hit, day)

@@ -1,7 +1,5 @@
 package com.abhinavxt.newsforge.core.quote
 
-import java.util.Locale
-
 /**
  * A price target somebody put in a headline.
  *
@@ -115,11 +113,4 @@ object TargetPrices {
             newestAt = fresh.maxOf { it.publishedAt },
         )
     }
-
-    /** Trims a source name to something that fits beside a number. */
-    fun shortSource(name: String): String =
-        name.substringBefore('-').substringBefore('|').trim().take(24)
-            .ifEmpty { name.take(24) }
-            .lowercase(Locale.US)
-            .replaceFirstChar { it.titlecase(Locale.US) }
 }

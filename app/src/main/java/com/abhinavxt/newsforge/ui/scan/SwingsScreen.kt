@@ -24,7 +24,6 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.abhinavxt.newsforge.R
-import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.quote.SectorBreadths
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.rank.MarketPhase

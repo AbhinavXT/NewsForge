@@ -29,29 +29,35 @@ import com.abhinavxt.newsforge.ui.theme.Accent
 import com.abhinavxt.newsforge.ui.theme.Chalk500
 import com.abhinavxt.newsforge.ui.today.globalCueItems
 
-/** Every market tool that is not a feed, in one list. */
-enum class Tool(val title: String, val blurb: String, @DrawableRes val icon: Int) {
-    ASK("Ask NewsForge", "Ask Claude about your stocks, the market and the news; it reads the app's own data", R.drawable.ic_send),
-    BRIEF("Morning brief", "Which stocks to focus on today: what happened, why, and what it could lead to", R.drawable.ic_today),
-    TICKERFORGE("TickerForge", "Backtester, scanner, journal, valuation and Kite charts, running on this phone", R.drawable.ic_chart),
-    PORTFOLIO("Portfolio X-ray", "Import a tradebook: XIRR against the Nifty, concentration, beta, tax and loss harvesting", R.drawable.ic_bookmark),
-    WEB("Company web", "A graph of what a company uses, who it deals with, its results, and what each did to the price", R.drawable.ic_globe),
-    FLOWS("Money flows", "FII and DII buying streaks, and which sectors are rotating in or out", R.drawable.ic_globe),
-    PAPER("Paper trading", "Virtual cash with real charges: limit orders, trailing stops, and what your trades teach you", R.drawable.ic_chart),
-    REPLAY("Replay the past", "Trade a hidden stock's history one day at a time, then see if you beat holding it", R.drawable.ic_chart),
-    STRENGTH("Buy strength rankings", "Every signal in one score per stock, ranked, with red flags marked", R.drawable.ic_rank),
-    SWINGS("Falls and big swings", "Why today's biggest losers fell, how often they bounce, and stocks that can run 5% in a day", R.drawable.ic_chart),
-    HOLDINGS("Holdings", "What you hold, each with its buy strength, the weakest first; alerts when one changes band", R.drawable.ic_bookmark),
-    BACKTEST("Backtest the score", "Two years replayed: did high scores beat low ones, which pillars worked, and tuned weights", R.drawable.ic_chart),
-    SCORE_CHECK("Score check", "How each score band actually did 5 and 20 sessions later", R.drawable.ic_research),
-    LEARN("What moves a stock", "Alignment, order blocks, open interest, news, results, owners: how each works", R.drawable.ic_bookmark),
-    OPTIONS("Option chain & payoff", "Strike-by-strike OI, IV and prices; build a spread and see its expiry payoff", R.drawable.ic_chart),
-    HEATMAP("Heatmap", "The index as a map: tiles by free-float value, coloured by today's move", R.drawable.ic_board),
-    COMPARE("Compare", "Up to five stocks rebased to 100 on one chart, with their drawdowns", R.drawable.ic_rank),
-    EARNINGS("Results season", "Who reports next, how each usually reacts, and who just reported", R.drawable.ic_calendar),
-    INSIDERS("Insiders & actions", "Promoter trades, big-holder filings, pledges, dividends and splits", R.drawable.ic_research),
-    FUNDS("Funds & ETFs", "Mutual fund NAVs and returns; ETFs priced against their NAV", R.drawable.ic_bookmark),
-    IPOS("IPOs", "Grey-market premiums, subscription, dates and IPO news", R.drawable.ic_ipo),
+enum class ToolGroup(val title: String) { MARKET("Market"), PORTFOLIO("Portfolio"), TRADING("Trading"), RESEARCH("Research") }
+
+/** Every market tool that is not a feed, by what it is for. */
+enum class Tool(val group: ToolGroup, val title: String, val blurb: String, @DrawableRes val icon: Int) {
+    BRIEF(ToolGroup.MARKET, "Morning brief", "Which stocks to focus on today: what happened, why, and what it could lead to", R.drawable.ic_today),
+    SWINGS(ToolGroup.MARKET, "Falls and big swings", "Why today's biggest losers fell, how often they bounce, and stocks that can run 5% in a day", R.drawable.ic_chart),
+    HEATMAP(ToolGroup.MARKET, "Heatmap", "The index as a map: tiles by free-float value, coloured by today's move", R.drawable.ic_board),
+    FLOWS(ToolGroup.MARKET, "Money flows", "FII and DII buying streaks, and which sectors are rotating in or out", R.drawable.ic_globe),
+    EARNINGS(ToolGroup.MARKET, "Results season", "Who reports next, how each usually reacts, and who just reported", R.drawable.ic_calendar),
+    IPOS(ToolGroup.MARKET, "IPOs", "Grey-market premiums, subscription, dates and IPO news", R.drawable.ic_ipo),
+    HOLDINGS(ToolGroup.PORTFOLIO, "Holdings", "What you hold, each with its buy strength, the weakest first; alerts when one changes band", R.drawable.ic_bookmark),
+    PORTFOLIO(ToolGroup.PORTFOLIO, "Portfolio X-ray", "Import a tradebook: XIRR against the Nifty, concentration, beta, tax and loss harvesting", R.drawable.ic_bookmark),
+    FUNDS(ToolGroup.PORTFOLIO, "Funds & ETFs", "Mutual fund NAVs and returns; ETFs priced against their NAV", R.drawable.ic_bookmark),
+    FUND_XRAY(ToolGroup.PORTFOLIO, "Inside your funds", "How much your funds repeat each other, and what you really own across funds and shares", R.drawable.ic_research),
+    KITE(ToolGroup.PORTFOLIO, "Zerodha", "Your holdings, positions and SIPs, live prices, and where a trailing stop would sit", R.drawable.ic_bookmark),
+    PAPER(ToolGroup.TRADING, "Paper trading", "Virtual cash with real charges: limit orders, trailing stops, and what your trades teach you", R.drawable.ic_chart),
+    REPLAY(ToolGroup.TRADING, "Replay the past", "Trade a hidden stock's history one day at a time, then see if you beat holding it", R.drawable.ic_chart),
+    OPTIONS(ToolGroup.TRADING, "Option chain & payoff", "Strike-by-strike OI, IV and prices; build a spread and see its expiry payoff", R.drawable.ic_chart),
+    STRATEGY(ToolGroup.TRADING, "Strategy tester", "Test 17 trading rules on five years of any stock or a whole index, and get told when one flips", R.drawable.ic_chart),
+    DELIVERY(ToolGroup.TRADING, "Delivery spikes", "Shares whose buyers took home far more than usual yesterday", R.drawable.ic_board),
+    ASK(ToolGroup.RESEARCH, "Ask NewsForge", "Ask Claude about your stocks, the market and the news; it reads the app's own data", R.drawable.ic_send),
+    STRENGTH(ToolGroup.RESEARCH, "Buy strength rankings", "Every signal in one score per stock, ranked, with red flags marked", R.drawable.ic_rank),
+    VALUE(ToolGroup.RESEARCH, "Cheap and rising", "Below fair value, above their average price and beating the Nifty, ranked by strength", R.drawable.ic_rank),
+    COMPARE(ToolGroup.RESEARCH, "Compare", "Up to five stocks rebased to 100 on one chart, with their drawdowns", R.drawable.ic_rank),
+    WEB(ToolGroup.RESEARCH, "Company web", "A graph of what a company uses, who it deals with, its results, and what each did to the price", R.drawable.ic_globe),
+    INSIDERS(ToolGroup.RESEARCH, "Insiders & actions", "Promoter trades, big-holder filings, pledges, dividends and splits", R.drawable.ic_research),
+    SCORE_CHECK(ToolGroup.RESEARCH, "Score check", "How each score band actually did 5 and 20 sessions later", R.drawable.ic_research),
+    BACKTEST(ToolGroup.RESEARCH, "Backtest the score", "Two years replayed: did high scores beat low ones, which pillars worked, and tuned weights", R.drawable.ic_chart),
+    LEARN(ToolGroup.RESEARCH, "What moves a stock", "Alignment, order blocks, open interest, news, results, owners: how each works", R.drawable.ic_bookmark),
 }
 
 @Composable
@@ -67,16 +73,18 @@ fun ToolsScreen(
         topBar = { ScreenHeader(title = "Tools", subtitle = "Scores, options, maps, filings, funds and IPOs", onBack = onBack) },
     ) { padding ->
         LazyColumn(Modifier.padding(padding).fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-            item(key = "tools-title") { SectionTitle("Tools", count = Tool.entries.size) }
-            items(Tool.entries, key = { it.name }) { tool ->
-                NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp), onClick = { onOpen(tool) }) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconBadge(tool.icon, Accent)
-                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                            Text(tool.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            Text(tool.blurb, style = MaterialTheme.typography.labelSmall, color = Chalk500)
+            for ((group, tools) in Tool.entries.groupBy { it.group }) {
+                item(key = "title-${group.name}") { SectionTitle(group.title, count = tools.size) }
+                items(tools, key = { it.name }) { tool ->
+                    NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp), onClick = { onOpen(tool) }) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconBadge(tool.icon, Accent)
+                            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                                Text(tool.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text(tool.blurb, style = MaterialTheme.typography.labelSmall, color = Chalk500)
+                            }
+                            Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = null, tint = Chalk500)
                         }
-                        Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = null, tint = Chalk500)
                     }
                 }
             }

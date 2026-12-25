@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import com.abhinavxt.newsforge.R
@@ -66,6 +65,13 @@ fun CalendarScreen(
             ScreenHeader(
                 title = "Calendar",
                 subtitle = "${state.total} events ahead",
+                actions = {
+                    com.abhinavxt.newsforge.ui.components.ExcelButton("results-and-dividends", "Calendar") {
+                        listOf(listOf("Date", "Symbol", "What", "Details")) + state.sections.flatMap { it.events }.map {
+                            listOf(java.time.Instant.ofEpochMilli(it.dateMillis).atZone(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE).toLocalDate().toString(), it.symbol, it.type.label, it.title)
+                        }
+                    }
+                },
             )
         },
     ) { padding ->

@@ -2,7 +2,6 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
-    alias(libs.plugins.chaquopy)
 }
 
 android {
@@ -19,9 +18,6 @@ android {
         // release build always says which tag it came from. Local builds keep these.
         versionCode = providers.gradleProperty("versionCode").orNull?.toInt() ?: 1
         versionName = providers.gradleProperty("versionName").orNull ?: "1.0"
-
-        // Python 3.13 for Android is 64-bit only; every phone on API 30 sold since 2020 is.
-        ndk { abiFilters += "arm64-v8a" }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -55,28 +51,6 @@ android {
     }
     buildFeatures {
         compose = true
-    }
-}
-
-// TickerForge, in src/main/python. Building needs Python 3.13 on the PATH.
-chaquopy {
-    defaultConfig {
-        version = "3.13"
-        pip {
-            // The last FastAPI line that runs on pydantic 1: pydantic 2 has no Android build.
-            install("fastapi==0.115.14")
-            install("pydantic==1.10.26")
-            install("uvicorn==0.34.3")
-            install("websockets==15.0.1")
-            install("kiteconnect==5.2.2")
-            // The newest cryptography built for Android, and the pyOpenSSL that accepts it.
-            install("cryptography==42.0.8")
-            install("pyOpenSSL==24.2.1")
-            install("python-dotenv==1.2.4")
-            install("requests==2.34.2")
-            install("beautifulsoup4==4.15.0")
-            install("openpyxl==3.1.5")
-        }
     }
 }
 

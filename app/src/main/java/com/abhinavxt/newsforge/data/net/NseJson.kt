@@ -233,7 +233,7 @@ object NseJson {
                 giftNifty = gift?.optDouble("lastprice", Double.NaN)?.takeIf { it.isFinite() && it > 0 },
                 giftNiftyChangePercent = gift?.optDouble("perchange", Double.NaN)?.takeIf { it.isFinite() },
                 usdInr = usd?.optString("ltp")?.toDoubleOrNull(),
-                stampedAt = gift?.optString("timestmp")?.takeIf { it.isNotBlank() },
+                stampedAt = gift?.optString("timestmp")?.takeIf { it.isNotBlank() && it != "null" },
             )
         }
     } catch (e: JSONException) {

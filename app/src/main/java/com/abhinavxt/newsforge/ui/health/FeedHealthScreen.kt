@@ -10,7 +10,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.size
 import com.abhinavxt.newsforge.R
-import com.abhinavxt.newsforge.ui.components.Dot
 import com.abhinavxt.newsforge.ui.components.IconCircleButton
 import com.abhinavxt.newsforge.ui.components.NfCard
 import com.abhinavxt.newsforge.ui.components.NfChip

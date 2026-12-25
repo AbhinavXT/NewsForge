@@ -48,8 +48,24 @@ data class Fundamentals(
     val quarters: List<Quarter> = emptyList(),
     val pros: List<String> = emptyList(),
     val cons: List<String> = emptyList(),
+    /** The yearly accounts by line, then by period, oldest first: "EPS in Rs" to {"Mar 2025" to 134.2, …, "TTM" to 142.6}. */
+    val statements: Map<String, Map<String, Double>> = emptyMap(),
     val fetchedAtMillis: Long,
 ) {
+    /** One line of the accounts, whole years only: a half-year balance sheet has no full year beside it to compare. */
+    fun yearly(vararg names: String): Map<String, Double> {
+        val years = (statements["Net Profit"] ?: return emptyMap()).keys - "TTM"
+        return names.firstNotNullOfOrNull { statements[it] }.orEmpty().filterKeys { it in years }
+    }
+
+    /** Borrowings for each rupee of shareholders' money. */
+    val debtToEquity: Double?
+        get() {
+            val debt = yearly("Borrowings", "Borrowing").values.lastOrNull() ?: return null
+            val own = (yearly("Equity Capital").values.lastOrNull() ?: 0.0) + (yearly("Reserves").values.lastOrNull() ?: 0.0)
+            return if (own > 0) debt / own else null
+        }
+
     /** Price to book, from the page's own price and book value. */
     val priceToBook: Double?
         get() = if (price != null && bookValue != null && bookValue > 0) price / bookValue else null
@@ -129,6 +145,7 @@ object ScreenerParser {
             quarters = quarters(doc),
             pros = doc.select(".pros li").map { it.text().trim() }.filter { it.isNotEmpty() },
             cons = doc.select(".cons li").map { it.text().trim() }.filter { it.isNotEmpty() },
+            statements = statements(doc),
             fetchedAtMillis = nowMillis,
         )
     }
@@ -189,6 +206,12 @@ object ScreenerParser {
             Quarter(periods[i], sales?.getOrNull(i), profit?.getOrNull(i))
         }.takeLast(QUARTERS)
     }
+
+    private fun statements(doc: Document): Map<String, Map<String, Double>> =
+        listOf("profit-loss", "balance-sheet", "cash-flow").mapNotNull { doc.selectFirst("#$it table.data-table") }.flatMap { table ->
+            val periods = table.select("thead th").drop(1).map { it.text().trim() }
+            rows(table).map { (name, cells) -> name to periods.zip(cells).mapNotNull { (p, v) -> v?.let { p to it } }.toMap() }
+        }.toMap()
 
     /** A table's body rows by their label, with the label's "+" expander stripped. */
     private fun rows(table: Element): Map<String, List<Double?>> =

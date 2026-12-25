@@ -101,6 +101,8 @@ object Portfolio {
     /** NSE's series after a symbol, as in "INFY-EQ"; not the hyphen in BAJAJ-AUTO. */
     private val SERIES_SUFFIX = Regex("-(EQ|BE|BZ|SM|ST)$")
 
+    fun csv(text: String): List<List<String>> = text.lineSequence().map(::split).toList()
+
     private fun split(line: String): List<String> {
         val out = ArrayList<String>()
         val cur = StringBuilder()
@@ -290,6 +292,11 @@ object Portfolio {
         }
         val vol = if (port.size < 60) null else stdev(port.map { it.second }) * sqrt(250.0) * 100
         val nVol = if (days.size < 60) null else stdev(days.mapNotNull { n[it] }) * sqrt(250.0) * 100
+        return Risk(beta, vol, nVol, pairs(r, days).take(5))
+    }
+
+    /** Each pair's correlation over [days], the closest first; [r] is daily returns per symbol. */
+    fun pairs(r: Map<String, Map<Long, Double>>, days: List<Long>): List<Triple<String, String, Double>> {
         val symbols = r.keys.sorted()
         val pairs = ArrayList<Triple<String, String, Double>>()
         for (i in symbols.indices) for (j in i + 1 until symbols.size) {
@@ -299,7 +306,7 @@ object Portfolio {
             if (common.size < 60) continue
             correlation(common.map { a.getValue(it) }, common.map { b.getValue(it) })?.let { pairs += Triple(symbols[i], symbols[j], it) }
         }
-        return Risk(beta, vol, nVol, pairs.sortedByDescending { it.third }.take(5))
+        return pairs.sortedByDescending { it.third }
     }
 
     fun correlation(a: List<Double>, b: List<Double>): Double? {

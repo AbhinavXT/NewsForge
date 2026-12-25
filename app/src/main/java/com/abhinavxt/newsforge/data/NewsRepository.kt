@@ -802,6 +802,10 @@ class NewsRepository(
     suspend fun markRead(clusterId: String, read: Boolean = true) =
         withContext(ioDispatcher) { articleDao.setRead(clusterId, read) }
 
+    /** In chunks: SQLite takes at most 999 values in one query on the oldest phones. */
+    suspend fun markAllRead(clusterIds: List<String>) =
+        withContext(ioDispatcher) { clusterIds.chunked(500).forEach { articleDao.markRead(it) } }
+
     suspend fun setSaved(articleId: String, saved: Boolean) =
         withContext(ioDispatcher) { articleDao.setSaved(articleId, saved) }
 

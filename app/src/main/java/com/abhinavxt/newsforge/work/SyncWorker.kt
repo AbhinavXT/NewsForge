@@ -96,6 +96,10 @@ class SyncWorker(
             tolerate(TAG, "world digest") { postWorldDigest(container) }
             tolerate(TAG, "morning brief") { postMorningBrief(container) }
             tolerate(TAG, "scan digests") { postScanDigests(container) }
+            tolerate(TAG, "evening wrap") { postEveningWrap(container) }
+            tolerate(TAG, "thesis checks") { checkTheses(container) }
+            tolerate(TAG, "strategy flips") { checkStrategies(container) }
+            tolerate(TAG, "option volatility") { recordIv(container) }
             postEventReminders(container)
             // Last: copies of saved stories for offline reading are the least urgent
             // thing a sync does, and each is a page download.
@@ -105,7 +109,8 @@ class SyncWorker(
             tolerate(TAG, "strength ledger") {
                 val sweep = container.strengthRepository.sweep()
                 if (container.alertPreferences.strengthAlerts && container.alertPreferences.enabled) {
-                    container.notifier.postStrengthChanges(sweep.changes)
+                    val reasons = container.holdingsRepository.holdings.value.associate { it.symbol to it.reasonText }
+                    container.notifier.postStrengthChanges(sweep.changes.map { it.copy(thesis = reasons[it.symbol]) })
                 }
                 if (com.abhinavxt.newsforge.core.rank.MarketClock.phase(System.currentTimeMillis()) == com.abhinavxt.newsforge.core.rank.MarketPhase.POST_CLOSE) {
                     val left = container.strengthRepository.sweepMarket()

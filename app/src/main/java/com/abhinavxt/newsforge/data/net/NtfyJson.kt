@@ -48,16 +48,6 @@ object NtfyJson {
     }
 
     /**
-     * Reads a structured payload out of a message body.
-     *
-     * Nested objects are flattened to dotted keys — `day.h`, `levels.pdh`,
-     * `confluence.score` — so the contract itself stays in the pure layer and testable.
-     * Returns null for ordinary prose, which is the overwhelming majority of messages.
-     */
-    fun parsePayload(body: String): DeskPayload? =
-        flatten(body)?.let { DeskPayloads.fromFlat(it) }
-
-    /**
      * Every quote in a message body, whether it carried one or twenty.
      *
      * The single and batch schemas are tried in that order rather than branched on `kind`
@@ -69,7 +59,12 @@ object NtfyJson {
         return DeskPayloads.batchFromFlat(flat)
     }
 
-    /** Flattens a payload body, or null when it is ordinary prose. */
+    /**
+     * Flattens a payload body, or null when it is ordinary prose.
+     *
+     * Nested objects become dotted keys — `day.h`, `levels.pdh`, `confluence.score` — so the
+     * contract itself stays in the pure layer and testable.
+     */
     private fun flatten(body: String): Map<String, String?>? {
         if (!DeskPayloads.looksLikePayload(body)) return null
         val root = runCatching { JSONObject(body) }.getOrNull() ?: return null
@@ -81,7 +76,7 @@ object NtfyJson {
     /**
      * Reads an exposure snapshot out of a message body.
      *
-     * Separate from [parsePayload] because the two schemas share a version marker and
+     * Separate from [parseQuotes] because the two schemas share a version marker and
      * nothing else: a quote is about one symbol and a snapshot is about all of them, so
      * there is no shape that could serve both without one of them carrying dead fields.
      */

@@ -51,8 +51,8 @@ object NseHistory {
     const val WINDOW_DAYS: Long = 90
     const val YEAR_WINDOWS: Int = 4
 
-    /** Two years: as far back as the phone keeps daily bars. */
-    const val MAX_WINDOWS: Int = 8
+    /** Five years, for the strategy tester; the phone's own store keeps two. */
+    const val MAX_WINDOWS: Int = 21
 
     fun parse(rows: List<Map<String, String?>>, zone: ZoneId = ZoneId.of("Asia/Kolkata")): List<Candle> =
         rows.mapNotNull { row ->

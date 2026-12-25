@@ -1,0 +1,185 @@
+package com.abhinavxt.newsforge.core.research
+
+import java.util.Locale
+import kotlin.math.pow
+import kotlin.math.sqrt
+
+/** What a share might be worth, by several textbook methods, against its price. Rates are fractions: 0.12 is 12%. */
+data class Valuation(
+    val price: Double,
+    val models: List<Pair<String, Double>>,
+    val fair: Double,
+    val growth: Double,
+    val required: Double,
+    /** Growth in earnings a year, for ten years, that today's price needs; null when out of any sane range. */
+    val impliedGrowth: Double?,
+    val bear: Double?,
+    val bull: Double?,
+    val grid: Grid,
+) {
+    /** Fair value over the price as a per cent of fair value: 30 means it trades 30% below. */
+    val marginPercent: Double get() = (fair - price) / fair * 100
+
+    val verdict: String
+        get() = when {
+            marginPercent >= 30 -> "Looks cheap"
+            marginPercent >= 0 -> "About fair"
+            marginPercent >= -25 -> "A little dear"
+            else -> "Looks dear"
+        }
+
+    /** Fair value at other growth (rows) and required-return (columns) guesses. */
+    data class Grid(val growths: List<Double>, val requireds: List<Double>, val fair: List<List<Double?>>)
+}
+
+/** How sound the business is, from its own accounts. Every score says how much of it could be checked. */
+data class BusinessQuality(
+    /** Return on all the money in the business, after tax, %. */
+    val roicPercent: Double?,
+    val fScore: Int,
+    val fChecked: Int,
+    val altmanZ: Double?,
+) {
+    val zone: String? get() = altmanZ?.let { if (it > 2.99) "safe" else if (it > 1.81) "grey area" else "distress" }
+}
+
+/** Today's P/E against the company's own past year-ends. */
+data class PeRange(val now: Double, val low: Double, val median: Double, val high: Double, val years: Int) {
+    val read: String get() = if (now < median * 0.85) "cheap for itself" else if (now > median * 1.15) "dear for itself" else "near its usual"
+}
+
+object Valuations {
+
+    private const val TERMINAL = 0.05
+    private const val YEARS = 10
+    private const val BOND = 0.072
+    private const val GROWTH_CAP = 0.18
+
+    /** Below this gap between required return and growth, a perpetual-growth formula explodes; the model is left out instead. */
+    private const val MIN_SPREAD = 0.02
+
+    /** Return a buyer should ask: government bond, plus equity risk, plus more for a small company. */
+    fun requiredReturn(marketCapCrore: Double?): Double = 0.069 + 0.055 + when {
+        marketCapCrore == null -> 0.0
+        marketCapCrore < 500 -> 0.03
+        marketCapCrore < 5_000 -> 0.02
+        marketCapCrore < 20_000 -> 0.01
+        else -> 0.0
+    }
+
+    /** Yearly growth over the longest of 5, 4 or 3 years: from earnings a share, else profit, else sales. */
+    fun pastGrowth(f: Fundamentals): Double? = listOf(f.yearly("EPS in Rs"), f.yearly("Net Profit"), f.yearly("Sales", "Revenue")).firstNotNullOfOrNull { line ->
+        val v = line.values.toList()
+        listOf(5, 4, 3).firstNotNullOfOrNull { n ->
+            if (v.size <= n || v[v.size - 1 - n] <= 0 || v.last() <= 0) null else (v.last() / v[v.size - 1 - n]).pow(1.0 / n) - 1
+        }
+    }
+
+    fun of(f: Fundamentals): Valuation? {
+        val price = f.price?.takeIf { it > 0 } ?: return null
+        val eps = f.statements["EPS in Rs"]?.values?.lastOrNull() ?: f.pe?.takeIf { it > 0 }?.let { price / it }
+        val required = requiredReturn(f.marketCapCrore)
+        val growth = (pastGrowth(f) ?: TERMINAL).coerceIn(0.0, GROWTH_CAP)
+
+        fun models(g: Double, re: Double): List<Pair<String, Double>> = listOfNotNull(
+            eps?.let { dcf(it, g, re) }?.let { "Discounted earnings" to it },
+            if (eps != null && f.bookValue != null && eps > 0 && f.bookValue > 0) "Graham number" to sqrt(22.5 * eps * f.bookValue) else null,
+            eps?.takeIf { it > 0 }?.let { "Graham with growth" to it * (8.5 + 2 * g * 100) * 4.4 / (BOND * 100) },
+            if (f.bookValue != null && f.roe != null && re - g >= MIN_SPREAD) "Price to book it earns" to (f.roe / 100 - g) / (re - g) * f.bookValue else null,
+            if (f.dividendYield != null && f.dividendYield > 0 && re - g >= MIN_SPREAD) "Dividends" to price * f.dividendYield / 100 * (1 + g) / (re - g) else null,
+        ).filter { it.second > 0 }
+
+        fun fair(g: Double, re: Double): Double? = median(models(g, re).map { it.second })
+
+        val base = models(growth, required)
+        val growths = listOf(-0.06, -0.03, 0.0, 0.03, 0.06).map { maxOf(0.0, growth + it) }.distinct()
+        val requireds = listOf(-0.02, -0.01, 0.0, 0.01, 0.02).map { maxOf(0.08, required + it) }.distinct()
+        return Valuation(
+            price = price,
+            models = base,
+            fair = median(base.map { it.second }) ?: return null,
+            growth = growth,
+            required = required,
+            impliedGrowth = eps?.let { impliedGrowth(it, price, required) },
+            bear = fair(growth * 0.5, required + 0.02),
+            bull = fair(minOf(GROWTH_CAP, growth * 1.5 + 0.02), maxOf(0.08, required - 0.01)),
+            grid = Valuation.Grid(growths, requireds, growths.map { g -> requireds.map { fair(g, it) } }),
+        )
+    }
+
+    /** Ten years of earnings with growth easing from [g] to the long-run rate, then for ever, in today's money. */
+    internal fun dcf(eps: Double, g: Double, required: Double): Double? {
+        if (eps <= 0 || required <= TERMINAL) return null
+        var worth = 0.0
+        var e = eps
+        for (t in 1..YEARS) {
+            e *= 1 + g + (TERMINAL - g) * (t - 1) / (YEARS - 1)
+            worth += e / (1 + required).pow(t)
+        }
+        return worth + e * (1 + TERMINAL) / (required - TERMINAL) / (1 + required).pow(YEARS)
+    }
+
+    internal fun impliedGrowth(eps: Double, price: Double, required: Double): Double? {
+        var low = -0.20
+        var high = 0.60
+        if ((dcf(eps, low, required) ?: return null) > price || dcf(eps, high, required)!! < price) return null
+        repeat(50) {
+            val mid = (low + high) / 2
+            if (dcf(eps, mid, required)!! < price) low = mid else high = mid
+        }
+        return (low + high) / 2
+    }
+
+    fun quality(f: Fundamentals): BusinessQuality? {
+        fun last(vararg n: String) = f.yearly(*n).values.lastOrNull()
+        fun two(vararg n: String) = f.yearly(*n).values.toList().takeLast(2).takeIf { it.size == 2 }?.let { it[0] to it[1] }
+        val own = (last("Equity Capital") ?: 0.0) + (last("Reserves") ?: 0.0)
+        val debt = last("Borrowings", "Borrowing") ?: 0.0
+        // A lender's borrowings are its raw material, so none of these measures mean anything for it.
+        if (f.statements.keys.any { it == "Financing Profit" }) return null
+        val beforeInterest = last("Profit before tax")?.let { it + (last("Interest") ?: 0.0) }
+        val profit = two("Net Profit")
+        val cash = last("Cash from Operating Activity")
+        val sales = two("Sales", "Revenue")
+        val assets = two("Total Assets")
+        val checks = listOfNotNull(
+            profit?.let { it.second > 0 },
+            cash?.let { it > 0 },
+            profit?.let { it.second > it.first },
+            if (cash != null && profit != null) cash > profit.second else null,
+            two("Borrowings", "Borrowing")?.let { it.second <= it.first },
+            if (sales != null && assets != null && assets.first > 0 && assets.second > 0) sales.second / assets.second > sales.first / assets.first else null,
+            two("OPM %")?.let { it.second >= it.first },
+        )
+        if (checks.isEmpty()) return null
+        val total = assets?.second?.takeIf { it > 0 }
+        val terms = if (total == null) emptyList() else listOfNotNull(
+            beforeInterest?.let { 3.3 * it / total },
+            sales?.let { it.second / total },
+            last("Reserves")?.let { 1.4 * it / total },
+            f.marketCapCrore?.let { cap -> (total - own).takeIf { it > 0 }?.let { 0.6 * cap / it } },
+        )
+        return BusinessQuality(
+            roicPercent = beforeInterest?.takeIf { own + debt > 0 }?.let { it * (1 - ((last("Tax %") ?: 25.0) / 100).coerceIn(0.0, 0.5)) / (own + debt) * 100 },
+            fScore = checks.count { it },
+            fChecked = checks.size,
+            altmanZ = terms.takeIf { it.size >= 3 }?.sum(),
+        )
+    }
+
+    /** @param closes a price a share near each period's end, by its label ("Mar 2025"). */
+    fun peRange(f: Fundamentals, closes: Map<String, Double>): PeRange? {
+        val now = f.pe?.takeIf { it > 0 } ?: return null
+        val past = f.yearly("EPS in Rs").mapNotNull { (period, eps) -> closes[period]?.takeIf { eps > 0 }?.let { it / eps } }.sorted()
+        if (past.size < 3) return null
+        return PeRange(now, past.first(), median(past)!!, past.last(), past.size)
+    }
+
+    /** The last close of each month, labelled as the accounts label theirs. */
+    fun monthEnds(bars: List<com.abhinavxt.newsforge.core.quote.Candle>): Map<String, Double> {
+        val label = java.time.format.DateTimeFormatter.ofPattern("MMM yyyy", Locale.US).withZone(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE)
+        return bars.associate { label.format(java.time.Instant.ofEpochMilli(it.openTimeMillis)) to it.close }
+    }
+
+    private fun median(v: List<Double>): Double? = v.sorted().let { if (it.isEmpty()) null else (it[(it.size - 1) / 2] + it[it.size / 2]) / 2 }
+}

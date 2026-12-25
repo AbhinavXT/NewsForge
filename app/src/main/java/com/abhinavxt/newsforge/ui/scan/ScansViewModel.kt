@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -98,6 +99,7 @@ class ScansViewModel(
     private val preferences: ScanPreferences,
     private val tracked: kotlinx.coroutines.flow.Flow<List<com.abhinavxt.newsforge.core.scan.TrackedSignal>> =
         kotlinx.coroutines.flow.flowOf(emptyList()),
+    private val facts: com.abhinavxt.newsforge.data.FactsRepository? = null,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
@@ -121,12 +123,24 @@ class ScansViewModel(
 
     private val rules = preferences.settings.map { it.custom + ScanRule.BUILT_IN }.distinctUntilChanged()
 
-    private val results = combine(series, rules) { (symbols, bars), all ->
+    /** Goes up as company pages arrive, so a scan on the accounts fills in while they do. */
+    private val pages = MutableStateFlow(0)
+
+    init {
+        viewModelScope.launch {
+            combine(universe, rules) { symbols, all -> symbols to all }.collectLatest { (symbols, all) ->
+                runCatching { facts?.fill(all, symbols) { pages.value++ } }.onFailure { if (it is CancellationException) throw it }
+            }
+        }
+    }
+
+    private val results = combine(series, rules, pages.debounce(1_000)) { (symbols, bars), all, _ ->
         val now = clock()
+        val known = facts?.of(all, bars).orEmpty()
         val hits = bars.flatMap { (symbol, own) ->
-            ScanEngine.run(symbol, own, all, newerThanMillis = now - FRESH_BAR_MS)
+            ScanEngine.run(symbol, own, all, newerThanMillis = now - FRESH_BAR_MS, facts = known[symbol].orEmpty())
         }.groupBy { it.rule.id }
-            .mapValues { (_, list) -> list.sortedWith(compareBy<ScanHit>({ it.streak }, { -(it.changePercent ?: 0.0) })) }
+            .mapValues { (_, list) -> ScanEngine.ranked(list) }
         ScanResults(
             universe = symbols.size,
             withHistory = bars.count { it.value.size >= MIN_HISTORY },
@@ -242,16 +256,12 @@ class ScansViewModel(
      * A blank name, nothing to test, or a formula that does not parse is ignored.
      */
     fun addPipe(name: String, steps: List<Scan>, formula: String = "", bias: ScanSide = ScanSide.NEUTRAL) {
-        val conditions = if (formula.isBlank()) {
-            emptyList()
-        } else {
-            (Formula.parse(formula) as? Formula.Parsed.Ok)?.conditions ?: return
-        }
+        val query = if (formula.isBlank()) null else (Formula.parse(formula) as? Formula.Parsed.Ok)?.query ?: return
         val clean = name.trim()
-        if (clean.isEmpty() || (steps.isEmpty() && conditions.isEmpty())) return
+        if (clean.isEmpty() || (steps.isEmpty() && query == null)) return
         val rule = ScanRule(
             preferences.nextCustomId(), clean.take(40), steps.distinct(),
-            custom = true, formula = conditions, bias = bias,
+            custom = true, formula = query, bias = bias,
         )
         preferences.addCustom(rule)
         selected.value = rule.id
@@ -304,8 +314,9 @@ class ScansViewModel(
             market: MarketDataRepository,
             preferences: ScanPreferences,
             tracked: kotlinx.coroutines.flow.Flow<List<com.abhinavxt.newsforge.core.scan.TrackedSignal>>,
+            facts: com.abhinavxt.newsforge.data.FactsRepository,
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { ScansViewModel(news, desk, quotes, volumes, candles, market, preferences, tracked) }
+            initializer { ScansViewModel(news, desk, quotes, volumes, candles, market, preferences, tracked, facts) }
         }
     }
 }

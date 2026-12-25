@@ -28,7 +28,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,7 +45,6 @@ import com.abhinavxt.newsforge.ui.components.IconCircleButton
 import com.abhinavxt.newsforge.ui.components.NfCard
 import com.abhinavxt.newsforge.ui.components.NfChip
 import com.abhinavxt.newsforge.ui.components.ScreenGutter
-import com.abhinavxt.newsforge.ui.components.SegmentedControl
 import com.abhinavxt.newsforge.ui.feed.StoryPresentation
 import com.abhinavxt.newsforge.ui.theme.AccentViolet
 import com.abhinavxt.newsforge.ui.theme.Chalk500

@@ -92,7 +92,7 @@ class IndicatorAlertsViewModel(
     /** Adds an alert; its first state is today's, so it rings on the next change, not now. */
     fun add(label: String, formula: String, repeat: Boolean) {
         val parsed = Formula.parse(formula) as? Formula.Parsed.Ok ?: return
-        val canonical = Formula.format(parsed.conditions)
+        val canonical = Formula.format(parsed.query)
         repo.add(
             IndicatorAlert(
                 id = "ind-${clock()}",
@@ -241,7 +241,7 @@ private fun AddIndicatorAlertDialog(onDismiss: () -> Unit, onAdd: (String, Strin
                         Text(
                             when (parsed) {
                                 is Formula.Parsed.Error -> parsed.message
-                                is Formula.Parsed.Ok -> "Rings when this turns true"
+                                is Formula.Parsed.Ok -> if (parsed.query.facts.isEmpty()) "Rings when this turns true" else "Company facts work in scans, not in price alerts"
                                 null -> "Same language as Scans: rsi, macd, signal, sma, ema, volratio, high, low, bbupper…"
                             },
                         )
@@ -270,7 +270,7 @@ private fun AddIndicatorAlertDialog(onDismiss: () -> Unit, onAdd: (String, Strin
             }
         },
         confirmButton = {
-            TextButton(onClick = { onAdd(label, formula, repeat) }, enabled = parsed is Formula.Parsed.Ok) { Text("Add") }
+            TextButton(onClick = { onAdd(label, formula, repeat) }, enabled = parsed is Formula.Parsed.Ok && parsed.query.facts.isEmpty()) { Text("Add") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )

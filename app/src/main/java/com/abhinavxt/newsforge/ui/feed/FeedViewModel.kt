@@ -13,7 +13,6 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.abhinavxt.newsforge.core.model.Desk
 import com.abhinavxt.newsforge.core.model.CategoryGroup
-import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.data.DeskRepository
 import com.abhinavxt.newsforge.core.tag.SymbolEntry
 import com.abhinavxt.newsforge.core.tag.SymbolSearch
@@ -39,7 +38,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -314,8 +312,6 @@ class FeedViewModel(
         watchlisted = scored.article.symbols.any { it in watchlist },
     )
 
-    val modeState: StateFlow<FeedMode> = mode.asStateFlow()
-
     fun selectGroup(group: CategoryGroup?) = filter.update { it.copy(group = group) }
 
     fun toggleWatchlistOnly() = filter.update { it.copy(watchlistOnly = !it.watchlistOnly) }
@@ -368,10 +364,6 @@ class FeedViewModel(
 
     fun setMode(next: FeedMode) {
         mode.value = next
-    }
-
-    fun clearError() {
-        lastError.value = null
     }
 
     /**
@@ -468,6 +460,18 @@ class FeedViewModel(
                 throw e
             } catch (_: Exception) {
                 // Read state is a convenience; failing to record it must not surface.
+            }
+        }
+    }
+
+    fun markAllRead(clusterIds: List<String>) {
+        viewModelScope.launch {
+            try {
+                repository.markAllRead(clusterIds)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastError.value = e.message ?: "Could not mark those read"
             }
         }
     }

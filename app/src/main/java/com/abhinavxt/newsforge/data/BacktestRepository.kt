@@ -17,7 +17,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -115,23 +114,8 @@ class BacktestRepository(
         progress: (Phase, Int, Int) -> Unit,
     ): BacktestReport = coroutineScope {
         progress(Phase.MEMBERS, 0, 0)
-        val symbols = when (val index = universe.index) {
-            null -> news.watchlist().first()
-            else -> guard { market.members(index) }.orEmpty()
-        }.map { it.trim().uppercase(Locale.US) }.filter { it.isNotEmpty() }.distinct().take(MAX_SYMBOLS)
-        if (symbols.isEmpty()) throw IllegalStateException(if (universe.index == null) "You follow no companies yet." else "NSE did not send the index's members.")
-
-        val gate = Semaphore(PARALLEL)
-        var fetched = 0
-        progress(Phase.BARS, 0, symbols.size)
-        val series = symbols.map { s ->
-            async {
-                val bars = gate.withPermit { guard { candles.deepDailyBars(s) }.orEmpty() }
-                synchronized(this@BacktestRepository) { fetched++ }
-                progress(Phase.BARS, fetched, symbols.size)
-                s to bars
-            }
-        }.awaitAll().filter { it.second.isNotEmpty() }.toMap()
+        val series = series(universe) { done, total -> progress(Phase.BARS, done, total) }
+        val symbols = series.keys
 
         val sectors = symbols.mapNotNull { s -> SeedSymbols.SECTORS.sectorOf(s)?.let { s to it } }.toMap()
         val nifty = guard { market.indexYear("NIFTY 50", "5Y") }.orEmpty()
@@ -145,6 +129,27 @@ class BacktestRepository(
         }
         save(report, universe)
         report
+    }
+
+    /** Two years of daily bars for every stock in [universe]. */
+    suspend fun series(universe: ScanUniverse, progress: (Int, Int) -> Unit): Map<String, List<com.abhinavxt.newsforge.core.quote.Candle>> = coroutineScope {
+        val symbols = when (val index = universe.index) {
+            null -> news.watchlist().first()
+            else -> guard { market.members(index) }.orEmpty()
+        }.map { it.trim().uppercase(Locale.US) }.filter { it.isNotEmpty() }.distinct().take(MAX_SYMBOLS)
+        if (symbols.isEmpty()) throw IllegalStateException(if (universe.index == null) "You follow no companies yet." else "NSE did not send the index's members.")
+
+        val gate = Semaphore(PARALLEL)
+        var fetched = 0
+        progress(0, symbols.size)
+        symbols.map { s ->
+            async {
+                val bars = gate.withPermit { guard { candles.deepDailyBars(s) }.orEmpty() }
+                synchronized(this@BacktestRepository) { fetched++ }
+                progress(fetched, symbols.size)
+                s to bars
+            }
+        }.awaitAll().filter { it.second.isNotEmpty() }.toMap()
     }
 
     /** Keeps the calibration and the suggested weights; leaves the applied ones alone. */

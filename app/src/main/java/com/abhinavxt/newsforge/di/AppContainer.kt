@@ -113,6 +113,28 @@ class AppContainer(context: Context) {
         com.abhinavxt.newsforge.data.ResearchRepository(fetcher, symbolDirectory, appContext.cacheDir)
     }
 
+    val strategyRepository: com.abhinavxt.newsforge.data.StrategyRepository by lazy {
+        com.abhinavxt.newsforge.data.StrategyRepository(appContext, marketDataRepository, candleRepository)
+    }
+    val deliveryRepository: com.abhinavxt.newsforge.data.DeliveryRepository by lazy {
+        com.abhinavxt.newsforge.data.DeliveryRepository(marketDataRepository, appContext.cacheDir)
+    }
+    val fundHoldingsRepository: com.abhinavxt.newsforge.data.FundHoldingsRepository by lazy { com.abhinavxt.newsforge.data.FundHoldingsRepository(appContext) }
+
+    /** The reader's own Zerodha account: holdings and live prices, never orders. */
+    val kiteRepository: com.abhinavxt.newsforge.data.KiteRepository by lazy {
+        com.abhinavxt.newsforge.data.KiteRepository(appContext, holdingsRepository, quoteRepository, symbols = {
+            kotlinx.coroutines.flow.combine(repository.watchlist(), holdingsRepository.holdings, quoteRepository.quotes()) { followed, held, quoted ->
+                (followed + held.map { it.symbol } + quoted.keys).toSet()
+            }
+        })
+    }
+
+    /** Accounts, fair value and strength against the Nifty, for typed scans. */
+    val factsRepository: com.abhinavxt.newsforge.data.FactsRepository by lazy {
+        com.abhinavxt.newsforge.data.FactsRepository(researchRepository, marketDataRepository)
+    }
+
     /** The chart's indicators and favourites, shared by every stock's chart. */
     val chartPreferences: com.abhinavxt.newsforge.data.ChartPreferences by lazy {
         com.abhinavxt.newsforge.data.ChartPreferences(appContext)
@@ -140,11 +162,27 @@ class AppContainer(context: Context) {
         com.abhinavxt.newsforge.data.HoldingsRepository(appContext)
     }
 
+    private val filingDocuments: com.abhinavxt.newsforge.data.FilingDocuments by lazy {
+        com.abhinavxt.newsforge.data.FilingDocuments(marketExtrasRepository, appContext.cacheDir)
+    }
+
+    /** Earnings-call transcripts from filings, summarised by Claude. */
+    val earningsCallRepository: com.abhinavxt.newsforge.data.EarningsCallRepository by lazy {
+        com.abhinavxt.newsforge.data.EarningsCallRepository(appContext, marketExtrasRepository, filingDocuments, assistantRepository)
+    }
+
+    /** Implied volatility kept day by day. */
+    val ivRepository: com.abhinavxt.newsforge.data.IvRepository by lazy {
+        com.abhinavxt.newsforge.data.IvRepository(appContext, marketDataRepository)
+    }
+
+    val appLock: com.abhinavxt.newsforge.data.AppLock by lazy { com.abhinavxt.newsforge.data.AppLock(appContext) }
+
     /** One company's materials, deals, partners and results, tied to its price. */
     val stockWebRepository: com.abhinavxt.newsforge.data.StockWebRepository by lazy {
         com.abhinavxt.newsforge.data.StockWebRepository(
             researchRepository, marketExtrasRepository, candleRepository, symbolDirectory,
-            com.abhinavxt.newsforge.data.FilingDocuments(marketExtrasRepository, appContext.cacheDir), ::lexicon,
+            filingDocuments, ::lexicon,
         )
     }
 
@@ -236,12 +274,9 @@ class AppContainer(context: Context) {
         )
     }
 
-    /** TickerForge itself, running in this app. */
-    val tickerForge: com.abhinavxt.newsforge.data.TickerForge by lazy { com.abhinavxt.newsforge.data.TickerForge(appContext) }
-
     /** The desk's HTTP API, for questions; ntfy stays the push channel. */
     val tickerForgeApi: com.abhinavxt.newsforge.data.TickerForgeApi by lazy {
-        com.abhinavxt.newsforge.data.TickerForgeApi(deskPreferences, tickerForge)
+        com.abhinavxt.newsforge.data.TickerForgeApi(deskPreferences)
     }
 
     val deskRepository: DeskRepository by lazy {

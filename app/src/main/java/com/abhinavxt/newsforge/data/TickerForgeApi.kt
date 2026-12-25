@@ -37,12 +37,10 @@ sealed interface DeskAnswer<out T> {
  */
 class TickerForgeApi(
     private val preferences: DeskPreferences,
-    /** TickerForge inside this app, asked when no other desk's address is saved. */
-    private val local: TickerForge? = null,
     private val client: OkHttpClient = defaultClient(),
 ) {
 
-    val isConfigured: Boolean get() = preferences.isApiConfigured || local?.loggedInToday == true
+    val isConfigured: Boolean get() = preferences.isApiConfigured
 
     suspend fun health(url: String = preferences.apiUrl, token: String = preferences.apiToken): String {
         val result = call(url, token, "GET", "nf/health") { it }
@@ -108,17 +106,15 @@ class TickerForgeApi(
         query: Map<String, String> = emptyMap(),
         parse: (String) -> T,
     ): DeskAnswer<T> = withContext(Dispatchers.IO) {
-        val here = local?.takeIf { (url.isBlank() || token.isBlank()) && it.loggedInToday }
-        if (here == null && (url.isBlank() || token.isBlank())) return@withContext DeskAnswer.NotConfigured
-        here?.start()?.let { return@withContext DeskAnswer.Failed(it) }
-        val base = (if (here != null) TickerForge.URL else url).trim().trimEnd('/').toHttpUrlOrNull()
+        if (url.isBlank() || token.isBlank()) return@withContext DeskAnswer.NotConfigured
+        val base = url.trim().trimEnd('/').toHttpUrlOrNull()
             ?: return@withContext DeskAnswer.Failed("That address is not a URL")
         val target: HttpUrl = base.newBuilder().addPathSegments(path).apply {
             query.forEach { (k, v) -> addQueryParameter(k, v) }
         }.build()
         val request = Request.Builder()
             .url(target)
-            .header("Authorization", "Bearer ${here?.key ?: token.trim()}")
+            .header("Authorization", "Bearer ${token.trim()}")
             .header("Accept", "application/json")
             .method(method, if (method == "GET" || method == "DELETE") null else ByteArray(0).toRequestBody())
             .build()

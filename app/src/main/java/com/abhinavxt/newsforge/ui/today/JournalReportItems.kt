@@ -50,7 +50,7 @@ internal fun MistakeChips(picked: Set<Mistake>, onChange: (Set<Mistake>) -> Unit
 }
 
 /** The journal's numbers: the curve, the edge per trade, where it comes from. */
-internal fun LazyListScope.journalReportItems(report: JournalReport, comparisons: List<SetupComparison>) {
+internal fun LazyListScope.journalReportItems(report: JournalReport, comparisons: List<SetupComparison>, ignored: List<com.abhinavxt.newsforge.core.plan.SliceStats> = emptyList()) {
     item(key = "report-title") { SectionTitle("Your record", count = report.closed) }
     item(key = "report-strip") {
         StatStrip(
@@ -107,6 +107,14 @@ internal fun LazyListScope.journalReportItems(report: JournalReport, comparisons
                     Eyebrow("By weekday entered", Modifier.padding(top = 10.dp))
                     report.byWeekday.forEach { SliceRow(it) }
                 }
+            }
+        }
+    }
+    if (ignored.isNotEmpty()) {
+        item(key = "report-ignored") {
+            NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp)) {
+                Eyebrow("What ignoring each warning cost you")
+                ignored.forEach { SliceRow(it) }
             }
         }
     }

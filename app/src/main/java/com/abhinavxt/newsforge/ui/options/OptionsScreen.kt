@@ -43,6 +43,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.abhinavxt.newsforge.R
+import com.abhinavxt.newsforge.core.quote.IvDay
+import com.abhinavxt.newsforge.core.quote.IvHistory
 import com.abhinavxt.newsforge.core.quote.LadderRow
 import com.abhinavxt.newsforge.core.quote.OptionLadder
 import com.abhinavxt.newsforge.core.quote.OptionPayoff
@@ -148,7 +150,7 @@ fun OptionsScreen(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 6.dp),
             )
             when (state.tab) {
-                OptionsTab.CHAIN -> ChainView(ladder, onPick = { picking = it.strike })
+                OptionsTab.CHAIN -> ChainView(ladder, state.iv, onPick = { picking = it.strike })
                 OptionsTab.BUILDER -> BuilderView(state, onChangeLots, onRemoveLeg, onClearLegs, onPreset, onSetLot)
             }
         }
@@ -181,7 +183,7 @@ fun OptionsScreen(
 }
 
 @Composable
-private fun ChainView(ladder: OptionLadder, onPick: (LadderRow) -> Unit) {
+private fun ChainView(ladder: OptionLadder, ivHistory: List<IvDay>, onPick: (LadderRow) -> Unit) {
     val rows = ladder.window(WINDOW)
     val maxOi = rows.maxOfOrNull { maxOf(it.call.oi, it.put.oi) }?.takeIf { it > 0 } ?: 1.0
     val spot = ladder.underlying
@@ -197,6 +199,20 @@ private fun ChainView(ladder: OptionLadder, onPick: (LadderRow) -> Unit) {
                 ),
                 Modifier.padding(horizontal = ScreenGutter, vertical = 6.dp),
             )
+        }
+        ivHistory.lastOrNull()?.let { today ->
+            item(key = "iv") {
+                val rank = IvHistory.percentile(ivHistory)
+                val past = ivHistory.size - 1
+                Text(
+                    "At-the-money IV %.1f%% on %s. ".format(Locale.US, today.iv, today.date) + when {
+                        rank == null -> "Not enough history to call it cheap or dear yet: $past of ${IvHistory.MIN_DAYS} earlier days kept."
+                        else -> "Higher than $rank% of the last $past days kept: options are " + (if (rank >= 70) "dear" else if (rank <= 30) "cheap" else "fairly usual") + " against their own past."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp),
+                )
+            }
         }
         item(key = "walls") {
             val s = ladder.summary ?: return@item

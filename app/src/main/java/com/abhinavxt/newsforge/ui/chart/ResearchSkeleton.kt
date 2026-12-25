@@ -78,7 +78,7 @@ fun ResearchSkeleton(modifier: Modifier = Modifier) {
     }
 }
 
-/** One labelled strip, matching [RsiPane] and friends so nothing shifts on arrival. */
+/** One labelled strip, matching the indicator strips so nothing shifts on arrival. */
 @Composable
 private fun SkeletonPane(label: String, height: androidx.compose.ui.unit.Dp) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {

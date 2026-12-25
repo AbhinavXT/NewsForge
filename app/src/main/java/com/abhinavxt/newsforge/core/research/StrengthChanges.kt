@@ -38,6 +38,8 @@ data class StrengthChange(
     val driverDelta: Int,
     val reason: String?,
     val held: Boolean,
+    /** The reader's own reason for holding it, shown so the change can be judged against it. */
+    val thesis: String? = null,
 ) {
     val upgrade: Boolean get() = toScore > fromScore
 
@@ -57,6 +59,7 @@ data class StrengthChange(
                 if (isNotEmpty()) append(". ")
                 append(if (upgrade) "You hold it." else "You hold it: worth a look.")
             }
+            if (thesis != null) append("\n").append(thesis)
         }
 }
 

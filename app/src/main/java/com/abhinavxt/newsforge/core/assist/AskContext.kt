@@ -15,7 +15,7 @@ object AskContext {
 
     data class HoldingLine(
         val symbol: String, val quantity: Double?, val average: Double?, val last: Double?,
-        val changePercent: Double?, val score: Int?, val verdict: String?,
+        val changePercent: Double?, val score: Int?, val verdict: String?, val reason: String? = null,
     )
 
     data class Strength(val symbol: String, val score: Int, val verdict: String, val day: String, val topFor: String?, val topAgainst: String?)
@@ -58,6 +58,7 @@ object AskContext {
                     h.changePercent?.let { pct(it) + " today" },
                     pnl?.let { "P&L ${rupees(it)}" + (pnlPct?.let { p -> " (${pct(p)})" } ?: "") },
                     h.score?.let { "strength $it ${h.verdict.orEmpty()}".trim() },
+                    h.reason,
                 ).joinToString(" · ")
             },
         )

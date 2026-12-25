@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -364,8 +366,9 @@ private fun HoldingRow(v: HoldingView, onOpen: (String) -> Unit, onEdit: () -> U
         s?.reasonsFor?.firstOrNull()?.let { f ->
             Text("For: ${f.note}", style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(top = 2.dp))
         }
+        v.holding.reasonText?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp)) }
         Text(
-            "Edit",
+            if (v.holding.reasonText == null) "Edit, or say why you own it" else "Edit",
             style = MaterialTheme.typography.labelMedium,
             color = Accent,
             modifier = Modifier.padding(top = 6.dp).clickable(onClick = onEdit),
@@ -378,12 +381,14 @@ private fun HoldingDialog(initial: Holding, onDismiss: () -> Unit, onSave: (Hold
     var symbol by remember { mutableStateOf(initial.symbol) }
     var qty by remember { mutableStateOf(initial.quantity?.let(::trim).orEmpty()) }
     var avg by remember { mutableStateOf(initial.averagePrice?.let(::trim).orEmpty()) }
+    var thesis by remember { mutableStateOf(initial.thesis) }
+    var exitIf by remember { mutableStateOf(initial.exitIf) }
     val valid = symbol.trim().isNotEmpty() && symbol.trim().all { it.isLetterOrDigit() || it == '&' || it == '-' }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initial.symbol.isEmpty()) "Add a holding" else "Edit ${initial.symbol}") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SymbolField(symbol, { symbol = it }, "Company or ticker", enabled = initial.symbol.isEmpty())
                 OutlinedTextField(
                     value = qty,
@@ -399,10 +404,13 @@ private fun HoldingDialog(initial: Holding, onDismiss: () -> Unit, onSave: (Hold
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 )
+                OutlinedTextField(thesis, { thesis = it.take(MAX_REASON) }, label = { Text("Why you own it (optional)") }, maxLines = 4)
+                OutlinedTextField(exitIf, { exitIf = it.take(MAX_REASON) }, label = { Text("What would make you sell (optional)") }, maxLines = 4)
+                Text("Shown back to you when results, big news or a score change arrives.", style = MaterialTheme.typography.labelSmall, color = Chalk500)
             }
         },
         confirmButton = {
-            TextButton(enabled = valid, onClick = { onSave(Holding(symbol.trim(), qty.toDoubleOrNull(), avg.toDoubleOrNull())) }) { Text("Save") }
+            TextButton(enabled = valid, onClick = { onSave(Holding(symbol.trim(), qty.toDoubleOrNull(), avg.toDoubleOrNull(), thesis.trim(), exitIf.trim())) }) { Text("Save") }
         },
         dismissButton = {
             Row {
@@ -412,6 +420,8 @@ private fun HoldingDialog(initial: Holding, onDismiss: () -> Unit, onSave: (Hold
         },
     )
 }
+
+private const val MAX_REASON = 300
 
 private fun trim(v: Double): String = if (v == Math.floor(v)) v.toLong().toString() else "%.2f".format(Locale.US, v)
 

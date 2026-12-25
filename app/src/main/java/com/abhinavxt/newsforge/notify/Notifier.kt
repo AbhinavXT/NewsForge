@@ -177,10 +177,38 @@ class Notifier(private val context: Context) {
     }
 
     /** The morning brief: the stocks to look at, one a line. It sounds, because it is timed for the open. */
-    fun postMorningBrief(lines: List<String>): Boolean {
+    fun postMorningBrief(lines: List<String>): Boolean =
+        postBrief(if (lines.size == 1) "1 stock to focus on today" else "${lines.size} stocks to focus on today", lines, MORNING_BRIEF_ID, silent = false)
+
+    /** How the day went. Silent: there is nothing to act on until tomorrow. */
+    fun postEveningWrap(lines: List<String>): Boolean = postBrief("How today went", lines, EVENING_WRAP_ID, silent = true)
+
+    /** News on a holding beside the reader's own reason for owning it. Silent, and private on the lock screen. */
+    fun postThesis(nudge: com.abhinavxt.newsforge.core.research.ThesisNudge): Boolean {
+        if (!canPost()) return false
+        ensureChannels()
+        val notification = NotificationCompat.Builder(context, CHANNEL_SCANS)
+            .setSmallIcon(R.drawable.ic_stat_newsforge)
+            .setContentTitle(nudge.title)
+            .setContentText(nudge.detail.substringBefore('\n'))
+            .setStyle(NotificationCompat.BigTextStyle().bigText(nudge.detail))
+            .setContentIntent(symbolIntent(nudge.symbol, nudge.key))
+            .setAutoCancel(true)
+            .setSilent(true)
+            .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+            .build()
+        return try {
+            NotificationManagerCompat.from(context).notify(nudge.key.hashCode(), notification)
+            true
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Thesis nudge refused", e)
+            false
+        }
+    }
+
+    private fun postBrief(title: String, lines: List<String>, id: Int, silent: Boolean): Boolean {
         if (lines.isEmpty() || !canPost()) return false
         ensureChannels()
-        val title = if (lines.size == 1) "1 stock to focus on today" else "${lines.size} stocks to focus on today"
         val style = NotificationCompat.InboxStyle().setBigContentTitle(title)
         // The shade shows no more than this many.
         for (line in lines.take(6)) style.addLine(line)
@@ -198,14 +226,15 @@ class Notifier(private val context: Context) {
                     context, "morning-brief".hashCode(), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 ),
             )
+            .setSilent(silent)
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
             .build()
         return try {
-            NotificationManagerCompat.from(context).notify(MORNING_BRIEF_ID, notification)
+            NotificationManagerCompat.from(context).notify(id, notification)
             true
         } catch (e: SecurityException) {
-            Log.w(TAG, "Morning brief refused", e)
+            Log.w(TAG, "Brief refused", e)
             false
         }
     }
@@ -215,12 +244,11 @@ class Notifier(private val context: Context) {
      *
      * Silent, like the world digest: a list to read over coffee, not a signal to act on.
      */
-    fun postScanDigest(title: String, lines: List<String>, morning: Boolean): Boolean {
+    fun postScanDigest(title: String, lines: List<String>, morning: Boolean, id: Int = if (morning) SCAN_MORNING_ID else SCAN_CLOSE_ID): Boolean {
         if (lines.isEmpty() || !canPost()) return false
         ensureChannels()
         val style = NotificationCompat.InboxStyle().setBigContentTitle(title)
         for (line in lines) style.addLine(line)
-        val id = if (morning) SCAN_MORNING_ID else SCAN_CLOSE_ID
         val notification = NotificationCompat.Builder(context, CHANNEL_SCANS)
             .setSmallIcon(R.drawable.ic_stat_newsforge)
             .setContentTitle(title)
@@ -985,6 +1013,8 @@ class Notifier(private val context: Context) {
         private const val SCAN_MORNING_ID = 4303
         private const val SCAN_CLOSE_ID = 4304
         private const val MORNING_BRIEF_ID = 4305
+        private const val EVENING_WRAP_ID = 4306
+        const val FLIPS_ID = 4307
         private const val STRENGTH_ID = 4310
         private const val MAX_STRENGTH_LINES = 6
         const val CHANNEL_SCANS = "scan_digests"

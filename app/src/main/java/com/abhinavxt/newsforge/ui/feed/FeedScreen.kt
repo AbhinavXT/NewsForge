@@ -87,7 +87,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -185,7 +184,7 @@ fun FeedScreen(
                         IconCircleButton(
                             icon = R.drawable.ic_done_all,
                             contentDescription = "Catch up on ${unread.size} unread",
-                            onClick = { onCatchUp(unread.take(CATCH_UP_MAX).map { it.article.clusterId }) },
+                            onClick = { onCatchUp(unread.map { it.article.clusterId }) },
                         )
                     }
                     IconCircleButton(
@@ -439,7 +438,7 @@ fun FeedScreen(
                                         nowMillis = ready.nowMillis,
                                         unread = unread.size,
                                         onCatchUp = {
-                                            onCatchUp(unread.take(CATCH_UP_MAX).map { it.article.clusterId })
+                                            onCatchUp(unread.map { it.article.clusterId })
                                         },
                                     )
                                 }
@@ -692,7 +691,7 @@ private fun BriefHeader(brief: Brief, nowMillis: Long, unread: Int, onCatchUp: (
         BriefTape(brief.sections)
         if (unread >= CATCH_UP_MIN) {
             PrimaryButton(
-                text = "Catch up on $unread unread",
+                text = "Quick catch-up on $unread unread",
                 icon = R.drawable.ic_done_all,
                 onClick = onCatchUp,
                 modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
@@ -705,8 +704,8 @@ private fun BriefHeader(brief: Brief, nowMillis: Long, unread: Int, onCatchUp: (
 internal const val CATCH_UP_MIN = 3
 
 /**
- * The highest-ranked this many, not every unread story. A Monday can leave four hundred,
- * and a pile that size is not something anyone works through card by card.
+ * Cards in the one-at-a-time view: the highest-ranked this many, not every unread story. A
+ * Monday can leave four hundred, and nobody works through that card by card.
  */
 internal const val CATCH_UP_MAX = 30
 

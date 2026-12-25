@@ -76,7 +76,6 @@ import com.abhinavxt.newsforge.ui.theme.Hairline
 import com.abhinavxt.newsforge.ui.theme.Ink500
 import com.abhinavxt.newsforge.ui.theme.Ink600
 import com.abhinavxt.newsforge.ui.theme.Ink700
-import com.abhinavxt.newsforge.ui.theme.Mono
 import com.abhinavxt.newsforge.ui.theme.NumStyle
 import com.abhinavxt.newsforge.ui.theme.QuoteDown
 import com.abhinavxt.newsforge.ui.theme.QuoteUp

@@ -2,16 +2,13 @@
 
 package com.abhinavxt.newsforge.ui.desk
 
-import com.abhinavxt.newsforge.ui.theme.Mono
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.text.font.FontFamily
 import com.abhinavxt.newsforge.ui.components.Delta
 import com.abhinavxt.newsforge.ui.components.KeyValue
 import com.abhinavxt.newsforge.ui.components.Monogram
@@ -23,7 +20,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.abhinavxt.newsforge.ui.components.Pill
-import com.abhinavxt.newsforge.ui.theme.BrandGradient
 import com.abhinavxt.newsforge.ui.theme.Chalk100
 import com.abhinavxt.newsforge.ui.theme.Hairline
 import com.abhinavxt.newsforge.ui.theme.Ink500
@@ -47,7 +43,6 @@ import androidx.compose.ui.unit.dp
 import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.ui.theme.CatRegulatory
 import com.abhinavxt.newsforge.ui.theme.Chalk500
-import com.abhinavxt.newsforge.ui.theme.Ink600
 import com.abhinavxt.newsforge.ui.theme.QuoteDown
 import com.abhinavxt.newsforge.ui.theme.QuoteUp
 import java.util.Locale

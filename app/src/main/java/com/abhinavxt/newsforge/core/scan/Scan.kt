@@ -3,6 +3,7 @@ package com.abhinavxt.newsforge.core.scan
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.ta.Indicators
 import com.abhinavxt.newsforge.core.ta.Studies
+import com.abhinavxt.newsforge.core.ta.Timeframe
 
 /** Which way a scan leans, so a backtest knows what "right" means for it. */
 enum class ScanSide { BULL, BEAR, NEUTRAL }
@@ -14,7 +15,7 @@ enum class ScanSide { BULL, BEAR, NEUTRAL }
  * rules selected; computing all of them for fifty names to answer "breakout" would be the
  * waste this avoids.
  */
-class ScanInput(val candles: List<Candle>) {
+class ScanInput(val candles: List<Candle>, val facts: Map<Formula.Fact, Double> = emptyMap()) {
     val size: Int get() = candles.size
     val closes: List<Double> = candles.map { it.close }
     val volumes: List<Double> = candles.map { it.volume }
@@ -26,11 +27,13 @@ class ScanInput(val candles: List<Candle>) {
     val sma200: List<Double?> by lazy { Studies.sma(closes, 200) }
     val squeeze: List<Boolean?> by lazy { Studies.squeeze(candles) }
 
-    private val formulaCache = HashMap<Pair<Formula.Series, Int?>, List<Double?>>()
+    private val formulaCache = HashMap<Triple<Formula.Series, Int?, Timeframe>, List<Double?>>()
 
     /** One of [Formula]'s values over the whole history, computed once per input. */
-    fun series(series: Formula.Series, period: Int?): List<Double?> =
-        formulaCache.getOrPut(series to period) { Formula.compute(series, period, this) }
+    fun series(series: Formula.Series, period: Int?, frame: Timeframe = Timeframe.DAY): List<Double?> =
+        formulaCache.getOrPut(Triple(series, period, frame)) {
+            if (frame == Timeframe.DAY) Formula.compute(series, period, this) else Formula.compute(series, period, frame, this)
+        }
 
     fun close(i: Int): Double = candles[i].close
 

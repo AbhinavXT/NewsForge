@@ -47,7 +47,6 @@ import com.abhinavxt.newsforge.ui.components.ScreenGutter
 import com.abhinavxt.newsforge.ui.components.ScreenHeader
 import com.abhinavxt.newsforge.ui.components.SectionTitle
 import com.abhinavxt.newsforge.ui.components.StorySkeleton
-import com.abhinavxt.newsforge.ui.feed.CATCH_UP_MAX
 import com.abhinavxt.newsforge.ui.feed.CATCH_UP_MIN
 import com.abhinavxt.newsforge.ui.feed.SearchField
 import com.abhinavxt.newsforge.ui.feed.SwipeableStoryCard
@@ -120,7 +119,7 @@ fun WorldScreen(
                         IconCircleButton(
                             icon = R.drawable.ic_done_all,
                             contentDescription = "Catch up on ${unread.size} unread",
-                            onClick = { onCatchUp(unread.take(CATCH_UP_MAX).map { it.article.clusterId }) },
+                            onClick = { onCatchUp(unread.map { it.article.clusterId }) },
                         )
                     }
                     if (onListenAll != null && unread.isNotEmpty()) {

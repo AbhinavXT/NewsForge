@@ -22,10 +22,8 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -36,7 +34,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import com.abhinavxt.newsforge.ui.theme.Chalk500
@@ -441,7 +438,8 @@ fun NewsForgeRoot(
                             ),
                             riskRupees = tradingSettings.riskRupees,
                             maxCapital = tradingSettings.maxCapital,
-                            onLogTrade = { plan, setup ->
+                            preTradeFacts = { com.abhinavxt.newsforge.data.preTradeFacts(app, detail.symbol) },
+                            onLogTrade = { plan, setup, flags ->
                                 val now = System.currentTimeMillis()
                                 tradingPreferences.addTrade(
                                     com.abhinavxt.newsforge.core.plan.JournalEntry(
@@ -453,6 +451,7 @@ fun NewsForgeRoot(
                                         stop = plan.stop,
                                         quantity = plan.quantity,
                                         openedAtMillis = now,
+                                        flags = flags,
                                     )
                                 )
                                 // And on the desk, where the journal's R, stats and daily
@@ -466,6 +465,10 @@ fun NewsForgeRoot(
                                         onClick = { nav = Nav.push(nav, Detail.Web(detail.symbol)) },
                                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                                     )
+                                }
+                                item(key = "earnings-call") {
+                                    val key by app.assistantRepository.apiKey.collectAsStateWithLifecycle()
+                                    com.abhinavxt.newsforge.ui.symbol.EarningsCallCard(detail.symbol, app.earningsCallRepository, key.isNotBlank()) { Links.open(context, it) }
                                 }
                                 item(key = "indicator-alerts") {
                                     com.abhinavxt.newsforge.ui.symbol.IndicatorAlertsCard(
@@ -548,6 +551,7 @@ fun NewsForgeRoot(
                         }.map { byId[it.article.clusterId] ?: it }
                         CatchUpScreen(
                             stories = queue,
+                            watchlist = ready?.watchlist.orEmpty(),
                             nowMillis = ready?.nowMillis ?: System.currentTimeMillis(),
                             prices = ready?.prices ?: PriceBook(),
                             onRead = { scored ->
@@ -562,9 +566,11 @@ fun NewsForgeRoot(
                             },
                             onOpenSymbol = pushSymbol,
                             onBack = { Nav.pop(nav)?.let { nav = it } },
-                            // From the card on screen to the end of the pile, so listening
-                            // picks up exactly where reading left off.
-                            onListen = { from -> listenTo(queue.drop(from)) },
+                            onMarkAllRead = {
+                                feedViewModel.markAllRead(catchUpIds)
+                                Nav.pop(nav)?.let { nav = it }
+                            },
+                            onListen = listenTo,
                             listeningId = listening.current?.clusterId
                                 ?.takeIf { listening.active },
                         )
@@ -612,6 +618,7 @@ fun NewsForgeRoot(
                                 market = marketDataRepository,
                                 preferences = scanPreferences,
                                 tracked = tradingPreferences.tracked,
+                                facts = app.factsRepository,
                             ),
                         )
                         val scans by scansViewModel.uiState.collectAsStateWithLifecycle()
@@ -709,6 +716,7 @@ fun NewsForgeRoot(
                             onScoreMarket = researchViewModel::scoreMarket,
                             onBack = { Nav.pop(nav)?.let { nav = it } },
                             onOpenLearn = { nav = Nav.push(nav, Detail.Learn) },
+                            insights = { com.abhinavxt.newsforge.ui.research.StockInsights(it.symbol, it.fundamentals, app) },
                         )
                     }
 
@@ -796,7 +804,11 @@ fun NewsForgeRoot(
                                     com.abhinavxt.newsforge.ui.tools.Tool.LEARN -> Detail.Learn
                                     com.abhinavxt.newsforge.ui.tools.Tool.IPOS -> Detail.Ipos
                                     com.abhinavxt.newsforge.ui.tools.Tool.ASK -> Detail.Ask
-                                    com.abhinavxt.newsforge.ui.tools.Tool.TICKERFORGE -> Detail.TickerForge
+                                    com.abhinavxt.newsforge.ui.tools.Tool.STRATEGY -> Detail.StrategyLab
+                                    com.abhinavxt.newsforge.ui.tools.Tool.VALUE -> Detail.Value
+                                    com.abhinavxt.newsforge.ui.tools.Tool.DELIVERY -> Detail.Delivery
+                                    com.abhinavxt.newsforge.ui.tools.Tool.KITE -> Detail.Kite
+                                    com.abhinavxt.newsforge.ui.tools.Tool.FUND_XRAY -> Detail.FundXray
                                     com.abhinavxt.newsforge.ui.tools.Tool.SWINGS -> Detail.Swings
                                     com.abhinavxt.newsforge.ui.tools.Tool.BRIEF -> Detail.MorningBrief
                                     com.abhinavxt.newsforge.ui.tools.Tool.PORTFOLIO -> Detail.Portfolio
@@ -814,7 +826,7 @@ fun NewsForgeRoot(
                     is Detail.Options -> {
                         val optionsViewModel: com.abhinavxt.newsforge.ui.options.OptionsViewModel = viewModel(
                             key = "options-${detail.symbol}",
-                            factory = com.abhinavxt.newsforge.ui.options.OptionsViewModel.factory(detail.symbol, marketDataRepository),
+                            factory = com.abhinavxt.newsforge.ui.options.OptionsViewModel.factory(detail.symbol, marketDataRepository, app.ivRepository),
                         )
                         val options by optionsViewModel.uiState.collectAsStateWithLifecycle()
                         com.abhinavxt.newsforge.ui.options.OptionsScreen(
@@ -875,6 +887,7 @@ fun NewsForgeRoot(
                         val earnings by earningsViewModel.uiState.collectAsStateWithLifecycle()
                         com.abhinavxt.newsforge.ui.earnings.EarningsScreen(
                             state = earnings,
+                            table = { com.abhinavxt.newsforge.ui.earnings.ResultsTable(it, researchRepository, pushSymbol) },
                             onRefresh = earningsViewModel::refresh,
                             onOpenSymbol = pushSymbol,
                             onOpenLink = openLink,
@@ -1031,9 +1044,21 @@ fun NewsForgeRoot(
                         )
                     }
 
-                    is Detail.TickerForge -> com.abhinavxt.newsforge.ui.tickerforge.TickerForgeScreen(
-                        app.tickerForge, onBack = { Nav.pop(nav)?.let { nav = it } },
+                    is Detail.StrategyLab -> com.abhinavxt.newsforge.ui.strategy.StrategyLabScreen(
+                        viewModel(factory = com.abhinavxt.newsforge.ui.strategy.StrategyLabViewModel.factory(app.strategyRepository, backtestRepository, app.factsRepository)),
+                        app.strategyRepository, onOpenSymbol = pushSymbol, onBack = { Nav.pop(nav)?.let { nav = it } },
                     )
+
+                    is Detail.Value -> com.abhinavxt.newsforge.ui.value.ValueScreen(app, onOpenSymbol = { nav = Nav.push(nav, Detail.Research(it)) }, onBack = { Nav.pop(nav)?.let { nav = it } })
+
+                    is Detail.Delivery -> com.abhinavxt.newsforge.ui.value.DeliveryScreen(app, onOpenSymbol = pushSymbol, onBack = { Nav.pop(nav)?.let { nav = it } })
+
+                    is Detail.Kite -> {
+                        val live by quoteRepository.quotes().collectAsStateWithLifecycle()
+                        com.abhinavxt.newsforge.ui.kite.KiteScreen(app.kiteRepository, candleRepository, live, onOpenSymbol = pushSymbol, onBack = { Nav.pop(nav)?.let { nav = it } })
+                    }
+
+                    is Detail.FundXray -> com.abhinavxt.newsforge.ui.funds.FundXrayScreen(app, onBack = { Nav.pop(nav)?.let { nav = it } })
 
                     is Detail.Replay -> com.abhinavxt.newsforge.ui.paper.ReplayScreen(app, onBack = { Nav.pop(nav)?.let { nav = it } })
 
@@ -1114,7 +1139,27 @@ fun NewsForgeRoot(
                             candleRepository.dailySeries(tracked.map { it.symbol }.toSet())
                                 .map { bars -> com.abhinavxt.newsforge.core.scan.SignalTracker.records(tracked, bars) }
                         }.collectAsStateWithLifecycle(emptyList())
+                        val tradingSettings by tradingPreferences.settings.collectAsStateWithLifecycle()
+                        val pairs by androidx.compose.runtime.produceState(emptyList<Triple<String, String, Double>>(), openLogged) {
+                            value = if (openLogged.size < 2) emptyList() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                                val returns = openLogged.associateWith { s ->
+                                    val bars = runCatching { candleRepository.dailyBars(s, 260) }.getOrDefault(emptyList())
+                                    com.abhinavxt.newsforge.core.portfolio.Portfolio.returns(bars.map { (it.openTimeMillis + 19_800_000L) / 86_400_000L to it.close })
+                                }
+                                com.abhinavxt.newsforge.core.portfolio.Portfolio.pairs(returns, returns.values.flatMap { it.keys }.distinct())
+                            }
+                        }
                         com.abhinavxt.newsforge.ui.today.JournalScreen(
+                            risk = remember(journal, tradingSettings, pairs) {
+                                com.abhinavxt.newsforge.core.plan.OpenRisk.of(
+                                    journal, tradingSettings.totalCapital,
+                                    { com.abhinavxt.newsforge.core.tag.SeedSymbols.SECTORS.sectorOf(it)?.label }, pairs,
+                                )
+                            },
+                            capital = tradingSettings.totalCapital,
+                            onSetCapital = { rupees -> tradingPreferences.update { it.copy(totalCapital = rupees) } },
+                            dayLossLimit = tradingSettings.dayLossLimit,
+                            onSetDayLossLimit = { rupees -> tradingPreferences.update { it.copy(dayLossLimit = rupees) } },
                             entries = journal,
                             stats = setupStats,
                             quotes = exchangeQuotes + deskQuotes,
@@ -1316,6 +1361,7 @@ fun NewsForgeRoot(
                             )
                             val deskState by deskViewModel.uiState.collectAsStateWithLifecycle()
                             SettingsScreen(
+                                appLock = app.appLock,
                                 theme = ThemeState.current,
                                 onSelectTheme = { theme ->
                                     appearancePreferences.theme = theme
@@ -1535,7 +1581,11 @@ private val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, Str
                         is Detail.Backtest -> add("${tab.name}:BACKTEST:")
                         is Detail.Holdings -> add("${tab.name}:HOLDINGS:")
                         is Detail.Ask -> add("${tab.name}:ASK:")
-                        is Detail.TickerForge -> add("${tab.name}:TICKERFORGE:")
+                        is Detail.StrategyLab -> add("${tab.name}:STRATEGY:")
+                        is Detail.Value -> add("${tab.name}:VALUE:")
+                        is Detail.Delivery -> add("${tab.name}:DELIVERY:")
+                        is Detail.Kite -> add("${tab.name}:KITE:")
+                        is Detail.FundXray -> add("${tab.name}:FUND_XRAY:")
                         is Detail.Swings -> add("${tab.name}:SWINGS:")
                         is Detail.MorningBrief -> add("${tab.name}:BRIEF:")
                         is Detail.Portfolio -> add("${tab.name}:PORTFOLIO:")
@@ -1587,7 +1637,11 @@ private val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, Str
                 "BACKTEST" -> Detail.Backtest
                 "HOLDINGS" -> Detail.Holdings
                 "ASK" -> Detail.Ask
-                "TICKERFORGE" -> Detail.TickerForge
+                "STRATEGY" -> Detail.StrategyLab
+                "VALUE" -> Detail.Value
+                "DELIVERY" -> Detail.Delivery
+                "KITE" -> Detail.Kite
+                "FUND_XRAY" -> Detail.FundXray
                 "SWINGS" -> Detail.Swings
                 "BRIEF" -> Detail.MorningBrief
                 "PORTFOLIO" -> Detail.Portfolio

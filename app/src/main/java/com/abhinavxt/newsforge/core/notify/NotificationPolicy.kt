@@ -67,13 +67,6 @@ data class AlertSettings(
      * high-weight category from a wire that also names a company.
      */
     val minScore: Double = 2.9,
-    /**
-     * Lower bar for something you follow — you asked to hear about these.
-     *
-     * Low enough that a management change at a company you hold gets through, which the
-     * market-wide bar deliberately would not.
-     */
-    val watchlistMinScore: Double = 1.5,
     /** Nothing older than this, so a backfill never fires alerts about yesterday. */
     val maxAgeMinutes: Long = 180,
     /** Hard ceiling per sync. Results season would otherwise be unusable. */

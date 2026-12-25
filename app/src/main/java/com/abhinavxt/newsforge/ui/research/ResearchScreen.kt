@@ -85,6 +85,8 @@ fun ResearchScreen(
     onOpenBacktest: () -> Unit = {},
     onOpenChart: (String) -> Unit = {},
     onScoreMarket: () -> Unit = {},
+    /** Worth, soundness and trend checks, drawn under the price and technicals. */
+    insights: @Composable (StockReport) -> Unit = {},
 ) {
     val report = state.report
     Column(Modifier.fillMaxSize()) {
@@ -109,7 +111,7 @@ fun ResearchScreen(
         if (report == null) {
             SearchPane(state, onQueryChange, onOpenCompany, onOpenRankings, tuning, onScoreMarket)
         } else {
-            ReportPane(report, onOpenSymbol, onOpenChart, onOpenLink, onOpenLearn, tuning, onOpenBacktest)
+            ReportPane(report, onOpenSymbol, onOpenChart, onOpenLink, onOpenLearn, tuning, onOpenBacktest, insights)
         }
     }
 }
@@ -238,6 +240,7 @@ private fun ReportPane(
     onOpenLearn: () -> Unit,
     tuning: com.abhinavxt.newsforge.data.StrengthTuning,
     onOpenBacktest: () -> Unit,
+    insights: @Composable (StockReport) -> Unit,
 ) {
     var horizon by rememberSaveable { mutableStateOf(Horizon.SWING) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
@@ -275,6 +278,7 @@ private fun ReportPane(
             item("tech-title") { SectionTitle("Price and technicals") }
             item("tech") { TechnicalsCard(t, report) }
         }
+        item("insights") { insights(report) }
         val f = report.fundamentals
         if (f != null) {
             item("fund-title") { SectionTitle("Fundamentals", trailing = { Pill("Screener.in", Chalk500) }) }

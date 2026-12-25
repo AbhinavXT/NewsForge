@@ -55,6 +55,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,7 +65,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -88,7 +88,6 @@ import com.abhinavxt.newsforge.ui.health.FeedManagerUiState
 import com.abhinavxt.newsforge.ui.theme.CatOrder
 import com.abhinavxt.newsforge.ui.theme.CatRegulatory
 import com.abhinavxt.newsforge.ui.theme.Chalk500
-import com.abhinavxt.newsforge.ui.theme.Hairline
 import com.abhinavxt.newsforge.ui.theme.QuoteUp
 import com.abhinavxt.newsforge.ui.util.BackgroundStart
 import com.abhinavxt.newsforge.ui.util.RelativeTime
@@ -136,6 +135,7 @@ fun SettingsScreen(
     /** The desk's HTTP API, when the app has one to configure. */
     tickerForgeApi: com.abhinavxt.newsforge.data.TickerForgeApi? = null,
     deskPreferences: com.abhinavxt.newsforge.data.DeskPreferences? = null,
+    appLock: com.abhinavxt.newsforge.data.AppLock,
     modifier: Modifier = Modifier,
 ) {
     // Re-read on every resume: the exemption is granted in system settings, and the row
@@ -256,6 +256,25 @@ fun SettingsScreen(
             if (tickerForgeApi != null && deskPreferences != null) {
                 item(key = "tickerforge-api") {
                     TickerForgeApiCard(tickerForgeApi, deskPreferences)
+                }
+            }
+
+            item(key = "lock") {
+                val on by appLock.enabled.collectAsState()
+                val activity = androidx.activity.compose.LocalActivity.current
+                var noScreenLock by remember { mutableStateOf(false) }
+                SectionTitle("Privacy")
+                GroupCard(Modifier.padding(horizontal = ScreenGutter)) {
+                    SettingToggle(
+                        title = "App lock",
+                        subtitle = if (noScreenLock) "Set a screen lock in the phone's settings first; the app uses the same one."
+                        else "Ask for your fingerprint, face or phone PIN on opening, and after a minute away. Hides the app in recents.",
+                        enabled = on,
+                        onToggle = { want ->
+                            noScreenLock = !appLock.available()
+                            if (!noScreenLock && activity != null) appLock.setEnabled(activity, want)
+                        },
+                    )
                 }
             }
 

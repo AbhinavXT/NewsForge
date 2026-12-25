@@ -16,12 +16,16 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent / "app/src/main/java"
 sources = list(ROOT.rglob("*.kt"))
 
 # Collect enum name -> entries, for enums declared with a value list.
-enums = {}
+# A list, not a dict: two files may each have an enum called Tool.
+enums = []
 for f in sources:
     text = f.read_text()
+    for m in re.finditer(r"^[ \t]*(?:\w+ )*enum class (\w+)[^{\n]*\{([^\n]*)\}[ \t]*$", text, re.M):
+        body = re.sub(r"\([^()]*\)", "", re.sub(r'"[^"]*"', "", m.group(2)))
+        enums.append((m.group(1), re.findall(r"(?:^|,)\s*([A-Z][A-Z0-9_]*)\b", body)))
     # The closing brace sits at the declaration's own indentation, so an enum nested in
     # an object does not run on into the next one.
-    for m in re.finditer(r"^([ \t]*)(?:\w+ )*enum class (\w+)[^{]*\{(.*?)\n\1\}", text, re.S | re.M):
+    for m in re.finditer(r"^([ \t]*)(?:\w+ )*enum class (\w+)[^{]*\{(?![^\n]*\}[ \t]*\n)(.*?)\n\1\}", text, re.S | re.M):
         name, body = m.group(2), m.group(3)
         entries = []
         for line in body.splitlines():
@@ -30,7 +34,7 @@ for f in sources:
             if em:
                 entries.append(em.group(1))
         if entries:
-            enums[name] = entries
+            enums.append((name, entries))
 
 problems = []
 for f in sources:
@@ -44,7 +48,7 @@ for f in sources:
         # Several enums share entry names (RESULTS lives in three of them), so score
         # every candidate and judge only the single best fit for this block.
         best = None
-        for enum, entries in enums.items():
+        for enum, entries in enums:
             used = [e for e in entries if re.search(rf"(?:^|[\s.({{|])({enum}\.)?{e}\s*(,|->)", block, re.M)]
             if len(used) < 2:
                 continue

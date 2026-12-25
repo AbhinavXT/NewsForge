@@ -96,8 +96,20 @@ sealed interface Detail {
     /** What to focus on this morning, and why. */
     data object MorningBrief : Detail
 
-    /** TickerForge's own pages. */
-    data object TickerForge : Detail
+    /** Trading rules tested on one stock or a whole index. */
+    data object StrategyLab : Detail
+
+    /** Stocks below fair value that are rising and beating the Nifty. */
+    data object Value : Detail
+
+    /** Stocks whose buyers took home far more than usual. */
+    data object Delivery : Detail
+
+    /** The reader's Zerodha account, read-only. */
+    data object Kite : Detail
+
+    /** What the reader's funds hold and how they overlap. */
+    data object FundXray : Detail
 
     /** Ask NewsForge: Claude over the app's own data. */
     data object Ask : Detail

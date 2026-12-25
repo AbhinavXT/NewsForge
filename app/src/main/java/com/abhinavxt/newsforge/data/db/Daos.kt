@@ -248,6 +248,9 @@ interface ArticleDao {
     @Query("UPDATE article SET read = :read WHERE clusterId = :clusterId")
     suspend fun setRead(clusterId: String, read: Boolean)
 
+    @Query("UPDATE article SET read = 1 WHERE clusterId IN (:clusterIds)")
+    suspend fun markRead(clusterIds: List<String>)
+
     @Query("UPDATE article SET saved = :saved WHERE id = :id")
     suspend fun setSaved(id: String, saved: Boolean)
 

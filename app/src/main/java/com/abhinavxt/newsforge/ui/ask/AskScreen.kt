@@ -113,7 +113,7 @@ class AskViewModel(private val app: AppContainer, private val clock: () -> Long 
                 // A stock named in the question gets its own detail, after the cached part.
                 val detail = stockDetail(q)
                 val history = if (detail.isEmpty()) turns else turns.dropLast(1) + ChatTurn(true, "$q\n\n$detail")
-                when (val answer = app.assistantRepository.ask(history, base)) {
+                when (val answer = app.assistantRepository.ask(history, base) { detailOf(it, fetch = true) }) {
                     is AssistantAnswer.Ok -> state.update { it.copy(turns = it.turns + ChatTurn(false, answer.text), thinking = false) }
                     is AssistantAnswer.Failed -> state.update { it.copy(turns = it.turns.dropLast(1), thinking = false, error = answer.message) }
                 }
@@ -171,7 +171,8 @@ class AskViewModel(private val app: AppContainer, private val clock: () -> Long 
         val scanSymbols = (followed.keys + held.map { it.symbol }).toSet()
         val bars = guard { app.candleRepository.dailySeries(scanSymbols).first() }.orEmpty()
         val rules = app.scanPreferences.current().custom + ScanRule.BUILT_IN
-        val scanLines = bars.flatMap { (symbol, b) -> ScanEngine.run(symbol, b, rules, newerThanMillis = now - 5L * 86_400_000) }
+        val facts = guard { app.factsRepository.of(rules, bars) }.orEmpty()
+        val scanLines = bars.flatMap { (symbol, b) -> ScanEngine.run(symbol, b, rules, newerThanMillis = now - 5L * 86_400_000, facts = facts[symbol].orEmpty()) }
             .groupBy { it.symbol }
             .map { (symbol, hits) -> "$symbol: " + hits.take(5).joinToString { it.rule.name + if (it.fresh) " (new)" else " (${it.streak} sessions)" } }
 
@@ -197,7 +198,7 @@ class AskViewModel(private val app: AppContainer, private val clock: () -> Long 
             holdings = held.map { h ->
                 val q = quotes[h.symbol]
                 val b = bySymbol[h.symbol]
-                AskContext.HoldingLine(h.symbol, h.quantity, h.averagePrice, q?.ltp, q?.changePercent, b?.score, b?.verdict?.label)
+                AskContext.HoldingLine(h.symbol, h.quantity, h.averagePrice, q?.ltp, q?.changePercent, b?.score, b?.verdict?.label, h.reasonText?.replace('\n', ' '))
             },
             strengths = strengths.take(40).map { AskContext.Strength(it.symbol, it.score, it.verdict.label, it.day, it.topFor, it.topAgainst) },
             stories = stories.map { s ->
@@ -225,11 +226,19 @@ class AskViewModel(private val app: AppContainer, private val clock: () -> Long 
             for (w in candidates) if (guard { app.symbolDirectory.search(w, 3) }.orEmpty().any { it.symbol == w }) found += w
             found
         }
-        if (words.isEmpty()) return ""
-        return buildString {
+        return if (words.isEmpty()) "" else detailOf(words, fetch = false)
+    }
+
+    /** What the app holds on [words]; with [fetch], also what it can download on a stock it does not follow. */
+    private suspend fun detailOf(words: List<String>, fetch: Boolean): String =
+        buildString {
             append("[App data for the stocks named]\n")
             for (symbol in words) {
                 val bars = guard { app.candleRepository.dailyBars(symbol, 300) }.orEmpty()
+                if (bars.isEmpty() && guard { app.symbolDirectory.search(symbol, 3) }.orEmpty().none { it.symbol == symbol }) {
+                    append("\n$symbol: not a symbol the app knows\n")
+                    continue
+                }
                 val quote = app.quoteRepository.quotes().value[symbol]
                 val t = Technicals.from(bars, quote?.ltp)
                 append("\n$symbol\n")
@@ -242,7 +251,9 @@ class AskViewModel(private val app: AppContainer, private val clock: () -> Long 
                     append('\n')
                     append("- Indicators now: ").append(IndicatorAlerts.context(IndicatorAlerts.withLive(bars, quote, clock()))).append('\n')
                 }
-                app.researchRepository.cachedFundamentals(symbol)?.let { f ->
+                val fundamentals = app.researchRepository.cachedFundamentals(symbol)
+                    ?: if (fetch) guard { app.researchRepository.fundamentals(symbol) } else null
+                fundamentals?.let { f ->
                     append("- Fundamentals: m-cap ${f.marketCapCrore?.let { String.format(Locale.US, "₹%,.0f cr", it) } ?: "?"}, P/E ${f.pe ?: "?"}, ROE ${f.roe ?: "?"}%, ROCE ${f.roce ?: "?"}%")
                     append(", promoters ${f.promoterHolding ?: "?"}% (change ${f.promoterChange ?: "?"}), FII ${f.fiiHolding ?: "?"}%, DII ${f.diiHolding ?: "?"}%")
                     f.salesYoY?.let { append(", sales YoY ${AskContext.pct(it)}") }
@@ -260,7 +271,6 @@ class AskViewModel(private val app: AppContainer, private val clock: () -> Long 
                 }
             }
         }
-    }
 
     companion object {
         fun factory(app: AppContainer): ViewModelProvider.Factory = viewModelFactory { initializer { AskViewModel(app) } }

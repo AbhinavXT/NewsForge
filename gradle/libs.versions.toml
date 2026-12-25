@@ -1,6 +1,5 @@
 [versions]
 orgJson = "20250517"
-chaquopy = "17.2.0"
 agp = "9.3.2"
 coreKtx = "1.19.0"
 junit = "4.13.2"
@@ -57,5 +56,4 @@ androidx-lifecycle-runtime-compose = { group = "androidx.lifecycle", name = "lif
 android-application = { id = "com.android.application", version.ref = "agp" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
-chaquopy = { id = "com.chaquo.python", version.ref = "chaquopy" }
 

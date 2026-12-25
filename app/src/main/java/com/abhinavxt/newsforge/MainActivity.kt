@@ -13,10 +13,18 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import android.view.View
+import android.view.WindowManager
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
+import com.abhinavxt.newsforge.ui.LockScreen
 import com.abhinavxt.newsforge.ui.NewsForgeRoot
 import com.abhinavxt.newsforge.ui.reader.ReaderDeps
 import com.abhinavxt.newsforge.ui.theme.NewsForgeTheme
@@ -55,61 +63,98 @@ class MainActivity : ComponentActivity() {
             Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         setContent {
             NewsForgeTheme {
-                CompositionLocalProvider(
-                    LocalStoryBriefs provides { clusterId, title ->
-                        container.repository.storyBrief(clusterId, title)
-                    },
-                ) {
-                    NewsForgeRoot(
-                        repository = container.repository,
-                        deskRepository = container.deskRepository,
-                        quoteRepository = container.quoteRepository,
-                        candleRepository = container.candleRepository,
-                        symbolDirectory = container.symbolDirectory,
-                        priceHistoryRepository = container.priceHistoryRepository,
-                        volumeHistoryRepository = container.volumeHistoryRepository,
-                        instrumentRepository = container.instrumentRepository,
-                        alertPreferences = container.alertPreferences,
-                        deskPreferences = container.deskPreferences,
-                        watchPreferences = container.watchPreferences,
-                        appearancePreferences = container.appearancePreferences,
-                        worldPreferences = container.worldPreferences,
-                        narrator = container.narrator,
-                        readerDeps = ReaderDeps(
-                            reader = container.readerRepository,
-                            news = container.repository,
-                            saved = container.savedArticles,
-                            preferences = container.readerPreferences,
-                            lexicon = container::lexicon,
-                        ),
-                        savedArticles = container.savedArticles,
-                        priceAlertRepository = container.priceAlertRepository,
-                        marketDataRepository = container.marketDataRepository,
-                        scanPreferences = container.scanPreferences,
-                        tradingPreferences = container.tradingPreferences,
-                        researchRepository = container.researchRepository,
-                        ipoRepository = container.ipoRepository,
-                        chartPreferences = container.chartPreferences,
-                        tickerForgeApi = container.tickerForgeApi,
-                        marketExtrasRepository = container.marketExtrasRepository,
-                        strengthRepository = container.strengthRepository,
-                        backtestRepository = container.backtestRepository,
-                        holdingsRepository = container.holdingsRepository,
-                        app = container,
-                        openSymbol = pendingSymbol.value,
-                        onSymbolConsumed = { pendingSymbol.value = null },
-                        openDesk = pendingDesk.value,
-                        onDeskConsumed = { pendingDesk.value = false },
-                        openBrief = pendingBrief.value,
-                        onBriefConsumed = { pendingBrief.value = false },
-                        openWorld = pendingWorld.value,
-                        onWorldConsumed = { pendingWorld.value = false },
-                        openStoryLink = pendingStoryLink.value,
-                        onStoryLinkConsumed = { pendingStoryLink.value = null },
-                    )
+                val locked by container.appLock.locked.collectAsState()
+                val lockOn by container.appLock.enabled.collectAsState()
+                LaunchedEffect(lockOn) { hideFromRecents(lockOn) }
+                val pages = rememberSaveableStateHolder()
+                if (locked) {
+                    LockScreen(onUnlock = { container.appLock.unlock(this@MainActivity) })
+                    SideEffect { findViewById<View>(android.R.id.content).alpha = 1f }
+                } else {
+                    // Held so unlocking returns to the page the reader left.
+                    pages.SaveableStateProvider("app") {
+                        CompositionLocalProvider(
+                            LocalStoryBriefs provides { clusterId, title ->
+                                container.repository.storyBrief(clusterId, title)
+                            },
+                        ) {
+                            NewsForgeRoot(
+                                repository = container.repository,
+                                deskRepository = container.deskRepository,
+                                quoteRepository = container.quoteRepository,
+                                candleRepository = container.candleRepository,
+                                symbolDirectory = container.symbolDirectory,
+                                priceHistoryRepository = container.priceHistoryRepository,
+                                volumeHistoryRepository = container.volumeHistoryRepository,
+                                instrumentRepository = container.instrumentRepository,
+                                alertPreferences = container.alertPreferences,
+                                deskPreferences = container.deskPreferences,
+                                watchPreferences = container.watchPreferences,
+                                appearancePreferences = container.appearancePreferences,
+                                worldPreferences = container.worldPreferences,
+                                narrator = container.narrator,
+                                readerDeps = ReaderDeps(
+                                    reader = container.readerRepository,
+                                    news = container.repository,
+                                    saved = container.savedArticles,
+                                    preferences = container.readerPreferences,
+                                    lexicon = container::lexicon,
+                                ),
+                                savedArticles = container.savedArticles,
+                                priceAlertRepository = container.priceAlertRepository,
+                                marketDataRepository = container.marketDataRepository,
+                                scanPreferences = container.scanPreferences,
+                                tradingPreferences = container.tradingPreferences,
+                                researchRepository = container.researchRepository,
+                                ipoRepository = container.ipoRepository,
+                                chartPreferences = container.chartPreferences,
+                                tickerForgeApi = container.tickerForgeApi,
+                                marketExtrasRepository = container.marketExtrasRepository,
+                                strengthRepository = container.strengthRepository,
+                                backtestRepository = container.backtestRepository,
+                                holdingsRepository = container.holdingsRepository,
+                                app = container,
+                                openSymbol = pendingSymbol.value,
+                                onSymbolConsumed = { pendingSymbol.value = null },
+                                openDesk = pendingDesk.value,
+                                onDeskConsumed = { pendingDesk.value = false },
+                                openBrief = pendingBrief.value,
+                                onBriefConsumed = { pendingBrief.value = false },
+                                openWorld = pendingWorld.value,
+                                onWorldConsumed = { pendingWorld.value = false },
+                                openStoryLink = pendingStoryLink.value,
+                                onStoryLinkConsumed = { pendingStoryLink.value = null },
+                            )
+                        }
+                    }
                 }
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        val container = (application as NewsForgeApp).container
+        container.kiteRepository.goLive()
+        val lock = container.appLock
+        val before = lock.locked.value
+        lock.returned()
+        // The last frame is still up until the lock screen draws over it.
+        if (lock.locked.value && !before) findViewById<View>(android.R.id.content).alpha = 0f
+    }
+
+    override fun onStop() {
+        (application as NewsForgeApp).container.run {
+            appLock.left()
+            kiteRepository.pause()
+        }
+        super.onStop()
+    }
+
+    private fun hideFromRecents(hide: Boolean) {
+        if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!hide)
+        else if (hide) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
 
     override fun onDestroy() {

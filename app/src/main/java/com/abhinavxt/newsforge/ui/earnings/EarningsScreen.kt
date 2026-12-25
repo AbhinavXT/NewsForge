@@ -167,6 +167,8 @@ fun EarningsScreen(
     onOpenLink: (String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    /** The numbers of everyone in [EarningsUiState.reported], side by side. */
+    table: @Composable (List<ReportedResult>) -> Unit = {},
 ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -207,6 +209,7 @@ fun EarningsScreen(
             // inserting above would push the screen down under the reader's thumb.
             if (state.reported.isNotEmpty()) {
                 item(key = "rep-title") { SectionTitle("Just reported", count = state.reported.size) }
+                item(key = "rep-table") { table(state.reported) }
                 items(state.reported, key = { "rep-${it.symbol}" }) { r -> ReportedCard(r, onOpenSymbol, onOpenLink) }
             }
         }

@@ -28,6 +28,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.abhinavxt.newsforge.R
+import com.abhinavxt.newsforge.core.market.EveningWrap
 import com.abhinavxt.newsforge.core.market.FocusStock
 import com.abhinavxt.newsforge.core.market.MorningBrief
 import com.abhinavxt.newsforge.core.market.MorningBriefs
@@ -65,11 +66,15 @@ class MorningBriefViewModel(val briefs: MorningBriefRepository, private val assi
     private val deeperState = MutableStateFlow<Pair<Long, String>?>(null)
     val deeper: StateFlow<Pair<Long, String>?> = deeperState.asStateFlow()
 
+    private val wrapState = MutableStateFlow<EveningWrap?>(null)
+    val wrap: StateFlow<EveningWrap?> = wrapState.asStateFlow()
+
     fun load(force: Boolean) {
         if (loadingState.value) return
         loadingState.value = true
         viewModelScope.launch {
             try {
+                wrapState.value = briefs.wrap()?.takeIf { !it.empty }
                 briefs.build(force)
             } finally {
                 loadingState.value = false
@@ -112,6 +117,8 @@ fun MorningBriefScreen(
     val brief by model.briefs.brief.collectAsState()
     val loading by model.loading.collectAsState()
     val notify by model.briefs.notify.collectAsState()
+    val wrapNotify by model.briefs.wrapNotify.collectAsState()
+    val wrap by model.wrap.collectAsState()
     val deeper by model.deeper.collectAsState()
     val apiKey by model.apiKey.collectAsState()
     LaunchedEffect(Unit) { model.load(force = false) }
@@ -126,7 +133,7 @@ fun MorningBriefScreen(
         },
     ) { padding ->
         val b = brief
-        if (b == null && !loading) {
+        if (b == null && wrap == null && !loading) {
             EmptyState(
                 R.drawable.ic_today, "Nothing to build it from yet", Modifier.padding(padding),
                 body = "Neither NSE's prices nor any news could be read. Check the connection and try again.",
@@ -139,6 +146,7 @@ fun MorningBriefScreen(
                 LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = ScreenGutter))
                 if (b == null) Note("Reading overnight news, prices and results due…")
             }
+            wrap?.let { w -> item(key = "wrap") { WrapCard(w, onOpenResearch) } }
             if (b == null) return@LazyColumn
             if (b.market.isNotEmpty()) item(key = "market") {
                 NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 8.dp)) {
@@ -165,15 +173,49 @@ fun MorningBriefScreen(
                 }
             }
             item(key = "notify") {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = ScreenGutter + 2.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("Notify me around 08:30 on trading days", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                    Switch(checked = notify, onCheckedChange = model.briefs::setNotify)
-                }
+                NotifyRow("Notify me around 08:30 on trading days", notify, model.briefs::setNotify)
+                NotifyRow("And after 17:00 with how the day went", wrapNotify, model.briefs::setWrapNotify)
             }
             item(key = "foot") { Note("A list of what to look at, not what to buy. The chances come from 151 NSE stocks over two years.") }
+        }
+    }
+}
+
+@Composable
+private fun NotifyRow(label: String, on: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = ScreenGutter + 2.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Switch(checked = on, onCheckedChange = onChange)
+    }
+}
+
+/** How the session went against the morning's list. Shown from the close until midnight. */
+@Composable
+private fun WrapCard(w: EveningWrap, onOpenResearch: (String) -> Unit) {
+    NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 8.dp)) {
+        Eyebrow("How today went")
+        w.indexChange?.let { Text("Nifty 500 %+.2f%%".format(Locale.US, it), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp)) }
+        w.dayProfit?.let {
+            Text("Your holdings %s ₹%,.0f".format(Locale.US, if (it >= 0) "made" else "lost", kotlin.math.abs(it)), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
+            if (w.unpriced.isNotEmpty()) Text("Not counted, no price: ${w.unpriced.joinToString()}", style = MaterialTheme.typography.labelSmall, color = Chalk500)
+        }
+        MoveRows("This morning's focus", w.focus, onOpenResearch)
+        MoveRows("What you hold", w.held, onOpenResearch)
+        if (w.next.isNotEmpty()) {
+            Eyebrow("Due by the next session", Modifier.padding(top = 8.dp))
+            w.next.take(5).forEach { Text("${it.symbol} · ${it.title}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 3.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun MoveRows(title: String, moves: List<Pair<String, Double>>, onOpenResearch: (String) -> Unit) {
+    if (moves.isEmpty()) return
+    Eyebrow(title, Modifier.padding(top = 8.dp))
+    moves.take(6).forEach { (symbol, change) ->
+        Row(Modifier.fillMaxWidth().clickable { onOpenResearch(symbol) }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(symbol, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+            ChangePill(change)
         }
     }
 }

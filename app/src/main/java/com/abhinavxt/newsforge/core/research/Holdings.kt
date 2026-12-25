@@ -7,7 +7,17 @@ data class Holding(
     val symbol: String,
     val quantity: Double? = null,
     val averagePrice: Double? = null,
-)
+    /** Why the reader owns it, and what would make them sell; both in their own words. */
+    val thesis: String = "",
+    val exitIf: String = "",
+) {
+    /** Both notes as shown beside news, or null when neither was written. */
+    val reasonText: String?
+        get() = listOfNotNull(
+            thesis.takeIf { it.isNotBlank() }?.let { "Why you own it: $it" },
+            exitIf.takeIf { it.isNotBlank() }?.let { "Sell if: $it" },
+        ).joinToString("\n").ifEmpty { null }
+}
 
 /** A holding with today's price and buy strength. */
 data class HoldingView(
@@ -75,20 +85,25 @@ object Holdings {
         )
     }
 
-    /** `SYMBOL|quantity|average` lines; blank fields for unknowns. */
+    /** `SYMBOL|quantity|average|why|sell if` lines; blank fields for unknowns. */
     fun encode(holdings: List<Holding>): String = holdings.joinToString("\n") { h ->
-        listOf(h.symbol, h.quantity?.let { fmt(it) }.orEmpty(), h.averagePrice?.let { fmt(it) }.orEmpty()).joinToString("|")
+        listOf(h.symbol, h.quantity?.let { fmt(it) }.orEmpty(), h.averagePrice?.let { fmt(it) }.orEmpty(), clean(h.thesis), clean(h.exitIf)).joinToString("|")
     }
 
     fun decode(raw: String?): List<Holding> = raw.orEmpty().lineSequence().mapNotNull { line ->
         val f = line.split('|')
         val symbol = f.getOrNull(0)?.trim()?.uppercase(Locale.US)?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-        Holding(symbol, f.getOrNull(1)?.toDoubleOrNull()?.takeIf { it > 0 }, f.getOrNull(2)?.toDoubleOrNull()?.takeIf { it > 0 })
+        Holding(
+            symbol, f.getOrNull(1)?.toDoubleOrNull()?.takeIf { it > 0 }, f.getOrNull(2)?.toDoubleOrNull()?.takeIf { it > 0 },
+            f.getOrNull(3).orEmpty(), f.getOrNull(4).orEmpty(),
+        )
     }.distinctBy { it.symbol }.toList()
 
     /** Adds or replaces [h] by symbol. */
     fun upsert(list: List<Holding>, h: Holding): List<Holding> =
         list.filterNot { it.symbol == h.symbol } + h.copy(symbol = h.symbol.trim().uppercase(Locale.US))
+
+    private fun clean(text: String): String = text.replace('|', '/').replace(Regex("\\s+"), " ").trim()
 
     private fun fmt(v: Double): String = if (v == Math.floor(v)) v.toLong().toString() else String.format(Locale.US, "%.4f", v).trimEnd('0')
 }

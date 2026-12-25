@@ -15,11 +15,12 @@ class FormulaTest {
     private fun bar(i: Int, close: Double, volume: Double = 1000.0) =
         Candle(i * day, close, close + 1, close - 1, close, volume)
 
-    private fun ok(text: String) = (Formula.parse(text) as Formula.Parsed.Ok).conditions
+    private fun ok(text: String) = (Formula.parse(text) as Formula.Parsed.Ok).query
 
     @Test
     fun parsesSeriesPeriodsOperatorsAndScaling() {
-        val c = ok("RSI(14) < 30 and close crosses above 1.02 * ema(21) AND volratio > 2")
+        val query = ok("RSI(14) < 30 and close crosses above 1.02 * ema(21) AND volratio > 2")
+        val c = query.conditions
         assertEquals(3, c.size)
         assertEquals(Formula.Op.LT, c[0].op)
         assertEquals(Formula.Operand.Of(Formula.Series.RSI, 14), c[0].left)
@@ -35,6 +36,46 @@ class FormulaTest {
         val text = "rsi(14) < 30 and close crosses above 1.02 * ema(21) and macd > signal"
         assertEquals(text, Formula.format(ok(text)))
         assertEquals(ok(text), ok(Formula.format(ok(text))))
+    }
+
+    @Test
+    fun orNotAndBracketsNest() {
+        val text = "(rsi(2) < 10 or close < bblower(20)) and not (pe > 40 or roe < 10) sort by rs asc top 5"
+        val q = ok(text)
+        assertEquals(text, Formula.format(q))
+        assertEquals(q, ok(Formula.format(q)))
+        assertEquals(setOf(Formula.Fact.PE, Formula.Fact.ROE, Formula.Fact.STRENGTH), q.facts)
+        assertEquals(5, q.top)
+        assertTrue(Formula.parse("(close > 5") is Formula.Parsed.Error)
+        assertTrue(Formula.parse("close > 5 or") is Formula.Parsed.Error)
+        assertTrue(Formula.parse("weekly(pe) > 5") is Formula.Parsed.Error)
+    }
+
+    @Test
+    fun anUnknownFactPassesNothing() {
+        val bars = (0 until 5).map { bar(it, 100.0) }
+        assertFalse(Formula.holds(ok("not pe > 40"), ScanInput(bars), 4))
+        assertTrue(Formula.holds(ok("not pe > 40"), ScanInput(bars, mapOf(Formula.Fact.PE to 12.0)), 4))
+        assertTrue(Formula.holds(ok("pe > 40 or close > 50"), ScanInput(bars), 4))
+    }
+
+    @Test
+    fun weeklyReadsTheLastFinishedWeek() {
+        // 5 January 1970 is a Monday: two full weeks, then a Monday and Tuesday.
+        val bars = listOf(4, 5, 6, 7, 8, 11, 12, 13, 14, 15, 18, 19).mapIndexed { i, d -> bar(d, 100.0 + i) }
+        val weekly = Formula.Operand.Of(Formula.Series.CLOSE, null, frame = com.abhinavxt.newsforge.core.ta.Timeframe.WEEK)
+        val input = ScanInput(bars)
+        assertNull(Formula.value(weekly, input, 4))
+        assertEquals(104.0, Formula.value(weekly, input, 9)!!, 0.0)
+        assertEquals(109.0, Formula.value(weekly, input, 11)!!, 0.0)
+        assertEquals("weekly(rsi(14)) > 55", Formula.format(ok("weekly(rsi) > 55")))
+    }
+
+    @Test
+    fun sortAndTopOrderTheHits() {
+        val rule = ScanRule("custom:1", "Cheap", emptyList(), custom = true, formula = ok("close > 1 sort by pe asc top 2"))
+        val hits = mapOf("A" to 30.0, "B" to 10.0, "C" to 20.0).flatMap { (s, pe) -> ScanEngine.run(s, listOf(bar(0, 9.0), bar(1, 9.0)), listOf(rule), facts = mapOf(Formula.Fact.PE to pe)) }
+        assertEquals(listOf("B", "C"), ScanEngine.ranked(hits).map { it.symbol })
     }
 
     @Test
@@ -81,7 +122,7 @@ class FormulaTest {
         // Old three-field lines still read.
         val old = ScanEngine.decodeCustom("custom:2|Old|BREAKOUT").single()
         assertEquals(listOf(Scan.BREAKOUT), old.steps)
-        assertTrue(old.formula.isEmpty())
+        assertNull(old.formula)
     }
 
     @Test

@@ -5,10 +5,13 @@ import com.abhinavxt.newsforge.core.calendar.MarketDates
 import com.abhinavxt.newsforge.core.calendar.EventType
 import com.abhinavxt.newsforge.core.links.LinkAlerts
 import com.abhinavxt.newsforge.core.market.BriefStory
+import com.abhinavxt.newsforge.core.market.DayMove
+import com.abhinavxt.newsforge.core.market.EveningWrap
 import com.abhinavxt.newsforge.core.market.InstitutionalFlows
 import com.abhinavxt.newsforge.core.market.MorningBrief
 import com.abhinavxt.newsforge.core.market.MorningBriefs
 import com.abhinavxt.newsforge.core.rank.MarketClock
+import com.abhinavxt.newsforge.core.rank.MarketPhase
 import com.abhinavxt.newsforge.core.scan.DaySwings
 import com.abhinavxt.newsforge.core.scan.FallStory
 import com.abhinavxt.newsforge.core.scan.MarketMoversBuilder
@@ -67,7 +70,45 @@ class MorningBriefRepository(
     suspend fun build(force: Boolean = false): MorningBrief? = building.withLock {
         val now = clock()
         state.value?.takeIf { !force && now - it.builtAtMillis < MAX_AGE_MS }?.let { return@withLock it }
-        withContext(Dispatchers.Default) { assemble(now) }?.also { state.value = it }
+        withContext(Dispatchers.Default) { assemble(now) }?.also {
+            state.value = it
+            // A list made during the session has already seen the moves it would be judged on.
+            if (MarketClock.phase(now) != MarketPhase.OPEN) {
+                val kept = EveningWrap.keepFocus(prefs.getString(KEY_FOCUS, null), it.day, it.focus.map { f -> f.symbol })
+                prefs.edit().putString(KEY_FOCUS, kept).apply()
+            }
+        }
+    }
+
+    private val wrapNotifyState = MutableStateFlow(prefs.getBoolean(KEY_WRAP_NOTIFY, true))
+    val wrapNotify: StateFlow<Boolean> = wrapNotifyState.asStateFlow()
+
+    fun setWrapNotify(on: Boolean) {
+        prefs.edit().putBoolean(KEY_WRAP_NOTIFY, on).apply()
+        wrapNotifyState.value = on
+    }
+
+    var lastWrapDay: Long
+        get() = prefs.getLong(KEY_WRAP_DAY, -1L)
+        set(value) = prefs.edit().putLong(KEY_WRAP_DAY, value).apply()
+
+    /** How today went, from the close until midnight; null at any other time or when NSE will not answer. */
+    suspend fun wrap(): EveningWrap? = withContext(Dispatchers.Default) {
+        val now = clock()
+        if (MarketClock.phase(now) != MarketPhase.POST_CLOSE) return@withContext null
+        val day = dayOf(now)
+        val rows = guard { market.indexRows(INDEX) } ?: return@withContext null
+        val moves = MarketMoversBuilder.all(rows, INDEX).associate { it.symbol to DayMove(it.last, it.changePercent) }.toMutableMap()
+        val held = holdings.holdings.value
+        for (s in held.map { it.symbol }.filter { it !in moves }.take(MAX_OUTSIDE)) {
+            val q = guard { market.symbolQuote(s) } ?: continue
+            val before = q.previousClose?.takeIf { it > 0 } ?: continue
+            moves[s] = DayMove(q.ltp, (q.ltp / before - 1) * 100)
+        }
+        val mine = holdings.symbols() + guard { news.watchlistSymbols().keys }.orEmpty()
+        val next = guard { news.upcomingEvents().first() }.orEmpty()
+            .filter { it.symbol in mine && dayOf(it.dateMillis) in day.plusDays(1)..tradingDay(now) }.sortedBy { it.dateMillis }
+        EveningWrap.of(day, MarketMoversBuilder.indexChange(rows, INDEX), EveningWrap.focusOf(prefs.getString(KEY_FOCUS, null), day), held, moves, next)
     }
 
     private suspend fun assemble(now: Long): MorningBrief? = coroutineScope {
@@ -171,6 +212,11 @@ class MorningBriefRepository(
         const val INDEX = "NIFTY 500"
         const val KEY_NOTIFY = "notify"
         const val KEY_DAY = "last_day"
+        const val KEY_FOCUS = "focus"
+        const val KEY_WRAP_NOTIFY = "wrap_notify"
+        const val KEY_WRAP_DAY = "wrap_day"
+        /** Holdings outside the index cost a request each. */
+        const val MAX_OUTSIDE = 15
         const val MAX_AGE_MS = 30L * 60 * 1000
     }
 }

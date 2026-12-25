@@ -42,7 +42,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.abhinavxt.newsforge.R
 import com.abhinavxt.newsforge.core.quote.OptionChainSummary
 import com.abhinavxt.newsforge.core.scan.Backtest
 import com.abhinavxt.newsforge.core.scan.MarketMovers
@@ -483,7 +482,7 @@ private fun HitRow(hit: ScanHit, followed: Boolean, headline: String?, onClick: 
                 color = if (followed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
             )
             Pill(
-                if (hit.fresh) "New today" else "Day ${hit.streak}",
+                if (hit.fresh) "New today" else "Day ${hit.streak}" + if (hit.streak >= 99) "+" else "",
                 if (hit.fresh) MaterialTheme.colorScheme.primary else Chalk500,
             )
             Box(Modifier.weight(1f))
@@ -619,9 +618,9 @@ private fun PipeBuilder(onDismiss: () -> Unit, onSave: (String, List<Scan>, Stri
                             when (parsed) {
                                 is Formula.Parsed.Error -> Text(parsed.message)
                                 is Formula.Parsed.Ok -> Text(
-                                    "${parsed.conditions.size} condition${if (parsed.conditions.size == 1) "" else "s"}, all must hold",
+                                    "Reads as: ${Formula.format(parsed.query)}" + if (parsed.query.facts.isEmpty()) "" else ". Company facts are today's, so there is no track record for it.",
                                 )
-                                null -> Text("Join conditions with “and”")
+                                null -> Text("Join conditions with “and”, “or”, “not”")
                             }
                         },
                         textStyle = NumStyle,
@@ -649,22 +648,25 @@ private fun PipeBuilder(onDismiss: () -> Unit, onSave: (String, List<Scan>, Stri
                         modifier = Modifier.padding(vertical = 6.dp).clickable(role = Role.Button) { showHelp = !showHelp },
                     )
                     if (showHelp) {
-                        for (series in Formula.Series.entries) {
+                        val words = Formula.Series.entries.map { s -> s.word + (s.defaultPeriod?.let { "(n)" } ?: "") to s.help + (s.defaultPeriod?.let { "; n defaults to $it" } ?: "") } +
+                            Formula.Fact.entries.map { it.word to it.help }
+                        for ((word, help) in words) {
                             Row(Modifier.padding(vertical = 2.dp)) {
                                 Text(
-                                    series.word + (series.defaultPeriod?.let { "(n)" } ?: ""),
+                                    word,
                                     style = NumStyle,
                                     modifier = Modifier.width(96.dp),
                                 )
                                 Text(
-                                    series.help + (series.defaultPeriod?.let { "; n defaults to $it" } ?: ""),
+                                    help,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Chalk500,
                                 )
                             }
                         }
                         Text(
-                            "Compare with > < >= <= or “crosses above” / “crosses below”. Scale with a number: close > 1.02 * ema(21).",
+                            "Compare with > < >= <= or “crosses above” / “crosses below”. Scale with a number: close > 1.02 * ema(21). " +
+                                "Use bigger bars with weekly(…) or monthly(…). End with “sort by rs top 10” to rank the list.",
                             style = MaterialTheme.typography.bodySmall,
                             color = Chalk500,
                             modifier = Modifier.padding(top = 4.dp),

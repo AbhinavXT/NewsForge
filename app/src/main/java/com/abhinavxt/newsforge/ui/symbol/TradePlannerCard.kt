@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -23,6 +24,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.abhinavxt.newsforge.core.market.BuyerWarning
 import com.abhinavxt.newsforge.core.plan.PlanInputs
+import com.abhinavxt.newsforge.core.plan.PreTrade
 import com.abhinavxt.newsforge.core.plan.StopBasis
 import com.abhinavxt.newsforge.core.plan.TradePlan
 import com.abhinavxt.newsforge.core.plan.TradePlans
@@ -62,7 +64,9 @@ fun TradePlannerCard(
     levels: PlannerLevels,
     riskRupees: Double,
     maxCapital: Double,
-    onLog: (plan: TradePlan, setup: String) -> Unit,
+    onLog: (plan: TradePlan, setup: String, flags: Set<PreTrade>) -> Unit,
+    /** What the checklist needs to know; asked for once a plan is on screen. */
+    facts: suspend () -> PreTrade.Companion.Facts = { PreTrade.Companion.Facts() },
     modifier: Modifier = Modifier,
 ) {
     var entryText by rememberSaveable(symbol) { mutableStateOf("") }
@@ -92,6 +96,10 @@ fun TradePlannerCard(
     // Blank takes the risk-sized number; anything typed is what gets logged.
     val shares = sharesText.toIntOrNull()
     val plan = if (sharesText.isBlank()) sized else sized?.withQuantity(shares ?: 0)
+
+    var targetText by rememberSaveable(symbol) { mutableStateOf("") }
+    val known by produceState<PreTrade.Companion.Facts?>(null, symbol, plan != null) { if (plan != null && value == null) value = facts() }
+    val warnings = if (plan == null) emptyMap() else known?.let { PreTrade.check(plan, targetText.toDoubleOrNull(), it) }.orEmpty()
 
     NfCard(modifier = modifier.padding(horizontal = ScreenGutter, vertical = 6.dp), contentPadding = PaddingValues(14.dp)) {
         Eyebrow("Trade planner · risk ₹%,.0f".format(Locale.US, riskRupees))
@@ -186,6 +194,17 @@ fun TradePlannerCard(
             }
             Column(Modifier.padding(top = 8.dp)) {
                 OutlinedTextField(
+                    value = targetText,
+                    onValueChange = { targetText = it },
+                    label = { Text("Target (optional)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (known == null) Text("Checking results dates, the market, insiders and your other trades…", style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(vertical = 6.dp))
+                warnings.forEach { (flag, why) -> Text("${flag.label}. $why", style = MaterialTheme.typography.bodySmall, color = QuoteDown, modifier = Modifier.padding(top = 6.dp)) }
+                if (warnings.isNotEmpty()) Text("Log it anyway and the journal will show what ignoring this costs you.", style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(vertical = 6.dp))
+                OutlinedTextField(
                     value = setup,
                     onValueChange = { setup = it },
                     label = { Text("Setup (e.g. ORB, VCP)") },
@@ -194,7 +213,7 @@ fun TradePlannerCard(
                 )
                 TextButton(
                     onClick = {
-                        onLog(plan, setup.trim())
+                        onLog(plan, setup.trim(), warnings.keys)
                         logged = true
                     },
                     enabled = plan.quantity > 0,

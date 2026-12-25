@@ -1,6 +1,5 @@
 package com.abhinavxt.newsforge.data
 
-import android.util.Log
 import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.quote.VolumeCurve
 import com.abhinavxt.newsforge.core.quote.VolumeProfile

@@ -20,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -103,8 +104,14 @@ class QuoteRepository(
                 } ?: continue
                 live[symbol] = quote
             }
-            state.value = overlay(state.value)
+            state.update(::overlay)
         }
+    }
+
+    /** Live prices pushed from the reader's own broker login; laid over the index list like a quote-page quote. */
+    fun accept(quotes: List<DeskPayload>) {
+        for (q in quotes) live[q.symbol] = q.copy(relativeVolume = live[q.symbol]?.relativeVolume, yearHigh = live[q.symbol]?.yearHigh, yearLow = live[q.symbol]?.yearLow)
+        state.update(::overlay)
     }
 
     /** The index list's quotes with any fresher quote-page quote laid over them. */

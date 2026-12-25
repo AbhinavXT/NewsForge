@@ -5,11 +5,13 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.abhinavxt.newsforge.core.quote.IvDay
 import com.abhinavxt.newsforge.core.quote.LadderRow
 import com.abhinavxt.newsforge.core.quote.OptionLadder
 import com.abhinavxt.newsforge.core.quote.OptionLeg
 import com.abhinavxt.newsforge.core.quote.OptionPayoff
 import com.abhinavxt.newsforge.core.quote.PayoffSummary
+import com.abhinavxt.newsforge.data.IvRepository
 import com.abhinavxt.newsforge.data.MarketDataRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -43,6 +45,8 @@ data class OptionsUiState(
     val legs: List<OptionLeg> = emptyList(),
     /** What the reader typed over the inferred lot, if anything. */
     val lotOverride: Int? = null,
+    /** One at-the-money volatility a day, oldest first, as far back as the app has kept it. */
+    val iv: List<IvDay> = emptyList(),
 ) {
     val lotSize: Int get() = lotOverride ?: ladder?.lotSize ?: 1
 
@@ -52,6 +56,7 @@ data class OptionsUiState(
 class OptionsViewModel(
     symbol: String,
     private val market: MarketDataRepository,
+    private val iv: IvRepository,
 ) : ViewModel() {
 
     private val state = MutableStateFlow(OptionsUiState(symbol = symbol.ifBlank { DEFAULT }.uppercase(Locale.US)))
@@ -150,14 +155,22 @@ class OptionsViewModel(
                 if (it.symbol != symbol) it
                 else it.copy(loading = false, failed = ladder == null, ladder = ladder ?: it.ladder)
             }
+            val days = try {
+                iv.refresh(symbol, ladder ?: return@launch)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                iv.days(symbol)
+            }
+            state.update { if (it.symbol == symbol) it.copy(iv = days) else it }
         }
     }
 
     companion object {
         const val DEFAULT = "NIFTY"
 
-        fun factory(symbol: String, market: MarketDataRepository): ViewModelProvider.Factory = viewModelFactory {
-            initializer { OptionsViewModel(symbol, market) }
+        fun factory(symbol: String, market: MarketDataRepository, iv: IvRepository): ViewModelProvider.Factory = viewModelFactory {
+            initializer { OptionsViewModel(symbol, market, iv) }
         }
     }
 }

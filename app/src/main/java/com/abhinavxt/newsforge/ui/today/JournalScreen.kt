@@ -24,7 +24,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.plan.JournalEntry
+import com.abhinavxt.newsforge.core.plan.LossLimit
 import com.abhinavxt.newsforge.core.plan.Mistake
+import com.abhinavxt.newsforge.core.plan.PreTrade
 import com.abhinavxt.newsforge.core.plan.SetupStats
 import com.abhinavxt.newsforge.ui.components.Eyebrow
 import com.abhinavxt.newsforge.ui.components.NfCard
@@ -53,6 +55,12 @@ fun JournalScreen(
     quotes: Map<String, DeskPayload>,
     report: com.abhinavxt.newsforge.core.plan.JournalReport? = null,
     comparisons: List<com.abhinavxt.newsforge.core.plan.SetupComparison> = emptyList(),
+    risk: com.abhinavxt.newsforge.core.plan.OpenRisk? = null,
+    capital: Double = 0.0,
+    onSetCapital: (Double) -> Unit = {},
+    /** Closed losses that mean stop for the day; 0 for no limit. */
+    dayLossLimit: Double = 0.0,
+    onSetDayLossLimit: (Double) -> Unit = {},
     onClose: (Long, Double) -> Unit,
     onDelete: (Long) -> Unit,
     onSetQuantity: (Long, Int) -> Unit = { _, _ -> },
@@ -64,6 +72,8 @@ fun JournalScreen(
     var closing by rememberSaveable { mutableStateOf<Long?>(null) }
     var reviewing by rememberSaveable { mutableStateOf<Long?>(null) }
     var resizing by rememberSaveable { mutableStateOf<Long?>(null) }
+    var settingLimit by rememberSaveable { mutableStateOf(false) }
+    var settingCapital by rememberSaveable { mutableStateOf(false) }
     val open = entries.filter { it.open }.sortedByDescending { it.openedAtMillis }
     val closed = entries.filter { !it.open }.sortedByDescending { it.closedAtMillis ?: 0L }
 
@@ -79,7 +89,9 @@ fun JournalScreen(
         },
     ) { padding ->
         LazyColumn(Modifier.padding(padding).fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-            if (report != null) journalReportItems(report, comparisons)
+            if (risk != null) item(key = "open-risk") { OpenRiskCard(risk) { settingCapital = true } }
+            item(key = "day-limit") { DayLimitCard(LossLimit.today(entries, System.currentTimeMillis()), dayLossLimit) { settingLimit = true } }
+            if (report != null) journalReportItems(report, comparisons, PreTrade.cost(closed))
             item(key = "stats-title") { SectionTitle("By setup", count = stats.size) }
             if (stats.isEmpty()) {
                 item(key = "stats-empty") {
@@ -133,6 +145,25 @@ fun JournalScreen(
                 }
             }
         }
+    }
+
+    if (settingLimit) {
+        AmountDialog(
+            title = "Loss limit for a day",
+            hint = "Stop trading after losing this much, ₹; 0 for none",
+            initial = dayLossLimit,
+            onDismiss = { settingLimit = false },
+            onSave = { onSetDayLossLimit(it); settingLimit = false },
+        )
+    }
+    if (settingCapital) {
+        AmountDialog(
+            title = "Trading capital",
+            hint = "All the money you trade with, ₹",
+            initial = capital,
+            onDismiss = { settingCapital = false },
+            onSave = { onSetCapital(it); settingCapital = false },
+        )
     }
 
     entries.firstOrNull { it.id == reviewing }?.let { entry ->
@@ -236,3 +267,39 @@ private fun TradeCard(
 }
 
 private val DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM", Locale.US).withZone(ZoneId.of("Asia/Kolkata"))
+
+/** What every open trade loses together if all the stops hit. */
+@Composable
+private fun DayLimitCard(today: Double, limit: Double, onSet: () -> Unit) {
+    val over = limit > 0 && today <= -limit
+    NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp), onClick = onSet, rail = if (over) QuoteDown else null) {
+        Eyebrow("Loss limit for a day")
+        Text(
+            when {
+                limit <= 0 -> "Not set. Tap to choose the loss that ends your day."
+                over -> "Stop for today: you are down ₹%,.0f, past your ₹%,.0f limit.".format(Locale.US, -today, limit)
+                else -> "₹%,.0f. Closed trades today: %s₹%,.0f.".format(Locale.US, limit, if (today < 0) "−" else "", kotlin.math.abs(today))
+            },
+            style = MaterialTheme.typography.bodyMedium, color = if (over) QuoteDown else MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(top = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun OpenRiskCard(risk: com.abhinavxt.newsforge.core.plan.OpenRisk, onSetCapital: () -> Unit) {
+    NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 8.dp), onClick = onSetCapital, rail = if (risk.warnings.isEmpty()) null else Caution) {
+        Eyebrow("If every stop hits")
+        Text(
+            "−₹%,.0f".format(Locale.US, risk.total) + (risk.capitalPercent?.let { " · %.1f%% of your capital".format(Locale.US, it) } ?: ""),
+            style = NumStyle, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp),
+        )
+        if (risk.sectors.isNotEmpty()) {
+            Text(risk.sectors.take(4).joinToString(" · ") { (name, rupees) -> "$name ₹%,.0f".format(Locale.US, rupees) }, style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(top = 4.dp))
+        }
+        risk.warnings.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = Caution, modifier = Modifier.padding(top = 6.dp)) }
+        Text(
+            (if (risk.capitalPercent == null) "Tap to set your trading capital and see this as a share of it. " else "") + "A gap past a stop costs more than this.",
+            style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(top = 6.dp),
+        )
+    }
+}

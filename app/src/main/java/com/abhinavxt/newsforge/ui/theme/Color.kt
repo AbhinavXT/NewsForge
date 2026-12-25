@@ -14,9 +14,6 @@ import androidx.compose.ui.graphics.Color
 // These follow the selected [AppTheme]. They are getters over snapshot state rather than
 // constants, so every existing reference — composables and chart draw lambdas alike —
 // repaints when the theme changes.
-val Ink950: Color get() = ThemeState.palette.ink950
-val Ink900: Color get() = ThemeState.palette.ink900
-val Ink800: Color get() = ThemeState.palette.ink800
 val Ink700: Color get() = ThemeState.palette.ink700
 val Ink600: Color get() = ThemeState.palette.ink600
 val Ink500: Color get() = ThemeState.palette.ink500

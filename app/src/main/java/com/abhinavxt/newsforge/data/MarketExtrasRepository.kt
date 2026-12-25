@@ -204,6 +204,20 @@ class MarketExtrasRepository(
         }
     }
 
+    private val shareEventsCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, com.abhinavxt.newsforge.core.portfolio.ShareEvents>>()
+
+    /** One company's dividends, bonuses and splits since [from], and those announced ahead; null when NSE will not answer. */
+    suspend fun shareEvents(symbol: String, from: LocalDate): com.abhinavxt.newsforge.core.portfolio.ShareEvents? = withContext(Dispatchers.IO) {
+        val key = "$symbol $from"
+        shareEventsCache[key]?.let { (at, held) -> if (clock() - at < CLOSES_MAX_AGE_MS) return@withContext held }
+        val today = Instant.ofEpochMilli(clock()).atZone(IST).toLocalDate()
+        val url = "$NSE_API/corporates-corporateActions?index=equities&symbol=${enc(symbol)}" +
+            "&from_date=${from.format(DMY)}&to_date=${today.plusMonths(3).format(DMY)}"
+        get(url, nse = true)?.let { runCatching { ExtraJson.nseList(it) }.getOrNull() }
+            ?.let { com.abhinavxt.newsforge.core.portfolio.Dividends.parse(it) }
+            ?.also { shareEventsCache[key] = clock() to it }
+    }
+
     /** A filing's attached PDF, or null when it will not come. */
     suspend fun document(url: String): ByteArray? = withContext(Dispatchers.IO) { get(url, nse = true, accept = "application/pdf,*/*") }
 

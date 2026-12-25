@@ -5,7 +5,6 @@ import com.abhinavxt.newsforge.core.calendar.UpcomingEvent
 import com.abhinavxt.newsforge.core.model.Category
 import com.abhinavxt.newsforge.core.model.CategoryGroup
 import com.abhinavxt.newsforge.core.research.StrengthSnapshot
-import com.abhinavxt.newsforge.core.scan.DaySwings
 import com.abhinavxt.newsforge.core.scan.FallStory
 import com.abhinavxt.newsforge.core.tag.Categorizer
 import com.abhinavxt.newsforge.core.tag.Tone

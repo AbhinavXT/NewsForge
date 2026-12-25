@@ -6,7 +6,6 @@ import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.scan.SymbolSignalsBuilder
 import com.abhinavxt.newsforge.core.ta.OrderBlocks
 import com.abhinavxt.newsforge.core.ta.Studies
-import java.time.Instant
 
 /** Everything worth knowing about one followed stock before the bell, on one card. */
 data class GamePlanCard(
@@ -69,12 +68,6 @@ object GamePlans {
             )
         }.sortedByDescending { it.priority }
     }
-
-    /** "21-Dec-2026" style label for the session the levels come from. */
-    fun sessionLabel(bars: List<Candle>, nowMillis: Long): String? =
-        SymbolSignalsBuilder.completedSession(bars, nowMillis)?.let {
-            Instant.ofEpochMilli(it.openTimeMillis).atZone(MarketClock.ZONE).toLocalDate().toString()
-        }
 }
 
 /** One block deal from the exchange's block window. */

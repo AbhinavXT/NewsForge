@@ -194,6 +194,7 @@ class ResearchRepository(
             Log.w(TAG, "screener fetch failed: $url", e)
             return@withLock null
         }
+        if (result !is FetchResult.Success) Log.w(TAG, "screener: $url $result")
         (result as? FetchResult.Success)?.bytes?.decodeToString()
     }
 

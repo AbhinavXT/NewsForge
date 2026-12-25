@@ -17,6 +17,8 @@ data class JournalEntry(
     val closedAtMillis: Long? = null,
     val note: String = "",
     val mistakes: Set<Mistake> = emptySet(),
+    /** What the checklist warned about when the trade was logged. */
+    val flags: Set<PreTrade> = emptySet(),
 ) {
     val open: Boolean get() = exit == null
 
@@ -74,7 +76,7 @@ object Journal {
         entries.takeLast(MAX_ENTRIES).joinToString("\n") { e ->
             listOf(
                 e.id, clean(e.symbol), clean(e.setup), if (e.long) "L" else "S", e.entry, e.stop, e.quantity,
-                e.openedAtMillis, e.exit ?: "", e.closedAtMillis ?: "", clean(e.note), Mistake.encode(e.mistakes),
+                e.openedAtMillis, e.exit ?: "", e.closedAtMillis ?: "", clean(e.note), Mistake.encode(e.mistakes), PreTrade.encode(e.flags),
             ).joinToString("|")
         }
 
@@ -94,6 +96,7 @@ object Journal {
             closedAtMillis = f[9].toLongOrNull(),
             note = f[10],
             mistakes = Mistake.decode(f.getOrNull(11)),
+            flags = PreTrade.decode(f.getOrNull(12)),
         )
     }.toList()
 

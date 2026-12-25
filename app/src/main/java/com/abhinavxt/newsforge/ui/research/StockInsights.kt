@@ -1,0 +1,165 @@
+package com.abhinavxt.newsforge.ui.research
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.abhinavxt.newsforge.core.market.DeliveryDay
+import com.abhinavxt.newsforge.core.market.DeliveryHistory
+import com.abhinavxt.newsforge.core.market.RelativeStrength
+import com.abhinavxt.newsforge.core.market.Strength
+import com.abhinavxt.newsforge.core.quote.CandleInterval
+import com.abhinavxt.newsforge.core.research.Fundamentals
+import com.abhinavxt.newsforge.core.research.PeRange
+import com.abhinavxt.newsforge.core.research.Valuation
+import com.abhinavxt.newsforge.core.research.Valuations
+import com.abhinavxt.newsforge.core.ta.Confluence
+import com.abhinavxt.newsforge.di.AppContainer
+import com.abhinavxt.newsforge.ui.components.KeyValue
+import com.abhinavxt.newsforge.ui.components.NfCard
+import com.abhinavxt.newsforge.ui.components.ScreenGutter
+import com.abhinavxt.newsforge.ui.components.SectionTitle
+import com.abhinavxt.newsforge.ui.components.Stat
+import com.abhinavxt.newsforge.ui.components.StatStrip
+import com.abhinavxt.newsforge.ui.theme.Chalk500
+import com.abhinavxt.newsforge.ui.theme.QuoteDown
+import com.abhinavxt.newsforge.ui.theme.QuoteUp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
+import java.util.Locale
+
+private data class Trends(val strength: Strength? = null, val frames: Confluence? = null, val delivery: List<DeliveryDay> = emptyList())
+
+private suspend fun <T> quietly(block: suspend () -> T): T? = try { block() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+
+/** What the company is worth, how sound it is, and whether the price, the Nifty and delivery agree. */
+@Composable
+fun StockInsights(symbol: String, f: Fundamentals?, app: AppContainer) {
+    val trends by produceState(Trends(), symbol) {
+        val candles = app.candleRepository
+        val daily = quietly { candles.dailyBars(symbol) }.orEmpty()
+        value = Trends(
+            strength = quietly { RelativeStrength.of(daily, app.factsRepository.nifty()) },
+            frames = quietly { Confluence.of(candles.series(symbol, CandleInterval.FIVE_MINUTE, candles.keepMillis(CandleInterval.FIVE_MINUTE)).first(), daily) },
+        )
+        value = value.copy(delivery = quietly { app.deliveryRepository.history(symbol) }.orEmpty())
+    }
+    val pe by produceState<PeRange?>(null, symbol, f) {
+        // Several years of prices, so it is asked for only when there are accounts to set beside them.
+        value = f?.let { quietly { Valuations.peRange(it, Valuations.monthEnds(app.strategyRepository.longBars(symbol))) } }
+    }
+    Column {
+        TrendCard(trends)
+        if (f != null) {
+            remember(f) { Valuations.of(f) }?.let { ValuationCard(it, pe) }
+            QualityCard(f)
+        }
+    }
+}
+
+@Composable
+private fun TrendCard(t: Trends) {
+    if (t.strength == null && t.frames == null && t.delivery.isEmpty()) return
+    SectionTitle("Is everything agreeing?")
+    NfCard(Modifier.padding(horizontal = ScreenGutter)) {
+        t.frames?.let { c ->
+            KeyValue("Timeframes", "${c.verdict} (%+.0f)".format(Locale.US, c.percent), valueColor = tone(c.percent, 35.0))
+            c.frames.forEach { fr ->
+                KeyValue("  ${fr.frame.label}", (if (fr.score > 0.15) "up" else if (fr.score < -0.15) "down" else "flat") + (fr.adx?.let { if (it < 20) ", no real trend" else "" } ?: ""), valueColor = tone(fr.score, 0.15))
+            }
+            if (c.frames.size == 1) Text("Shorter timeframes need a few days of five-minute prices, which the phone collects for stocks you follow.", style = MaterialTheme.typography.labelSmall, color = Chalk500)
+        }
+        t.strength?.let { s ->
+            listOf("3 months" to s.threeMonths, "6 months" to s.sixMonths, "A year" to s.year).forEach { (label, v) ->
+                v?.let { KeyValue("Against the Nifty, $label".replace(", A", ", a"), "%+.1f points".format(Locale.US, it), valueColor = tone(it, 0.0)) }
+            }
+        }
+        t.delivery.takeIf { it.isNotEmpty() }?.let { days ->
+            val last = days.last()
+            KeyValue("Taken home on ${last.day.dayOfMonth}/${last.day.monthValue}", "%.0f%% of shares traded".format(Locale.US, last.percent))
+            DeliveryHistory.spike("", days)?.let { s ->
+                KeyValue("Usual", "%.0f%%".format(Locale.US, s.usualPercent))
+                Text(
+                    "%.1f times the usual number of shares taken home.".format(Locale.US, s.times) + if (s.times >= DeliveryHistory.SPIKE) " ${s.read}" else "",
+                    style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ValuationCard(v: Valuation, pe: PeRange?) {
+    var guesses by rememberSaveable { mutableStateOf(false) }
+    fun rs(x: Double) = "₹%,.0f".format(Locale.US, x)
+    SectionTitle("What is it worth?")
+    Column(Modifier.padding(horizontal = ScreenGutter), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        StatStrip(
+            listOfNotNull(
+                Stat("Fair value", rs(v.fair), caption = v.verdict, color = tone(v.marginPercent, 0.0)),
+                v.bear?.let { Stat("Bad case", rs(it)) },
+                v.bull?.let { Stat("Good case", rs(it)) },
+            ),
+        )
+        NfCard {
+            KeyValue("Price now", rs(v.price))
+            v.models.forEach { (name, x) -> KeyValue(name, rs(x)) }
+            v.impliedGrowth?.let { g ->
+                KeyValue("Growth the price needs, 10 years", "%.0f%% a year".format(Locale.US, g * 100), valueColor = if (g > v.growth + 0.03) QuoteDown else if (g < v.growth) QuoteUp else MaterialTheme.colorScheme.onSurface)
+                KeyValue("Growth used, from its record", "%.0f%% a year".format(Locale.US, v.growth * 100))
+            }
+            pe?.let { p -> KeyValue("P/E now, and usual", "%.0f, %.0f: ${p.read}".format(Locale.US, p.now, p.median)) }
+            TextButton(onClick = { guesses = !guesses }) { Text(if (guesses) "Hide other guesses" else "Try other guesses") }
+            if (guesses) {
+                Row(Modifier.fillMaxWidth()) {
+                    Cell("")
+                    v.grid.requireds.forEach { Cell("%.1f%%".format(Locale.US, it * 100), head = true) }
+                }
+                v.grid.growths.forEachIndexed { i, g ->
+                    Row(Modifier.fillMaxWidth()) {
+                        Cell("%.0f%%".format(Locale.US, g * 100), head = true)
+                        v.grid.fair[i].forEach { x -> Cell(x?.let(::rs) ?: "–", good = x?.let { it >= v.price }) }
+                    }
+                }
+                Text("Down: growth a year. Across: the return you ask for. Green is above today's price.", style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(top = 4.dp))
+            }
+            Text("A sum on past accounts, not a forecast. Loss-makers, banks and fast growers fit it badly.", style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(top = 6.dp))
+        }
+    }
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.Cell(text: String, head: Boolean = false, good: Boolean? = null) = Text(
+    text, Modifier.weight(1f).padding(vertical = 3.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelSmall,
+    fontWeight = if (head) FontWeight.Bold else null, color = when (good) { true -> QuoteUp; false -> QuoteDown; null -> Chalk500 },
+)
+
+@Composable
+private fun QualityCard(f: Fundamentals) {
+    val q = remember(f) { Valuations.quality(f) } ?: return
+    SectionTitle("Is the business sound?")
+    NfCard(Modifier.padding(horizontal = ScreenGutter)) {
+        KeyValue("Health checks passed", "${q.fScore} of ${q.fChecked}", valueColor = if (q.fScore * 3 >= q.fChecked * 2) QuoteUp else if (q.fScore * 2 < q.fChecked) QuoteDown else MaterialTheme.colorScheme.onSurface)
+        q.roicPercent?.let { KeyValue("Earned on all money in it", "%.1f%%".format(Locale.US, it)) }
+        q.altmanZ?.let { KeyValue("Risk of going bust (Altman Z)", "%.1f".format(Locale.US, it) + (q.zone?.let { z -> ", $z" } ?: "")) }
+        Text("The checks: profit, cash, rising profit, cash above profit, less debt, better use of assets, steady margins.", style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(top = 4.dp))
+    }
+}
+
+@Composable
+private fun tone(v: Double, flat: Double) = if (v > flat) QuoteUp else if (v < -flat) QuoteDown else MaterialTheme.colorScheme.onSurface

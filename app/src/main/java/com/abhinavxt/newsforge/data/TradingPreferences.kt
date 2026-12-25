@@ -15,6 +15,10 @@ data class TradingSettings(
     val riskRupees: Double = 2000.0,
     /** Capital one trade may use, ₹; 0 for no cap. */
     val maxCapital: Double = 0.0,
+    /** All the money set aside for trading, ₹; 0 until the reader says. */
+    val totalCapital: Double = 0.0,
+    /** Closed losses in one day that mean stop, ₹; 0 for none. */
+    val dayLossLimit: Double = 0.0,
     val liveScanAlerts: Boolean = true,
     val rangeBreakAlerts: Boolean = true,
     val preOpenAlert: Boolean = true,
@@ -47,6 +51,8 @@ class TradingPreferences(context: Context) {
         prefs.edit()
             .putFloat(KEY_RISK, next.riskRupees.toFloat())
             .putFloat(KEY_CAPITAL, next.maxCapital.toFloat())
+            .putFloat(KEY_TOTAL, next.totalCapital.toFloat())
+            .putFloat(KEY_DAY_LOSS, next.dayLossLimit.toFloat())
             .putBoolean(KEY_LIVE, next.liveScanAlerts)
             .putBoolean(KEY_ORB, next.rangeBreakAlerts)
             .putBoolean(KEY_PREOPEN, next.preOpenAlert)
@@ -106,6 +112,8 @@ class TradingPreferences(context: Context) {
     private fun readSettings() = TradingSettings(
         riskRupees = prefs.getFloat(KEY_RISK, 2000f).toDouble(),
         maxCapital = prefs.getFloat(KEY_CAPITAL, 0f).toDouble(),
+        totalCapital = prefs.getFloat(KEY_TOTAL, 0f).toDouble(),
+        dayLossLimit = prefs.getFloat(KEY_DAY_LOSS, 0f).toDouble(),
         liveScanAlerts = prefs.getBoolean(KEY_LIVE, true),
         rangeBreakAlerts = prefs.getBoolean(KEY_ORB, true),
         preOpenAlert = prefs.getBoolean(KEY_PREOPEN, true),
@@ -114,6 +122,8 @@ class TradingPreferences(context: Context) {
     private companion object {
         const val KEY_RISK = "risk"
         const val KEY_CAPITAL = "max_capital"
+        const val KEY_TOTAL = "total_capital"
+        const val KEY_DAY_LOSS = "day_loss_limit"
         const val KEY_LIVE = "live_scan_alerts"
         const val KEY_ORB = "orb_alerts"
         const val KEY_PREOPEN = "preopen_alert"

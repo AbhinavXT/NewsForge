@@ -16,8 +16,8 @@ data class ScanRule(
     val steps: List<Scan>,
     /** Built by the reader rather than shipped; only these can be deleted. */
     val custom: Boolean = false,
-    /** Typed conditions, all of which must hold as well as every step. */
-    val formula: List<Formula.Condition> = emptyList(),
+    /** A typed formula, which must hold as well as every step. */
+    val formula: Formula.Query? = null,
     /** Which way a typed formula leans, since conditions alone cannot say. */
     val bias: ScanSide = ScanSide.NEUTRAL,
 ) {
@@ -26,14 +26,14 @@ data class ScanRule(
     /** The first step with an opinion decides; all-neutral reads as neutral. */
     val side: ScanSide get() = steps.firstOrNull { it.side != ScanSide.NEUTRAL }?.side ?: bias
 
-    val minBars: Int get() = maxOf(steps.maxOfOrNull { it.minBars } ?: 1, Formula.minBars(formula))
+    val minBars: Int get() = maxOf(steps.maxOfOrNull { it.minBars } ?: 1, formula?.let { Formula.minBars(it.root) } ?: 1)
 
-    val isEmpty: Boolean get() = steps.isEmpty() && formula.isEmpty()
+    val isEmpty: Boolean get() = steps.isEmpty() && formula == null
 
     val description: String
         get() {
             val pipe = if (isPipe) steps.joinToString(" → ") { it.label } else steps.firstOrNull()?.blurb.orEmpty()
-            if (formula.isEmpty()) return pipe
+            if (formula == null) return pipe
             val typed = Formula.format(formula)
             return if (steps.isEmpty()) typed else "$pipe → $typed"
         }
@@ -73,6 +73,8 @@ data class ScanHit(
     val close: Double,
     val changePercent: Double?,
     val barMillis: Long,
+    /** What the rule's "sort by" came to for this stock. */
+    val sortValue: Double? = null,
 ) {
     val fresh: Boolean get() = streak == 1
 }
@@ -110,7 +112,7 @@ object ScanEngine {
     fun fires(rule: ScanRule, input: ScanInput, i: Int): Boolean {
         if (rule.isEmpty || i < 0 || i >= input.size) return false
         if (i < rule.minBars - 1) return false
-        return rule.steps.all { it.at(input, i) } && Formula.holds(rule.formula, input, i)
+        return rule.steps.all { it.at(input, i) } && (rule.formula == null || Formula.holds(rule.formula, input, i))
     }
 
     /** Sessions in a row, ending at bar [end], that [rule] has fired. */
@@ -136,9 +138,10 @@ object ScanEngine {
         candles: List<Candle>,
         rules: List<ScanRule>,
         newerThanMillis: Long = Long.MIN_VALUE,
+        facts: Map<Formula.Fact, Double> = emptyMap(),
     ): List<ScanHit> {
         if (candles.isEmpty() || candles.last().openTimeMillis < newerThanMillis) return emptyList()
-        val input = ScanInput(candles)
+        val input = ScanInput(candles, facts)
         val last = input.size - 1
         return rules.mapNotNull { rule ->
             if (!fires(rule, input, last)) return@mapNotNull null
@@ -149,8 +152,20 @@ object ScanEngine {
                 close = input.close(last),
                 changePercent = input.changePercent(last),
                 barMillis = candles[last].openTimeMillis,
+                sortValue = rule.formula?.sort?.let { Formula.value(it, input, last) },
             )
         }
+    }
+
+    /** One rule's hits in its own order and cut to its "top"; freshest first when it names neither. */
+    fun ranked(hits: List<ScanHit>): List<ScanHit> {
+        val query = hits.firstOrNull()?.rule?.formula
+        val ordered = if (query?.sort == null) {
+            hits.sortedWith(compareBy({ it.streak }, { -(it.changePercent ?: 0.0) }))
+        } else {
+            hits.sortedBy { hit -> hit.sortValue?.let { if (query.ascending) it else -it } ?: Double.MAX_VALUE }
+        }
+        return query?.top?.let(ordered::take) ?: ordered
     }
 
     /** Bars where [rule] fired and had not fired the bar before — fresh entries only. */
@@ -235,7 +250,7 @@ object ScanEngine {
             val name = parts[1].trim().takeIf { it.isNotEmpty() } ?: return@mapNotNull null
             val steps = parts[2].split(',').mapNotNull { Scan.parse(it.trim()) }.distinct()
             val formula = parts.getOrNull(3)?.takeIf { it.isNotBlank() }
-                ?.let { (Formula.parse(it) as? Formula.Parsed.Ok)?.conditions }.orEmpty()
+                ?.let { (Formula.parse(it) as? Formula.Parsed.Ok)?.query }
             val bias = ScanSide.entries.firstOrNull { it.name == parts.getOrNull(4)?.trim() } ?: ScanSide.NEUTRAL
             val rule = ScanRule(id, name, steps, custom = true, formula = formula, bias = bias)
             if (rule.isEmpty) null else rule
@@ -244,6 +259,6 @@ object ScanEngine {
     fun encodeCustom(rules: List<ScanRule>): String =
         rules.filter { it.custom }.joinToString("\n") { rule ->
             "${rule.id}|${rule.name.replace('|', '/').replace('\n', ' ').trim()}|${rule.steps.joinToString(",") { it.name }}" +
-                "|${Formula.format(rule.formula)}|${rule.bias.name}"
+                "|${rule.formula?.let(Formula::format).orEmpty()}|${rule.bias.name}"
         }
 }

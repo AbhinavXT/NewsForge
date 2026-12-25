@@ -1,0 +1,75 @@
+package com.abhinavxt.newsforge.core.portfolio
+
+import com.abhinavxt.newsforge.core.feed.FeedDates
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+
+/** One dividend: rupees a share, to whoever held the day before [exDate]. */
+data class Payout(val symbol: String, val exDate: LocalDate, val perShare: Double)
+
+/** A company's dividends, and the splits and bonuses that changed its share count. */
+data class ShareEvents(val payouts: List<Payout>, val factors: List<Pair<LocalDate, Double>>)
+
+/** Rupees received or due on one payout. */
+data class DividendLine(val payout: Payout, val shares: Double) {
+    val rupees: Double get() = shares * payout.perShare
+}
+
+/** Reads NSE's corporate actions, whose subjects are prose: "Interim Dividend - Rs 6.50 Per Share". */
+object Dividends {
+    private val AMOUNT = Regex("dividend\\D*?(?:rs|re|inr|₹)\\W*(\\d+(?:\\.\\d+)?)", RegexOption.IGNORE_CASE)
+    private val BONUS = Regex("bonus\\D*(\\d+)\\s*:\\s*(\\d+)", RegexOption.IGNORE_CASE)
+    private val SPLIT = Regex("(?:split|sub-?\\s?division)\\D*(\\d+(?:\\.\\d+)?)\\D+?to\\D*(\\d+(?:\\.\\d+)?)", RegexOption.IGNORE_CASE)
+    private val IST = ZoneId.of("Asia/Kolkata")
+
+    fun parse(rows: List<Map<String, String?>>): ShareEvents {
+        val payouts = ArrayList<Payout>()
+        val factors = ArrayList<Pair<LocalDate, Double>>()
+        for (row in rows) {
+            val symbol = row["symbol"]?.trim()?.uppercase()?.takeIf { it.isNotEmpty() } ?: continue
+            val subject = row["subject"] ?: row["purpose"] ?: continue
+            val date = (row["exDate"] ?: row["exdate"])?.let { FeedDates.parse(it) }
+                ?.let { Instant.ofEpochMilli(it).atZone(IST).toLocalDate() } ?: continue
+            // One row can carry an interim and a special dividend.
+            AMOUNT.findAll(subject).sumOf { it.groupValues[1].toDouble() }.takeIf { it > 0 }?.let { payouts += Payout(symbol, date, it) }
+            BONUS.find(subject)?.let { m ->
+                val (extra, per) = m.groupValues.drop(1).map { it.toDouble() }
+                if (per > 0) factors += date to (extra + per) / per
+            }
+            SPLIT.find(subject)?.let { m ->
+                val (from, to) = m.groupValues.drop(1).map { it.toDouble() }
+                if (to > 0 && from > to) factors += date to from / to
+            }
+        }
+        return ShareEvents(payouts.distinct().sortedBy { it.exDate }, factors.distinct().sortedBy { it.first })
+    }
+
+    /**
+     * What the tradebook's shares have earned. [trades] are as traded: the shares held the
+     * day before each ex-date are counted as they stood then, after earlier splits only.
+     */
+    fun received(trades: List<Trade>, events: Map<String, ShareEvents>, today: LocalDate): List<DividendLine> =
+        events.values.flatMap { e ->
+            e.payouts.filter { !it.exDate.isAfter(today) }.mapNotNull { p ->
+                val before = trades.filter { it.symbol == p.symbol && it.date.isBefore(p.exDate) }
+                val then = Portfolio.adjust(before, mapOf(p.symbol to e.factors.filter { it.first.isBefore(p.exDate) }))
+                val shares = Portfolio.match(then).first.sumOf { it.quantity }
+                if (shares > 1e-9) DividendLine(p, shares) else null
+            }
+        }.sortedByDescending { it.payout.exDate }
+
+    /** Dividends with an ex-date still ahead, on the shares held now. */
+    fun due(shares: Map<String, Double>, events: Map<String, ShareEvents>, today: LocalDate): List<DividendLine> =
+        shares.flatMap { (s, n) -> events[s]?.payouts.orEmpty().filter { it.exDate.isAfter(today) }.map { DividendLine(it, n) } }
+            .sortedBy { it.payout.exDate }
+
+    /** A year's income if every company pays again what it paid in the last twelve months. */
+    fun yearly(shares: Map<String, Double>, events: Map<String, ShareEvents>, today: LocalDate): Double = shares.entries.sumOf { (s, n) ->
+        val e = events[s] ?: return@sumOf 0.0
+        e.payouts.filter { it.exDate.isAfter(today.minusYears(1)) && !it.exDate.isAfter(today) }.sumOf { p ->
+            // A payout before a split was on fewer, larger shares.
+            p.perShare / e.factors.filter { !it.first.isBefore(p.exDate) && !it.first.isAfter(today) }.fold(1.0) { a, f -> a * f.second }
+        } * n
+    }
+}

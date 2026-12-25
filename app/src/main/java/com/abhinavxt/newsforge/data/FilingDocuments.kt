@@ -33,19 +33,25 @@ class FilingDocuments(private val extras: MarketExtrasRepository, private val ca
         val gate = Semaphore(PARALLEL)
         val fresh = coroutineScope {
             links.filter { it !in held }.take(MAX_NEW).map { link ->
-                async { gate.withPermit { read(link)?.let { link to it } } }
+                async { gate.withPermit { read(link, file(link), MAX_PAGES)?.let { link to it } } }
             }.awaitAll().filterNotNull()
         }
         held + fresh
     }
 
-    private suspend fun read(link: String): String? {
+    /** One filing in full, for a call transcript; [texts] reads only the first pages. */
+    suspend fun whole(link: String): String? = withContext(Dispatchers.IO) {
+        val kept = file(link, "-whole")
+        if (kept.exists()) kept.readText() else if (supported) read(link, kept, WHOLE_PAGES) else null
+    }
+
+    private suspend fun read(link: String, keep: File, maxPages: Int): String? {
         val bytes = extras.document(link) ?: return null
         val pdf = File.createTempFile("filing", ".pdf", cacheDir)
         return try {
             pdf.writeBytes(bytes)
-            val text = ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY).use(::textOf)
-            file(link).apply { parentFile?.mkdirs() }.writeText(text)
+            val text = ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY).use { textOf(it, maxPages) }
+            keep.apply { parentFile?.mkdirs() }.writeText(text)
             text
         } catch (e: Exception) {
             Log.w("FilingDocuments", "unreadable: $link", e)
@@ -55,24 +61,26 @@ class FilingDocuments(private val extras: MarketExtrasRepository, private val ca
         }
     }
 
-    private fun textOf(fd: ParcelFileDescriptor): String = buildString {
+    private fun textOf(fd: ParcelFileDescriptor, maxPages: Int): String = buildString {
         if (Build.VERSION.SDK_INT >= 35) {
             PdfRenderer(fd).use { pdf ->
-                for (i in 0 until minOf(pdf.pageCount, MAX_PAGES)) pdf.openPage(i).use { page -> page.textContents.forEach { append(it.text).append('\n') } }
+                for (i in 0 until minOf(pdf.pageCount, maxPages)) pdf.openPage(i).use { page -> page.textContents.forEach { append(it.text).append('\n') } }
             }
         } else if (Build.VERSION.SDK_INT >= 31 && SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) >= 13) {
             PdfRendererPreV(fd).use { pdf ->
-                for (i in 0 until minOf(pdf.pageCount, MAX_PAGES)) pdf.openPage(i).use { page -> page.textContents.forEach { append(it.text).append('\n') } }
+                for (i in 0 until minOf(pdf.pageCount, maxPages)) pdf.openPage(i).use { page -> page.textContents.forEach { append(it.text).append('\n') } }
             }
         }
     }
 
-    private fun file(link: String) = File(File(cacheDir, "filings"), link.substringAfterLast('/').replace(Regex("[^\\w.-]"), "_") + ".txt")
+    private fun file(link: String, suffix: String = "") = File(File(cacheDir, "filings"), link.substringAfterLast('/').replace(Regex("[^\\w.-]"), "_") + suffix + ".txt")
 
     private companion object {
         /** About a megabyte each, so a first visit costs some fifteen; the next visit reads the next ones. */
         const val MAX_NEW = 12
         const val MAX_PAGES = 6
+        /** Past any earnings call; a guard against a filing that is really an annual report. */
+        const val WHOLE_PAGES = 80
         const val PARALLEL = 3
     }
 }

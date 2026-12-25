@@ -57,7 +57,7 @@ import com.abhinavxt.newsforge.ui.theme.QuoteUp
 import java.util.Locale
 
 /** Amber for caution: between the up and down colours, never confused with either. */
-private val Caution = Color(0xFFE0A030)
+internal val Caution = Color(0xFFE0A030)
 
 @Composable
 fun TodayScreen(

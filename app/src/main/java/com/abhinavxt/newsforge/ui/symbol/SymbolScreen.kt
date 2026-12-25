@@ -28,11 +28,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import com.abhinavxt.newsforge.R
 import com.abhinavxt.newsforge.ui.components.EmptyState
@@ -70,11 +66,8 @@ import com.abhinavxt.newsforge.core.quote.TargetConsensus
 import com.abhinavxt.newsforge.ui.chart.ChartRange
 import com.abhinavxt.newsforge.ui.chart.formatPrice
 import com.abhinavxt.newsforge.ui.chart.formatVolume
-import com.abhinavxt.newsforge.ui.chart.MacdPane
-import com.abhinavxt.newsforge.ui.chart.PriceChart
 import com.abhinavxt.newsforge.ui.chart.RangeBar
 import com.abhinavxt.newsforge.ui.chart.ResearchSkeleton
-import com.abhinavxt.newsforge.ui.chart.RsiPane
 import com.abhinavxt.newsforge.ui.chart.VolumePane
 import com.abhinavxt.newsforge.ui.desk.QuotePanel
 import com.abhinavxt.newsforge.core.quote.EventOutcome
@@ -121,7 +114,8 @@ fun SymbolScreen(
     exchangeFacts: SymbolExchangeFacts? = null,
     riskRupees: Double = 0.0,
     maxCapital: Double = 0.0,
-    onLogTrade: ((com.abhinavxt.newsforge.core.plan.TradePlan, String) -> Unit)? = null,
+    onLogTrade: ((com.abhinavxt.newsforge.core.plan.TradePlan, String, Set<com.abhinavxt.newsforge.core.plan.PreTrade>) -> Unit)? = null,
+    preTradeFacts: suspend () -> com.abhinavxt.newsforge.core.plan.PreTrade.Companion.Facts = { com.abhinavxt.newsforge.core.plan.PreTrade.Companion.Facts() },
     /** Sections another source adds below the alerts — TickerForge's, when connected. */
     extraItems: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {},
     modifier: Modifier = Modifier,
@@ -221,6 +215,7 @@ fun SymbolScreen(
                         riskRupees = riskRupees,
                         maxCapital = maxCapital,
                         onLog = onLogTrade,
+                        facts = preTradeFacts,
                     )
                 }
             }

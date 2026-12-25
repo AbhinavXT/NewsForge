@@ -267,14 +267,16 @@ class MarketDataRepository(
         )
     }
 
+    /** NSE's file of every share's prices, volume and delivery on [day]; null when there is none. */
+    suspend fun dailyPrices(day: java.time.LocalDate): String? =
+        getArchive("$ARCHIVES/products/content/sec_bhavdata_full_${day.format(java.time.format.DateTimeFormatter.ofPattern("ddMMyyyy"))}.csv")
+
     /** The newest full bhavcopy, walking back from today over at most a week of days. */
     private suspend fun latestDelivery(): Pair<Map<String, Double>, String>? {
         var day = Instant.ofEpochMilli(clock()).atZone(MarketClock.ZONE).toLocalDate()
         repeat(7) {
             if (MarketClock.isTradingDay(day)) {
-                val name = day.format(java.time.format.DateTimeFormatter.ofPattern("ddMMyyyy"))
-                val csv = getArchive("$ARCHIVES/products/content/sec_bhavdata_full_$name.csv")
-                val parsed = csv?.let { TradeFlagParser.delivery(it) }
+                val parsed = dailyPrices(day)?.let { TradeFlagParser.delivery(it) }
                 if (!parsed.isNullOrEmpty()) return parsed to day.toString()
             }
             day = day.minusDays(1)

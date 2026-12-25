@@ -102,10 +102,10 @@ object IndicatorAlerts {
 
     /** Whether [formula] holds on the newest bar; null when it cannot be read or judged. */
     fun holds(formula: String, bars: List<Candle>): Boolean? {
-        val conditions = (Formula.parse(formula) as? Formula.Parsed.Ok)?.conditions ?: return null
-        if (bars.size < Formula.minBars(conditions)) return null
+        val query = (Formula.parse(formula) as? Formula.Parsed.Ok)?.query ?: return null
+        if (bars.size < Formula.minBars(query.root)) return null
         val input = ScanInput(bars)
-        return Formula.holds(conditions, input, input.size - 1)
+        return Formula.holds(query, input, input.size - 1)
     }
 
     /**
@@ -142,10 +142,10 @@ object IndicatorAlerts {
         val conditions = (Formula.parse(alert.formula) as? Formula.Parsed.Ok)?.conditions.orEmpty()
         val readings = conditions.map { c ->
             AlertReading(
-                left = Formula.format(listOf(c)).substringBefore(" ${c.op.text} "),
+                left = Formula.format(c.left),
                 leftValue = Formula.value(c.left, input, i),
                 op = c.op.text,
-                right = Formula.format(listOf(c)).substringAfter(" ${c.op.text} "),
+                right = Formula.format(c.right),
                 rightValue = Formula.value(c.right, input, i),
             )
         }

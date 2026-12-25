@@ -3,6 +3,7 @@
 package com.abhinavxt.newsforge.ui.feed
 
 import com.abhinavxt.newsforge.ui.theme.Mono
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +18,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -29,7 +33,12 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,8 +46,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.abhinavxt.newsforge.R
@@ -63,6 +72,158 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /**
+ * Catch-up: the whole unread pile as one page of headlines, or its top stories as cards.
+ *
+ * @param stories the queue as it was when catch-up started, in that order. Fixed for the
+ *   session: re-ranking under the reader as stories are read would move the next card.
+ */
+@Composable
+fun CatchUpScreen(
+    stories: List<ScoredArticle>,
+    watchlist: Set<String>,
+    nowMillis: Long,
+    prices: PriceBook,
+    onRead: (ScoredArticle) -> Unit,
+    onMarkRead: (ScoredArticle) -> Unit,
+    /** Marks the whole pile read, shown or not, and leaves. */
+    onMarkAllRead: () -> Unit,
+    onToggleSave: (ScoredArticle) -> Unit,
+    onOpenSymbol: (String) -> Unit,
+    onBack: () -> Unit,
+    /** Reads these aloud, in order. */
+    onListen: (List<ScoredArticle>) -> Unit,
+    /** The story being read aloud, which the cards turn to as listening moves on. */
+    listeningId: String? = null,
+) {
+    var cards by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = cards) { cards = false }
+    if (cards) {
+        CatchUpCards(
+            stories = stories.take(CATCH_UP_MAX),
+            nowMillis = nowMillis,
+            prices = prices,
+            onRead = onRead,
+            onMarkRead = onMarkRead,
+            onToggleSave = onToggleSave,
+            onOpenSymbol = onOpenSymbol,
+            onBack = { cards = false },
+            onListen = onListen,
+            listeningId = listeningId,
+        )
+        return
+    }
+
+    val lines = remember(stories, watchlist) { QuickRead.build(stories, watchlist) }
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            ScreenHeader(
+                title = "Catch up",
+                subtitle = "${stories.size} unread, in ${lines.size} lines",
+                onBack = onBack,
+                actions = {
+                    if (lines.isNotEmpty()) {
+                        IconCircleButton(
+                            icon = R.drawable.ic_listen,
+                            contentDescription = "Listen to these headlines",
+                            onClick = { onListen(lines.map { it.story }) },
+                        )
+                    }
+                },
+            )
+        },
+        bottomBar = {
+            Row(
+                Modifier.padding(horizontal = ScreenGutter, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TonalButton("One by one", { cards = true })
+                PrimaryButton(
+                    text = "Mark all ${stories.size} read",
+                    icon = R.drawable.ic_done_all,
+                    onClick = onMarkAllRead,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        },
+    ) { padding ->
+        LazyColumn(Modifier.padding(padding).fillMaxSize()) {
+            items(lines, key = { it.story.article.clusterId }) { line ->
+                QuickRow(line, line.symbol?.let { prices[it]?.changePercent }, nowMillis, { onRead(line.story) }, onOpenSymbol)
+                HorizontalDivider(color = Hairline)
+            }
+            val hidden = stories.size - lines.sumOf { 1 + it.more }
+            if (hidden > 0) {
+                item(key = "hidden") {
+                    Text(
+                        text = "$hidden lower-ranked stories left out. They are all in the feed.",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Chalk500,
+                        modifier = Modifier.padding(ScreenGutter),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** A headline with just enough around it to decide whether to open it. */
+@Composable
+private fun QuickRow(line: QuickLine, change: Double?, nowMillis: Long, onRead: () -> Unit, onOpenSymbol: (String) -> Unit) {
+    val article = line.story.article
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onRead)
+            .padding(start = ScreenGutter, end = ScreenGutter, top = 10.dp, bottom = if (line.more > 0) 0.dp else 10.dp),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = line.symbol ?: article.category.label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = if (line.followed) MaterialTheme.colorScheme.primary else article.category.accent,
+            )
+            if (change != null) {
+                Text(
+                    text = StoryPresentation.changeLabel(change),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontFamily = Mono,
+                    color = if (change < 0) QuoteDown else QuoteUp,
+                )
+            }
+            Text(
+                text = listOfNotNull(
+                    "Following".takeIf { line.followed },
+                    article.category.label.takeIf { line.symbol != null },
+                    RelativeTime.format(article.publishedAt, nowMillis),
+                ).joinToString(" · "),
+                style = MaterialTheme.typography.labelSmall,
+                color = Chalk500,
+                maxLines = 1,
+            )
+        }
+        Text(
+            text = article.title,
+            style = MaterialTheme.typography.bodyLarge,
+            color = if (article.read) Chalk500 else MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 2.dp),
+        )
+        if (line.more > 0 && line.symbol != null) {
+            Text(
+                text = "+${line.more} more on ${line.symbol}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                // A full-size target of its own: a smaller one is widened over the headline above and takes its taps.
+                modifier = Modifier.clickable { onOpenSymbol(line.symbol) }.heightIn(min = 48.dp).wrapContentHeight(),
+            )
+        }
+    }
+}
+
+/**
  * Unread stories one at a time, a swipe apart.
  *
  * The feed is built for scanning, and scanning is the wrong mode for the first ten
@@ -70,12 +231,9 @@ import kotlinx.coroutines.launch
  * to skim past the one that mattered. Here every story gets the whole screen for a
  * moment, and moving on marks it read — so the pile visibly shrinks and nothing is
  * skipped by accident.
- *
- * @param stories the queue as it was when catch-up started, in that order. Fixed for the
- *   session: re-ranking under the reader as stories are read would move the next card.
  */
 @Composable
-fun CatchUpScreen(
+private fun CatchUpCards(
     stories: List<ScoredArticle>,
     nowMillis: Long,
     prices: PriceBook,
@@ -84,10 +242,8 @@ fun CatchUpScreen(
     onToggleSave: (ScoredArticle) -> Unit,
     onOpenSymbol: (String) -> Unit,
     onBack: () -> Unit,
-    /** Reads the pile aloud from this index on; null hides the button. */
-    onListen: ((Int) -> Unit)? = null,
-    /** The story being read aloud, which the pager turns to as listening moves on. */
-    listeningId: String? = null,
+    onListen: (List<ScoredArticle>) -> Unit,
+    listeningId: String?,
 ) {
     // One page past the last story, for the finish.
     val pager = rememberPagerState { stories.size + 1 }
@@ -127,11 +283,11 @@ fun CatchUpScreen(
                     },
                     onBack = onBack,
                     actions = {
-                        if (onListen != null && position < stories.size) {
+                        if (position < stories.size) {
                             IconCircleButton(
                                 icon = R.drawable.ic_listen,
                                 contentDescription = "Listen from this story",
-                                onClick = { onListen(position) },
+                                onClick = { onListen(stories.drop(position)) },
                             )
                         }
                     },
@@ -158,7 +314,7 @@ fun CatchUpScreen(
                     icon = R.drawable.ic_done_all,
                     title = "All caught up",
                     body = "${stories.size} stories read.",
-                    actionLabel = "Back to the feed",
+                    actionLabel = "Back to the headlines",
                     onAction = onBack,
                 )
             } else {

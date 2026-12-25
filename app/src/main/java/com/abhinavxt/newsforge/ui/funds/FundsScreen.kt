@@ -286,7 +286,7 @@ private fun FundDetail(f: FundRecord) {
         }
         item(key = "note") {
             Text(
-                "Past returns, after the fund's expenses, before tax and exit loads. Holdings are not published in a form this app can read, so overlap with your stocks is not shown.",
+                "Past returns, after the fund's expenses, before tax and exit loads. To see what it holds and how it overlaps with your other funds, add its portfolio file under Tools, Inside your funds.",
                 style = MaterialTheme.typography.labelSmall,
                 color = Chalk500,
                 modifier = Modifier.padding(horizontal = ScreenGutter, vertical = 8.dp),
