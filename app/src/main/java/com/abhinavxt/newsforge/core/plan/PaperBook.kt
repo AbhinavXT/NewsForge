@@ -46,6 +46,8 @@ data class PaperTrade(
     /** The session a trailing stop last moved in, and the day's low (a short's high) made by then. */
     val raisedOn: Long? = null,
     val raisedPast: Double? = null,
+    /** The first session in which a split or bonus check went unanswered; null once one is read. */
+    val unreadSince: Long? = null,
 ) {
     val open: Boolean get() = exit == null
     fun pnlAt(price: Double): Double = (if (long) price - entry else entry - price) * quantity
@@ -104,7 +106,7 @@ data class PaperStats(
  *
  * A split or bonus restates an open trade before its first check on or after the ex-date. Until
  * a stock's events are read, a gap of [UNREAD_GAP] is left alone for up to [MAX_BLIND_SESSIONS]
- * sessions, and no order fills on a new day.
+ * sessions from the first that went unread, and no order fills on a new day.
  *
  * A market order lives for one session: the one it was placed in, or the next to open. A limit
  * waits until its price is met, since it cannot fill at a worse one.
@@ -120,6 +122,7 @@ object PaperBook {
     const val UNREAD_GAP = 1.08
     const val MAX_BLIND_SESSIONS = 3
     const val UNREAD_NOTE = "Split data could not be read"
+    private const val NOTE_JOIN = " · "
     const val NOT_FILLED_UNREAD = "Not filled: NSE's split and bonus data could not be read"
     const val NOT_FILLED = "Not filled during its session"
     const val NOT_FILLED_CASH = "Not filled: not enough free cash"
@@ -180,6 +183,8 @@ object PaperBook {
         cash: Double = Double.POSITIVE_INFINITY,
         /** Off for a replay of past bars, whose holidays are not all known. */
         dayOrders: Boolean = true,
+        /** Stocks with a waiting order whose events have not been asked for yet: not cancelled as unread. */
+        unasked: Set<String> = emptySet(),
     ): List<PaperTrade> {
         val book = trades.toMutableList()
         for (i in book.indices) {
@@ -191,11 +196,14 @@ object PaperBook {
                 continue
             }
             val session = firstSession(t)
-            val reason = if (events == null && session > asOf(t)) NOT_FILLED_UNREAD else NOT_FILLED
-            val late = quotes[t.symbol]?.timestampMillis?.let { istDay(it) > session } == true
+            val unread = events == null && session > asOf(t)
+            val next = tradingDayFrom(session + 1)
+            val nextBegun = istDay(nowMillis).let { it > next || (it == next && minuteOfDay(nowMillis) >= OPEN_MINUTE) }
+            val late = nextBegun || quotes[t.symbol]?.timestampMillis?.let { istDay(it) > session } == true
             val after = if (late) t else step(t, quotes[t.symbol], nowMillis, wholeDay, events, free)
             val over = late || istDay(MarketClock.lastCloseMillis(nowMillis)) >= session
-            book[i] = if (over && after.open && after.pending) cancelled(t, reason, nowMillis) else after
+            val wait = !late && unread && t.symbol in unasked
+            book[i] = if (over && !wait && after.open && after.pending) cancelled(after, if (unread) NOT_FILLED_UNREAD else NOT_FILLED, nowMillis) else after
         }
         return book
     }
@@ -208,7 +216,10 @@ object PaperBook {
         val stamp = q?.timestampMillis ?: nowMillis
         // A quote read on a shut day is the last session's, which may predate the trade.
         if (!t.open || q == null || ltp == null || stamp < t.openedAtMillis || MarketClock.phase(stamp) == MarketPhase.WEEKEND) return t
-        val now = restate(t, q, ltp, stamp, events) ?: return t
+        val day = istDay(stamp)
+        val unread = events == null && day > asOf(t) && minuteOfDay(stamp) >= OPEN_MINUTE
+        val seen = if (unread && t.unreadSince == null) t.copy(unreadSince = day) else t
+        val now = restate(seen, q, ltp, stamp, events) ?: return seen
         if (!now.open) return now
         if (now.pending) {
             var filled = fill(now, q, ltp, stamp)
@@ -266,12 +277,13 @@ object PaperBook {
         if (!opened) return null
         if (events != null) {
             val factor = events.filter { it.first.toEpochDay() in since + 1..day }.fold(1.0) { all, e -> all * e.second }
-            return rescaled(t, factor, stamp).copy(sharesAsOf = day)
+            val note = t.note.split(NOTE_JOIN).filter { it != UNREAD_NOTE }.joinToString(NOTE_JOIN)
+            return rescaled(t, factor, stamp).copy(sharesAsOf = day, unreadSince = null, note = note)
         }
         // Held no longer than a few sessions: then as if there were no events. [sharesAsOf] stays, so a later read still applies them once.
-        val blind = (since + 1..day).count { MarketClock.isTradingDay(LocalDate.ofEpochDay(it)) } > MAX_BLIND_SESSIONS
+        val blind = ((t.unreadSince ?: day)..day).count { MarketClock.isTradingDay(LocalDate.ofEpochDay(it)) } > MAX_BLIND_SESSIONS
         if (!blind) return if (t.pending || gapped(t, q)) null else t
-        return if (UNREAD_NOTE in t.note) t else t.copy(note = listOf(t.note, UNREAD_NOTE).filter { it.isNotBlank() }.joinToString(" · "))
+        return if (UNREAD_NOTE in t.note) t else t.copy(note = listOf(t.note, UNREAD_NOTE).filter { it.isNotBlank() }.joinToString(NOTE_JOIN))
     }
 
     /** Whether the price has moved from the trade's own prices by as much as a split or bonus would. */
@@ -283,16 +295,16 @@ object PaperBook {
     }
 
     /**
-     * Reads the events of up to [MAX_SHARE_ASKS] stocks: [gapped] ones first, then the longest
-     * unasked. Stops at the first that will not answer, and leaves that one for half an hour.
+     * Reads the events of up to [MAX_SHARE_ASKS] stocks: those [waiting] on a market order first,
+     * then [gapped] ones, then the longest unasked. Stops at the first that will not answer, and leaves that one for half an hour.
      */
     suspend fun <T : Any> readShares(
         due: Collection<String>, gapped: Set<String>, asked: MutableMap<String, Long>, failed: MutableMap<String, Long>,
-        nowMillis: Long, read: suspend (String) -> T?,
+        nowMillis: Long, waiting: Set<String> = emptySet(), read: suspend (String) -> T?,
     ): Map<String, T> {
         val out = HashMap<String, T>()
         val order = due.filter { s -> failed[s].let { it == null || nowMillis - it >= SHARE_RETRY_MS } }
-            .sortedWith(compareBy({ it !in gapped }, { asked[it] ?: 0L }))
+            .sortedWith(compareBy({ it !in waiting }, { it !in gapped }, { asked[it] ?: 0L }))
         for (symbol in order.take(MAX_SHARE_ASKS)) {
             asked[symbol] = nowMillis
             val got = read(symbol)
@@ -300,10 +312,15 @@ object PaperBook {
                 failed[symbol] = nowMillis
                 break
             }
+            failed.remove(symbol)
             out[symbol] = got
         }
         return out
     }
+
+    /** Which of [waiting] were neither answered in this pass nor refused lately, after [readShares]. */
+    fun unasked(waiting: Set<String>, answered: Set<String>, failed: Map<String, Long>, nowMillis: Long): Set<String> =
+        waiting.filterTo(HashSet()) { s -> s !in answered && failed[s].let { it == null || nowMillis - it >= SHARE_RETRY_MS } }
 
     /** A stop raised by hand answers, like a trailed one, only to prices from after the raise. */
     fun stopMoved(before: PaperTrade, after: PaperTrade, q: DeskPayload?, nowMillis: Long): PaperTrade {
@@ -474,7 +491,7 @@ object PaperBook {
                     t.setup.replace('|', '/').replace('\n', ' '), t.exit ?: "", t.closedAtMillis ?: "", t.exitReason.orEmpty(),
                     if (t.pending) 1 else 0, t.limit ?: "", t.trail ?: "", if (t.intraday) 1 else 0, t.best ?: "", t.worst ?: "",
                     t.note.replace('|', '/').replace('\n', ' '), t.firstStop ?: "", Mistake.encode(t.mistakes), t.sellAfter ?: "",
-                    t.sharesAsOf ?: "", t.raisedOn ?: "", t.raisedPast ?: "",
+                    t.sharesAsOf ?: "", t.raisedOn ?: "", t.raisedPast ?: "", t.unreadSince ?: "",
                 ).joinToString("|"),
             ).append('\n')
         }
@@ -517,6 +534,7 @@ object PaperBook {
                 sharesAsOf = p.getOrNull(22)?.toLongOrNull(),
                 raisedOn = p.getOrNull(23)?.toLongOrNull(),
                 raisedPast = p.getOrNull(24)?.toDoubleOrNull(),
+                unreadSince = p.getOrNull(25)?.toLongOrNull(),
             )
         }
         return cash to trades
