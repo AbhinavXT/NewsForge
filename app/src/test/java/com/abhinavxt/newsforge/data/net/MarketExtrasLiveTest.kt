@@ -22,6 +22,14 @@ class MarketExtrasLiveTest {
     }
 
 
+    /** NSE's real answers of 25 Dec 2026: a stock with no events gets an empty list, which is "none", not "unread". */
+    @Test
+    fun aStockWithNoShareEventsReadsAsNone() {
+        val none = com.abhinavxt.newsforge.core.portfolio.Dividends.parse(ExtraJson.nseList(fixture("nse/corporate-actions-none.json")))
+        assertEquals(0, none.factors.size)
+        assertTrue(ExtraJson.nseList(fixture("nse/corporate-actions-itc.json")).any { it["subject"] == "Demerger" })
+    }
+
     private fun fixture(name: String): ByteArray =
         requireNotNull(javaClass.classLoader!!.getResourceAsStream(name)) { "missing fixture $name" }.readBytes()
 
