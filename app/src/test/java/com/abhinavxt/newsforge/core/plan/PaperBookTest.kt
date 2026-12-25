@@ -187,4 +187,103 @@ class PaperBookTest {
         assertEquals((250 + 18.75 + 7.925 + 1.4265 + 15.34) / 2 / 125_000 * 10_000 + 5, PaperCosts.sideBps(125_000.0), 1e-6)
     }
 
+    private val nextDay = opened + 86_400_000L
+    private val exDate = java.time.LocalDate.of(2025, 12, 25)
+
+    private fun exQuote(price: Double, at: Long = nextDay) =
+        mapOf("INFY" to quote(price, price * 0.99, price * 1.01, at).copy(dayOpen = price, previousClose = 100.0))
+
+    @Test
+    fun aOneForOneBonusKeepsTheMoneyAndDoesNotHitTheStop() {
+        val events = mapOf("INFY" to listOf(exDate to 2.0))
+        val after = PaperBook.advance(listOf(trade), exQuote(50.0), nextDay, shares = events).single()
+        assertTrue(after.open)
+        assertEquals(20, after.quantity)
+        assertEquals(50.0, after.entry, 1e-9)
+        assertEquals(47.5, after.stop!!, 1e-9)
+        assertEquals(55.0, after.target!!, 1e-9)
+        assertEquals(1000.0, after.cost, 1e-9)
+    }
+
+    @Test
+    fun aOneToFiveSplitKeepsTheMoneyAndDoesNotHitTheStop() {
+        val after = PaperBook.advance(listOf(trade), exQuote(20.0), nextDay, shares = mapOf("INFY" to listOf(exDate to 5.0))).single()
+        assertTrue(after.open)
+        assertEquals(50, after.quantity)
+        assertEquals(19.0, after.stop!!, 1e-9)
+        assertEquals(1000.0, after.cost, 1e-9)
+    }
+
+    @Test
+    fun anEventIsNotAppliedTwice() {
+        val events = mapOf("INFY" to listOf(exDate to 2.0))
+        val once = PaperBook.advance(listOf(trade), exQuote(50.0), nextDay, shares = events)
+        val saved = PaperBook.decode(PaperBook.encode(1.0, once)).second
+        assertTrue(PaperBook.sharesDue(saved, exQuote(50.0, nextDay + 60_000)).isEmpty())
+        val again = PaperBook.advance(saved, exQuote(50.0, nextDay + 60_000), nextDay + 60_000, shares = events)
+        val later = PaperBook.advance(again, exQuote(50.0, nextDay + 86_400_000L), nextDay + 86_400_000L, shares = events).single()
+        assertEquals(20, later.quantity)
+        assertEquals(47.5, later.stop!!, 1e-9)
+        // Bought on the ex-date, at the new price: nothing to restate.
+        val bought = trade.copy(entry = 50.0, stop = 47.5, target = null, openedAtMillis = nextDay)
+        val held = PaperBook.advance(listOf(bought), exQuote(50.0, nextDay + 86_400_000L), nextDay + 86_400_000L, shares = events).single()
+        assertEquals(10, held.quantity)
+    }
+
+    @Test
+    fun aWaitingOrderIsRestatedBeforeItFills() {
+        val order = trade.copy(openedAtMillis = opened + 8 * 3_600_000L, pending = true, stop = 95.0, target = null)
+        assertEquals(setOf("INFY"), PaperBook.sharesDue(listOf(order), exQuote(50.0)).keys)
+        val filled = PaperBook.advance(listOf(order), exQuote(50.0), nextDay, shares = mapOf("INFY" to listOf(exDate to 2.0))).single()
+        assertEquals(20, filled.quantity)
+        assertEquals(PaperBook.slipped(50.0, buying = true), filled.entry, 1e-9)
+        assertEquals(47.5, filled.stop!!, 1e-9)
+    }
+
+    @Test
+    fun aSplitLikeGapIsNotActedOnWhileEventsCannotBeRead() {
+        assertEquals(listOf(trade), PaperBook.advance(listOf(trade), exQuote(50.0), nextDay))
+        // The exchange may restate yesterday's close too; the trade's own prices still show the gap.
+        val restated = mapOf("INFY" to exQuote(50.0).getValue("INFY").copy(previousClose = 50.0))
+        assertEquals(listOf(trade), PaperBook.advance(listOf(trade), restated, nextDay))
+        // An ordinary fall still stops out, and so does a halving the exchange says was no split.
+        assertEquals("Stop", PaperBook.advance(listOf(trade), exQuote(90.0), nextDay).single().exitReason)
+        assertEquals("Stop", PaperBook.advance(listOf(trade), exQuote(50.0), nextDay, shares = mapOf("INFY" to emptyList())).single().exitReason)
+    }
+
+    /** Stop 95 trailing by 5; the next morning's high of 112 lifts it to 107, after a low of 99. */
+    private fun raised() = PaperBook.advance(
+        listOf(trade.copy(target = null, trail = 5.0)),
+        mapOf("INFY" to quote(110.0, 99.0, 112.0, nextDay).copy(dayOpen = 100.0)), nextDay,
+    )
+
+    @Test
+    fun aLowFromBeforeTheRaiseDoesNotSell() {
+        val up = PaperBook.decode(PaperBook.encode(1.0, raised())).second
+        assertEquals(107.0, up.single().stop!!, 1e-9)
+        val at = nextDay + 60_000
+        fun after(ltp: Double, low: Double) = PaperBook.advance(up, mapOf("INFY" to quote(ltp, low, 112.0, at).copy(dayOpen = 100.0)), at).single()
+        assertTrue(after(109.0, 99.0).open)
+        // The price itself, or a new low for the day, came after the raise.
+        assertEquals(PaperBook.slipped(106.0, buying = false), after(106.0, 99.0).exit!!, 1e-9)
+        assertEquals(PaperBook.slipped(107.0, buying = false), after(108.0, 98.0).exit!!, 1e-9)
+    }
+
+    @Test
+    fun aNextDayGapStillSells() {
+        val at = nextDay + 86_400_000L
+        val out = PaperBook.advance(raised(), mapOf("INFY" to quote(101.0, 99.0, 102.0, at).copy(dayOpen = 100.0)), at).single()
+        assertEquals("Trailing stop", out.exitReason)
+        assertEquals(PaperBook.slipped(100.0, buying = false), out.exit!!, 1e-9)
+    }
+
+    @Test
+    fun anOldSavedBookDecodes() {
+        // The 22 fields written before shares and raises were remembered.
+        val old = "cash=500000.0\n" + PaperBook.encode(1.0, listOf(trade)).lines()[1].split("|").take(22).joinToString("|")
+        assertEquals(500_000.0 to listOf(trade), PaperBook.decode(old))
+        val full = trade.copy(sharesAsOf = 20_447, raisedOn = 20_447, raisedPast = 99.0)
+        assertEquals(listOf(full), PaperBook.decode(PaperBook.encode(1.0, listOf(full))).second)
+    }
+
 }

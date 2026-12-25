@@ -1,8 +1,10 @@
 package com.abhinavxt.newsforge.core.plan
 
 import com.abhinavxt.newsforge.core.desk.DeskPayload
+import com.abhinavxt.newsforge.core.quote.CorporateActions
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.rank.MarketPhase
+import java.time.LocalDate
 import java.util.Locale
 import java.util.TimeZone
 import kotlin.math.abs
@@ -38,6 +40,11 @@ data class PaperTrade(
     val mistakes: Set<Mistake> = emptySet(),
     /** When its strategy said to get out; it sells at the next session's open. */
     val sellAfter: Long? = null,
+    /** The last session (epoch day) whose splits and bonuses the shares and prices reflect; null is the day it was priced. */
+    val sharesAsOf: Long? = null,
+    /** The session a trailing stop last moved in, and the day's low (a short's high) made by then. */
+    val raisedOn: Long? = null,
+    val raisedPast: Double? = null,
 ) {
     val open: Boolean get() = exit == null
     fun pnlAt(price: Double): Double = (if (long) price - entry else entry - price) * quantity
@@ -92,7 +99,9 @@ data class PaperStats(
  * so a stop touched while the app slept still counts. When both stop and target sit inside
  * one day's range, the stop is assumed first, and a stop the market opened beyond fills at
  * the open: a paper book that flatters itself teaches the
- * wrong lesson.
+ * wrong lesson. A trailing stop raised during a day answers only to prices after the raise.
+ *
+ * A split or bonus restates an open trade before its first check on or after the ex-date.
  */
 object PaperBook {
     const val DEFAULT_CASH = 1_000_000.0
@@ -142,8 +151,15 @@ object PaperBook {
      *
      * [wholeDay] says the quotes are finished sessions, so an order filled at the open also
      * faces that day's range.
+     *
+     * [shares] holds the splits and bonuses (ex-date, shares per old share) of each stock that
+     * could be read, see [sharesDue]. For a stock left out, a price that looks like a split is
+     * not acted on until it can be.
      */
-    fun advance(trades: List<PaperTrade>, quotes: Map<String, DeskPayload>, nowMillis: Long, wholeDay: Boolean = false): List<PaperTrade> = trades.map { t ->
+    fun advance(
+        trades: List<PaperTrade>, quotes: Map<String, DeskPayload>, nowMillis: Long, wholeDay: Boolean = false,
+        shares: Map<String, List<Pair<LocalDate, Double>>> = emptyMap(),
+    ): List<PaperTrade> = trades.map { t ->
         val q = quotes[t.symbol]
         val ltp = q?.ltp?.takeIf { it > 0 }
         val stamp = q?.timestampMillis ?: nowMillis
@@ -151,13 +167,51 @@ object PaperBook {
             !t.open || q == null || ltp == null || stamp < t.openedAtMillis -> t
             // A quote read on a shut day is the last session's, which may predate the trade.
             MarketClock.phase(stamp) == MarketPhase.WEEKEND -> t
-            t.pending -> {
-                val filled = fill(t, q, ltp, stamp)
-                // A limit may have filled after the day's low: only a market order is known to be in from the open.
-                if (wholeDay && !filled.pending && t.limit == null) carry(filled, q, ltp, stamp, nowMillis, fromOpen = true) else filled
+            else -> {
+                val now = restate(t, q, ltp, stamp, shares[t.symbol])
+                when {
+                    now == null -> t
+                    now.pending -> {
+                        val filled = fill(now, q, ltp, stamp)
+                        // A limit may have filled after the day's low: only a market order is known to be in from the open.
+                        if (wholeDay && !filled.pending && now.limit == null) carry(filled, q, ltp, stamp, nowMillis, fromOpen = true) else filled
+                    }
+                    else -> carry(now, q, ltp, stamp, nowMillis)
+                }
             }
-            else -> carry(t, q, ltp, stamp, nowMillis)
         }
+    }
+
+    /** Stocks whose open trades have reached a new session since their shares were last checked, and that session. */
+    fun sharesDue(trades: List<PaperTrade>, quotes: Map<String, DeskPayload>): Map<String, Long> = trades.mapNotNull { t ->
+        val stamp = quotes[t.symbol]?.timestampMillis ?: return@mapNotNull null
+        val since = asOf(t)
+        val due = t.open && !(t.intraday && !t.pending) && istDay(stamp) > since &&
+            minuteOfDay(stamp) >= OPEN_MINUTE && MarketClock.phase(stamp) != MarketPhase.WEEKEND
+        if (due) t.symbol to since else null
+    }.groupBy({ it.first }, { it.second }).mapValues { it.value.min() }
+
+    private fun asOf(t: PaperTrade): Long = t.sharesAsOf ?: t.openedAtMillis.let {
+        // An order placed before the open or on a shut day carries the last close's prices.
+        val inSession = minuteOfDay(it) >= OPEN_MINUTE && MarketClock.phase(it) != MarketPhase.WEEKEND
+        istDay(if (inSession) it else MarketClock.lastCloseMillis(it))
+    }
+
+    /** [t] restated for any split or bonus since it was last checked; null when this price must not be acted on. */
+    private fun restate(t: PaperTrade, q: DeskPayload, ltp: Double, stamp: Long, events: List<Pair<LocalDate, Double>>?): PaperTrade? {
+        // An intraday position is gone by the evening, before any ex-date.
+        if (t.intraday && !t.pending) return t
+        val day = istDay(stamp)
+        val since = asOf(t)
+        if (day <= since) return t
+        val opened = minuteOfDay(stamp) >= OPEN_MINUTE
+        if (events != null && opened) {
+            val factor = events.filter { it.first.toEpochDay() in since + 1..day }.fold(1.0) { all, e -> all * e.second }
+            return rescaled(t, factor).copy(sharesAsOf = day)
+        }
+        val price = q.dayOpen?.takeIf { opened && it > 0 } ?: ltp
+        val was = maxOf(q.previousClose ?: 0.0, t.entry, (if (t.long) t.best else t.worst) ?: 0.0)
+        return if (was / price >= CorporateActions.MIN_GAP) null else t
     }
 
     private fun fill(t: PaperTrade, q: DeskPayload, ltp: Double, stamp: Long): PaperTrade {
@@ -174,7 +228,7 @@ object PaperBook {
             if (if (t.long) reach >= t.limit else reach <= t.limit) return t
             open?.let { if (t.long) minOf(it, t.limit) else maxOf(it, t.limit) } ?: t.limit
         }
-        return t.copy(pending = false, entry = price, openedAtMillis = stamp, best = price, worst = price)
+        return t.copy(pending = false, entry = price, openedAtMillis = stamp, best = price, worst = price, sharesAsOf = istDay(stamp))
     }
 
     private fun carry(t: PaperTrade, q: DeskPayload, ltp: Double, stamp: Long, nowMillis: Long, fromOpen: Boolean = false): PaperTrade {
@@ -189,21 +243,38 @@ object PaperBook {
         }
         val low = if (ranged) minOf(ltp, q.dayLow ?: ltp) else ltp
         val high = if (ranged) maxOf(ltp, q.dayHigh ?: ltp) else ltp
-        val stopHit = t.stop?.let { if (t.long) low <= it else high >= it } == true
+        // A stop moved today is not hit by a price from before it moved: only the last price,
+        // or a low (high) the day had not yet made then, came after.
+        val raised = t.raisedOn == istDay(stamp)
+        val against = when {
+            !raised -> if (t.long) low else high
+            !ranged -> ltp
+            t.long -> q.dayLow?.takeIf { t.raisedPast != null && it < t.raisedPast }?.let { minOf(ltp, it) } ?: ltp
+            else -> q.dayHigh?.takeIf { t.raisedPast != null && it > t.raisedPast }?.let { maxOf(ltp, it) } ?: ltp
+        }
+        val stopHit = t.stop?.let { if (t.long) against <= it else against >= it } == true
         val targetHit = t.target?.let { if (t.long) high >= it else low <= it } == true
         val best = if (t.long) maxOf(t.best ?: t.entry, high) else minOf(t.best ?: t.entry, low)
         val worst = if (t.long) minOf(t.worst ?: t.entry, low) else maxOf(t.worst ?: t.entry, high)
         val seen = t.copy(best = best, worst = worst)
         return when {
             stopHit -> {
-                val price = slipped(if (ranged) stopFill(t, q) else ltp, buying = !t.long)
+                val level = when {
+                    raised -> if (t.long) minOf(t.stop!!, ltp) else maxOf(t.stop!!, ltp)
+                    ranged -> stopFill(t, q)
+                    else -> ltp
+                }
+                val price = slipped(level, buying = !t.long)
                 seen.copy(exit = price, closedAtMillis = nowMillis, exitReason = if (t.trail != null) "Trailing stop" else "Stop", best = t.best ?: t.entry, worst = price)
             }
             targetHit -> seen.copy(exit = if (ranged) t.target else ltp, closedAtMillis = nowMillis, exitReason = "Target")
             t.intraday && minuteOfDay(stamp) >= SQUARE_OFF_MINUTE -> seen.copy(exit = slipped(ltp, buying = !t.long), closedAtMillis = nowMillis, exitReason = "Square-off")
             t.trail != null -> {
                 val trailed = if (t.long) best - t.trail else best + t.trail
-                seen.copy(stop = t.stop?.let { if (t.long) maxOf(it, trailed) else minOf(it, trailed) } ?: trailed)
+                val stop = t.stop?.let { if (t.long) maxOf(it, trailed) else minOf(it, trailed) } ?: trailed
+                // Moved before the open, it is in place for the whole day.
+                if (stop == t.stop || minuteOfDay(stamp) < OPEN_MINUTE) seen.copy(stop = stop)
+                else seen.copy(stop = stop, raisedOn = istDay(stamp), raisedPast = if (t.long) q.dayLow else q.dayHigh)
             }
             else -> seen
         }
@@ -228,7 +299,7 @@ object PaperBook {
         return t.copy(
             quantity = shares, entry = t.cost / shares, stop = t.stop?.div(factor), target = t.target?.div(factor),
             limit = t.limit?.div(factor), trail = t.trail?.div(factor), best = t.best?.div(factor), worst = t.worst?.div(factor),
-            firstStop = t.firstStop?.div(factor),
+            firstStop = t.firstStop?.div(factor), raisedPast = t.raisedPast?.div(factor),
         )
     }
 
@@ -293,6 +364,7 @@ object PaperBook {
                     t.setup.replace('|', '/').replace('\n', ' '), t.exit ?: "", t.closedAtMillis ?: "", t.exitReason.orEmpty(),
                     if (t.pending) 1 else 0, t.limit ?: "", t.trail ?: "", if (t.intraday) 1 else 0, t.best ?: "", t.worst ?: "",
                     t.note.replace('|', '/').replace('\n', ' '), t.firstStop ?: "", Mistake.encode(t.mistakes), t.sellAfter ?: "",
+                    t.sharesAsOf ?: "", t.raisedOn ?: "", t.raisedPast ?: "",
                 ).joinToString("|"),
             ).append('\n')
         }
@@ -332,6 +404,9 @@ object PaperBook {
                 firstStop = if (p.size > 19) p[19].toDoubleOrNull() else p[5].toDoubleOrNull(),
                 mistakes = Mistake.decode(p.getOrNull(20)),
                 sellAfter = p.getOrNull(21)?.toLongOrNull(),
+                sharesAsOf = p.getOrNull(22)?.toLongOrNull(),
+                raisedOn = p.getOrNull(23)?.toLongOrNull(),
+                raisedPast = p.getOrNull(24)?.toDoubleOrNull(),
             )
         }
         return cash to trades

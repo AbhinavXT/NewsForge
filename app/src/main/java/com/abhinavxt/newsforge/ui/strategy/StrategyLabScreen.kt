@@ -42,6 +42,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.abhinavxt.newsforge.core.plan.StrategyTrades
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.strategy.BtTrade
 import com.abhinavxt.newsforge.core.strategy.Exits
@@ -96,7 +97,7 @@ fun StrategyLabScreen(vm: StrategyLabViewModel, strategies: StrategyRepository, 
     var strategy by rememberSaveable { mutableStateOf(Strategy.SMA_CROSS) }
     var params by rememberSaveable(strategy) { mutableStateOf(strategy.defaults.map(::plain)) }
     // Stop %, target %, trail in ATRs, most days held, cost each way in %, account risked on each trade in %.
-    var exits by rememberSaveable { mutableStateOf(listOf("", "", "", "", "0.1", "")) }
+    var exits by rememberSaveable { mutableStateOf(listOf("", "", "", "", "%.2f".format(Locale.US, StrategyTrades.TESTED.costBps / 100), "")) }
     var typed by rememberSaveable { mutableStateOf(false) }
     var buyText by rememberSaveable { mutableStateOf("") }
     var sellText by rememberSaveable { mutableStateOf("") }
@@ -118,7 +119,7 @@ fun StrategyLabScreen(vm: StrategyLabViewModel, strategies: StrategyRepository, 
         val out = (sell as? Formula.Parsed.Ok)?.query
         LabRule(Formula.format(b.query) + (out?.let { ", out on ${Formula.format(it)}" } ?: ""), null) { FormulaStrategy.positions(it, b.query, out) }
     }
-    val rules = Exits(stopPercent = exit(0)?.coerceAtMost(99.0), targetPercent = exit(1), trailAtr = exit(2), maxBars = exit(3)?.toInt()?.coerceAtLeast(1), costBps = (exits[4].toDoubleOrNull() ?: 0.0).coerceIn(0.0, 5.0) * 100, riskPercent = exit(5)?.coerceAtMost(100.0))
+    val rules = Exits(stopPercent = exit(0)?.coerceAtMost(99.0), targetPercent = exit(1), trailAtr = exit(2), maxBars = exit(3)?.toInt()?.coerceAtLeast(1), costBps = (exits[4].toDoubleOrNull() ?: 0.0).coerceIn(0.0, 5.0) * 100, riskPercent = exit(5)?.coerceAtMost(100.0), nextOpen = true)
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -146,6 +147,11 @@ fun StrategyLabScreen(vm: StrategyLabViewModel, strategies: StrategyRepository, 
                     }
                     Text("Leave a box empty to skip that exit.", style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(top = 10.dp))
                     Fields(listOf("Stop %", "Target %", "Trail (ATRs)", "Most days", "Cost % each way", "Risk % a trade"), exits) { exits = it }
+                    Text(
+                        "A signal at the close is bought or sold at the next session's open. Cost starts at charges and slippage on a ₹25,000 trade. " +
+                            "Results are stricter than they used to be.",
+                        style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(top = 6.dp),
+                    )
                     Text(
                         "Risk % buys only as much as would lose that share of the account at the stop, and never borrows. Empty puts everything into each trade.",
                         style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(vertical = 6.dp),

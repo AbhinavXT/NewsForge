@@ -2,6 +2,7 @@ package com.abhinavxt.newsforge.data
 
 import android.content.Context
 import com.abhinavxt.newsforge.core.quote.Candle
+import com.abhinavxt.newsforge.core.quote.replacesHistory
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.strategy.Flip
 import com.abhinavxt.newsforge.core.strategy.Watched
@@ -33,13 +34,17 @@ class StrategyRepository(
         val file = File(folder, "$key.csv")
         val held = if (file.exists()) runCatching { decode(file.readText()) }.getOrDefault(emptyList()) else emptyList()
         if (held.isNotEmpty() && file.lastModified() >= MarketClock.lastCloseMillis(clock())) return@withContext finished(held)
+        // An answer that was not kept leaves the file old, so without this every call would ask again.
+        if (held.isNotEmpty() && clock() - (askedAt[key] ?: 0L) < ASK_GAP_MS) return@withContext finished(held)
         val fresh = broker(key, BROKER_DAYS) ?: market.history(key, LONG_BARS).orEmpty()
-        if (fresh.size >= held.size && fresh.isNotEmpty()) {
-            folder.mkdirs()
-            runCatching { file.writeText(encode(fresh)) }
-        }
-        finished(fresh.takeIf { it.size >= held.size }?.ifEmpty { null } ?: held.ifEmpty { candles.dailyBars(key) })
+        askedAt[key] = clock()
+        if (!replacesHistory(held, fresh)) return@withContext finished(held.ifEmpty { candles.dailyBars(key) })
+        folder.mkdirs()
+        runCatching { file.writeText(encode(fresh)) }
+        finished(fresh)
     }
+
+    private val askedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     /** Without today's bar until the close: a strategy decides at the close, not in the middle of the day. */
     fun finished(bars: List<Candle>): List<Candle> {
@@ -76,6 +81,7 @@ class StrategyRepository(
 
     private companion object {
         const val LONG_BARS = 1_250
+        const val ASK_GAP_MS = 30L * 60 * 1000
         const val MAX_WATCHED = 5
         const val KEY_WATCHED = "watched"
         const val KEY_STATES = "states"

@@ -43,10 +43,12 @@ data class Replay(val symbol: String, val bars: List<Candle>, val start: Int, va
         val stamp = closeOf(bar)
         val quotes = mapOf(symbol to DeskPayload(symbol = symbol, kind = DeskPayload.KIND_QUOTE, timestampMillis = stamp, ltp = bar.close, dayOpen = bar.open, dayHigh = bar.high, dayLow = bar.low))
         val waiting = position?.takeIf { it.pending }
-        var after = PaperBook.advance(trades, quotes, stamp)
+        // Its bars are already adjusted for splits and bonuses.
+        val none = mapOf(symbol to emptyList<Pair<java.time.LocalDate, Double>>())
+        var after = PaperBook.advance(trades, quotes, stamp, shares = none)
         if (waiting != null) {
             // Filled at the open, so all of this day's range came after it: check the stop against it too.
-            after = PaperBook.advance(after.map { if (it.id == waiting.id) it.copy(openedAtMillis = waiting.openedAtMillis) else it }, quotes, stamp)
+            after = PaperBook.advance(after.map { if (it.id == waiting.id) it.copy(openedAtMillis = waiting.openedAtMillis) else it }, quotes, stamp, shares = none)
                 .map { if (it.id == waiting.id) it.copy(openedAtMillis = bar.openTimeMillis) else it }
         }
         val moved = copy(at = at + 1, trades = after)

@@ -302,7 +302,8 @@ private fun StrategyRecordCard(r: StrategyRecord) = NfCard(Modifier.padding(hori
     }
     Text(r.verdict, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
     Text(
-        "The test covers up to two years of the stocks you follow or hold, after 0.1% a side. Paper is after charges. Yours are journal trades logged under exactly this name, before charges.",
+        "The test covers up to two years of the stocks you follow or hold, filled at the next open after a signal, after charges and slippage " +
+            "(stricter than it used to be). Paper is after charges. Yours are journal trades logged under exactly this name, before charges.",
         style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(top = 4.dp),
     )
 }

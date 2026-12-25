@@ -10,6 +10,7 @@ import com.abhinavxt.newsforge.core.strategy.Flip
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.time.LocalDate
 
 /** The paper book on SharedPreferences: starting cash and every trade. */
 class PaperRepository(context: Context, name: String = "paper") {
@@ -37,9 +38,9 @@ class PaperRepository(context: Context, name: String = "paper") {
 
     /** Carries the book to the latest quotes; returns the trades that filled or closed, so each rings once. */
     @Synchronized
-    fun advance(quotes: Map<String, DeskPayload>, nowMillis: Long): List<PaperTrade> {
+    fun advance(quotes: Map<String, DeskPayload>, nowMillis: Long, shares: Map<String, List<Pair<LocalDate, Double>>>): List<PaperTrade> {
         val before = state.value.second
-        val after = PaperBook.advance(before, quotes, nowMillis)
+        val after = PaperBook.advance(before, quotes, nowMillis, shares = shares)
         if (after == before) return emptyList()
         write(state.value.first, after)
         return before.zip(after).filter { (old, new) -> old.pending != new.pending || old.open != new.open }.map { it.second }

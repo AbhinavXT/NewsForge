@@ -2,11 +2,15 @@ package com.abhinavxt.newsforge.core.plan
 
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.strategy.Backtester
+import com.abhinavxt.newsforge.core.strategy.Exits
 import com.abhinavxt.newsforge.core.strategy.Flip
 import com.abhinavxt.newsforge.core.strategy.Watched
 
 /** Trades a watched strategy's flips on paper: in at the open after a buy, out at the open after a sell. */
 object StrategyTrades {
+
+    /** How a test is filled and charged, to match the orders below: the next open, on a ₹25,000 delivery trade. */
+    val TESTED = Exits(nextOpen = true, costBps = PaperCosts.sideBps(ScanTrades.POSITION))
 
     /** [trades] after the evening's [flips]. An order that had not filled when its strategy sold is dropped. */
     fun apply(trades: List<PaperTrade>, startCash: Double, flips: List<Flip>, nowMillis: Long): List<PaperTrade> {
@@ -55,7 +59,7 @@ data class StrategyRecord(val title: String, val backtest: TradeRecord?, val pap
                 val own = byTitle[title]
                 StrategyRecord(
                     title = title,
-                    backtest = own?.let { w -> TradeRecord.of(series.flatMap { bars -> Backtester.run(bars, w.strategy, w.params)?.closed.orEmpty().map { it.netPercent } }) },
+                    backtest = own?.let { w -> TradeRecord.of(series.flatMap { bars -> Backtester.run(bars, w.strategy, w.params, StrategyTrades.TESTED)?.closed.orEmpty().map { it.netPercent } }) },
                     paper = TradeRecord.of(paper.filter { it.setup == title }.mapNotNull { t -> t.realised?.let { it / t.cost * 100 } }),
                     // The journal keeps no charges, so the live figure is before them.
                     live = TradeRecord.of(journal.filter { it.setup.equals(title, ignoreCase = true) }.mapNotNull { e -> e.exit?.let { e.pointsAt(it) / e.entry * 100 } }),

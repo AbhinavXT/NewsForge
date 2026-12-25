@@ -51,3 +51,14 @@ data class CandleBatch(
     val interval: CandleInterval,
     val candles: List<Candle>,
 )
+
+/**
+ * Whether a [fresh] daily history should replace the [held] one: it reaches at least as late
+ * and has not come back cut short. A few bars fewer is only holidays leaving a fixed span.
+ */
+fun replacesHistory(held: List<Candle>, fresh: List<Candle>): Boolean {
+    if (fresh.isEmpty()) return false
+    if (held.isEmpty()) return true
+    fun day(c: Candle) = java.time.Instant.ofEpochMilli(c.openTimeMillis).atZone(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE).toLocalDate()
+    return day(fresh.last()) >= day(held.last()) && fresh.size >= held.size * 9 / 10
+}
