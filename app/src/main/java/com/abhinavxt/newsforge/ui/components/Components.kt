@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.ui.components
 
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.runtime.getValue
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.animateColorAsState
@@ -158,6 +159,8 @@ fun ScreenHeader(
                     MaterialTheme.typography.headlineMedium
                 },
                 color = MaterialTheme.colorScheme.onBackground,
+                // Shrinks before it cuts: a long ticker shares the row with its actions.
+                autoSize = TextAutoSize.StepBased(minFontSize = 14.sp, maxFontSize = if (onBack != null) MaterialTheme.typography.titleLarge.fontSize else MaterialTheme.typography.headlineMedium.fontSize),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

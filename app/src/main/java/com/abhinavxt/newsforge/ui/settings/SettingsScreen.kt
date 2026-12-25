@@ -181,7 +181,7 @@ fun SettingsScreen(
                     GroupDivider()
                     SettingToggle(
                         title = "Swipe between stock tabs",
-                        subtitle = "Swipe left or right on a stock's page to go from Overview to Score, Trade, Alerts, Company, Owners and News. Tapping the names always works.",
+                        subtitle = "Swipe left or right on a stock's page to go from Overview to News, Score, Trade and Company. Tapping the names always works.",
                         enabled = swipeStockTabs,
                         onToggle = onSetSwipeStockTabs,
                     )
