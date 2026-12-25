@@ -17,7 +17,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -49,6 +48,7 @@ import com.abhinavxt.newsforge.ui.components.Pill
 import com.abhinavxt.newsforge.ui.components.ScreenGutter
 import com.abhinavxt.newsforge.ui.components.ScreenHeader
 import com.abhinavxt.newsforge.ui.components.SectionTitle
+import com.abhinavxt.newsforge.ui.components.SwitchRow
 import com.abhinavxt.newsforge.ui.components.Stat
 import com.abhinavxt.newsforge.ui.components.StatStrip
 import com.abhinavxt.newsforge.ui.theme.Chalk500
@@ -567,14 +567,6 @@ private fun SettingRow(label: String, value: String, onClick: () -> Unit) {
     ) {
         Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
         Text(value, style = NumStyle, color = MaterialTheme.colorScheme.primary)
-    }
-}
-
-@Composable
-private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChange)
     }
 }
 

@@ -34,6 +34,8 @@ object AskContext {
         val scans: List<String> = emptyList(),
         val alerts: List<String> = emptyList(),
         val extra: List<Section> = emptyList(),
+        /** The reader has not let this assistant see what they hold, so it must not guess. */
+        val holdingsWithheld: Boolean = false,
     )
 
     private val IST: ZoneId = ZoneId.of("Asia/Kolkata")
@@ -62,6 +64,7 @@ object AskContext {
                 ).joinToString(" · ")
             },
         )
+        if (s.holdingsWithheld) section("Holdings", listOf("Not shared with you. If asked about them, say they are switched off for this assistant in its settings; do not guess."))
         section(
             "Followed stocks (symbol · last · day)",
             s.followed.map { q -> listOfNotNull(q.symbol, q.last?.let { rupees(it) }, q.changePercent?.let { pct(it) }, q.tag).joinToString(" · ") },
@@ -103,6 +106,9 @@ object AskContext {
     fun mentionedSymbols(question: String, known: Set<String>): List<String> =
         Regex("[A-Za-z][A-Za-z0-9&-]{1,19}").findAll(question).map { it.value.uppercase(Locale.US) }
             .filter { it in known }.distinct().take(3).toList()
+
+    /** The suggestions that need no holdings. */
+    val WITHOUT_HOLDINGS: List<String> get() = SUGGESTIONS.filterNot { "holding" in it || "portfolio" in it }
 
     val SUGGESTIONS: List<String> = listOf(
         "How is the market today, in three lines?",

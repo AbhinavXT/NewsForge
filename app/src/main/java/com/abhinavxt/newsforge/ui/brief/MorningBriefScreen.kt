@@ -63,8 +63,9 @@ class MorningBriefViewModel(val briefs: MorningBriefRepository, private val assi
     private val loadingState = MutableStateFlow(false)
     val loading: StateFlow<Boolean> = loadingState.asStateFlow()
     val apiKey: StateFlow<String> = assistant.apiKey
+    val assistantModel = assistant.model
 
-    /** Claude's reading and the brief it was asked about; blank text while it is thinking. */
+    /** The assistant's reading and the brief it was asked about; blank text while it is thinking. */
     private val deeperState = MutableStateFlow<Pair<Long, String>?>(null)
     val deeper: StateFlow<Pair<Long, String>?> = deeperState.asStateFlow()
 
@@ -85,10 +86,11 @@ class MorningBriefViewModel(val briefs: MorningBriefRepository, private val assi
     }
 
     /** Only on a tap: each call is paid for with the reader's own key. */
-    fun askClaude(brief: MorningBrief) {
+    fun askAssistant(brief: MorningBrief) {
         deeperState.value = brief.builtAtMillis to ""
         viewModelScope.launch {
-            val answer = assistant.ask(listOf(ChatTurn(fromUser = true, text = QUESTION)), MorningBriefs.text(brief))
+            val showHeld = assistant.maySendHoldings
+            val answer = assistant.ask(listOf(ChatTurn(fromUser = true, text = QUESTION)), MorningBriefs.text(brief, showHeld), holdings = showHeld)
             deeperState.value = brief.builtAtMillis to when (answer) {
                 is AssistantAnswer.Ok -> answer.text
                 is AssistantAnswer.Failed -> answer.message
@@ -123,6 +125,7 @@ fun MorningBriefScreen(
     val wrap by model.wrap.collectAsState()
     val deeper by model.deeper.collectAsState()
     val apiKey by model.apiKey.collectAsState()
+    val assistant = model.assistantModel.collectAsState().value.service.label
     LaunchedEffect(Unit) { model.load(force = false) }
 
     Scaffold(
@@ -163,14 +166,14 @@ fun MorningBriefScreen(
                 if (b.focus.isNotEmpty()) item(key = "claude") {
                     val answer = deeper?.takeIf { it.first == b.builtAtMillis }?.second
                     when {
-                        answer == null && apiKey.isBlank() -> Note("Add your Anthropic key in Ask NewsForge to have Claude reason through each one here.")
+                        answer == null && apiKey.isBlank() -> Note("Add a Claude or free Gemini key in Ask NewsForge to have each one reasoned through here.")
                         answer == null -> TonalButton(
-                            "Ask Claude what each could cause", { model.askClaude(b) },
+                            "Ask $assistant what each could cause", { model.askAssistant(b) },
                             Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 8.dp), icon = R.drawable.ic_send,
                         )
-                        answer.isEmpty() -> Note("Claude is thinking it through…")
+                        answer.isEmpty() -> Note("$assistant is thinking it through…")
                         else -> NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 8.dp)) {
-                            Eyebrow("Claude's reading")
+                            Eyebrow("$assistant's reading")
                             Text(answer, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
                         }
                     }
