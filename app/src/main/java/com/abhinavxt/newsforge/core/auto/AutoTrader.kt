@@ -11,6 +11,7 @@ import com.abhinavxt.newsforge.core.strategy.Watched
 import java.time.LocalDate
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
@@ -19,7 +20,11 @@ import kotlin.math.sqrt
  */
 object AutoTrader {
     const val STOP_PERCENT = 8.0
-    const val TRIAL_NOTE = "Trial, not proven"
+    /** Stored in a trial trade's note; never change it. [TRIAL_LABEL] is the wording. */
+    const val TRIAL_CODE = "trial"
+    const val TRIAL_LABEL = "Trial, not proven"
+    /** Processed bars remembered for each held stock, in case one is missing from a later history. */
+    private const val CLOSES_KEPT = 5
     private const val CAUGHT_UP = " (caught up later)"
     private const val RESCALE_AT = 0.04
     private const val SUSPENDED_AFTER = 20
@@ -28,19 +33,22 @@ object AutoTrader {
     private const val DROP_AFTER = 10
     private const val LOG_LINES = 500
 
-    fun freeCash(state: AutoState): Double =
-        PaperBook.stats(state.settings.money, state.trades, emptyMap()).cash - reserve(state.trades)
+    fun freeCash(state: AutoState): Double = book(state).cash - reserve(state.trades)
 
     /** The pot at the last processed closes, net of the charges set aside. */
-    fun value(state: AutoState): Double =
-        PaperBook.stats(state.settings.money, state.trades, state.closes.mapValues { it.value.second }).equity - reserve(state.trades)
+    fun value(state: AutoState): Double = book(state).equity - reserve(state.trades)
+
+    /** The paper book's sums over the open trades only, the closed ones already being in the cash. */
+    private fun book(state: AutoState) = PaperBook.stats(
+        state.settings.money + state.realised, state.trades.filter { it.open }, state.closes.mapValues { it.value.last().second },
+    )
 
     /** Closed live trades, trial and proven never mixed; each in per cent of what it cost, after charges. */
     fun record(state: AutoState, trial: Boolean, strategy: Strategy? = null): TradeRecord? = TradeRecord.of(
         state.trades.filter { isTrial(it) == trial && (strategy == null || strategyOf(it) == strategy) }.mapNotNull(::percent),
     )
 
-    fun isTrial(t: PaperTrade): Boolean = t.note == TRIAL_NOTE
+    fun isTrial(t: PaperTrade): Boolean = t.note == TRIAL_CODE
 
     /** Buying stops and waiting orders are cancelled; open trades keep their exits. */
     fun paused(state: AutoState): AutoState {
@@ -55,17 +63,21 @@ object AutoTrader {
     /**
      * Restates open trades in stocks whose history was re-scaled since it was last read, known
      * by a past close that has moved. Running it again changes nothing.
+     * The newest remembered bar still in the history is compared; all of them are on one scale.
      */
     fun rescale(state: AutoState, market: Market): AutoState {
         var out = state
         for ((symbol, seen) in state.closes) {
-            val (day, close) = seen
-            val now = market.bar(symbol, day)?.close ?: continue
-            if (now <= 0 || abs(now / close - 1) <= RESCALE_AT) continue
-            out = out.copy(
-                // A waiting order is sized afresh when it fills, and must not be closed before it was ever bought.
-                trades = out.trades.map { if (it.open && !it.pending && it.symbol == symbol) PaperBook.rescaled(it, close / now, closeMillis(out.lastSession)) else it },
-                closes = out.closes + (symbol to (day to now)),
+            val (day, close) = seen.lastOrNull { (market.bar(symbol, it.first)?.close ?: 0.0) > 0 } ?: continue
+            val now = market.bar(symbol, day)!!.close
+            if (abs(now / close - 1) <= RESCALE_AT) continue
+            val factor = simpleRatio(close / now, now)
+            // A waiting order is sized afresh when it fills, and must not be closed before it was ever bought.
+            val trades = out.trades.map {
+                if (it.open && !it.pending && it.symbol == symbol) PaperBook.rescaled(it, factor, closeMillis(out.lastSession)) else it
+            }
+            out = out.withTrades(trades).copy(
+                closes = out.closes + (symbol to seen.map { (d, c) -> d to (market.bar(symbol, d)?.close?.takeIf { it > 0 } ?: (c / factor)) }),
                 log = (out.log + (out.lastSession to "$symbol restated for a split or bonus")).takeLast(LOG_LINES),
             )
         }
@@ -88,7 +100,9 @@ object AutoTrader {
     /** Fill, exit, value, pause, drop, decide, in that order. Reads no bar after [day]. */
     fun step(state: AutoState, market: Market, day: Long): AutoState {
         if (day <= state.lastSession || !market.isSession(day)) return state
-        val run = Run(rescale(state, market), day)
+        val restated = rescale(state, market)
+        val run = Run(restated, day, unsure(restated, market, day))
+        run.unsure.sorted().forEach { run.say("Left $it alone: its price history is missing days, so a split could not be ruled out") }
         fill(run, market)
         exit(run, market)
         value(run, market)
@@ -97,8 +111,22 @@ object AutoTrader {
         return run.done()
     }
 
+    /**
+     * A split or bonus is a simple ratio, but measured from rounded prices it lands a hair off and
+     * would cost a whole share. Takes that ratio when [factor] is within 0.01% of it, or within one
+     * price tick of [price] if that is wider; any other factor stays as measured.
+     */
+    private fun simpleRatio(factor: Double, price: Double): Double = (1..10).asSequence()
+        .map { (factor * it).roundToInt().toDouble() / it }
+        .firstOrNull { abs(it / factor - 1) <= maxOf(1e-4, 0.05 / price) } ?: factor
+
+    /** Stocks trading today whose remembered bars are all gone, so a split could not be seen. */
+    private fun unsure(state: AutoState, market: Market, day: Long): Set<String> = state.closes.filter { (symbol, seen) ->
+        market.bar(symbol, day) != null && seen.none { market.bar(symbol, it.first) != null }
+    }.keys
+
     /** One session's working copy. */
-    private class Run(val start: AutoState, val day: Long) {
+    private class Run(val start: AutoState, val day: Long, val unsure: Set<String> = emptySet()) {
         val stamp: Long = closeMillis(day)
         var trades = start.trades
         var state = start
@@ -118,7 +146,7 @@ object AutoTrader {
         }
 
         /** The working state with the trades as they stand. */
-        fun now(): AutoState = state.copy(trades = trades)
+        fun now(): AutoState = state.withTrades(trades)
 
         fun done(): AutoState {
             val held = trades.filter { it.open }.map { it.symbol }.toSet()
@@ -139,6 +167,7 @@ object AutoTrader {
             val why = when {
                 run.state.pause != null -> "paused"
                 isTrial(order) && !settings.trial -> "trial trading is off"
+                order.symbol in run.unsure -> "its price history is incomplete"
                 bar == null -> "no price at the open"
                 else -> null
             }
@@ -161,7 +190,7 @@ object AutoTrader {
     }
 
     private fun exit(run: Run, market: Market) {
-        val quotes = run.trades.filter { it.open }.map { it.symbol }.distinct().mapNotNull { symbol ->
+        val quotes = run.trades.filter { it.open && it.symbol !in run.unsure }.map { it.symbol }.distinct().mapNotNull { symbol ->
             val bar = market.bar(symbol, run.day)?.takeIf { it.high > it.low } ?: return@mapNotNull null
             symbol to DeskPayload(
                 symbol = symbol, kind = "quote", timestampMillis = run.stamp, ltp = bar.close,
@@ -174,12 +203,12 @@ object AutoTrader {
         run.trades = PaperBook.advance(run.trades, quotes, run.stamp, wholeDay = true, shares = quotes.mapValues { emptyList() })
         for (t in run.trades) {
             val was = before.getValue(t.id)
-            if (was.pending && !t.pending) run.say("Bought ${t.quantity} ${t.symbol} at ${money(t.entry)}${if (isTrial(t)) " ($TRIAL_NOTE)" else ""}")
+            if (was.pending && !t.pending) run.say("Bought ${t.quantity} ${t.symbol} at ${money(t.entry)}${if (isTrial(t)) " ($TRIAL_LABEL)" else ""}")
             if (was.open && !t.open) run.say(sold(t))
         }
         for (t in run.trades.filter { it.open && !it.pending && market.bar(it.symbol, run.day) == null }) {
-            val (seen, close) = run.state.closes[t.symbol] ?: continue
-            if (market.sessionsSince(seen, run.day) < SUSPENDED_AFTER) continue
+            val (seen, close) = run.state.closes[t.symbol]?.last() ?: continue
+            if (market.sessionsSince(maxOf(seen, market.lastBarDay(t.symbol, run.day) ?: seen), run.day) < SUSPENDED_AFTER) continue
             val closed = t.copy(exit = PaperBook.slipped(close, buying = false), closedAtMillis = run.stamp, exitReason = "Stopped trading")
             run.replace(closed)
             run.say(sold(closed))
@@ -187,11 +216,14 @@ object AutoTrader {
     }
 
     private fun value(run: Run, market: Market) {
-        val seen = run.trades.filter { it.open }.mapNotNull { t -> market.bar(t.symbol, run.day)?.let { t.symbol to (run.day to it.close) } }
+        val seen = run.trades.filter { it.open && it.symbol !in run.unsure }.mapNotNull { t ->
+            val close = market.bar(t.symbol, run.day)?.close?.takeIf { it > 0 } ?: return@mapNotNull null
+            t.symbol to (run.state.closes[t.symbol].orEmpty() + (run.day to close)).takeLast(CLOSES_KEPT)
+        }
         run.state = run.state.copy(closes = run.state.closes + seen, lastSession = run.day)
         val now = run.now()
         val value = value(now)
-        val invested = now.trades.filter { it.open && !it.pending }.sumOf { (now.closes[it.symbol]?.second ?: it.entry) * it.quantity }
+        val invested = now.trades.filter { it.open && !it.pending }.sumOf { (now.closes[it.symbol]?.last()?.second ?: it.entry) * it.quantity }
         val high = maxOf(now.high, value)
         run.state = run.state.copy(days = now.days + DayValue(run.day, value, invested, null), high = high)
         val limit = now.settings.pauseFall
@@ -217,9 +249,10 @@ object AutoTrader {
     }
 
     private fun decide(run: Run, market: Market) {
-        for (t in run.trades.filter { it.open && !it.pending && it.sellAfter == null }) {
+        for (t in run.trades.filter { it.open && !it.pending && it.sellAfter == null && it.symbol !in run.unsure }) {
             val rule = Watched.decode(t.setup).firstOrNull() ?: continue
             if (market.holds(rule, t.symbol, run.day) != false) continue
+            if (!market.wasIn(rule, t.symbol, PaperBook.istDay(t.openedAtMillis), run.day)) continue
             run.replace(t.copy(sellAfter = run.stamp))
             run.say("Will sell ${t.symbol} at the next open: ${rule.strategy.label} says out")
         }
@@ -238,7 +271,7 @@ object AutoTrader {
         val pot = value(state)
         var n = 0
         for (pick in picks) {
-            val turned = state.symbols.filter { it !in busy && market.turned(pick.rule, it, run.day) == true }
+            val turned = state.symbols.filter { it !in busy && it !in run.unsure && market.turned(pick.rule, it, run.day) == true }
                 .sortedWith(compareByDescending<String> { market.tradedValue(it, run.day) }.thenBy { it })
             for (symbol in turned) {
                 if (slots <= 0) return
@@ -247,7 +280,7 @@ object AutoTrader {
                 val order = affordable(
                     PaperTrade(
                         id = run.day * 1000 + n + 1, symbol = symbol, long = true, quantity = 0, entry = close, stop = stop, target = null,
-                        openedAtMillis = run.stamp, setup = pick.rule.key, pending = true, note = if (pick.trial) TRIAL_NOTE else "",
+                        openedAtMillis = run.stamp, setup = pick.rule.key, pending = true, note = if (pick.trial) TRIAL_CODE else "",
                     ),
                     PaperBook.sizeFor(close, stop, pot * settings.riskPercent / 100, free), free,
                 )
@@ -260,8 +293,8 @@ object AutoTrader {
                 busy += symbol
                 free -= order.cost + PaperCosts.toClose(order)
                 run.trades = run.trades + order
-                run.state = run.state.copy(closes = run.state.closes + (symbol to (run.day to close)))
-                run.say("Will buy ${order.quantity} $symbol at the next open: ${pick.rule.strategy.label} says in${if (pick.trial) " ($TRIAL_NOTE)" else ""}")
+                run.state = run.state.copy(closes = run.state.closes + (symbol to listOf(run.day to close)))
+                run.say("Will buy ${order.quantity} $symbol at the next open: ${pick.rule.strategy.label} says in${if (pick.trial) " ($TRIAL_LABEL)" else ""}")
             }
         }
     }
@@ -288,7 +321,7 @@ object AutoTrader {
     private fun strategyOf(t: PaperTrade): Strategy? = Watched.decode(t.setup).firstOrNull()?.strategy
 
     private fun sold(t: PaperTrade): String =
-        "Sold ${t.quantity} ${t.symbol} at ${money(t.exit!!)}: ${t.exitReason}. ${money(t.realised!!)} after charges${if (isTrial(t)) " ($TRIAL_NOTE)" else ""}"
+        "Sold ${t.quantity} ${t.symbol} at ${money(t.exit!!)}: ${t.exitReason}. ${money(t.realised!!)} after charges${if (isTrial(t)) " ($TRIAL_LABEL)" else ""}"
 
     private fun money(v: Double): String = PaperBook.rupees(v)
 }

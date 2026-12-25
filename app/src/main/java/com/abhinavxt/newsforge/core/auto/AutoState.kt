@@ -4,6 +4,7 @@ import com.abhinavxt.newsforge.core.plan.PaperBook
 import com.abhinavxt.newsforge.core.plan.PaperTrade
 import com.abhinavxt.newsforge.core.strategy.Strategy
 import com.abhinavxt.newsforge.core.strategy.Watched
+import kotlin.math.abs
 
 /** The stocks the trader may buy. Names are stored; do not rename. */
 enum class StockList(val label: String, val index: String?) {
@@ -53,6 +54,8 @@ data class AutoState(
     val report: LearnReport?,
     val picks: List<Judged>,
     val trades: List<PaperTrade>,
+    /** What the closed trades made after charges, kept so they are not costed again every session. */
+    val realised: Double,
     /** The last session (epoch day) worked through; 0 before the first. */
     val lastSession: Long,
     val days: List<DayValue>,
@@ -61,10 +64,16 @@ data class AutoState(
     val pause: Pause?,
     /** Strategies the live record dropped, and the session it happened in. */
     val dropped: Map<Strategy, Long>,
-    /** Each held or ordered stock's last processed bar: its session and close. */
-    val closes: Map<String, Pair<Long, Double>>,
+    /** Each held or ordered stock's latest processed bars (session and close), oldest first. */
+    val closes: Map<String, List<Pair<Long, Double>>>,
     val log: List<Pair<Long, String>>,
 ) {
+    /** This state with [next] as its trades, and whatever closed on the way added to [realised]. */
+    fun withTrades(next: List<PaperTrade>): AutoState {
+        val open = trades.filter { it.open }.mapTo(HashSet()) { it.id }
+        return copy(trades = next, realised = realised + next.filter { !it.open && it.id in open }.sumOf { it.realised ?: 0.0 })
+    }
+
     /** One line per record; unknown lines are ignored on reading, and the last line proves it is whole. */
     fun encode(): String = buildString {
         fun line(key: String, vararg values: Any?) {
@@ -94,7 +103,9 @@ data class AutoState(
         line("high", high)
         line("pause", pause?.name)
         dropped.entries.sortedBy { it.key.name }.forEach { line("drop", it.key.name, it.value) }
-        closes.entries.sortedBy { it.key }.forEach { line("close", it.key, it.value.first, it.value.second) }
+        closes.entries.sortedBy { it.key }.forEach { c -> line("close", c.key, *c.value.flatMap { listOf(it.first, it.second) }.toTypedArray()) }
+        line("realised", realised)
+        line("trades", trades.size)
         days.forEach { line("day", it.day, it.value, it.invested, it.index) }
         log.forEach { line("log", it.first, it.second) }
         // The paper book writes the trades; its cash line is replaced by "money" above.
@@ -106,10 +117,26 @@ data class AutoState(
         private const val END = "end"
 
         fun start(settings: AutoSettings, symbols: List<String>, after: Long = 0) = AutoState(
-            settings, symbols, null, emptyList(), emptyList(), after, emptyList(), settings.money, null, emptyMap(), emptyMap(), emptyList(),
+            settings, symbols, null, emptyList(), emptyList(), 0.0, after, emptyList(), settings.money, null, emptyMap(), emptyMap(), emptyList(),
         )
 
         private fun clean(s: String) = s.replace('|', '/').replace('\n', ' ')
+
+        private fun finite(s: String): Double = s.toDouble().also { require(it.isFinite()) }
+
+        /**
+         * A trade exactly as the paper book would write it again, extra fields aside. The book reads a
+         * damaged number as absent, which here would reopen a closed trade or lose its stop.
+         */
+        private fun trade(money: Double, line: String): PaperTrade {
+            val t = PaperBook.decode(line).second.single()
+            val written = PaperBook.encode(money, listOf(t)).lines()[1].split('|')
+            require(line.split('|').take(written.size) == written)
+            require(t.quantity > 0 && listOfNotNull(t.entry, t.exit, t.stop, t.firstStop).all { it.isFinite() && it > 0 })
+            val closed = t.exit != null
+            require(closed == (t.closedAtMillis != null) && closed == (t.exitReason != null) && !(closed && t.pending))
+            return t
+        }
 
         /** Null for text that is damaged or cut short, so it is never taken for a fresh start. */
         fun decode(raw: String?): AutoState? = runCatching {
@@ -129,7 +156,6 @@ data class AutoState(
             }
 
             val money = one("money").toDouble()
-            require(money > 0 && money.isFinite())
             val settings = AutoSettings(
                 money = money,
                 list = StockList.entries.firstOrNull { it.name == one("list") } ?: StockList.NIFTY_50,
@@ -138,9 +164,11 @@ data class AutoState(
                 pauseFall = one("pauseFall").toDouble(),
                 trial = one("trial").toBooleanStrict(),
             )
-            val tradeLines = records.filter { it.first == "trade" }.map { it.second }
-            val trades = PaperBook.decode(tradeLines.joinToString("\n")).second
-            require(trades.size == tradeLines.size)
+            require(settings.problem() == null)
+            val trades = records.filter { it.first == "trade" }.map { trade(money, it.second) }
+            require(trades.size == one("trades").toInt())
+            val realised = finite(one("realised"))
+            require(abs(realised - trades.filter { !it.open }.sumOf { it.realised ?: 0.0 }) < 0.01)
             AutoState(
                 settings = settings,
                 symbols = one("symbols").split('|').filter { it.isNotEmpty() },
@@ -149,13 +177,17 @@ data class AutoState(
                 },
                 picks = all("pick").mapNotNull(::judged),
                 trades = trades,
+                realised = realised,
                 lastSession = one("last").toLong(),
-                days = all("day").map { DayValue(it[0].toLong(), it[1].toDouble(), it[2].toDouble(), it[3].takeIf(String::isNotEmpty)?.toDouble()) },
-                high = one("high").toDouble(),
+                days = all("day").map { DayValue(it[0].toLong(), finite(it[1]), finite(it[2]), it[3].takeIf(String::isNotEmpty)?.let(::finite)) },
+                high = finite(one("high")),
                 // A pause this version cannot name is still a pause.
                 pause = one("pause").takeIf { it.isNotEmpty() }?.let { name -> Pause.entries.firstOrNull { it.name == name } ?: Pause.READER },
                 dropped = all("drop").mapNotNull { d -> Strategy.entries.firstOrNull { it.name == d[0] }?.let { it to d[1].toLong() } }.toMap(),
-                closes = all("close").associate { it[0] to (it[1].toLong() to it[2].toDouble()) },
+                closes = all("close").associate { c ->
+                    require(c.size >= 3 && c.size % 2 == 1)
+                    c[0] to c.drop(1).chunked(2) { it[0].toLong() to finite(it[1]).also { close -> require(close > 0) } }
+                },
                 log = all("log").map { it[0].toLong() to it[1] },
             )
         }.getOrNull()

@@ -5,6 +5,7 @@ import com.abhinavxt.newsforge.core.plan.PaperCosts
 import com.abhinavxt.newsforge.core.plan.PaperTrade
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.rank.MarketClock
+import com.abhinavxt.newsforge.core.scan.ScanDigest
 import com.abhinavxt.newsforge.core.strategy.Strategy
 import com.abhinavxt.newsforge.core.strategy.Watched
 import java.time.LocalDate
@@ -48,7 +49,8 @@ class AutoTraderTest {
         val held = s.trades.filter { it.open && !it.pending }
         val cash = s.settings.money - s.trades.filter { !it.pending }.sumOf { it.entry * it.quantity } +
             closed.sumOf { it.exit!! * it.quantity - it.charges }
-        val price = { t: PaperTrade -> s.closes[t.symbol]?.second ?: t.entry }
+        val price = { t: PaperTrade -> s.closes[t.symbol]?.last()?.second ?: t.entry }
+        assertEquals(closed.sumOf { it.realised!! }, s.realised, 1e-6)
         val holdings = held.sumOf { price(it) * it.quantity }
         val profit = closed.sumOf { it.pnlAt(it.exit!!) } + held.sumOf { it.pnlAt(price(it)) }
         assertEquals(s.settings.money + profit - closed.sumOf { it.charges }, cash + holdings, 1e-4)
@@ -318,17 +320,12 @@ class AutoTraderTest {
 
     @Test
     fun aWeakLiveResultDropsTheStrategy() {
-        val tested = Tested(30.0, 10.0, 8.0, 40, averagePercent = 3.0, spreadPercent = 4.0, luckPercent = 5.0)
-        val opened = Market(mapOf("A" to stock(at(100.0)))).sessions[60]
-        val at = LocalDate.ofEpochDay(opened).atTime(15, 30).atZone(MarketClock.ZONE).toInstant().toEpochMilli()
-        fun losses(n: Int, note: String = "") = (1..n).map {
-            PaperTrade(it.toLong(), "Z$it", true, 10, 100.0, 92.0, null, at, rule.key, exit = 95.0, closedAtMillis = at + 86_400_000L, note = note)
-        }
+        fun marked(n: Int) = losses(60, n).map { it.copy(note = AutoTrader.TRIAL_CODE) }
         val market = Market(mapOf("A" to stock(signal, at(102.0))))
-        val base = start("A", picks = listOf(proven.copy(tested = tested)))
+        val base = start("A", picks = listOf(strict))
         // Nine are too few, and trial losses say nothing about a proven pick.
-        for (kept in listOf(losses(9), losses(10, AutoTrader.TRIAL_NOTE))) assertEquals(1, run(base.copy(trades = kept), market, 69).picks.size)
-        val s = run(base.copy(trades = losses(10)), market, 69)
+        for (kept in listOf(losses(60, 9), marked(10))) assertEquals(1, run(base.copy(trades = kept), market, 69).picks.size)
+        val s = run(base.copy(trades = losses(60)), market, 69)
         assertTrue(s.picks.isEmpty())
         assertEquals(dates[69], s.dropped[Strategy.PRICE_SMA])
         // Put back by a relearn, it is still barred.
@@ -390,6 +387,193 @@ class AutoTraderTest {
         val solid = Judged(Watched(Strategy.PRICE_SMA, listOf(3.0)), tested.copy(luckPercent = 2.0), null)
         val market = Market(mapOf("A" to stock(signal)))
         assertEquals(solid.rule.key, run(start("A", picks = listOf(lucky, solid)), market, 70).trades.single().setup)
+    }
+
+    @Test
+    fun aMarketCutOffAtTheDayGivesTheSameStep() {
+        var trades = 0
+        for (seed in 0 until 25) {
+            // Stocks of one size with sudden heavy days, so which is most traded changes from day to day.
+            val r = Random(seed)
+            val series = randomSeries(seed, stocks = 16, length = 130).mapValues { (_, bars) ->
+                bars.map { it.copy(volume = (if (r.nextInt(8) == 0) 20e6 else 1e6) * (1 + r.nextDouble()) / it.close) }
+            }
+            val full = Market(series)
+            val picks = everyRule.shuffled(Random(seed)).take(5)
+            var s = randomStart(series, picks, AutoSettings(money = 100_000.0, maxOpen = 2 + seed % 3, riskPercent = 4.0))
+            for (day in full.sessions.filter { it > s.lastSession }) {
+                val cut = Market(series.mapValues { (_, bars) -> bars.filter { ScanDigest.dayOf(it.openTimeMillis) <= day } })
+                val next = AutoTrader.step(s, full, day)
+                assertEquals("seed $seed day $day", AutoTrader.step(s, cut, day).encode(), next.encode())
+                s = next
+            }
+            trades += s.trades.size
+        }
+        assertTrue("$trades trades", trades > 100)
+    }
+
+    /** A's history without the bars at [gone]; [factor] new shares for each old one from then on. */
+    private fun restated(bars: List<Candle>, factor: Double, vararg gone: Int): List<Candle> =
+        bars.filterNot { ScanDigest.dayOf(it.openTimeMillis) in gone.map { i -> dates[i] } }
+            .map { it.copy(open = it.open / factor, high = it.high / factor, low = it.low / factor, close = it.close / factor) }
+
+    @Test
+    fun aSplitIsSeenWhenTheLastSeenBarIsMissing() {
+        val before = stock(signal, at(102.0))
+        val other = List(90) { bar(it, 100.0) }
+        val held = run(start("A", "B"), Market(mapOf("A" to before, "B" to other)), 71)
+        val after = restated(before, 2.0, 71) + bar(72, 51.0)
+        val s = run(held, Market(mapOf("A" to after, "B" to other)), 72)
+        assertTrue(s.trades.single().open)
+        assertEquals(held.trades.single().quantity * 2, s.trades.single().quantity)
+    }
+
+    @Test
+    fun aStockWithNothingToCompareIsLeftAlone() {
+        val before = stock(signal, at(102.0))
+        val other = List(90) { bar(it, 100.0) }
+        val held = run(start("A", "B"), Market(mapOf("A" to before, "B" to other)), 71)
+        val blind = restated(before, 2.0, 70, 71) + bar(72, 51.0)
+        val s = run(held, Market(mapOf("A" to blind, "B" to other)), 72)
+        assertEquals(held.trades, s.trades)
+        assertEquals(held.closes, s.closes)
+        assertTrue(s.log.last().second.startsWith("Left A alone"))
+        // The days come back, and the split is seen then.
+        val whole = restated(before, 2.0) + bar(72, 51.0) + bar(73, 51.0)
+        val later = run(s, Market(mapOf("A" to whole, "B" to other)), 73)
+        assertTrue(later.trades.single().open)
+        assertEquals(held.trades.single().quantity * 2, later.trades.single().quantity)
+        // A waiting order in the same state is not filled.
+        val ordered = run(start("A", "B"), Market(mapOf("A" to before, "B" to other)), 70)
+        val cancelled = run(ordered, Market(mapOf("A" to restated(before, 2.0, 70), "B" to other)), 71)
+        assertTrue(cancelled.trades.isEmpty())
+    }
+
+    @Test
+    fun roundedPricesKeepEveryShareAndAnOrdinaryMoveIsNoSplit() {
+        val before = stock(signal, at(70_001.0 / 700), price = 100.0).map {
+            it.copy(open = it.open * 700, high = it.high * 700, low = it.low * 700, close = it.close * 700)
+        }
+        val held = run(start("A", settings = AutoSettings(money = 10_000_000.0, maxOpen = 1)), Market(mapOf("A" to before)), 71)
+        val one = held.trades.single().copy(quantity = 1)
+        for (rounded in listOf(35_000.55, 35_001.0)) {
+            val after = before.dropLast(1).map { it.copy(open = it.open / 2, high = it.high / 2, low = it.low / 2, close = it.close / 2) } +
+                before.last().copy(open = rounded, high = rounded + 1, low = rounded - 1, close = rounded)
+            assertEquals(2, AutoTrader.rescale(held.copy(trades = listOf(one)), Market(mapOf("A" to after))).trades.single().quantity)
+        }
+        // A real move the next day, and a small correction to a past close, restate nothing.
+        for (moved in listOf(before + bar(72, 60_000.0), before.dropLast(1) + before.last().copy(close = 70_001.0 * 1.03))) {
+            val market = Market(mapOf("A" to moved))
+            assertEquals(held.trades, AutoTrader.rescale(held, market).trades)
+        }
+    }
+
+    @Test
+    fun aRuleWithoutItsHistoryIsUnknownAndNeverSells() {
+        val before = stock(signal, at(102.0), at(103.0))
+        val held = run(start("A"), Market(mapOf("A" to before)), 71)
+        // Cut to fewer bars than the rule needs.
+        val short = run(held, Market(mapOf("A" to before.takeLast(20))), 72).trades.single()
+        assertTrue(short.open && short.sellAfter == null)
+        // A rule that remembers its entry reads "out" once the entry has left the history.
+        val latch = Watched(Strategy.DONCHIAN, listOf(20.0, 10.0))
+        val flat = List(72) { bar(it, 100.0) }
+        val market = Market(mapOf("A" to flat))
+        val trade = held.trades.single().copy(setup = latch.key, stop = 1.0)
+        val state = held.copy(trades = listOf(trade), picks = emptyList(), lastSession = dates[70], closes = mapOf("A" to listOf(dates[70] to 100.0)))
+        assertEquals(false, market.holds(latch, "A", dates[71]))
+        assertNull(AutoTrader.step(state, market, dates[71]).trades.single().sellAfter)
+        // The day an average first exists is not a turn.
+        val long = Watched(Strategy.PRICE_SMA, listOf(100.0))
+        val rising = Market(mapOf("A" to List(102) { bar(it, 100.0 + it) }))
+        assertNull(rising.holds(long, "A", dates[98]))
+        assertEquals(true, rising.holds(long, "A", dates[99]))
+        assertNull(rising.turned(long, "A", dates[99]))
+    }
+
+    @Test
+    fun noRuleSaysInBeforeItIsWarm() {
+        // Look-backs long enough that the 60-bar floor does not hide them.
+        val long = mapOf(
+            Strategy.SMA_CROSS to listOf(70.0, 150.0), Strategy.EMA_CROSS to listOf(70.0, 150.0), Strategy.PRICE_SMA to listOf(150.0),
+            Strategy.MOMENTUM to listOf(150.0), Strategy.RSI_REVERT to listOf(150.0, 60.0, 70.0), Strategy.MACD_CROSS to listOf(12.0, 80.0, 30.0),
+            Strategy.MACD_ZERO to listOf(20.0, 150.0), Strategy.SUPERTREND to listOf(150.0, 3.0), Strategy.ST_ADX to listOf(10.0, 3.0, 80.0, 0.0),
+            Strategy.PULLBACK to listOf(150.0, 2.0, 90.0, 95.0), Strategy.BOLLINGER_REVERT to listOf(150.0, 1.0),
+            Strategy.STOCH_REVERT to listOf(100.0, 30.0, 90.0, 95.0), Strategy.CCI_REVERT to listOf(150.0, 0.0, 100.0),
+            Strategy.DONCHIAN to listOf(150.0, 10.0), Strategy.KELTNER to listOf(150.0, 0.5, 10.0), Strategy.SQUEEZE to listOf(80.0, 2.0, 150.0),
+            Strategy.VOLUME_BREAKOUT to listOf(150.0, 10.0, 1.0, 20.0),
+        )
+        assertEquals(Strategy.entries.toSet(), long.keys)
+        for (seed in 0 until 20) for (bars in randomSeries(seed, stocks = 2, length = 400).values) for ((strategy, params) in long) {
+            val first = strategy.positions(bars, params).indexOfFirst { it }
+            val warm = Market.warmBars(Watched(strategy, params))
+            assertTrue("$strategy said in at $first, before $warm bars", first < 0 || first >= warm - 1)
+        }
+        assertEquals(60, Market.warmBars(rule))
+    }
+
+    private fun losses(from: Int, n: Int = 10): List<PaperTrade> {
+        val at = LocalDate.ofEpochDay(dates[from]).atTime(15, 30).atZone(MarketClock.ZONE).toInstant().toEpochMilli()
+        return (1..n).map { PaperTrade(it.toLong(), "Z$it", true, 10, 100.0, 92.0, null, at, rule.key, exit = 95.0, closedAtMillis = at + 86_400_000L, exitReason = "Stop") }
+    }
+
+    private val strict = proven.copy(tested = Tested(30.0, 10.0, 8.0, 40, averagePercent = 3.0, spreadPercent = 4.0, luckPercent = 5.0))
+
+    @Test
+    fun tradesFromBeforeADropDoNotDropItAgain() {
+        val market = Market(mapOf("A" to stock(at(100.0))))
+        val again = start("A", picks = listOf(strict)).copy(dropped = mapOf(Strategy.PRICE_SMA to dates[65]))
+        assertEquals(1, run(again.copy(trades = losses(60)), market, 69).picks.size)
+        assertTrue(run(again.copy(trades = losses(66)), market, 69).picks.isEmpty())
+    }
+
+    @Test
+    fun aDroppedStrategyMayBuyAgainAfter250Sessions() {
+        fun buysAt(day: Int): Boolean {
+            val bars = List(day) { bar(it, 100.0) } + bar(day, 101.0, open = 100.0)
+            val s = start("A").copy(lastSession = dates[day - 1], dropped = mapOf(Strategy.PRICE_SMA to dates[70]))
+            return run(s, Market(mapOf("A" to bars)), day).trades.isNotEmpty()
+        }
+        assertTrue(!buysAt(319))
+        assertTrue(buysAt(320))
+    }
+
+    @Test
+    fun aGapUpAtTheOpenIsSizedToTheSameRisk() {
+        val market = Market(mapOf("A" to stock(signal, at(121.0, open = 120.0))))
+        val ordered = run(start("A"), market, 70)
+        val t = run(ordered, market, 71).trades.single()
+        assertEquals((AutoTrader.value(ordered) * 0.01 / (t.entry - t.stop!!)).toInt(), t.quantity)
+    }
+
+    @Test
+    fun aSharedMarketGivesTheSameAnswerOnEveryThread() {
+        val series = randomSeries(9)
+        val shared = Market(series)
+        val alone = AutoTrader.catchUp(randomStart(series, everyRule), Market(series), dates[120])
+        val all = (1..8).toList().parallelStream().map { AutoTrader.catchUp(randomStart(series, everyRule), shared, dates[120]) }.toList()
+        assertTrue(all.all { it == alone })
+    }
+
+    @Test
+    fun aDamagedTradeOrNumberDecodesToNull() {
+        val s = full()
+        val closed = s.trades.first { !it.open }
+        val text = s.encode()
+        val bad = listOf(
+            text.replace("|${closed.exit}|${closed.closedAtMillis}|", "|${closed.exit}x|${closed.closedAtMillis}|"),
+            text.replace("|${closed.exit}|${closed.closedAtMillis}|", "||${closed.closedAtMillis}|"),
+            text.replace("\nhigh=${s.high}", "\nhigh=NaN"),
+            text.replace("\nmaxOpen=${s.settings.maxOpen}", "\nmaxOpen=0"),
+            text.replace("\nrisk=${s.settings.riskPercent}", "\nrisk=NaN"),
+            text.replace("\npauseFall=${s.settings.pauseFall}", "\npauseFall=-5.0"),
+            text.replace("\nrealised=${s.realised}", "\nrealised=0.0"),
+            text.replaceFirst("\ntrade=", "\ntrdae="),
+        )
+        for ((i, b) in bad.withIndex()) {
+            assertTrue("case $i changed nothing", b != text)
+            assertNull("case $i", AutoState.decode(b))
+        }
     }
 
     private fun full(): AutoState {
