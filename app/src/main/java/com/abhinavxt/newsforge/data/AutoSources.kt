@@ -55,8 +55,8 @@ interface AutoSources {
     /** Adds the finished session [day] to every stock of [index], from one request. */
     suspend fun indexSession(index: String, day: Long)
 
-    /** Asks for one stock's latest bars; false when nothing answered. */
-    suspend fun topUp(symbol: String): Boolean
+    /** Asks for one stock's latest bars, or all that are kept; false when nothing answered. */
+    suspend fun topUp(symbol: String, full: Boolean): Boolean
 
     /** The stored five-year history when it already reaches [upTo]; asks nothing. */
     fun storedLong(symbol: String, upTo: Long): List<Candle>?
@@ -97,14 +97,14 @@ class LiveAutoSources(
     }
 
     override suspend fun bars(symbols: Collection<String>): Map<String, List<Candle>> =
-        candles.dailySeries(symbols, candles.keepMillis(com.abhinavxt.newsforge.core.quote.CandleInterval.DAY)).first()
+        candles.dailySeries(symbols, candles.keepMillis(com.abhinavxt.newsforge.core.quote.CandleInterval.DAY), finalOnly = true).first()
 
     override suspend fun indexSession(index: String, day: Long) {
         val quotes = market.indexQuotes(index).filter { q -> q.timestampMillis?.let(ScanDigest::dayOf) == day }
         if (quotes.isNotEmpty()) candles.addSession(quotes)
     }
 
-    override suspend fun topUp(symbol: String) = candles.topUp(symbol)
+    override suspend fun topUp(symbol: String, full: Boolean) = candles.topUp(symbol, full)
 
     override fun storedLong(symbol: String, upTo: Long) = strategies.stored(symbol, upTo)
 

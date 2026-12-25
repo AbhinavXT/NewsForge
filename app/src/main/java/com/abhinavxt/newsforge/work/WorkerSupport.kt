@@ -837,7 +837,7 @@ internal const val RANGE_CHECK_GAP_MS = 5L * 60 * 1000
 
 private const val BAR_LAG_MS = 45_000L
 private const val MINUTE_MS = 60_000L
-private const val AFTER_CLOSE_MS = 30L * 60 * 1000
+private const val AFTER_CLOSE_MS = com.abhinavxt.newsforge.core.rank.MarketClock.SETTLE_MS
 
 @Volatile
 private var lastRangeCheckAt = 0L

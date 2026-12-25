@@ -7,12 +7,17 @@ import com.abhinavxt.newsforge.core.ta.BoardBars
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.quote.CandleBatch
 import com.abhinavxt.newsforge.core.quote.CandleInterval
+import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.data.db.CANDLE_LIMIT
 import com.abhinavxt.newsforge.data.db.CandleDao
 import com.abhinavxt.newsforge.data.db.CandleEntity
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
@@ -40,11 +45,35 @@ class CandleRepository(
     /** What the broker has sent in full since the app started; after that only the newest days are asked for. */
     private val brokerFilled = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
-    private suspend fun fetchBroker(symbol: String, interval: CandleInterval, quiet: Boolean = false): Boolean {
+    /**
+     * Each stock's daily bar that is not final yet. Shown by every ordinary read and never written
+     * down, so what is stored as history can be trusted; lost with the process and fetched again.
+     */
+    private val forming = MutableStateFlow<Map<String, Candle>>(emptyMap())
+
+    private fun isFinal(bar: Candle) = MarketClock.isFinalDaily(bar.openTimeMillis, clock())
+
+    private fun dayOf(millis: Long) = java.time.Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate()
+
+    /** [bars] with [bar] as its day's bar, unless they already reach past it. */
+    private fun withForming(bars: List<Candle>, bar: Candle?): List<Candle> {
+        if (bar == null) return bars
+        val day = dayOf(bar.openTimeMillis)
+        if (bars.isNotEmpty() && dayOf(bars.last().openTimeMillis) > day) return bars
+        return bars.filter { dayOf(it.openTimeMillis) < day } + bar
+    }
+
+    /** The newest bar held. An unfinished one counts only until its day is over, so that the final one is then fetched. */
+    private suspend fun newest(symbol: String, interval: CandleInterval): Long? {
+        val unfinished = forming.value[symbol]?.takeIf { interval == CandleInterval.DAY && !isFinal(it) }?.openTimeMillis
+        return listOfNotNull(dao.newestOpenTime(symbol, interval.wireName), unfinished).maxOrNull()
+    }
+
+    private suspend fun fetchBroker(symbol: String, interval: CandleInterval, quiet: Boolean = false, full: Boolean = false): Boolean {
         val source = broker ?: return false
         val key = "$symbol/${interval.wireName}"
         val newest = dao.newestOpenTime(symbol, interval.wireName)
-        val days = if (key in brokerFilled && newest != null) ((clock() - newest) / DAY_MS).toInt() + 1 else (keepMillis(interval) / DAY_MS).toInt()
+        val days = if (!full && key in brokerFilled && newest != null) ((clock() - newest) / DAY_MS).toInt() + 1 else (keepMillis(interval) / DAY_MS).toInt()
         val bars = source(symbol, interval, days)
         if (bars.isNullOrEmpty()) return false
         storeBars(listOf(CandleBatch(symbol, interval, bars)), quiet)
@@ -85,6 +114,10 @@ class CandleRepository(
                 )
             }
             .map { rows -> rows.map { it.toDomain() } }
+            .let { stored ->
+                if (interval != CandleInterval.DAY) stored
+                else combine(stored, forming.map { it[wanted] }.distinctUntilChanged(), ::withForming)
+            }
             .flowOn(Dispatchers.Default)
     }
 
@@ -98,9 +131,12 @@ class CandleRepository(
      */
     suspend fun dailyBars(symbol: String, wanted: Int = 250, upToLastClose: Boolean = false): List<Candle> {
         val key = symbol.trim().uppercase()
-        val held = series(key, CandleInterval.DAY).first()
+        // Up to the last close means finished sessions only: alerts and strategies act on these.
+        suspend fun read() = if (upToLastClose) dailySeries(listOf(key), DAILY_KEEP_MS, finalOnly = true).first()[key].orEmpty()
+        else series(key, CandleInterval.DAY).first()
+        val held = read()
         val oldest = if (upToLastClose) {
-            com.abhinavxt.newsforge.core.rank.MarketClock.lastCloseMillis(clock()) - DAY_MS
+            MarketClock.lastCloseMillis(clock()) - DAY_MS
         } else {
             clock() - HISTORY_STALE_MS
         }
@@ -113,7 +149,7 @@ class CandleRepository(
             dailyAskedAt[key] = now
         }
         request(key, CandleInterval.DAY)
-        return series(key, CandleInterval.DAY).first().ifEmpty { held }
+        return read().ifEmpty { held }
     }
 
     /**
@@ -136,8 +172,8 @@ class CandleRepository(
      */
     suspend fun averageDailyVolume(symbol: String, sessions: Int = 20): Double? {
         val bars = series(symbol.trim().uppercase(), CandleInterval.DAY).first()
-        val dayStart = java.time.Instant.ofEpochMilli(clock()).atZone(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE)
-            .toLocalDate().atStartOfDay(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE).toInstant().toEpochMilli()
+        val dayStart = java.time.Instant.ofEpochMilli(clock()).atZone(MarketClock.ZONE)
+            .toLocalDate().atStartOfDay(MarketClock.ZONE).toInstant().toEpochMilli()
         val done = bars.filter { it.openTimeMillis < dayStart && it.volume > 0 }.takeLast(sessions)
         if (done.size < MIN_VOLUME_SESSIONS) return null
         return done.map { it.volume }.average()
@@ -147,11 +183,11 @@ class CandleRepository(
      * Asks for one stock's latest daily bars whatever is held; false when nothing came back.
      * Not logged by name: the stock may be one the reader holds.
      */
-    suspend fun topUp(symbol: String): Boolean = withContext(ioDispatcher) {
+    suspend fun topUp(symbol: String, full: Boolean = false): Boolean = withContext(ioDispatcher) {
         val wanted = symbol.trim().uppercase()
-        if (fetchBroker(wanted, CandleInterval.DAY, quiet = true)) return@withContext true
+        if (fetchBroker(wanted, CandleInterval.DAY, quiet = true, full = full)) return@withContext true
         val newest = dao.newestOpenTime(wanted, CandleInterval.DAY.wireName)
-        val bars = if (newest == null || clock() - newest > LONG_GAP_MS) defaultBars(CandleInterval.DAY) else TOP_UP_BARS
+        val bars = if (full || newest == null || clock() - newest > LONG_GAP_MS) defaultBars(CandleInterval.DAY) else TOP_UP_BARS
         val fetched = fallback?.invoke(wanted, bars)
         if (fetched.isNullOrEmpty()) return@withContext false
         storeBars(listOf(CandleBatch(wanted, CandleInterval.DAY, fetched)), quiet = true)
@@ -168,8 +204,22 @@ class CandleRepository(
     private suspend fun storeBars(batches: List<CandleBatch>, quiet: Boolean = false) = withContext(ioDispatcher) {
         if (batches.isEmpty()) return@withContext
         for (batch in batches) {
+            var bars = batch.candles
+            if (batch.interval == CandleInterval.DAY) {
+                val (done, unfinished) = bars.partition(::isFinal)
+                bars = done
+                forming.update { held ->
+                    val open = unfinished.maxByOrNull { it.openTimeMillis }
+                    val last = done.maxOfOrNull { it.openTimeMillis }
+                    when {
+                        open != null -> held + (batch.symbol to open)
+                        last != null && held[batch.symbol]?.let { dayOf(it.openTimeMillis) <= dayOf(last) } == true -> held - batch.symbol
+                        else -> held
+                    }
+                }
+            }
             dao.upsertAll(
-                batch.candles.map { candle ->
+                bars.map { candle ->
                     CandleEntity(
                         symbol = batch.symbol,
                         interval = batch.interval.wireName,
@@ -204,7 +254,7 @@ class CandleRepository(
         bars: Int = defaultBars(interval),
     ): Unit = withContext(ioDispatcher) {
         val wanted = symbol.trim().uppercase()
-        val newest = dao.newestOpenTime(wanted, interval.wireName)
+        val newest = newest(wanted, interval)
         val held = dao.count(wanted, interval.wireName)
         val fresh = newest != null &&
             clock() - newest < staleAfterMillis(interval) &&
@@ -233,7 +283,7 @@ class CandleRepository(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "exchange intraday for $symbol failed", e)
+            Log.w(TAG, "exchange intraday failed: ${e.javaClass.simpleName}")
             null
         }
         if (fetched.isNullOrEmpty()) return
@@ -268,11 +318,13 @@ class CandleRepository(
 
     /** Adds the session [quotes] describe to every stock whose history ends the day before it. */
     suspend fun addSession(quotes: List<com.abhinavxt.newsforge.core.desk.DeskPayload>) {
-        val newest = dailySeries(quotes.map { it.symbol }, windowMillis = 14 * DAY_MS).first().mapValues { it.value.last() }
-        storeBars(quotes.mapNotNull { q ->
+        // A quote from before the bell is not the session's close, however late it was fetched.
+        val closing = quotes.filter { q -> q.timestampMillis?.let { it >= MarketClock.closeMillis(dayOf(it)) } == true }
+        val newest = dailySeries(closing.map { it.symbol }, windowMillis = 14 * DAY_MS, finalOnly = true).first().mapValues { it.value.last() }
+        storeBars(closing.mapNotNull { q ->
             val bar = newest[q.symbol]?.let { com.abhinavxt.newsforge.core.ta.ChartBars.nextSession(it, q) } ?: return@mapNotNull null
             CandleBatch(q.symbol, CandleInterval.DAY, listOf(bar))
-        })
+        }, quiet = true)
     }
 
     /** Pulls a year of daily bars from [fallback] and stores them; quiet on failure. */
@@ -284,7 +336,7 @@ class CandleRepository(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "fallback history for $symbol failed", e)
+            Log.w(TAG, "fallback history failed: ${e.javaClass.simpleName}")
             null
         }
         if (!fetched.isNullOrEmpty()) storeBars(listOf(CandleBatch(symbol, CandleInterval.DAY, fetched)))
@@ -299,6 +351,8 @@ class CandleRepository(
     fun dailySeries(
         symbols: Collection<String>,
         windowMillis: Long = if (symbols.size > MANY) 400 * DAY_MS else keepMillis(CandleInterval.DAY),
+        /** Leaves out any bar not yet final, for those that decide on finished sessions. */
+        finalOnly: Boolean = false,
     ): Flow<Map<String, List<Candle>>> {
         val wanted = symbols.map { it.trim().uppercase() }.filter { it.isNotEmpty() }.distinct().sorted()
         if (wanted.isEmpty()) return kotlinx.coroutines.flow.flowOf(emptyMap())
@@ -307,6 +361,10 @@ class CandleRepository(
                 dao.observeMany(wanted, CandleInterval.DAY.wireName, now - windowMillis)
             }
             .map { rows -> rows.groupBy({ it.symbol }, { it.toDomain() }) }
+            .let { stored ->
+                if (finalOnly) stored.map { all -> all.mapValues { it.value.filter(::isFinal) }.filterValues { it.isNotEmpty() } }
+                else combine(stored, forming) { all, open -> all + wanted.filter { it in open }.associateWith { withForming(all[it].orEmpty(), open[it]) } }
+            }
             .flowOn(Dispatchers.Default)
     }
 
@@ -327,12 +385,12 @@ class CandleRepository(
     ): Int =
         withContext(ioDispatcher) {
             val interval = CandleInterval.DAY
-            val oldest = if (upToLastClose) com.abhinavxt.newsforge.core.rank.MarketClock.lastCloseMillis(clock()) - DAY_MS else clock() - staleAfterMillis(interval)
+            val oldest = if (upToLastClose) MarketClock.lastCloseMillis(clock()) - DAY_MS else clock() - staleAfterMillis(interval)
             val due = symbols
                 .map { it.trim().uppercase() }
                 .filter { it.isNotEmpty() }
                 .distinct()
-                .map { it to dao.newestOpenTime(it, interval.wireName) }
+                .map { it to newest(it, interval) }
                 .filter { (_, newest) ->
                     newest == null || newest <= oldest
                 }

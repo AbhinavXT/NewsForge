@@ -262,11 +262,11 @@ class MarketExtrasRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "fetch failed: $url", e)
+            Log.w(TAG, "fetch failed: ${url.substringBefore('?')}: ${e.javaClass.simpleName}")
             return null
         }
         if (result !is FetchResult.Success) {
-            Log.w(TAG, "$url: $result")
+            Log.w(TAG, "${url.substringBefore('?')}: ${(result as? FetchResult.Failure)?.status ?: result.javaClass.simpleName}")
             return null
         }
         return result.bytes

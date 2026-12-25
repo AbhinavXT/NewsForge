@@ -55,7 +55,11 @@ enum class Pause { READER, FALL }
 data class LearnJob(val id: Long, val through: Long, val symbols: List<String>)
 
 /** Stocks whose prices were asked for while the latest finished session was [day], and those that did not answer. */
-data class Asked(val day: Long, val symbols: Set<String> = emptySet(), val unanswered: Set<String> = emptySet())
+data class Asked(
+    val day: Long, val symbols: Set<String> = emptySet(), val unanswered: Set<String> = emptySet(),
+    /** Rounds in a row that brought nothing, and when the next may be tried. */
+    val failures: Int = 0, val nextAt: Long = 0,
+)
 
 data class AutoState(
     val settings: AutoSettings,
@@ -80,6 +84,8 @@ data class AutoState(
     val asked: Asked? = null,
     /** Small bonuses NSE told of, by stock: (session, shares per old share). */
     val factors: Map<String, List<Pair<Long, Double>>> = emptyMap(),
+    /** Stocks whose stored bars were downloaded since only final ones are kept; no others are read. */
+    val verified: Set<String> = emptySet(),
 ) {
     /** This state with [next] as its trades, and whatever closed on the way added to [realised]. */
     fun withTrades(next: List<PaperTrade>): AutoState {
@@ -121,8 +127,10 @@ data class AutoState(
         asked?.let {
             line("asked", it.day, *it.symbols.sorted().toTypedArray())
             line("unanswered", *it.unanswered.sorted().toTypedArray())
+            line("wait", it.failures, it.nextAt)
         }
         factors.entries.sortedBy { it.key }.forEach { f -> line("factor", f.key, *f.value.flatMap { listOf(it.first, it.second) }.toTypedArray()) }
+        line("verified", *verified.sorted().toTypedArray())
         line("realised", realised)
         line("trades", trades.size)
         days.forEach { line("day", it.day, it.value, it.invested, it.index) }
@@ -210,8 +218,13 @@ data class AutoState(
                 log = all("log").map { it[0].toLong() to it[1] },
                 job = all("job").firstOrNull()?.let { j -> LearnJob(j[0].toLong(), j[1].toLong(), j.drop(2).filter { it.isNotEmpty() }) },
                 asked = all("asked").firstOrNull()?.let { a ->
-                    Asked(a[0].toLong(), a.drop(1).filter { it.isNotEmpty() }.toSet(), all("unanswered").firstOrNull().orEmpty().filter { it.isNotEmpty() }.toSet())
+                    val wait = all("wait").firstOrNull()
+                    Asked(
+                        a[0].toLong(), a.drop(1).filter { it.isNotEmpty() }.toSet(), all("unanswered").firstOrNull().orEmpty().filter { it.isNotEmpty() }.toSet(),
+                        wait?.get(0)?.toInt() ?: 0, wait?.get(1)?.toLong() ?: 0,
+                    )
                 },
+                verified = all("verified").firstOrNull().orEmpty().filter { it.isNotEmpty() }.toSet(),
                 factors = all("factor").associate { f -> f[0] to f.drop(1).chunked(2) { it[0].toLong() to finite(it[1]).also { n -> require(n > 0) } } },
             )
         }.getOrNull()

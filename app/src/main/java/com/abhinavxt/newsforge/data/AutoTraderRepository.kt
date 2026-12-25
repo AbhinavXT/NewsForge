@@ -49,18 +49,19 @@ class AutoTraderRepository(
     private val learnLock = Mutex()
     private var undo: String? = null
 
-    private val pageState = MutableStateFlow(AutoPageState(null))
+    /** Nothing is read until [tick] or an action, both off the main thread. */
+    private val pageState = MutableStateFlow(AutoPageState(null, loading = true))
     val page: StateFlow<AutoPageState> = pageState.asStateFlow()
-
-    init {
-        publish()
-    }
 
     /** Whether a trader has been started here and can still be read. */
     val started: Boolean get() = load()?.second != null
 
     /** Works through the finished sessions, then starts a learning if one is due. */
-    suspend fun tick(): Unit = withContext(Dispatchers.Default) { work(fetch = true) }
+    suspend fun tick(): Unit = withContext(Dispatchers.Default) {
+        // What is saved shows before any request is made.
+        publish()
+        work(fetch = true)
+    }
 
     suspend fun start(settings: AutoSettings): Unit = withContext(Dispatchers.Default) {
         settings.problem()?.let { return@withContext say(it) }
@@ -160,6 +161,7 @@ class AutoTraderRepository(
             store.write(raw)
             undo = null
         }
+        say(null)
         publish()
         return 1
     }
@@ -189,10 +191,7 @@ class AutoTraderRepository(
             cache.listFiles()?.filter { it.name != dir.name }?.forEach { it.deleteRecursively() }
 
             // 1. Each stock's prices, cut at the session fixed when this learning began and kept as they were.
-            // Counted from the first try on this phone, not the job's start: a restored job has tried nothing here.
-            val began = File(dir, "began")
-            if (!began.exists()) save(began, clock().toString())
-            val old = clock() - (began.readText().toLongOrNull() ?: clock()) > GIVE_UP_MS
+            var answered = false
             val missing = job.symbols.filterNot { bars(dir, it).exists() }.sortedBy { triedAt(dir, it) }
             for (symbol in missing) {
                 currentCoroutineContext().ensureActive()
@@ -202,9 +201,11 @@ class AutoTraderRepository(
                     if (!sources.hasHistory && asked >= STOCKS_A_RUN) break
                     asked++
                     val got = attempt { sources.longBars(symbol, job.through) }.orEmpty()
+                    read = sources.storedLong(symbol, job.through)
+                    if (read != null) answered = true
                     // A history that stops short may be a failed download, so it is only taken after days of trying.
-                    read = sources.storedLong(symbol, job.through) ?: got.takeIf {
-                        old && (it.isNotEmpty() || job.symbols.any { other -> bars(dir, other).length() > 0 })
+                    else if (givenUp(dir, symbol, reachable = answered || !attempt { sources.nifty() }.isNullOrEmpty())) {
+                        read = got.takeIf { it.isNotEmpty() || job.symbols.any { other -> bars(dir, other).length() > 0 } }
                     }
                 }
                 if (read == null) {
@@ -212,8 +213,9 @@ class AutoTraderRepository(
                     continue
                 }
                 val upTo = read.filter { ScanDigest.dayOf(it.openTimeMillis) <= job.through }
+                // Kept before the file is saved, so a stock that has a file has had its stored bars replaced.
+                if (upTo.isNotEmpty()) sources.keep(symbol, upTo.takeLast(KEPT_BARS))
                 save(bars(dir, symbol), StrategyRepository.encode(upTo))
-                if (upTo.isNotEmpty()) attempt { sources.keep(symbol, upTo.takeLast(KEPT_BARS)) }
                 publish()
             }
             if (job.symbols.any { !bars(dir, it).exists() }) return false
@@ -258,7 +260,7 @@ class AutoTraderRepository(
                 write(
                     current.copy(
                         report = report, picks = picks, symbols = job.symbols, job = null, lastSession = through,
-                        asked = null, log = current.log + (through to said),
+                        asked = null, verified = current.verified + series.keys, log = current.log + (through to said),
                     ),
                 )
                 dir.deleteRecursively()
@@ -301,8 +303,11 @@ class AutoTraderRepository(
     private suspend fun advance(state: AutoState, due: Long, fetch: Boolean): AutoState {
         val held = state.trades.filter { it.open }.map { it.symbol }.distinct()
         val all = (state.symbols + held).distinct()
+        var verified = state.verified
+        // Bars stored before only final ones were kept may be half formed, so a stock is read once
+        // it has been downloaded again.
         suspend fun read(factors: Map<String, List<Pair<Long, Double>>>): Market? = attempt { sources.bars(all) }?.let { raw ->
-            Market(raw.mapValues { (symbol, bars) ->
+            Market(raw.filterKeys { it in verified }.mapValues { (symbol, bars) ->
                 AutoRun.restate(bars.filter { ScanDigest.dayOf(it.openTimeMillis) <= due }, factors[symbol].orEmpty())
             })
         }
@@ -314,13 +319,24 @@ class AutoTraderRepository(
         if (fetch && lacking(market).isNotEmpty()) {
             state.settings.list.index?.let { index -> attempt { sources.indexSession(index, due) } }
             market = read(state.factors) ?: return state
-            // Those never asked first, then those that did not answer.
-            val wanted = lacking(market).filter { it !in asked.symbols || it in asked.unanswered }.sortedBy { it in asked.symbols }
-            for (symbol in if (sources.hasHistory) wanted else wanted.take(STOCKS_A_SYNC)) {
-                val answered = attempt { sources.topUp(symbol) } == true
-                asked = asked.copy(symbols = asked.symbols + symbol, unanswered = if (answered) asked.unanswered - symbol else asked.unanswered + symbol)
+            // Those never asked first. One that answered may still lack the bar, published late, so it is asked again.
+            val wanted = lacking(market).sortedBy { it in asked.symbols }
+            if (wanted.isNotEmpty() && clock() >= asked.nextAt) {
+                val tried = ArrayList<String>()
+                for (symbol in wanted) {
+                    // Looked at each time: the login can end part way through.
+                    if (!sources.hasHistory && tried.size >= STOCKS_A_SYNC) break
+                    tried += symbol
+                    val answered = attempt { sources.topUp(symbol, full = symbol !in verified) } == true
+                    if (answered) verified = verified + symbol
+                    asked = asked.copy(symbols = asked.symbols + symbol, unanswered = if (answered) asked.unanswered - symbol else asked.unanswered + symbol)
+                }
+                market = read(state.factors) ?: return state
+                val still = lacking(market).toSet()
+                val failures = if (tried.all { it in still }) asked.failures + 1 else 0
+                val wait = if (failures == 0) 0L else minOf(FIRST_WAIT_MS shl minOf(failures - 1, 10), LONGEST_WAIT_MS)
+                asked = asked.copy(failures = failures, nextAt = if (failures == 0) 0 else clock() + wait)
             }
-            market = read(state.factors) ?: return state
         }
         var ready = AutoRun.readyThrough(market, state.symbols, held, state.lastSession, due, asked.symbols, asked.unanswered)
 
@@ -346,7 +362,7 @@ class AutoTraderRepository(
         }
         if (changed) market = read(factors) ?: return state
 
-        val kept = state.copy(asked = asked.takeIf { it.symbols.isNotEmpty() }, factors = factors)
+        val kept = state.copy(asked = asked.takeIf { it.symbols.isNotEmpty() }, factors = factors, verified = verified)
         return if (ready > state.lastSession) AutoTrader.catchUp(kept, market, ready) else kept
     }
 
@@ -454,6 +470,20 @@ class AutoTraderRepository(
     private fun name(symbol: String) = symbol.filter { it.isLetterOrDigit() || it in "&-" }
     private fun bars(dir: File, symbol: String) = File(dir, "${name(symbol)}.csv")
     private fun unit(dir: File, strategy: Strategy) = File(dir, "${strategy.name}.unit")
+    /**
+     * Records a try that brought no history, and says whether enough have. Only a day on which
+     * other prices did arrive counts, so a stretch offline uses up none of the allowance.
+     */
+    private fun givenUp(dir: File, symbol: String, reachable: Boolean): Boolean {
+        val file = File(dir, "${name(symbol)}.failed")
+        var tries = if (file.exists()) file.readLines().mapNotNull(String::toLongOrNull) else emptyList()
+        if (reachable && tries.none { ScanDigest.dayOf(it) == ScanDigest.dayOf(clock()) }) {
+            tries = tries + clock()
+            save(file, tries.joinToString("\n"))
+        }
+        return reachable && tries.size >= TRIES_BEFORE_GIVING_UP && clock() - tries.first() >= GIVE_UP_MS
+    }
+
     private fun triedAt(dir: File, symbol: String) =
         File(dir, "${name(symbol)}.tried").takeIf { it.exists() }?.readText()?.toLongOrNull() ?: 0L
 
@@ -471,6 +501,9 @@ class AutoTraderRepository(
         /** As [CandleRepository.warm] spends on a sync. */
         const val STOCKS_A_SYNC = 4
         const val GIVE_UP_MS = 3L * 24 * 60 * 60 * 1000
+        const val TRIES_BEFORE_GIVING_UP = 3
+        const val FIRST_WAIT_MS = 15L * 60 * 1000
+        const val LONGEST_WAIT_MS = 4L * 60 * 60 * 1000
         /** About two years. */
         const val KEPT_BARS = 500
         const val SMALL_BONUS_FALL = 0.08

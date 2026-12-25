@@ -7,13 +7,10 @@ import com.abhinavxt.newsforge.core.scan.ScanDigest
 import com.abhinavxt.newsforge.core.strategy.Exits
 import com.abhinavxt.newsforge.core.strategy.Strategy
 import java.time.LocalDate
-import java.time.ZonedDateTime
 import kotlin.math.abs
 
 /** The rules for running the live trader: which sessions are finished, when to wait, and what can be reused. */
 object AutoRun {
-    /** A session is finished this long after the close, once closing prices have settled. */
-    private const val AFTER_CLOSE_MS = 30L * 60 * 1000
     /** Sessions a day waits for a missing price before going on without it. */
     const val WAIT_SESSIONS = 2
     /** The engine closes a held stock after this many sessions without a bar. */
@@ -22,13 +19,7 @@ object AutoRun {
     private const val GIVEN_UP_AFTER = 40
 
     /** The latest finished session (epoch day) by the calendar. */
-    fun lastFinished(nowMillis: Long): Long {
-        var day = LocalDate.ofEpochDay(ScanDigest.dayOf(nowMillis))
-        fun finished(d: LocalDate) = MarketClock.isTradingDay(d) &&
-            ZonedDateTime.of(d, MarketClock.CLOSE_TIME, MarketClock.ZONE).toInstant().toEpochMilli() + AFTER_CLOSE_MS <= nowMillis
-        while (!finished(day)) day = day.minusDays(1)
-        return day.toEpochDay()
-    }
+    fun lastFinished(nowMillis: Long): Long = MarketClock.lastFinal(nowMillis).first.toEpochDay()
 
     /** Trading days after [after] up to and including [through]. */
     fun tradingDays(after: Long, through: Long): List<Long> =
@@ -52,7 +43,8 @@ object AutoRun {
                 if (lacking.any { it !in asked }) break
                 if (tradingDays(day, due).size < WAIT_SESSIONS) break
                 val failing = heldLacking.any { symbol ->
-                    val last = market.lastBarDay(symbol, day) ?: return@any false
+                    // With no bars at all, count from the last session worked through.
+                    val last = market.lastBarDay(symbol, day) ?: after
                     symbol in unanswered && market.sessionsSince(last, day) >= STOPPED_AFTER && tradingDays(last, due).size < GIVEN_UP_AFTER
                 }
                 if (failing) break

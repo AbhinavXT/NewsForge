@@ -152,7 +152,9 @@ fun AutoTraderScreen(page: AutoPageState, actions: AutoActions, onOpenSymbol: (S
                 }
             }
             page.problem?.let { problem -> item(key = "problem") { Card { Text(problem, style = MaterialTheme.typography.bodySmall) } } }
-            if (state == null) {
+            if (page.loading) {
+                item(key = "loading") { Note("Reading the saved trader…") }
+            } else if (state == null) {
                 if (page.canUndo) item(key = "undo") {
                     Card {
                         Text("Auto trader reset.", style = MaterialTheme.typography.bodySmall)

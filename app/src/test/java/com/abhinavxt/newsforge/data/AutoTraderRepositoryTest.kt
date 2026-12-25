@@ -73,7 +73,12 @@ class AutoTraderRepositoryTest {
         var starts = 0
         val stored = HashSet<String>()
         val notes = LinkedHashMap<String, DeskNotice>()
-        override val hasHistory = false
+        override var hasHistory = false
+        var online = true
+        var topUps = 0
+        /** Stocks whose history never comes, and what a top-up does to the login. */
+        val failing = HashSet<String>()
+        var loginEnds = false
         override suspend fun symbols(list: StockList) = listed
         override suspend fun bars(symbols: Collection<String>): Map<String, List<Candle>> {
             delay(1)
@@ -81,16 +86,24 @@ class AutoTraderRepositoryTest {
             return symbols.mapNotNull { s -> all[s]?.let { bars -> s to bars.filter { ScanDigest.dayOf(it.openTimeMillis) <= today } } }.toMap()
         }
         override suspend fun indexSession(index: String, day: Long) = Unit
-        override suspend fun topUp(symbol: String) = false
+        override suspend fun topUp(symbol: String, full: Boolean): Boolean {
+            topUps++
+            if (loginEnds) hasHistory = false
+            return false
+        }
         override fun storedLong(symbol: String, upTo: Long) = all[symbol]?.takeIf { symbol in stored }
+
         override suspend fun longBars(symbol: String, upTo: Long): List<Candle> {
             longReads++
+            if (loginEnds) hasHistory = false
+            if (!online || symbol in failing) return emptyList()
             stored += symbol
             return all.getValue(symbol)
         }
         override suspend fun keep(symbol: String, bars: List<Candle>) = Unit
         override suspend fun nifty(): Map<LocalDate, Double> {
             onNifty()
+            if (!online) return emptyMap()
             return days.associate { LocalDate.ofEpochDay(it) to 1000.0 }
         }
         override suspend fun shareFactors(symbol: String, from: LocalDate) = emptyList<Pair<LocalDate, Double>>()
@@ -110,7 +123,7 @@ class AutoTraderRepositoryTest {
         val rule = Watched(Strategy.PRICE_SMA, listOf(10.0))
         val pick = Judged(rule, null, null)
         return AutoState.start(AutoSettings(), sources.all.keys.sorted(), after = days[at])
-            .copy(report = LearnReport(days[at], days[300], listOf(pick), 1), picks = listOf(pick))
+            .copy(report = LearnReport(days[at], days[300], listOf(pick), 1), picks = listOf(pick), verified = sources.all.keys.toSet())
             .encode()
     }
 
@@ -255,11 +268,14 @@ class AutoTraderRepositoryTest {
         val sources = Sources(2)
         val store = Store("auto=1\nmoney=12")
         val repo = repo(store, sources)
+        assertTrue("nothing is read on the thread that builds it", repo.page.value.loading)
         repo.tick()
         repo.setPaused(true)
         assertEquals("auto=1\nmoney=12", store.text)
         assertEquals(listOf("auto=1\nmoney=12"), store.aside)
         assertTrue(repo.page.value.problem!!.contains("damaged"))
+        assertEquals(1, repo.restore(trading(sources, 600)))
+        assertNull(repo.page.value.problem)
     }
 
     @Test
@@ -287,6 +303,61 @@ class AutoTraderRepositoryTest {
         assertEquals(0, repo(fresh, sources).restore("junk"))
         assertEquals(1, repo(fresh, sources).restore(backup))
         assertEquals(backup, fresh.text)
+    }
+
+    @Test
+    fun fourDaysOfflineDoNotUseUpALearningsAllowance() = runBlocking {
+        val sources = Sources(4)
+        sources.failing += "S1"
+        val repo = learning(sources, Store())
+        suspend fun runOn(day: Int) {
+            sources.now = evening(days[day])
+            repo.learnSome(Long.MAX_VALUE)
+        }
+        repeat(3) { runOn(699) }
+        sources.online = false
+        for (day in 700..703) runOn(day)
+        sources.online = true
+        runOn(704)
+        assertEquals("two days of real tries, however long ago the first", 3, repo.page.value.learning!!.stocksRead)
+        runOn(705)
+        assertNull("the third gives it up and the learning ends", repo.page.value.learning)
+    }
+
+    @Test
+    fun aLoginLostOnTheFirstOfFiftyStocksDoesNotSendTheRestToNse() = runBlocking {
+        val sources = Sources(50)
+        val learner = Sources(50).apply { hasHistory = true; loginEnds = true }
+        learning(learner, Store()).learnSome(Long.MAX_VALUE)
+        assertEquals(2, learner.longReads)
+        sources.hasHistory = true
+        sources.loginEnds = true
+        val store = Store(trading(sources, 600))
+        sources.now = evening(days[700 - 1])
+        // Its bars end before the latest session, so every stock is wanted.
+        val behind = object : AutoSources by sources {
+            override suspend fun bars(symbols: Collection<String>) =
+                sources.bars(symbols).mapValues { (_, bars) -> bars.filter { ScanDigest.dayOf(it.openTimeMillis) <= days[600] } }
+        }
+        AutoTraderRepository(store, behind, folder.root.resolve("e"), clock = { sources.now }).tick()
+        assertEquals(4, sources.topUps)
+    }
+
+    @Test
+    fun theWaitBetweenTriesGrowsAndStartsAgainWithANewSession() = runBlocking {
+        val sources = Sources(8, length = 601)
+        val store = Store(trading(sources, 600))
+        val repo = repo(store, sources)
+        val start = evening(days[601])
+        for (sync in 0 until 32) {
+            sources.now = start + sync * 15 * 60_000L
+            repo.tick()
+        }
+        // Syncs 0, 1, 3, 7, 15 and 31: 15 minutes, doubling, up to four hours.
+        assertEquals(6 * 4, sources.topUps)
+        sources.now = evening(days[602])
+        repo.tick()
+        assertEquals(7 * 4, sources.topUps)
     }
 
     /** Not a phone, but it says whether fifty stocks over five years is near any limit. */

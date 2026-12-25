@@ -3,6 +3,7 @@ package com.abhinavxt.newsforge.data
 import android.content.Context
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.quote.askedRecently
+import com.abhinavxt.newsforge.core.quote.historyCurrent
 import com.abhinavxt.newsforge.core.quote.replacesHistory
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.scan.ScanDigest
@@ -14,7 +15,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.time.Instant
 
 /** Five years of prices for backtests, and the strategies whose changes of mind the reader wants to hear about. */
 class StrategyRepository(
@@ -37,15 +37,17 @@ class StrategyRepository(
         val key = key(symbol)
         val file = File(folder, "$key.csv")
         val held = held(file)
-        if (held.isNotEmpty() && file.lastModified() >= MarketClock.lastCloseMillis(clock())) return@withContext finished(held)
+        // By the last bar, not the file's age: the exchange may not have published today's yet.
+        if (held.isNotEmpty() && historyCurrent(held.last().openTimeMillis, file.lastModified(), clock())) return@withContext finished(held)
         // An answer that was not kept leaves the file old, so without this every call would ask again.
         if (held.isNotEmpty() && askedRecently(askedAt[key] ?: 0L, clock(), ASK_GAP_MS)) return@withContext finished(held)
-        val fresh = broker(key, BROKER_DAYS) ?: market.history(key, LONG_BARS).orEmpty()
+        val fresh = finished(broker(key, BROKER_DAYS) ?: market.history(key, LONG_BARS).orEmpty())
         askedAt[key] = clock()
-        if (!replacesHistory(held, fresh)) return@withContext finished(held.ifEmpty { candles.dailyBars(key) })
+        // A caller asking for a session is owed downloaded history or nothing, not the chart's bars.
+        if (!replacesHistory(held, fresh)) return@withContext finished(held.ifEmpty { if (upTo == null) candles.dailyBars(key) else emptyList() })
         folder.mkdirs()
         runCatching { file.writeText(encode(fresh)) }
-        finished(fresh)
+        fresh
     }
 
     /** The stored history when it reaches the session [upTo] (epoch day); asks nothing of anyone. */
@@ -54,17 +56,14 @@ class StrategyRepository(
 
     private fun key(symbol: String) = symbol.trim().uppercase().filter { it.isLetterOrDigit() || it in "&-" }
 
-    private fun held(file: File) = if (file.exists()) runCatching { decode(file.readText()) }.getOrDefault(emptyList()) else emptyList()
+    /** What the file holds, less a last bar that was still forming when it was written. */
+    private fun held(file: File) = if (!file.exists()) emptyList() else
+        runCatching { decode(file.readText()).filter { MarketClock.isFinalDaily(it.openTimeMillis, file.lastModified()) } }.getOrDefault(emptyList())
 
     private val askedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
-    /** Without today's bar until the close: a strategy decides at the close, not in the middle of the day. */
-    fun finished(bars: List<Candle>): List<Candle> {
-        val now = clock()
-        val today = Instant.ofEpochMilli(now).atZone(MarketClock.ZONE)
-        val open = today.toLocalTime() < MarketClock.CLOSE_TIME
-        return if (open && bars.lastOrNull()?.let { Instant.ofEpochMilli(it.openTimeMillis).atZone(MarketClock.ZONE).toLocalDate() } == today.toLocalDate()) bars.dropLast(1) else bars
-    }
+    /** Without a day's bar until it is final: a strategy decides at the close, not in the middle of the day. */
+    fun finished(bars: List<Candle>): List<Candle> = bars.dropLastWhile { !MarketClock.isFinalDaily(it.openTimeMillis, clock()) }
 
     fun toggle(w: Watched) {
         val next = if (w in state.value) state.value - w else (state.value + w).takeLast(MAX_WATCHED)

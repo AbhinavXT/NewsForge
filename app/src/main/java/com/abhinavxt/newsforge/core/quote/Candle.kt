@@ -66,3 +66,17 @@ fun replacesHistory(held: List<Candle>, fresh: List<Candle>): Boolean {
 /** Whether a history asked for at [askedAt] need not be asked for again: within [gapMillis], and no session has closed since. */
 fun askedRecently(askedAt: Long, nowMillis: Long, gapMillis: Long): Boolean =
     nowMillis - askedAt < gapMillis && askedAt >= com.abhinavxt.newsforge.core.rank.MarketClock.lastCloseMillis(nowMillis)
+
+/** By this long after a session's bar became final, an exchange or broker that has it has published it. */
+private const val PUBLISHED_BY_MS = 6L * 60 * 60 * 1000
+
+/**
+ * Whether a stored daily history, whose last bar opens at [lastBarAt] and which was written at
+ * [writtenAt], has nothing new to fetch: it reaches the last final session, or was read so long
+ * after it that the stock evidently did not trade.
+ */
+fun historyCurrent(lastBarAt: Long, writtenAt: Long, nowMillis: Long): Boolean {
+    val (day, finalAt) = com.abhinavxt.newsforge.core.rank.MarketClock.lastFinal(nowMillis)
+    val last = java.time.Instant.ofEpochMilli(lastBarAt).atZone(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE).toLocalDate()
+    return last >= day || writtenAt >= finalAt + PUBLISHED_BY_MS
+}
