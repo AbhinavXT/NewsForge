@@ -34,12 +34,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -76,6 +74,7 @@ import com.abhinavxt.newsforge.ui.chart.ResearchSkeleton
 import com.abhinavxt.newsforge.ui.chart.VolumePane
 import com.abhinavxt.newsforge.ui.chart.formatPrice
 import com.abhinavxt.newsforge.ui.chart.formatVolume
+import com.abhinavxt.newsforge.ui.components.NfBottomSheet
 import com.abhinavxt.newsforge.ui.components.ChipStrip
 import com.abhinavxt.newsforge.ui.components.Delta
 import com.abhinavxt.newsforge.ui.components.EmptyState
@@ -334,7 +333,7 @@ fun SymbolScreen(
             }
         }
     }
-    if (alertsOpen) ModalBottomSheet(onDismissRequest = { alertsOpen = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    if (alertsOpen) NfBottomSheet(onDismiss = { alertsOpen = false }) {
         LazyColumn(Modifier.fillMaxWidth().imePadding(), contentPadding = PaddingValues(bottom = 24.dp)) {
             // Only while followed: the level decides how the watchlist treats a company,
             // and for one that is not on it there is nothing to decide.

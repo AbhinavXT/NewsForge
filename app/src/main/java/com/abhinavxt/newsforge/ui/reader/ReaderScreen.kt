@@ -32,10 +32,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -76,6 +74,7 @@ import com.abhinavxt.newsforge.data.ReaderResult
 import com.abhinavxt.newsforge.data.ReadingPosition
 import com.abhinavxt.newsforge.data.db.CoverageRow
 import com.abhinavxt.newsforge.ui.chart.ShimmerBlock
+import com.abhinavxt.newsforge.ui.components.NfBottomSheet
 import com.abhinavxt.newsforge.ui.components.EmptyState
 import com.abhinavxt.newsforge.ui.components.GroupCard
 import com.abhinavxt.newsforge.ui.components.GroupDivider
@@ -628,9 +627,8 @@ private fun ReaderSettingsSheet(
     onChange: (ReaderSettings) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    NfBottomSheet(
+        onDismiss = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
         Column(

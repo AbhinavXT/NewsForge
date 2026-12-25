@@ -67,7 +67,7 @@ enum class Tool(val group: ToolGroup, val title: String, val blurb: String, @Dra
     INSIDERS(ToolGroup.RESEARCH, "Insiders & actions", "Promoter trades, big-holder filings, pledges, dividends and splits", R.drawable.ic_research),
     SCORE_CHECK(ToolGroup.RESEARCH, "Score check", "How each score band actually did 5 and 20 sessions later", R.drawable.ic_check),
     BACKTEST(ToolGroup.RESEARCH, "Backtest the score", "Two years replayed: did high scores beat low ones, which pillars worked, and tuned weights", R.drawable.ic_chart),
-    LEARN(ToolGroup.RESEARCH, "What moves a stock", "Alignment, order blocks, open interest, news, results, owners: how each works", R.drawable.ic_bookmark),
+    LEARN(ToolGroup.RESEARCH, "Learn the market", "Glossary of every term, from RSI, MACD and P/E to EBIT, options and IPOs, and what moves a stock", R.drawable.ic_bookmark),
 }
 
 @Composable

@@ -1,15 +1,36 @@
 package com.abhinavxt.newsforge.ui.learn
 
-/** One ratio or idea: what it says, how it is worked out, and where it misleads. */
+/** One ratio, tool or word: what it says, how it is worked out, and where it misleads. A blank part is not shown. */
 data class Term(
     val group: String, val name: String, val short: String, val formula: String, val meaning: String,
-    val why: String, val drivers: String, val rule: String, val caveat: String,
+    val why: String = "", val drivers: String = "", val rule: String, val caveat: String,
 )
 
 object Glossary {
-    fun find(query: String): List<Term> = query.trim().let { q -> if (q.isEmpty()) ALL else ALL.filter { t -> listOf(t.name, t.short, t.group, t.meaning).any { it.contains(q, ignoreCase = true) } } }
+    /** Terms holding [query], those called it first: "pe" has to lead with P/E, not every "per". */
+    fun find(query: String): List<Term> {
+        val q = plain(query)
+        if (q.isEmpty()) return ALL
+        return ALL.mapNotNull { term ->
+            val names = listOf(term.name) + term.short.split(',', '·')
+            val rank = when {
+                names.any { plain(it) == q } -> 0
+                names.any { name -> plain(name).startsWith(q) || name.split(' ').any { plain(it).startsWith(q) } } -> 1
+                q.length < MIN_INSIDE -> null
+                names.any { q in plain(it) } || q in plain(term.group) -> 2
+                q in plain(term.meaning) -> 3
+                else -> null
+            }
+            rank?.let { it to term }
+        }.sortedBy { it.first }.map { it.second }
+    }
 
-    val ALL = listOf(
+    private fun plain(text: String) = text.lowercase().filter { it.isLetterOrDigit() }
+
+    /** Shorter than this, a match inside a word is chance. */
+    private const val MIN_INSIDE = 3
+
+    private val RATIOS = listOf(
         Term(
             "Profitability & returns", "Return on Equity", "ROE",
             "ROE = Net Profit / Shareholders’ Equity",
@@ -263,4 +284,8 @@ object Glossary {
             "Moats erode; past persistence doesn’t guarantee future. Test whether the advantage is widening or narrowing.",
         ),
     )
+
+    val ALL: List<Term> = GlossaryMarket.ALL + RATIOS
+
+    val GROUPS: List<String> = ALL.map { it.group }.distinct()
 }

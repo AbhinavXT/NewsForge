@@ -9,7 +9,8 @@ import java.io.File
 class NoOrderCallTest {
     private val sources = File("src/main/java").walk().filter { it.extension == "kt" || it.extension == "java" }.toList()
 
-    private val literal = Regex("\"(?:\\\\.|[^\"\\\\])*\"")
+    /** Possessive, because the plain form recurses once per character and overflows the stack on long text. */
+    private val literal = Regex("\"[^\"\\\\]*+(?:\\\\.[^\"\\\\]*+)*+\"")
     /** An order, trigger or basket path: "orders", "orders/regular", ".../gtt/triggers/1". */
     private val ordering = Regex("(^|/)(orders|gtt|baskets)($|[/?\$])")
     /** These only ask what an order would cost. */
