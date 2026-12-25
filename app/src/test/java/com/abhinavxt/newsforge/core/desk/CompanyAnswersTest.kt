@@ -1,5 +1,7 @@
 package com.abhinavxt.newsforge.core.desk
 
+import com.abhinavxt.newsforge.core.calendar.EventType
+import com.abhinavxt.newsforge.core.calendar.UpcomingEvent
 import com.abhinavxt.newsforge.core.model.Category
 import com.abhinavxt.newsforge.core.model.SourceTier
 import com.abhinavxt.newsforge.core.portfolio.Payout
@@ -106,6 +108,38 @@ class CompanyAnswersTest {
         val text = CompanyAnswers.score("BEL", listOf(kept), listOf(old, newer))
         assertTrue(text.startsWith("BEL buy score 40 of 100: Weak, worked out 4 Dec."))
         assertFalse(text.contains("Trend up"))
+    }
+
+    @Test
+    fun aSameDayOrWeekendMarkWinsAndKeepsReasonsOnlyForTheSameScore() {
+        val friday = StrengthSnapshot("BEL", "2026-12-04", 62, Verdict.FAVOURABLE, emptyMap(), topFor = "Trend up")
+        val sameDay = ScoreMark("BEL", "2026-12-04", 40, Verdict.WEAK, 400.0)
+        val text = CompanyAnswers.score("BEL", listOf(friday), listOf(sameDay))
+        assertEquals("BEL buy score 40 of 100: Weak, worked out 4 Dec.", text)
+        val saturday = sameDay.copy(day = "2026-12-05", score = 62, verdict = Verdict.FAVOURABLE)
+        assertEquals(
+            "BEL buy score 62 of 100: Favourable, worked out 5 Dec.\nFor: Trend up",
+            CompanyAnswers.score("BEL", listOf(friday), listOf(saturday)),
+        )
+    }
+
+    @Test
+    fun peSaysWhyThereIsNoRange() {
+        val years = mapOf("Mar 2023" to 1.0, "Mar 2024" to 1.0, "Mar 2025" to 1.0)
+        fun accounts(pe: Double?, eps: Map<String, Double>) = bare.copy(pe = pe, statements = mapOf("Net Profit" to eps, "EPS in Rs" to eps))
+        val losses = "No P/E history for BEL: it has made losses, or its earnings are not on Screener's page."
+        assertEquals(losses, CompanyAnswers.pe("BEL", accounts(null, years), null, true))
+        assertEquals(losses, CompanyAnswers.pe("BEL", accounts(10.0, years.mapValues { -1.0 }), null, true))
+        assertTrue(CompanyAnswers.pe("BEL", accounts(10.0, years), null, false).startsWith("No past prices"))
+        assertTrue(CompanyAnswers.pe("BEL", accounts(10.0, years), null, true).startsWith("Not enough history"))
+    }
+
+    @Test
+    fun listsSayTheyCoverTheReadersOwnStocks() {
+        val event = UpcomingEvent("1", "BEL", EventType.RESULTS, "Results", 0L, "f")
+        assertTrue(CompanyAnswers.upcoming(EventType.RESULTS, listOf(event)).startsWith("Results coming up for your followed and held stocks:"))
+        assertTrue(CompanyAnswers.upcoming(EventType.DIVIDEND, listOf(event)).startsWith("Dividends coming up for your followed and held stocks:"))
+        assertTrue(CompanyAnswers.reported(listOf(Triple("BEL", 0L, "Q2"))).startsWith("Reported in the last three days by your followed and held stocks:"))
     }
 
     @Test

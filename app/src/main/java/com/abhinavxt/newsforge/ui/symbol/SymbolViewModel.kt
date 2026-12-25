@@ -33,7 +33,6 @@ import com.abhinavxt.newsforge.data.PriceHistoryRepository
 import com.abhinavxt.newsforge.data.QuoteRepository
 import com.abhinavxt.newsforge.data.VolumeHistoryRepository
 import com.abhinavxt.newsforge.data.brokerTargets
-import com.abhinavxt.newsforge.data.model.ScoredArticle
 import com.abhinavxt.newsforge.ui.chart.ChartRange
 import com.abhinavxt.newsforge.ui.feed.PriceBook
 import kotlinx.coroutines.CancellationException

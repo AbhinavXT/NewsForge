@@ -1,6 +1,7 @@
 package com.abhinavxt.newsforge.core.desk
 
 import com.abhinavxt.newsforge.core.assist.AskContext
+import com.abhinavxt.newsforge.core.calendar.EventType
 import com.abhinavxt.newsforge.core.calendar.UpcomingEvent
 import com.abhinavxt.newsforge.core.portfolio.Dividends
 import com.abhinavxt.newsforge.core.portfolio.ShareEvents
@@ -108,16 +109,19 @@ object CompanyAnswers {
         ).joinToString("\n")
     }
 
-    /** [events] of one kind, already narrowed to the reader's stocks, soonest first. */
-    fun upcoming(title: String, events: List<UpcomingEvent>, none: String): String =
-        if (events.isEmpty()) none else (listOf(title) + more(events.map { "${day(it.dateMillis)}: ${it.symbol}" })).joinToString("\n")
+    /** [events] of [type] (results or dividends), already narrowed to the reader's stocks, soonest first. */
+    fun upcoming(type: EventType, events: List<UpcomingEvent>): String {
+        val (title, kind) = if (type == EventType.RESULTS) "Results" to "results" else "Dividends" to "dividend"
+        if (events.isEmpty()) return "No $kind date is known for the stocks you follow or hold."
+        return (listOf("$title coming up for your followed and held stocks:") + more(events.map { "${day(it.dateMillis)}: ${it.symbol}" })).joinToString("\n")
+    }
 
     /** [reports] are symbol, time and headline, newest first. */
     fun reported(reports: List<Triple<String, Long, String>>): String =
         if (reports.isEmpty()) {
             "No results from your stocks in the last three days' stories on the phone."
         } else {
-            (listOf("Reported in the last three days:") + more(reports.map { (s, at, title) -> "$s, ${day(at)}: $title" })).joinToString("\n")
+            (listOf("Reported in the last three days by your followed and held stocks:") + more(reports.map { (s, at, title) -> "$s, ${day(at)}: $title" })).joinToString("\n")
         }
 
     /** [price] is the newest one, with where it came from. */
@@ -137,8 +141,18 @@ object CompanyAnswers {
             ).joinToString("\n")
     }
 
-    fun pe(symbol: String, f: Fundamentals, range: PeRange?): String {
-        if (range == null) return "Not enough history to compare $symbol's P/E with its past."
+    /** [priced] is false when no daily prices could be had. */
+    fun pe(symbol: String, f: Fundamentals, range: PeRange?, priced: Boolean): String {
+        if (range == null) {
+            val years = f.yearly("EPS in Rs").values
+            return when {
+                // Three years with a profit are what a range needs.
+                (f.pe ?: 0.0) <= 0 || years.isEmpty() || years.size >= 3 && years.count { it > 0 } < 3 ->
+                    "No P/E history for $symbol: it has made losses, or its earnings are not on Screener's page."
+                !priced -> "No past prices for $symbol came back from Zerodha or NSE, and none are kept on the phone."
+                else -> "Not enough history to compare $symbol's P/E with its past."
+            }
+        }
         return listOf(
             "$symbol P/E ${num(range.now)}: ${range.read}.",
             "Over ${range.years} years: low ${num(range.low)}, middle ${num(range.median)}, high ${num(range.high)}.",
@@ -230,16 +244,24 @@ object CompanyAnswers {
 
     /**
      * The newest of the stored [snapshots] and ledger [marks]; nothing is worked out here.
-     * Only a snapshot keeps its reasons, so they are shown when it is the newest.
+     * A mark from the snapshot's day or later wins: the sweep after the close writes one over the day's,
+     * and a weekend sweep dates its mark after the session its snapshot is for.
+     * Only a snapshot keeps reasons, so they are shown when its score is the one shown.
+     *
+     * shortcut: neither records a time, so on a day the market sweep writes no mark, a page opened before it
+     * still wins; needs a timestamp on the snapshot to settle.
      */
     fun score(symbol: String, snapshots: List<StrengthSnapshot>, marks: List<ScoreMark>): String {
-        val snapshot = snapshots.filter { it.symbol == symbol }.maxByOrNull { it.day }
-        val mark = marks.maxByOrNull { it.day }?.takeIf { snapshot == null || it.day > snapshot.day }
+        val own = snapshots.filter { it.symbol == symbol }
+        val newest = own.maxOfOrNull { it.day }
+        val mark = marks.maxByOrNull { it.day }?.takeIf { newest == null || it.day >= newest }
+        val latest = own.filter { it.day == newest }
+        val snapshot = latest.firstOrNull { it.score == mark?.score } ?: latest.firstOrNull()
         val (score, verdict, on) = mark?.let { Triple(it.score, it.verdict, it.day) }
             ?: snapshot?.let { Triple(it.score, it.verdict, it.day) }
             ?: return "$symbol has not been scored yet. Open its page to score it."
         val earlier = marks.filter { it.day < on }.maxByOrNull { it.day }
-        val reasons = snapshot?.takeIf { mark == null }
+        val reasons = snapshot?.takeIf { it.score == score }
         return listOfNotNull(
             "$symbol buy score $score of 100: ${verdict.label}, worked out ${day(LocalDate.parse(on))}.",
             reasons?.topFor?.let { "For: $it" },

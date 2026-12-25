@@ -66,7 +66,7 @@ class CompanyCommands(private val app: AppContainer) {
     private suspend fun results(line: DeskLine.Run): DeskReply {
         val word = line.args.firstOrNull()
         val now = System.currentTimeMillis()
-        if (word == null) return upcoming(EventType.RESULTS, "Results coming up:", "No results date is known for the stocks you follow or hold.")
+        if (word == null) return upcoming(EventType.RESULTS)
         if (word.equals("latest", ignoreCase = true)) {
             val mine = mine()
             val reports = app.repository.stories(mine.toList()).first()
@@ -89,16 +89,16 @@ class CompanyCommands(private val app: AppContainer) {
     private suspend fun mine(): Set<String> =
         lookup.mine().ifEmpty { throw DeskProblem("You follow and hold no stocks yet.") }
 
-    private suspend fun upcoming(type: EventType, title: String, none: String): DeskReply {
+    private suspend fun upcoming(type: EventType): DeskReply {
         val mine = mine()
         val events = app.repository.upcomingEvents().first()
             .filter { it.type == type && it.symbol in mine }.sortedBy { it.dateMillis }
-        return say(CompanyAnswers.upcoming(title, events, none), events.map { it.symbol })
+        return say(CompanyAnswers.upcoming(type, events), events.map { it.symbol })
     }
 
     private suspend fun dividends(line: DeskLine.Run): DeskReply {
         if (line.args.isEmpty()) {
-            return upcoming(EventType.DIVIDEND, "Dividends coming up:", "No dividend date is known for the stocks you follow or hold.")
+            return upcoming(EventType.DIVIDEND)
         }
         val s = symbol(line)
         val today = Instant.ofEpochMilli(System.currentTimeMillis()).atZone(MarketClock.ZONE).toLocalDate()
@@ -110,8 +110,9 @@ class CompanyCommands(private val app: AppContainer) {
     private suspend fun pe(line: DeskLine.Run): DeskReply {
         val s = symbol(line)
         val f = fundamentals(s)
-        val range = Valuations.peRange(f, Valuations.monthEnds(app.strategyRepository.longBars(s)))
-        return say(CompanyAnswers.pe(s, f, range), listOf(s))
+        val bars = app.strategyRepository.longBars(s)
+        val range = Valuations.peRange(f, Valuations.monthEnds(bars))
+        return say(CompanyAnswers.pe(s, f, range, bars.isNotEmpty()), listOf(s))
     }
 
     private suspend fun segments(line: DeskLine.Run): DeskReply {
