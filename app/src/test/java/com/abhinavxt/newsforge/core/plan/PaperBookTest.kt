@@ -519,4 +519,23 @@ class PaperBookTest {
         assertEquals(80.0, read.single().entry, 1e-9)
         assertEquals(PaperBook.UNREAD_NOTE, read.single().note)
     }
+
+    @Test
+    fun aLimitOrderWaitsPastItsFirstSession() {
+        val limit = order.copy(entry = 98.0, limit = 98.0)
+        fun at(days: Int, low: Double) = mapOf("INFY" to quote(99.0, low, 100.0, later(days)).copy(dayOpen = 99.0))
+        // Not reached on the 25th, looked at again after that close, then reached on the 29th.
+        var book = PaperBook.advance(listOf(limit), at(0, 98.5), later(0) + 6 * 3_600_000L, shares = noEvents)
+        assertEquals(98.0, book.single().limit!!, 1e-9)
+        assertTrue(book.single().open && book.single().pending)
+        val filled = PaperBook.advance(book, at(4, 97.0), later(4), shares = noEvents).single()
+        assertEquals(false, filled.pending)
+        assertEquals(98.0, filled.entry, 1e-9)
+
+        // With its events never read it waits three sessions, then fills at its own price.
+        book = listOf(limit)
+        for (days in listOf(0, 1, 4)) book = PaperBook.advance(book, at(days, 97.0), later(days))
+        assertEquals(listOf(limit), book)
+        assertEquals(98.0, PaperBook.advance(book, at(5, 97.0), later(5)).single().also { assertEquals(false, it.pending) }.entry, 1e-9)
+    }
 }

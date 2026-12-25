@@ -375,7 +375,7 @@ private fun TradeRow(
                     style = MaterialTheme.typography.labelSmall, color = Chalk500,
                 )
                 Text(
-                    if (t.pending && t.open) "Placed ${at(t.openedAtMillis)}, waiting. Cancelled if not filled in one session"
+                    if (t.pending && t.open) "Placed ${at(t.openedAtMillis)}, waiting to fill" + if (t.limit == null) ". Cancelled if not filled in one session" else ""
                     else if (t.pending) "${t.exitReason} · placed ${at(t.openedAtMillis)}"
                     else if (t.open) "${PaperBook.rupees(t.cost)} invested · opened ${at(t.openedAtMillis)}"
                     else "${t.exitReason ?: "Closed"} at ${price(t.exit ?: 0.0)} · ${at(t.closedAtMillis ?: 0)} · charges ${PaperBook.rupees(t.charges)}",

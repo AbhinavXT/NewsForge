@@ -106,7 +106,8 @@ data class PaperStats(
  * a stock's events are read, a gap of [UNREAD_GAP] is left alone for up to [MAX_BLIND_SESSIONS]
  * sessions, and no order fills on a new day.
  *
- * An order lives for one session: the one it was placed in, or the next to open.
+ * A market order lives for one session: the one it was placed in, or the next to open. A limit
+ * waits until its price is met, since it cannot fill at a worse one.
  */
 object PaperBook {
     const val DEFAULT_CASH = 1_000_000.0
@@ -185,7 +186,7 @@ object PaperBook {
             val t = book[i]
             val events = shares[t.symbol]
             val free = { stats(cash, book, emptyMap()).cash + t.cost }
-            if (!dayOrders || !t.open || !t.pending) {
+            if (!dayOrders || !t.open || !t.pending || t.limit != null) {
                 book[i] = step(t, quotes[t.symbol], nowMillis, wholeDay, events, free)
                 continue
             }
@@ -267,10 +268,9 @@ object PaperBook {
             val factor = events.filter { it.first.toEpochDay() in since + 1..day }.fold(1.0) { all, e -> all * e.second }
             return rescaled(t, factor, stamp).copy(sharesAsOf = day)
         }
-        if (t.pending) return null
         // Held no longer than a few sessions: then as if there were no events. [sharesAsOf] stays, so a later read still applies them once.
         val blind = (since + 1..day).count { MarketClock.isTradingDay(LocalDate.ofEpochDay(it)) } > MAX_BLIND_SESSIONS
-        if (!blind) return if (gapped(t, q)) null else t
+        if (!blind) return if (t.pending || gapped(t, q)) null else t
         return if (UNREAD_NOTE in t.note) t else t.copy(note = listOf(t.note, UNREAD_NOTE).filter { it.isNotBlank() }.joinToString(" · "))
     }
 
