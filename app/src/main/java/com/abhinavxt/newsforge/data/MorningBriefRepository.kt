@@ -71,8 +71,9 @@ class MorningBriefRepository(
     var pricesRead = false
         private set
 
-    /** Today's brief, reused for half an hour unless [force]; null when neither news nor prices could be read. */
     /**
+     * Today's brief, reused for half an hour unless [force]; null when neither news nor prices could be read.
+     *
      * @param bounces false skips the daily bars behind the bounce odds, for a caller that does not show them;
      *   what that builds is not kept.
      */
