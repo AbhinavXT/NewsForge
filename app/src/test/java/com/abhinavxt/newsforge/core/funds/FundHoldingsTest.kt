@@ -41,4 +41,12 @@ class FundHoldingsTest {
         assertEquals(5000.0, top.direct, 0.0)
         assertEquals(2000.0, top.viaFunds, 1e-9)
     }
+
+    @Test
+    fun `finds the funds that hold a company however they spell it`() {
+        val a = FundPortfolio("A", listOf(FundStake("INFOSYS LTD.", null, 4.0), FundStake("ITC", null, 2.0)), 0)
+        val b = FundPortfolio("B", listOf(FundStake("Infosys Limited", "INE009A01021", 6.0)), 0)
+        assertEquals(listOf("B" to 6.0, "A" to 4.0), FundHoldings.holding(listOf(a, b), "Infosys Ltd"))
+        assertEquals(emptyList<Pair<String, Double>>(), FundHoldings.holding(listOf(a, b), "Wipro Ltd"))
+    }
 }

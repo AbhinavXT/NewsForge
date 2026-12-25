@@ -1,5 +1,8 @@
 package com.abhinavxt.newsforge.ui.symbol
 
+import com.abhinavxt.newsforge.ui.components.KeyValue
+import kotlinx.coroutines.delay
+import com.abhinavxt.newsforge.core.kite.KiteCost
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -67,12 +70,14 @@ fun TradePlannerCard(
     onLog: (plan: TradePlan, setup: String, flags: Set<PreTrade>) -> Unit,
     /** What the checklist needs to know; asked for once a plan is on screen. */
     facts: suspend () -> PreTrade.Companion.Facts = { PreTrade.Companion.Facts() },
+    /** What Zerodha would need for an order: money free now, then the cost by product. Null when not logged in. */
+    zerodhaCost: suspend (buy: Boolean, quantity: Int, price: Double) -> Pair<Double?, Map<String, KiteCost>>? = { _, _, _ -> null },
     modifier: Modifier = Modifier,
 ) {
     var entryText by rememberSaveable(symbol) { mutableStateOf("") }
     var stopText by rememberSaveable(symbol) { mutableStateOf("") }
     var setup by rememberSaveable(symbol) { mutableStateOf("") }
-    var basis by rememberSaveable(symbol) { mutableStateOf(StopBasis.DAY_LOW) }
+    var chosen by rememberSaveable(symbol) { mutableStateOf<StopBasis?>(null) }
     var logged by rememberSaveable(symbol) { mutableStateOf(false) }
 
     // Fill the entry from the first price that arrives, once; after that it is the reader's.
@@ -83,8 +88,12 @@ fun TradePlannerCard(
     fun stopFrom(selected: StopBasis): Double? = entry?.let {
         TradePlans.stopFor(selected, it, levels.vwap, levels.dayLow, levels.previousLow, levels.blockBottom, levels.atr)
     }
-    LaunchedEffect(entry, basis) {
-        if (basis != StopBasis.CUSTOM) stopFrom(basis)?.let { stopText = "%.2f".format(Locale.US, it) }
+    // Until the reader picks, the day low, or the first level there is: without a live quote there is no day low.
+    val basis = chosen ?: (listOf(StopBasis.DAY_LOW) + StopBasis.entries).firstOrNull { it != StopBasis.CUSTOM && stopFrom(it) != null } ?: StopBasis.CUSTOM
+    val suggested = if (basis == StopBasis.CUSTOM) null else stopFrom(basis)
+    // The level can arrive after the price does.
+    LaunchedEffect(entry, basis, suggested) {
+        suggested?.let { stopText = "%.2f".format(Locale.US, it) }
     }
     var sharesText by rememberSaveable(symbol) { mutableStateOf("") }
     val sized = entry?.let { e ->
@@ -128,7 +137,7 @@ fun TradePlannerCard(
                 value = stopText,
                 onValueChange = {
                     stopText = it
-                    basis = StopBasis.CUSTOM
+                    chosen = StopBasis.CUSTOM
                 },
                 label = { Text("Stop") },
                 singleLine = true,
@@ -143,7 +152,7 @@ fun TradePlannerCard(
         ) {
             for (option in StopBasis.entries) {
                 if (option != StopBasis.CUSTOM && stopFrom(option) == null) continue
-                NfChip(option.label, selected = basis == option, onClick = { basis = option })
+                NfChip(option.label, selected = basis == option, onClick = { chosen = option })
             }
         }
         if (plan == null) {
@@ -166,13 +175,15 @@ fun TradePlannerCard(
                 listOf(
                     Stat("Quantity", plan.quantity.toString(), caption = "₹%,.0f".format(Locale.US, plan.capital)),
                     Stat("At risk", "₹%,.0f".format(Locale.US, plan.riskRupees), caption = "%.2f/sh".format(Locale.US, plan.riskPerShare)),
-                    Stat("1R", "%,.2f".format(Locale.US, plan.targets[0]), color = QuoteUp),
-                    Stat("2R", "%,.2f".format(Locale.US, plan.targets[1]), color = QuoteUp),
                 ),
                 Modifier.padding(top = 10.dp),
             )
-            Text(
-                "3R %,.2f%s".format(Locale.US, plan.targets[2], if (!plan.long) " · stop above entry: this is a short" else ""),
+            StatStrip(
+                plan.targets.take(3).mapIndexed { i, target -> Stat("${i + 1}R", "%,.2f".format(Locale.US, target), color = QuoteUp) },
+                Modifier.padding(top = 6.dp),
+            )
+            if (!plan.long) Text(
+                "Stop above entry: this is a short",
                 style = MaterialTheme.typography.labelSmall,
                 color = Chalk500,
                 modifier = Modifier.padding(top = 4.dp),
@@ -192,6 +203,13 @@ fun TradePlannerCard(
             for (warning in plan.warnings) {
                 Text(warning, style = MaterialTheme.typography.bodySmall, color = QuoteDown, modifier = Modifier.padding(top = 4.dp))
             }
+            val cost by produceState<Pair<Double?, Map<String, KiteCost>>?>(null, symbol, plan.long, plan.quantity, plan.entry) {
+                value = null
+                // Waits for the typing to stop.
+                delay(700)
+                value = zerodhaCost(plan.long, plan.quantity, plan.entry)
+            }
+            cost?.let { (free, byProduct) -> ZerodhaCost(free, byProduct, plan) }
             Column(Modifier.padding(top = 8.dp)) {
                 OutlinedTextField(
                     value = targetText,
@@ -220,5 +238,22 @@ fun TradePlannerCard(
                 ) { Text(if (logged) "Logged — log again" else "Log this trade") }
             }
         }
+    }
+}
+
+/** Whether the account can pay for this plan, kept or for the day only, and what the order itself costs. */
+@Composable
+private fun ZerodhaCost(free: Double?, byProduct: Map<String, KiteCost>, plan: TradePlan) = Column(Modifier.padding(top = 10.dp)) {
+    Eyebrow("At Zerodha" + (free?.let { " · ₹%,.0f free".format(Locale.US, it) } ?: ""))
+    for ((product, cost) in byProduct) {
+        val short = free != null && cost.needed > free
+        // Money needed grows with the shares, so this is close for any number of them.
+        val most = if (free != null && cost.needed > 0) (free / cost.needed * plan.quantity).toInt().coerceAtLeast(0) else null
+        KeyValue(
+            if (product == "CNC") "To keep" else "For today only",
+            "₹%,.0f".format(Locale.US, cost.needed) + (most?.let { ", up to %,d shares".format(Locale.US, it) } ?: ""),
+            valueColor = if (short) QuoteDown else MaterialTheme.colorScheme.onSurface,
+        )
+        KeyValue("  charges to ${if (plan.long) "buy" else "sell"}", "₹%,.2f".format(Locale.US, cost.charges))
     }
 }

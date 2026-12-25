@@ -1,6 +1,5 @@
 package com.abhinavxt.newsforge.ui.research
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,21 +13,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -40,18 +34,15 @@ import com.abhinavxt.newsforge.core.research.StockScore
 import com.abhinavxt.newsforge.core.research.Technicals
 import com.abhinavxt.newsforge.core.research.Verdict
 import com.abhinavxt.newsforge.data.WebStory
-import com.abhinavxt.newsforge.ui.components.ChangePill
 import com.abhinavxt.newsforge.ui.components.Eyebrow
 import com.abhinavxt.newsforge.ui.components.IconCircleButton
 import com.abhinavxt.newsforge.ui.components.KeyValue
 import com.abhinavxt.newsforge.ui.components.NfCard
 import com.abhinavxt.newsforge.ui.components.Pill
-import com.abhinavxt.newsforge.ui.components.PrimaryButton
 import com.abhinavxt.newsforge.ui.components.ScoreBar
 import com.abhinavxt.newsforge.ui.components.ScreenGutter
 import com.abhinavxt.newsforge.ui.components.ScreenHeader
 import com.abhinavxt.newsforge.ui.components.SectionTitle
-import com.abhinavxt.newsforge.ui.components.SegmentedControl
 import com.abhinavxt.newsforge.ui.components.Stat
 import com.abhinavxt.newsforge.ui.components.StatStrip
 import com.abhinavxt.newsforge.ui.components.TonalButton
@@ -68,51 +59,25 @@ import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
 
+/** Finds a stock: search by name or ticker, or pick from the best scores. Each opens its own page. */
 @Composable
 fun ResearchScreen(
     state: ResearchUiState,
     onQueryChange: (String) -> Unit,
-    onOpenCompany: (symbol: String, name: String?) -> Unit,
-    onCloseReport: () -> Unit,
-    onRefresh: () -> Unit,
-    onToggleFollow: () -> Unit,
     onOpenSymbol: (String) -> Unit,
-    onOpenLink: (String) -> Unit,
     onOpenRankings: () -> Unit,
+    onScoreMarket: () -> Unit,
     onBack: () -> Unit,
-    onOpenLearn: () -> Unit = {},
-    tuning: com.abhinavxt.newsforge.data.StrengthTuning = com.abhinavxt.newsforge.data.StrengthTuning(),
-    onOpenBacktest: () -> Unit = {},
-    onOpenChart: (String) -> Unit = {},
-    onScoreMarket: () -> Unit = {},
-    /** Worth, soundness and trend checks, drawn under the price and technicals. */
-    insights: @Composable (StockReport) -> Unit = {},
+    tuning: com.abhinavxt.newsforge.data.StrengthTuning,
 ) {
-    val report = state.report
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(
-            title = report?.symbol ?: "Research",
-            subtitle = report?.name ?: if (report == null) "Any NSE stock, from public sources" else null,
-            onBack = if (report != null) onCloseReport else onBack,
-            actions = {
-                if (report != null) {
-                    IconCircleButton(R.drawable.ic_search, "Search another stock", onCloseReport)
-                    IconCircleButton(
-                        if (report.symbol in state.followed) R.drawable.ic_star else R.drawable.ic_star_border,
-                        if (report.symbol in state.followed) "Unfollow" else "Follow",
-                        onToggleFollow,
-                    )
-                    IconCircleButton(R.drawable.ic_refresh, "Refresh", onRefresh)
-                } else {
-                    IconCircleButton(R.drawable.ic_rank, "Rankings", onOpenRankings)
-                }
-            },
+            title = "Research",
+            subtitle = "Any NSE stock, from public sources",
+            onBack = onBack,
+            actions = { IconCircleButton(R.drawable.ic_rank, "Rankings", onOpenRankings) },
         )
-        if (report == null) {
-            SearchPane(state, onQueryChange, onOpenCompany, onOpenRankings, tuning, onScoreMarket)
-        } else {
-            ReportPane(report, onOpenSymbol, onOpenChart, onOpenLink, onOpenLearn, tuning, onOpenBacktest, insights)
-        }
+        SearchPane(state, onQueryChange, onOpenSymbol, onOpenRankings, tuning, onScoreMarket)
     }
 }
 
@@ -120,7 +85,7 @@ fun ResearchScreen(
 private fun SearchPane(
     state: ResearchUiState,
     onQueryChange: (String) -> Unit,
-    onOpen: (String, String?) -> Unit,
+    onOpen: (String) -> Unit,
     onOpenRankings: () -> Unit,
     tuning: com.abhinavxt.newsforge.data.StrengthTuning,
     onScoreMarket: () -> Unit,
@@ -135,7 +100,7 @@ private fun SearchPane(
             if (state.searching) LinearProgressIndicator(Modifier.fillMaxWidth())
         }
         if (state.query.isBlank()) {
-            FindsPane(state.finds, tuning, { onOpen(it, null) }, onScoreMarket, onOpenRankings)
+            FindsPane(state.finds, tuning, onOpen, onScoreMarket, onOpenRankings)
             return
         }
         LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
@@ -143,7 +108,7 @@ private fun SearchPane(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .clickable { onOpen(match.symbol, match.name) }
+                        .clickable { onOpen(match.symbol) }
                         .padding(horizontal = ScreenGutter + 2.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -231,157 +196,95 @@ private fun FindsPane(
     }
 }
 
-@Composable
-private fun ReportPane(
+/** The buy-strength score with every point behind it, the rule scores for each horizon, and the technicals they read. */
+internal fun LazyListScope.scoreItems(
     report: StockReport,
-    onOpenSymbol: (String) -> Unit,
-    onOpenChart: (String) -> Unit,
-    onOpenLink: (String) -> Unit,
-    onOpenLearn: () -> Unit,
+    horizon: Horizon,
+    onHorizon: (Horizon) -> Unit,
     tuning: com.abhinavxt.newsforge.data.StrengthTuning,
+    onOpenLearn: () -> Unit,
     onOpenBacktest: () -> Unit,
-    insights: @Composable (StockReport) -> Unit,
+    onRefresh: () -> Unit,
 ) {
-    var horizon by rememberSaveable { mutableStateOf(Horizon.SWING) }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
-        item("price") { PriceCard(report, { onOpenChart(report.symbol) }, { onOpenSymbol(report.symbol) }) }
-        if (report.loading) {
-            item("loading") {
-                Row(
-                    Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                    }
-                    Text("Gathering from NSE, Screener.in and the news…", style = MaterialTheme.typography.bodySmall, color = Chalk500)
-                }
-            }
-        }
-        buyStrengthItems(report.strength, report.strengthComplete, horizon, { horizon = it }, onOpenLearn)
-        strengthRecordItems(report.strength[horizon], report.scoreHistory, tuning, onOpenBacktest)
-        item("scores-title") { SectionTitle("Rule scores by horizon") }
-        item("scores") { ScoresOverview(report.scores) { horizon = it } }
-        report.scores[horizon]?.let { score ->
-            item("horizon") {
-                SegmentedControl(
-                    options = Horizon.entries.map { it.label },
-                    selectedIndex = horizon.ordinal,
-                    onSelect = { horizon = Horizon.entries[it] },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 8.dp),
-                )
-            }
-            item("reasons") { ReasonsCard(score) }
-        }
-        report.technicals?.let { t ->
-            item("tech-title") { SectionTitle("Price and technicals") }
-            item("tech") { TechnicalsCard(t, report) }
-        }
-        item("insights") { insights(report) }
-        val f = report.fundamentals
-        if (f != null) {
-            item("fund-title") { SectionTitle("Fundamentals", trailing = { Pill("Screener.in", Chalk500) }) }
-            item("fund") { FundamentalsCard(f) }
-            if (f.quarters.isNotEmpty()) {
-                item("quarters-title") { SectionTitle("Quarterly results", trailing = { Pill("₹ Cr", Chalk500, monospace = true) }) }
-                item("quarters") { QuartersCard(f) }
-            }
-            if (f.pros.isNotEmpty() || f.cons.isNotEmpty()) {
-                item("proscons-title") { SectionTitle("Strengths and concerns") }
-                item("proscons") { ProsConsCard(f) }
-            }
-            f.about?.let { about ->
-                item("about-title") { SectionTitle("About") }
-                item("about") {
-                    NfCard(Modifier.padding(horizontal = ScreenGutter)) {
-                        listOfNotNull(f.broadIndustry, f.industry).takeIf { it.isNotEmpty() }?.let {
-                            Eyebrow(it.joinToString(" › "))
-                        }
-                        Text(about, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
-                    }
-                }
-            }
-        } else if (report.fundamentalsMissing) {
-            item("fund-missing") {
-                Text(
-                    "Screener.in had no page for ${report.symbol}, or could not be reached.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Chalk500,
-                    modifier = Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 12.dp),
-                )
-            }
-        }
-        if (report.webNews.isNotEmpty()) {
-            item("web-title") { SectionTitle("In the news", count = report.webNews.size) }
-            items(report.webNews, key = { "web:" + it.link }) { story -> WebStoryRow(story, onOpenLink) }
-        }
-        if (report.appStories.isNotEmpty()) {
-            item("app-title") { SectionTitle("From your feeds", count = report.appStories.size) }
-            items(report.appStories, key = { "app:" + it.article.id }) { scored ->
-                WebStoryRow(
-                    WebStory(scored.article.title, scored.article.sourceName, scored.article.link, scored.article.publishedAt),
-                    onOpenLink,
-                )
-            }
-        }
-        item("disclaimer") {
+    item("score-status") {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = ScreenGutter + 2.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (report.loading) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
             Text(
-                "Scores are rules applied to public data, not advice. Check the numbers, size the " +
-                    "risk and decide for yourself. Fundamentals come from Screener.in, prices from NSE, " +
-                    "news from Google News.",
+                if (report.loading) "Gathering from NSE, Screener.in and the news…"
+                else report.updatedAtMillis?.let { "Scored at " + DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it)) }.orEmpty(),
+                style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.weight(1f),
+            )
+            IconCircleButton(R.drawable.ic_refresh, "Score again", onRefresh)
+        }
+    }
+    buyStrengthItems(report.strength, report.strengthComplete, horizon, onHorizon, onOpenLearn)
+    strengthRecordItems(report.strength[horizon], report.scoreHistory, tuning, onOpenBacktest)
+    if (report.scores.isNotEmpty()) {
+        item("scores-title") { SectionTitle("Rule scores by horizon") }
+        item("scores") { ScoresOverview(report.scores, onHorizon) }
+    }
+    report.scores[horizon]?.let { score -> item("reasons") { ReasonsCard(score) } }
+    report.technicals?.let { t ->
+        item("tech-title") { SectionTitle("Price and technicals") }
+        item("tech") { TechnicalsCard(t, report) }
+    }
+    item("disclaimer") {
+        Text(
+            "Scores are rules applied to public data, not advice. Check the numbers, size the " +
+                "risk and decide for yourself.",
+            style = MaterialTheme.typography.bodySmall,
+            color = Chalk500,
+            modifier = Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 8.dp),
+        )
+    }
+}
+
+/** The company's accounts, results, strengths, concerns and what it does, from Screener. */
+internal fun LazyListScope.accountItems(report: StockReport) {
+    val f = report.fundamentals
+    if (f != null) {
+        item("fund-title") { SectionTitle("Fundamentals", trailing = { Pill("Screener.in", Chalk500) }) }
+        item("fund") { FundamentalsCard(f) }
+        if (f.quarters.isNotEmpty()) {
+            item("quarters-title") { SectionTitle("Quarterly results", trailing = { Pill("₹ Cr", Chalk500, monospace = true) }) }
+            item("quarters") { QuartersCard(f) }
+        }
+        if (f.pros.isNotEmpty() || f.cons.isNotEmpty()) {
+            item("proscons-title") { SectionTitle("Strengths and concerns") }
+            item("proscons") { ProsConsCard(f) }
+        }
+        f.about?.let { about ->
+            item("about-title") { SectionTitle("About") }
+            item("about") {
+                NfCard(Modifier.padding(horizontal = ScreenGutter)) {
+                    listOfNotNull(f.broadIndustry, f.industry).takeIf { it.isNotEmpty() }?.let {
+                        Eyebrow(it.joinToString(" › "))
+                    }
+                    Text(about, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
+                }
+            }
+        }
+    } else if (report.fundamentalsMissing) {
+        item("fund-missing") {
+            Text(
+                "Screener.in had no page for ${report.symbol}, or could not be reached.",
                 style = MaterialTheme.typography.bodySmall,
                 color = Chalk500,
-                modifier = Modifier.padding(horizontal = ScreenGutter + 2.dp),
+                modifier = Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 12.dp),
             )
         }
     }
 }
 
-@Composable
-private fun PriceCard(report: StockReport, onOpenChart: () -> Unit, onOpenSymbol: () -> Unit) {
-    val last = report.snapshot?.ltp ?: report.quote?.ltp ?: report.technicals?.last
-    val change = report.quote?.changePercent
-    NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                last?.let { "₹%,.2f".format(Locale.US, it) } ?: "—",
-                style = PriceStyle,
-            )
-            change?.let { ChangePill(it) }
-        }
-        val sector = report.fundamentals?.industry ?: report.snapshot?.sectorIndex
-        if (sector != null) {
-            Text(sector, style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(top = 4.dp))
-        }
-        if (report.recent.size >= 2) {
-            CloseLine(
-                report.recent.map { it.close },
-                Modifier.fillMaxWidth().height(72.dp).padding(top = 10.dp).clickable(onClickLabel = "Open the full chart", onClick = onOpenChart),
-            )
-            Text("Six months", style = MaterialTheme.typography.labelSmall, color = Chalk500)
-        }
-        Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PrimaryButton("Open chart", onOpenChart, Modifier.weight(1f), icon = R.drawable.ic_chart)
-            TonalButton("Alerts & plan", onOpenSymbol, Modifier.weight(1f))
-        }
-    }
-}
-
-@Composable
-private fun CloseLine(closes: List<Double>, modifier: Modifier) {
-    val color = if (closes.last() >= closes.first()) QuoteUp else QuoteDown
-    Canvas(modifier) {
-        val low = closes.min()
-        val span = (closes.max() - low).takeIf { it > 0 } ?: 1.0
-        val line = Path()
-        closes.forEachIndexed { i, c ->
-            val x = size.width * i / (closes.size - 1)
-            val y = (size.height * (1 - (c - low) / span)).toFloat()
-            if (i == 0) line.moveTo(x, y) else line.lineTo(x, y)
-        }
-        drawPath(line, color, style = Stroke(2.dp.toPx()))
-    }
+/** What the web says about the company, beyond the app's own feeds. */
+internal fun LazyListScope.webNewsItems(report: StockReport, onOpenLink: (String) -> Unit) {
+    if (report.webNews.isEmpty()) return
+    item("web-title") { SectionTitle("Across the web", count = report.webNews.size) }
+    items(report.webNews, key = { "web:" + it.link }) { story -> WebStoryRow(story, onOpenLink) }
 }
 
 @Composable

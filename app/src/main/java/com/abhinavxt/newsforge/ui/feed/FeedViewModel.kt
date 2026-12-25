@@ -11,7 +11,6 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.abhinavxt.newsforge.core.model.Desk
 import com.abhinavxt.newsforge.core.model.CategoryGroup
 import com.abhinavxt.newsforge.data.DeskRepository
 import com.abhinavxt.newsforge.core.tag.SymbolEntry
@@ -375,7 +374,7 @@ class FeedViewModel(
         refreshing.value = true
         viewModelScope.launch {
             try {
-                val report = repository.refresh(minGapMillis, desks = setOf(Desk.MARKETS))
+                val report = repository.refresh(minGapMillis)
                 lastError.value = when {
                     report.allFailed -> "No feeds reachable — check the connection"
                     report.failedFeeds.isNotEmpty() ->

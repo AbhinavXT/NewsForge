@@ -1,5 +1,12 @@
 package com.abhinavxt.newsforge.ui.funds
 
+import com.abhinavxt.newsforge.core.funds.FundFacts
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -69,6 +76,9 @@ data class FundsUiState(
     val matches: List<FundMatch> = emptyList(),
     val selected: FundRecord? = null,
     val loadingFund: Boolean = false,
+    /** What [selected] holds; null while it is being read, or when no page was found. */
+    val facts: FundFacts? = null,
+    val loadingFacts: Boolean = false,
     val etfs: List<EtfQuote> = emptyList(),
     val navDate: String? = null,
     val loadingEtfs: Boolean = false,
@@ -127,7 +137,11 @@ class FundsViewModel(private val extras: MarketExtrasRepository) : ViewModel() {
         viewModelScope.launch {
             state.update { it.copy(loadingFund = true, error = null) }
             val record = guard { extras.fund(code) }
-            state.update { it.copy(loadingFund = false, selected = record ?: it.selected, error = if (record == null) "Could not load that fund." else null) }
+            state.update { it.copy(loadingFund = false, selected = record ?: it.selected, facts = null, loadingFacts = record != null, error = if (record == null) "Could not load that fund." else null) }
+            if (record == null) return@launch
+            val facts = guard { extras.fundFacts(record) }
+            // The reader may have opened another fund meanwhile.
+            state.update { if (it.selected?.code == record.code) it.copy(facts = facts, loadingFacts = false) else it }
         }
     }
 
@@ -178,6 +192,11 @@ fun FundsScreen(
     onEtfSort: (EtfSort) -> Unit,
     onRefreshEtfs: () -> Unit,
     onOpenSymbol: (String) -> Unit,
+    /** Opens a company by the name a fund gives it; false when it is not on the NSE. */
+    onOpenCompany: suspend (String) -> Boolean,
+    /** Names of the funds kept in Inside your funds. */
+    kept: Set<String>,
+    onKeep: (FundFacts) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -203,7 +222,7 @@ fun FundsScreen(
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             state.selected?.let {
-                FundDetail(it)
+                FundDetail(it, state.facts, state.loadingFacts, state.facts?.name in kept, onKeep, onOpenCompany)
                 return@Column
             }
             SegmentedControl(
@@ -250,7 +269,10 @@ private fun FundSearch(state: FundsUiState, onQuery: (String) -> Unit, onOpenFun
 }
 
 @Composable
-private fun FundDetail(f: FundRecord) {
+private fun FundDetail(f: FundRecord, facts: FundFacts?, loading: Boolean, kept: Boolean, onKeep: (FundFacts) -> Unit, onOpenCompany: suspend (String) -> Boolean) {
+    var all by rememberSaveable(f.code) { mutableStateOf(false) }
+    var missing by rememberSaveable(f.code) { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item(key = "name") {
             Column(Modifier.padding(horizontal = ScreenGutter, vertical = 6.dp)) {
@@ -273,6 +295,55 @@ private fun FundDetail(f: FundRecord) {
                 }
             }
         }
+        when {
+            facts != null -> {
+                item(key = "hold-title") { SectionTitle("What it holds", count = facts.holdings.size) }
+                item(key = "mix") {
+                    NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp)) {
+                        facts.asOf?.let { Text("On $it. Funds publish this once a month.", style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(bottom = 4.dp)) }
+                        facts.byKind().forEach { (kind, percent) -> Share(kind, percent) }
+                        KeyValue("In its ten biggest", "%.0f%%".format(Locale.US, facts.holdings.take(10).sumOf { it.percent }))
+                    }
+                }
+                item(key = "holdings") {
+                    NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp)) {
+                        (if (all) facts.holdings else facts.holdings.take(10)).forEach { h ->
+                            val share = h.kind == FundFacts.SHARES
+                            Row(
+                                Modifier.fillMaxWidth().then(if (share) Modifier.clickable { scope.launch { missing = if (onOpenCompany(h.name)) null else "${h.name} is not on the NSE list." } } else Modifier).padding(vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(h.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(if (share) h.sector ?: h.kind else h.kind, style = MaterialTheme.typography.labelSmall, color = Chalk500)
+                                }
+                                Text("%.2f%%".format(Locale.US, h.percent), style = NumStyle)
+                            }
+                        }
+                        missing?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = QuoteDown) }
+                        if (facts.holdings.size > 10) TextButton(onClick = { all = !all }) { Text(if (all) "Show the ten biggest" else "Show all ${facts.holdings.size}") }
+                        TextButton(onClick = { onKeep(facts) }, enabled = !kept && facts.shares.isNotEmpty()) { Text(if (kept) "Added to Inside your funds" else "I own this: add to Inside your funds") }
+                    }
+                }
+                if (facts.shares.isNotEmpty()) {
+                    item(key = "sector-title") { SectionTitle("Sectors") }
+                    item(key = "sectors") { NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp)) { facts.bySector().take(10).forEach { (sector, percent) -> Share(sector, percent) } } }
+                }
+                item(key = "about-title") { SectionTitle("Costs and people") }
+                item(key = "about") {
+                    NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp)) {
+                        facts.yearlyCost?.let { KeyValue(if (facts.code == f.code) "Yearly cost" else "Yearly cost, direct plan", "%.2f%%".format(Locale.US, it)) }
+                        facts.sizeCrore?.let { KeyValue("Fund size", "₹%,.0f cr".format(Locale.US, it)) }
+                        facts.turnover?.let { KeyValue("Holdings replaced in a year", "%.0f%%".format(Locale.US, it)) }
+                        facts.benchmark?.let { Text("Measured against: $it", style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(top = 6.dp)) }
+                        if (facts.managers.isNotEmpty()) Text("Run by: ${facts.managers.joinToString()}", style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(top = 6.dp))
+                        facts.exitLoad?.let { Text("Exit fee: $it", style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(top = 6.dp)) }
+                    }
+                }
+            }
+            loading -> item(key = "facts-loading") { Text("Reading what it holds…", style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(ScreenGutter)) }
+            else -> item(key = "facts-none") { Text("No page with this fund's holdings was found. You can add its portfolio file under Tools, Inside your funds.", style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(ScreenGutter)) }
+        }
         item(key = "ret-title") { SectionTitle("Returns", count = f.returns.size) }
         item(key = "returns") {
             NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp)) {
@@ -286,13 +357,20 @@ private fun FundDetail(f: FundRecord) {
         }
         item(key = "note") {
             Text(
-                "Past returns, after the fund's expenses, before tax and exit loads. To see what it holds and how it overlaps with your other funds, add its portfolio file under Tools, Inside your funds.",
+                "Past returns, after the fund's expenses, before tax and exit loads. Holdings and costs are from the fund's page on groww.in.",
                 style = MaterialTheme.typography.labelSmall,
                 color = Chalk500,
                 modifier = Modifier.padding(horizontal = ScreenGutter, vertical = 8.dp),
             )
         }
     }
+}
+
+/** A named part of the fund, with a bar as long as its share. */
+@Composable
+private fun Share(name: String, percent: Double) = Column(Modifier.padding(vertical = 3.dp)) {
+    KeyValue(name, "%.1f%%".format(Locale.US, percent))
+    LinearProgressIndicator({ (percent / 100).toFloat().coerceIn(0f, 1f) }, Modifier.fillMaxWidth().height(4.dp), drawStopIndicator = {})
 }
 
 @Composable

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -31,17 +32,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.kite.Kite
 import com.abhinavxt.newsforge.core.kite.KitePosition
+import com.abhinavxt.newsforge.core.scan.IndicatorAlert
+import com.abhinavxt.newsforge.core.scan.IndicatorAlerts
 import com.abhinavxt.newsforge.data.CandleRepository
+import com.abhinavxt.newsforge.data.IndicatorAlertRepository
 import com.abhinavxt.newsforge.data.KiteRepository
 import com.abhinavxt.newsforge.ui.components.KeyValue
 import com.abhinavxt.newsforge.ui.components.NfCard
+import com.abhinavxt.newsforge.ui.components.NfChip
 import com.abhinavxt.newsforge.ui.components.Pill
 import com.abhinavxt.newsforge.ui.components.PrimaryButton
 import com.abhinavxt.newsforge.ui.components.ScreenGutter
@@ -62,11 +69,18 @@ private fun rs(v: Double, digits: Int = 0) = (if (v < 0) "−₹" else "₹") + 
 
 /** The reader's Zerodha account: what they hold, open positions, SIPs, and where a trailing stop would sit. */
 @Composable
-fun KiteScreen(kite: KiteRepository, candles: CandleRepository, quotes: Map<String, DeskPayload>, onOpenSymbol: (String) -> Unit, onBack: () -> Unit) {
+fun KiteScreen(kite: KiteRepository, candles: CandleRepository, alerts: IndicatorAlertRepository, quotes: Map<String, DeskPayload>, onOpenSymbol: (String) -> Unit, onBack: () -> Unit) {
     val loggedIn by kite.loggedIn.collectAsStateWithLifecycle()
     val account by kite.account.collectAsStateWithLifecycle()
+    val imported by kite.imported.collectAsStateWithLifecycle()
     val streaming by kite.streaming.collectAsStateWithLifecycle()
+    val stopAlerts = alerts.alerts.collectAsStateWithLifecycle().value.filter { it.armed && it.formula == IndicatorAlerts.TRAIL_FORMULA }.associateBy { it.symbol }
     val scope = rememberCoroutineScope()
+    fun toggleStop(symbol: String) {
+        val set = stopAlerts[symbol]
+        if (set != null) alerts.remove(set.id)
+        else alerts.add(IndicatorAlert("ind-${System.currentTimeMillis()}", symbol, IndicatorAlerts.TRAIL_LABEL, IndicatorAlerts.TRAIL_FORMULA, lastHeld = false))
+    }
     var hasKeys by remember { mutableStateOf(kite.hasKeys) }
     var signingIn by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -117,17 +131,17 @@ fun KiteScreen(kite: KiteRepository, candles: CandleRepository, quotes: Map<Stri
                         listOf(
                             Stat("Shares", rs(value)),
                             Stat("Gain", rs(value - cost), color = if (value >= cost) QuoteUp else QuoteDown),
-                            Stat("Funds", rs(a.funds.sumOf { it.value })),
+                            a.free?.let { Stat("Free cash", rs(it)) } ?: Stat("Funds", rs(a.funds.sumOf { it.value })),
                         ),
                         Modifier.padding(horizontal = ScreenGutter),
                     )
                 }
                 if (a.positions.isNotEmpty()) {
                     item("pos-title") { SectionTitle("Open positions", count = a.positions.size) }
-                    items(a.positions, key = { "p:${it.symbol}:${it.product}" }) { PositionCard(it, last(it), candles) { onOpenSymbol(it.symbol) } }
+                    items(a.positions, key = { "p:${it.symbol}:${it.product}" }) { PositionCard(it, last(it), candles, it.symbol in stopAlerts, { toggleStop(it.symbol) }) { onOpenSymbol(it.symbol) } }
                 }
                 item("hold-title") { SectionTitle("Holdings", count = held.size) }
-                items(held, key = { "h:${it.symbol}" }) { PositionCard(it, last(it), candles) { onOpenSymbol(it.symbol) } }
+                items(held, key = { "h:${it.symbol}" }) { PositionCard(it, last(it), candles, it.symbol in stopAlerts, { toggleStop(it.symbol) }) { onOpenSymbol(it.symbol) } }
                 if (a.sips.isNotEmpty()) {
                     item("sip-title") { SectionTitle("SIPs", count = a.sips.size) }
                     item("sips") {
@@ -141,11 +155,13 @@ fun KiteScreen(kite: KiteRepository, candles: CandleRepository, quotes: Map<Stri
                     item("funds") { NfCard(Modifier.padding(horizontal = ScreenGutter)) { a.funds.forEach { f -> KeyValue(f.name, "${rs(f.value)} (${rs(f.value - f.units * f.averageNav)})") } } }
                 }
             }
+            if (loggedIn) item("alerts") { com.abhinavxt.newsforge.ui.kite.KiteAlertsCard(kite, symbol = null) }
+            imported?.let { item("imported") { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 4.dp)) } }
             if (loggedIn) item("refresh") { TonalButton("Read the account again", { work(kite::refresh) }, Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 8.dp), enabled = !busy) }
             if (hasKeys) item("forget") { TextButton(onClick = { kite.forget(); hasKeys = false }, modifier = Modifier.padding(horizontal = ScreenGutter)) { Text("Remove my Kite keys") } }
             item("note") {
                 Text(
-                    "This app only reads your account. It cannot place, change or cancel an order. Your shares are copied into Holdings, and prices are live while the app is open in market hours.",
+                    "This app cannot place, change or cancel an order. Your shares are copied into Holdings and each day's trades into the Journal, with Zerodha's own charges; the depository fee on delivery sales is billed separately. Zerodha lists only today's trades, so log in each day you trade. Live prices and price history need the paid Kite plan.",
                     style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(ScreenGutter),
                 )
             }
@@ -157,9 +173,11 @@ fun KiteScreen(kite: KiteRepository, candles: CandleRepository, quotes: Map<Stri
 private fun KeysCard(onSave: (String, String) -> Unit) = NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 6.dp)) {
     var key by remember { mutableStateOf("") }
     var secret by remember { mutableStateOf("") }
+    var shown by remember { mutableStateOf(false) }
     Text("You need your own Kite Connect app from developers.kite.trade. Set its redirect URL to http://127.0.0.1:5000/ and copy its key and secret here. They stay on this phone.", style = MaterialTheme.typography.bodyMedium)
-    OutlinedTextField(key, { key = it }, label = { Text("API key") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
-    OutlinedTextField(secret, { secret = it }, label = { Text("API secret") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+    OutlinedTextField(key, { key = it }, label = { Text("API key") }, singleLine = true, keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii), modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+    OutlinedTextField(secret, { secret = it }, label = { Text("API secret") }, singleLine = true, visualTransformation = if (shown) VisualTransformation.None else PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
+        trailingIcon = { TextButton(onClick = { shown = !shown }) { Text(if (shown) "Hide" else "Show") } }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
     PrimaryButton("Save", { onSave(key, secret) }, Modifier.fillMaxWidth().padding(top = 10.dp), enabled = key.isNotBlank() && secret.isNotBlank())
 }
 
@@ -191,7 +209,7 @@ private fun LoginPage(url: String, modifier: Modifier, onToken: (String) -> Unit
 )
 
 @Composable
-private fun PositionCard(p: KitePosition, last: Double, candles: CandleRepository, onOpen: () -> Unit) {
+private fun PositionCard(p: KitePosition, last: Double, candles: CandleRepository, alertSet: Boolean, onToggleAlert: () -> Unit, onOpen: () -> Unit) {
     val stop by produceState<com.abhinavxt.newsforge.core.kite.TrailingStop?>(null, p.symbol) {
         // A trailing stop under the price only suits something owned, not a short.
         value = if (p.quantity <= 0) null else try { Kite.trailingStop(candles.dailyBars(p.symbol), last) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
@@ -203,6 +221,8 @@ private fun PositionCard(p: KitePosition, last: Double, candles: CandleRepositor
                 Text(p.symbol, style = NumStyle, fontWeight = FontWeight.Bold)
                 Text("${p.quantity} at ${rs(p.averagePrice, 2)} · now ${rs(last, 2)}", style = MaterialTheme.typography.labelSmall, color = Chalk500)
                 stop?.let { Text("Trailing stop ${rs(it.price, 2)}, %.1f%% below".format(Locale.US, it.belowPercent), style = MaterialTheme.typography.labelSmall, color = if (it.belowPercent < 0) QuoteDown else Chalk500) }
+                // Already through the stop: there is nothing left to warn about.
+                if (alertSet || (stop?.belowPercent ?: -1.0) > 0) NfChip(if (alertSet) "Stop alert on" else "Alert me if it is hit", selected = alertSet, onClick = onToggleAlert, modifier = Modifier.padding(top = 4.dp))
             }
             p.product?.let { Pill(it, Chalk500) }
             Text(rs(gain), style = NumStyle, color = if (gain >= 0) QuoteUp else QuoteDown, modifier = Modifier.padding(start = 8.dp))

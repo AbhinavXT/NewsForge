@@ -37,10 +37,16 @@ class FactsRepository(
         val leads = if (wanted.none { it in STRENGTH }) emptyMap() else nifty().let { index -> bars.mapNotNull { (s, b) -> RelativeStrength.of(b, index)?.let { s to it.blend } }.toMap() }
         val ranks = RelativeStrength.rank(leads)
         return withContext(Dispatchers.IO) {
+            val pages = if (wanted.all { it in STRENGTH }) emptyMap() else bars.keys.mapNotNull { s -> research.cachedFundamentals(s)?.let { s to it } }.toMap()
+            val sectors = middlePe(pages.values) { it.broadIndustry }
+            val industries = middlePe(pages.values) { it.industry }
             bars.keys.associateWith { s ->
-                val company = if (wanted.all { it in STRENGTH }) null else research.cachedFundamentals(s)
                 buildMap {
-                    company?.let { putAll(company(it)) }
+                    pages[s]?.let { page ->
+                        putAll(company(page))
+                        sectors[page.broadIndustry]?.let { put(Formula.Fact.SECTOR_PE, it) }
+                        industries[page.industry]?.let { put(Formula.Fact.INDUSTRY_PE, it) }
+                    }
                     leads[s]?.let { put(Formula.Fact.LEAD, it) }
                     ranks[s]?.let { put(Formula.Fact.STRENGTH, it) }
                 }
@@ -53,6 +59,12 @@ class FactsRepository(
         if (wanted(rules).all { it in STRENGTH }) return
         for (s in symbols) if (withContext(Dispatchers.IO) { research.cachedFundamentals(s) } == null && research.fundamentals(s) != null) onEach()
     }
+
+    /** The median P/E of each group with enough profitable companies to have a middle. */
+    private fun middlePe(pages: Collection<Fundamentals>, group: (Fundamentals) -> String?): Map<String?, Double> = pages
+        .filter { group(it) != null }.groupBy(group) { it.pe?.takeIf { pe -> pe > 0 } }
+        .mapValues { (_, all) -> all.filterNotNull().sorted() }.filterValues { it.size >= MIN_PEERS }
+        .mapValues { (_, pes) -> (pes[(pes.size - 1) / 2] + pes[pes.size / 2]) / 2 }
 
     private fun wanted(rules: List<ScanRule>) = rules.flatMap { it.formula?.facts.orEmpty() }.toSet()
 
@@ -69,11 +81,20 @@ class FactsRepository(
         Formula.Fact.PROFIT_YOY to f.profitYoY,
         Formula.Fact.PROMOTER to f.promoterHolding,
         Formula.Fact.DEBT_EQUITY to f.debtToEquity,
+        Formula.Fact.OPERATING_CASH to f.lastYear("Cash from Operating Activity"),
+        Formula.Fact.FREE_CASH to f.lastYear("Free Cash Flow"),
+        Formula.Fact.CASH_SHARE to f.lastYear("Net Profit")?.takeIf { it > 0 }?.let { profit -> f.lastYear("Cash from Operating Activity")?.let { it / profit * 100 } },
+        Formula.Fact.OPERATING_MARGIN to f.lastYear("OPM %"),
+        Formula.Fact.DEBTOR_DAYS to f.lastYear("Debtor Days"),
+        Formula.Fact.CASH_CYCLE to f.lastYear("Cash Conversion Cycle"),
+        Formula.Fact.INTEREST_COVER to f.interestCover,
+        Formula.Fact.PAYOUT to f.lastYear("Dividend Payout %"),
         Formula.Fact.MARGIN to Valuations.of(f)?.marginPercent,
     ).mapNotNull { (k, v) -> v?.let { k to it } }.toMap()
 
     private companion object {
         const val MAX_AGE_MS = 6L * 60 * 60 * 1000
+        const val MIN_PEERS = 3
         val STRENGTH = setOf(Formula.Fact.STRENGTH, Formula.Fact.LEAD)
     }
 }

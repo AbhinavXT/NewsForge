@@ -32,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -49,6 +50,7 @@ import com.abhinavxt.newsforge.core.scan.Mover
 import com.abhinavxt.newsforge.core.scan.NewsMover
 import com.abhinavxt.newsforge.core.scan.Scan
 import com.abhinavxt.newsforge.core.scan.ScanHit
+import com.abhinavxt.newsforge.core.scan.ScanRule
 import com.abhinavxt.newsforge.core.scan.ScanSide
 import com.abhinavxt.newsforge.core.tag.Tone
 import com.abhinavxt.newsforge.data.ScanUniverse
@@ -65,6 +67,7 @@ import com.abhinavxt.newsforge.ui.components.SectionTitle
 import com.abhinavxt.newsforge.ui.components.SegmentedControl
 import com.abhinavxt.newsforge.ui.components.Stat
 import com.abhinavxt.newsforge.ui.components.StatStrip
+import com.abhinavxt.newsforge.ui.components.SymbolField
 import com.abhinavxt.newsforge.ui.components.TonalButton
 import com.abhinavxt.newsforge.ui.theme.CatPolicy
 import com.abhinavxt.newsforge.ui.theme.Chalk500
@@ -85,6 +88,7 @@ import java.util.Locale
 fun ScansScreen(
     state: ScansUiState,
     onSelectRule: (String) -> Unit,
+    onExplain: suspend (ScanRule, String) -> List<Formula.Reading>?,
     onSetUniverse: (ScanUniverse) -> Unit,
     onAddPipe: (String, List<Scan>, String, ScanSide) -> Unit,
     onRemovePipe: (String) -> Unit,
@@ -214,6 +218,8 @@ fun ScansScreen(
                 )
             }
 
+            state.selected?.let { rule -> item(key = "why") { WhyCard(rule, onExplain) } }
+
             item(key = "options-title") { SectionTitle("Index options") }
             item(key = "options") {
                 OptionsCard(
@@ -250,6 +256,46 @@ fun ScansScreen(
                 building = false
             },
         )
+    }
+}
+
+/** Why a stock is, or is not, on the selected scan's list. */
+@Composable
+private fun WhyCard(rule: ScanRule, onExplain: suspend (ScanRule, String) -> List<Formula.Reading>?) {
+    var symbol by rememberSaveable { mutableStateOf("") }
+    var asked by remember(rule.id) { mutableStateOf<String?>(null) }
+    // Null while it is being worked out.
+    val answer by produceState<Result<List<Formula.Reading>?>?>(null, rule, asked) {
+        value = null
+        value = asked?.let {
+            try { Result.success(onExplain(rule, it)) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { Result.failure(e) }
+        }
+    }
+    NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 6.dp)) {
+        Text("Why isn't a stock here?", style = MaterialTheme.typography.titleSmall)
+        SymbolField(symbol, { symbol = it }, "Stock", Modifier.padding(top = 4.dp))
+        TonalButton("Check it", { asked = symbol.trim().uppercase() }, Modifier.fillMaxWidth().padding(top = 6.dp), enabled = symbol.isNotBlank())
+        val name = asked ?: return@NfCard
+        val readings = answer?.getOrNull()
+        when {
+            answer == null -> Text("Checking $name…", style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(top = 6.dp))
+            readings == null -> Text("No prices for $name could be read. Check the symbol, or try again in a minute.", style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(top = 6.dp))
+            else -> {
+                Text(
+                    if (readings.all { it.holds == true }) "$name passes every part. If it isn't listed, it is outside the stocks scanned or below the “top” cut."
+                    else "$name fails ${readings.count { it.holds != true }} of ${readings.size}.",
+                    style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 6.dp),
+                )
+                readings.forEach { r ->
+                    Text(
+                        (when (r.holds) { true -> "✓ "; false -> "✗ "; null -> "? " }) + r.text,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = when (r.holds) { true -> QuoteUp; false -> QuoteDown; null -> Chalk500 },
+                    )
+                    Text(r.values + if (r.holds == null) " (not enough is known to say)" else "", style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(bottom = 4.dp))
+                }
+            }
+        }
     }
 }
 
@@ -584,7 +630,9 @@ private fun PipeBuilder(onDismiss: () -> Unit, onSave: (String, List<Scan>, Stri
     var showHelp by remember { mutableStateOf(false) }
     val steps = remember { mutableStateListOf<Scan>() }
     val parsed = remember(formula) { if (formula.isBlank()) null else Formula.parse(formula) }
-    val formulaOk = parsed is Formula.Parsed.Ok
+    // The agreement of the short timeframes is only worked out for alerts.
+    val alertOnly = Formula.Fact.AGREE in (parsed as? Formula.Parsed.Ok)?.query?.facts.orEmpty()
+    val formulaOk = parsed is Formula.Parsed.Ok && !alertOnly
     val canSave = when (mode) {
         0 -> steps.isNotEmpty()
         else -> formulaOk
@@ -613,9 +661,9 @@ private fun PipeBuilder(onDismiss: () -> Unit, onSave: (String, List<Scan>, Stri
                         onValueChange = { formula = it.take(400) },
                         label = { Text("Conditions") },
                         placeholder = { Text("rsi(14) < 30 and close > sma(200)") },
-                        isError = parsed is Formula.Parsed.Error,
+                        isError = parsed is Formula.Parsed.Error || alertOnly,
                         supportingText = {
-                            when (parsed) {
+                            if (alertOnly) Text("“agree” works in a stock's indicator alerts, not in scans") else when (parsed) {
                                 is Formula.Parsed.Error -> Text(parsed.message)
                                 is Formula.Parsed.Ok -> Text(
                                     "Reads as: ${Formula.format(parsed.query)}" + if (parsed.query.facts.isEmpty()) "" else ". Company facts are today's, so there is no track record for it.",
@@ -649,7 +697,7 @@ private fun PipeBuilder(onDismiss: () -> Unit, onSave: (String, List<Scan>, Stri
                     )
                     if (showHelp) {
                         val words = Formula.Series.entries.map { s -> s.word + (s.defaultPeriod?.let { "(n)" } ?: "") to s.help + (s.defaultPeriod?.let { "; n defaults to $it" } ?: "") } +
-                            Formula.Fact.entries.map { it.word to it.help }
+                            (Formula.Fact.entries - Formula.Fact.AGREE).map { it.word to it.help }
                         for ((word, help) in words) {
                             Row(Modifier.padding(vertical = 2.dp)) {
                                 Text(
@@ -666,7 +714,8 @@ private fun PipeBuilder(onDismiss: () -> Unit, onSave: (String, List<Scan>, Stri
                         }
                         Text(
                             "Compare with > < >= <= or “crosses above” / “crosses below”. Scale with a number: close > 1.02 * ema(21). " +
-                                "Use bigger bars with weekly(…) or monthly(…). End with “sort by rs top 10” to rank the list.",
+                                "Use bigger bars with weekly(…) or monthly(…). End with “sort by rs top 10” to rank the list. " +
+                                "Ranges work: 40 < rsi(14) < 60. Look back with within(5, condition), streak(condition), bars_since(condition) and ago(close, 20).",
                             style = MaterialTheme.typography.bodySmall,
                             color = Chalk500,
                             modifier = Modifier.padding(top = 4.dp),

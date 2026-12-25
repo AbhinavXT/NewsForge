@@ -63,8 +63,12 @@ import com.abhinavxt.newsforge.ui.theme.QuoteDown
 import com.abhinavxt.newsforge.ui.theme.QuoteUp
 import com.abhinavxt.newsforge.ui.today.MistakeChips
 import com.abhinavxt.newsforge.ui.today.journalReportItems
+import com.abhinavxt.newsforge.core.plan.StrategyRecord
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.Instant
 import java.time.ZoneId
@@ -75,6 +79,8 @@ private val WHEN = DateTimeFormatter.ofPattern("d MMM HH:mm", Locale.ENGLISH)
 private fun at(ms: Long) = WHEN.format(Instant.ofEpochMilli(ms).atZone(ZoneId.of("Asia/Kolkata")))
 private fun price(v: Double) = String.format(Locale.US, "₹%,.2f", v)
 
+private enum class Shelf(val label: String) { MINE("Mine"), SCANS("Scans"), STRATEGIES("Strategies") }
+
 /**
  * Paper trading: open a position at the live price with a stop and target, and let the
  * background watch close it when either trades. Forward-tests a scan or a hunch with no
@@ -82,8 +88,10 @@ private fun price(v: Double) = String.format(Locale.US, "₹%,.2f", v)
  */
 @Composable
 fun PaperScreen(app: AppContainer, onOpenSymbol: (String) -> Unit, onBack: () -> Unit, startSymbol: String? = null) {
-    var scans by rememberSaveable { mutableStateOf(false) }
-    val repo = if (scans) app.scanPaperRepository else app.paperRepository
+    var shelf by rememberSaveable { mutableStateOf(Shelf.MINE) }
+    val scans = shelf == Shelf.SCANS
+    val mine = shelf == Shelf.MINE
+    val repo = when (shelf) { Shelf.MINE -> app.paperRepository; Shelf.SCANS -> app.scanPaperRepository; Shelf.STRATEGIES -> app.strategyPaperRepository }
     val book by repo.book.collectAsStateWithLifecycle()
     val quotes by app.quoteRepository.quotes().collectAsStateWithLifecycle()
     val snapshots by app.marketDataRepository.snapshots().collectAsStateWithLifecycle()
@@ -115,9 +123,17 @@ fun PaperScreen(app: AppContainer, onOpenSymbol: (String) -> Unit, onBack: () ->
         value = (closes.maxBy { it.key }.value / start - 1) * 100
     }
     val report = remember(trades) { JournalAnalytics.report(PaperBook.asJournal(trades)) }
-    // The lessons are about a person's habits; the scans have none.
-    val lessons = remember(trades, scans) { if (scans) emptyList() else PaperBook.lessons(trades) }
+    // The lessons are about a person's habits; the scans and strategies have none.
+    val lessons = remember(trades, mine) { if (mine) PaperBook.lessons(trades) else emptyList() }
     val setups = remember(trades) { Journal.stats(PaperBook.asJournal(trades)) }
+    val watched by app.strategyRepository.watched.collectAsStateWithLifecycle()
+    val journal by app.tradingPreferences.journal.collectAsStateWithLifecycle()
+    val records by produceState(emptyList<StrategyRecord>(), shelf, watched, trades, journal) {
+        if (shelf != Shelf.STRATEGIES) return@produceState
+        val symbols = app.holdingsRepository.symbols() + app.repository.watchlistSymbols().keys
+        val series = app.candleRepository.dailySeries(symbols).first().values.map(app.strategyRepository::finished)
+        value = withContext(Dispatchers.Default) { StrategyRecord.of(watched, series, trades, journal) }
+    }
     val autoTrade = app.scanPreferences.settings.collectAsStateWithLifecycle().value.paperTrade
 
     Scaffold(
@@ -127,15 +143,14 @@ fun PaperScreen(app: AppContainer, onOpenSymbol: (String) -> Unit, onBack: () ->
                 title = "Paper trading",
                 subtitle = "Virtual ${PaperBook.compact(startCash)} · real charges and slippage",
                 onBack = onBack,
-                actions = { if (!scans) IconCircleButton(R.drawable.ic_add, "New paper trade", onClick = { adding = true }) },
+                actions = { if (mine) IconCircleButton(R.drawable.ic_add, "New paper trade", onClick = { adding = true }) },
             )
         },
     ) { padding ->
         LazyColumn(Modifier.padding(padding).fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
             item(key = "books") {
                 ChipStrip {
-                    NfChip("Mine", selected = !scans, onClick = { scans = false })
-                    NfChip("Scans", selected = scans, onClick = { scans = true })
+                    Shelf.entries.forEach { NfChip(it.label, selected = it == shelf, onClick = { shelf = it }) }
                 }
             }
             if (scans) {
@@ -164,6 +179,16 @@ fun PaperScreen(app: AppContainer, onOpenSymbol: (String) -> Unit, onBack: () ->
                     }
                 }
             }
+            if (shelf == Shelf.STRATEGIES) {
+                item(key = "strategy-note") {
+                    Text(
+                        "Follow a strategy in the Strategy tester. Each time it changes its mind after a close, it buys ₹25,000 of the stock or sells it at the next open.",
+                        style = MaterialTheme.typography.bodySmall, color = Chalk500,
+                        modifier = Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 4.dp),
+                    )
+                }
+                items(records, key = { "s:${it.title}" }) { StrategyRecordCard(it) }
+            }
             item(key = "summary") { SummaryCard(stats, nifty) }
             if (lessons.isNotEmpty()) {
                 item(key = "lessons") {
@@ -185,7 +210,7 @@ fun PaperScreen(app: AppContainer, onOpenSymbol: (String) -> Unit, onBack: () ->
             if (open.isEmpty()) {
                 item(key = "open-empty") {
                     Text(
-                        if (scans) "No open scan trades." else "No open paper trades. Tap + to open one at the live price, with a stop and a target.",
+                        if (scans) "No open scan trades." else if (!mine) "No open strategy trades." else "No open paper trades. Tap + to open one at the live price, with a stop and a target.",
                         style = MaterialTheme.typography.bodySmall, color = Chalk500,
                         modifier = Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 4.dp),
                     )
@@ -252,6 +277,24 @@ fun PaperScreen(app: AppContainer, onOpenSymbol: (String) -> Unit, onBack: () ->
     }
 }
 
+/** The same strategy on past prices, on paper and with real money, so a test that flattered itself shows. */
+@Composable
+private fun StrategyRecordCard(r: StrategyRecord) = NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 3.dp)) {
+    Text(r.title, style = MaterialTheme.typography.titleSmall)
+    listOf("Past test" to r.backtest, "On paper" to r.paper, "Your own trades" to r.live).forEach { (label, record) ->
+        KeyValue(
+            label,
+            record?.let { String.format(Locale.US, "%d trades · %.0f%% won · %+.2f%% each", it.trades, it.winPercent, it.averagePercent) } ?: "none yet",
+            valueColor = if (record == null) Chalk500 else if (record.averagePercent >= 0) QuoteUp else QuoteDown,
+        )
+    }
+    Text(r.verdict, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+    Text(
+        "The test covers up to two years of the stocks you follow or hold, after 0.1% a side. Paper is after charges. Yours are journal trades logged under exactly this name, before charges.",
+        style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(top = 4.dp),
+    )
+}
+
 @Composable
 private fun SummaryCard(s: PaperStats, nifty: Double?) {
     NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 6.dp)) {
@@ -315,7 +358,7 @@ private fun TradeRow(
                     (if (t.pending) t.limit?.let { "Limit ${price(it)}" } ?: "At the next open" else "In ${price(t.entry)}") +
                         (t.stop?.let { " · stop ${price(it)}" } ?: "") + (t.trail?.let { " trailing ${price(it)}" } ?: "") +
                         (t.target?.let { " · target ${price(it)}" } ?: "") +
-                        (if (t.intraday) " · intraday" else "") + (if (t.setup.isNotBlank()) " · ${t.setup}" else ""),
+                        (if (t.intraday) " · intraday" else "") + (if (t.open && t.sellAfter != null) " · sells at the next open" else "") + (if (t.setup.isNotBlank()) " · ${t.setup}" else ""),
                     style = MaterialTheme.typography.labelSmall, color = Chalk500,
                 )
                 Text(

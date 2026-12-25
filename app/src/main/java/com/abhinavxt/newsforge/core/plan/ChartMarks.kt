@@ -8,7 +8,7 @@ data class ChartMark(val label: String, val price: Double, val kind: Kind) {
         /** The levels of every trade open in [symbol]: logged ones, then paper ones, named as such. */
         fun of(symbol: String, journal: List<JournalEntry>, paper: List<PaperTrade>): List<ChartMark> {
             val logged = journal.filter { it.open && it.symbol.equals(symbol, ignoreCase = true) }.flatMap {
-                listOf(ChartMark("Entry", it.entry, Kind.ENTRY), ChartMark("Stop", it.stop, Kind.STOP))
+                listOfNotNull(ChartMark("Entry", it.entry, Kind.ENTRY), if (it.hasStop) ChartMark("Stop", it.stop, Kind.STOP) else null)
             }
             val papered = paper.filter { it.open && it.symbol.equals(symbol, ignoreCase = true) }.flatMap { t ->
                 listOfNotNull(

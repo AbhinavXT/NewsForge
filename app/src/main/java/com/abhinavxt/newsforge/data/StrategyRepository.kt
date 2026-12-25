@@ -19,6 +19,8 @@ class StrategyRepository(
     private val market: MarketDataRepository,
     private val candles: CandleRepository,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Daily bars from the reader's broker, in one request where NSE needs twenty; null without one. */
+    private val broker: suspend (symbol: String, days: Int) -> List<Candle>? = { _, _ -> null },
 ) {
     private val folder = File(context.cacheDir, "long_history")
     private val prefs = context.applicationContext.getSharedPreferences("strategies", Context.MODE_PRIVATE)
@@ -31,7 +33,7 @@ class StrategyRepository(
         val file = File(folder, "$key.csv")
         val held = if (file.exists()) runCatching { decode(file.readText()) }.getOrDefault(emptyList()) else emptyList()
         if (held.isNotEmpty() && file.lastModified() >= MarketClock.lastCloseMillis(clock())) return@withContext finished(held)
-        val fresh = market.history(key, LONG_BARS).orEmpty()
+        val fresh = broker(key, BROKER_DAYS) ?: market.history(key, LONG_BARS).orEmpty()
         if (fresh.size >= held.size && fresh.isNotEmpty()) {
             folder.mkdirs()
             runCatching { file.writeText(encode(fresh)) }
@@ -77,6 +79,8 @@ class StrategyRepository(
         const val MAX_WATCHED = 5
         const val KEY_WATCHED = "watched"
         const val KEY_STATES = "states"
+        /** Five years; Zerodha sends at most 2,000 days at once. */
+        const val BROKER_DAYS = 1_826
         const val KEY_DAY = "last_day"
     }
 }

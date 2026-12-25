@@ -62,11 +62,21 @@ data class Heatmap(val xName: String, val yName: String, val xs: List<Double>, v
         fun around(p: Param, value: Double): List<Double> =
             STEPS.map { k -> (value * k).let { if (p.whole) Math.round(it).toDouble().let { v -> if (value > 0) maxOf(v, 2.0) else v } else Math.round(it * 100) / 100.0 } }.distinct().sorted()
 
+        /** The most values one side of the grid takes: 64 tests is a few seconds on a phone. */
+        const val MAX_SIDE = 8
+
+        /** "5, 10, 20" as settings to try, or null when it is not a list of numbers. */
+        fun values(text: String, p: Param): List<Double>? =
+            text.split(',', ' ').filter { it.isNotBlank() }.map { raw -> raw.toDoubleOrNull()?.takeIf { it.isFinite() && (!p.whole || it % 1.0 == 0.0) } ?: return null }
+                .distinct().sorted().takeIf { it.size in 2..MAX_SIDE }
+
         /** Varies the first two settings; null for a rule with only one. */
-        fun run(bars: List<Candle>, strategy: Strategy, params: List<Double>, exits: Exits): Heatmap? {
+        fun run(
+            bars: List<Candle>, strategy: Strategy, params: List<Double>, exits: Exits,
+            xs: List<Double> = around(strategy.params[0], params[0]),
+            ys: List<Double> = strategy.params.getOrNull(1)?.let { around(it, params[1]) }.orEmpty(),
+        ): Heatmap? {
             if (strategy.params.size < 2) return null
-            val xs = around(strategy.params[0], params[0])
-            val ys = around(strategy.params[1], params[1])
             val cells = ys.flatMap { y ->
                 xs.map { x ->
                     val stats = Backtester.run(bars, strategy, listOf(x, y) + params.drop(2), exits)?.stats
@@ -142,6 +152,21 @@ data class WalkForward(val windows: List<WalkWindow>, val equity: List<Double>, 
                 steady >= 0.4 -> "The best settings drifted from window to window."
                 else -> "The best settings jumped around, a sign of fitting noise."
             }
+        }
+    }
+}
+
+/** Stay in only while the Nifty closed above its 200-day average on the session before. */
+object MarketFilter {
+    private const val LENGTH = 200
+
+    /** Out while the average is still forming, and for good when there is no [index] at all. */
+    fun of(index: List<Candle>): (Long) -> Boolean {
+        val average = Series.sma(DoubleArray(index.size) { index[it].close }, LENGTH)
+        return { at ->
+            var i = index.binarySearchBy(at) { it.openTimeMillis }
+            i = (if (i >= 0) i else -i - 1) - 1
+            i >= 0 && index[i].close > average[i]
         }
     }
 }

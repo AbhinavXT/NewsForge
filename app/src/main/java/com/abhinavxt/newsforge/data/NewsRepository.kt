@@ -17,7 +17,6 @@ import com.abhinavxt.newsforge.core.feed.NseSession
 import com.abhinavxt.newsforge.core.learn.ImportanceModel
 import com.abhinavxt.newsforge.core.search.SearchQuery
 import com.abhinavxt.newsforge.core.model.Category
-import com.abhinavxt.newsforge.core.model.Desk
 import com.abhinavxt.newsforge.core.summary.OutletText
 import com.abhinavxt.newsforge.core.summary.StoryBrief
 import com.abhinavxt.newsforge.core.summary.StoryBriefs
@@ -150,11 +149,8 @@ class NewsRepository(
     /** Serialises refreshes; a manual pull during a scheduled sync must not double-insert. */
     private val refreshLock = Mutex()
 
-    /**
-     * Last completed refresh per set of desks asked for. Read and written under
-     * [refreshLock] only.
-     */
-    private val lastReports = HashMap<Set<Desk>, SyncReport>()
+    /** Last completed refresh. Read and written under [refreshLock] only. */
+    private var lastReport: SyncReport? = null
 
     // ------------------------------------------------------------------ read
 
@@ -186,22 +182,6 @@ class NewsRepository(
             .flowOn(computeDispatcher)
 
     /**
-     * General news for the World tab, ranked on recency and coverage alone.
-     *
-     * Never handed the learned model. It was trained on how stocks reacted to stories,
-     * and what it would say about a science story is an accident of its weights, not a
-     * judgement. The hand-tuned ranker is the honest default here: newer and more widely
-     * carried first.
-     */
-    fun worldStories(): Flow<List<ScoredArticle>> =
-        ticks(WINDOW_TICK_MS, clock)
-            .flatMapLatest { now ->
-                articleDao.stories(Retention.cutoffMillis(now), WORLD_CATEGORIES)
-            }
-            .map { list -> FeedRanking.rank(list.map { it.toSummary() }, clock(), model = null) }
-            .flowOn(computeDispatcher)
-
-    /**
      * Free-text search, over a wider window than the feed.
      *
      * Reaches back to the history floor rather than the feed's window, because the reason
@@ -209,7 +189,7 @@ class NewsRepository(
      * those are exactly the older ones. Past the window most matches are compacted, so
      * they are found by headline, outlet and ticker rather than by summary.
      */
-    fun search(text: String, desk: Desk = Desk.MARKETS): Flow<List<ScoredArticle>> {
+    fun search(text: String): Flow<List<ScoredArticle>> {
         val trimmed = text.trim()
         if (trimmed.length < MIN_SEARCH_CHARS) return flowOf(emptyList())
         val since = Retention.historyCutoffMillis(clock())
@@ -222,12 +202,7 @@ class NewsRepository(
             // may still be a ticker, which is the one thing such input is likely to be.
             articleDao.searchSymbol(symbol = symbol, since = since)
         }
-        val categories = Category.namesOn(desk).toSet()
         return rows
-            // Each tab searches its own half of the store. Filtered after the query rather
-            // than in it, because the full-text statements are shared with the migration
-            // path and a search result set is small.
-            .map { list -> list.filter { it.article.category in categories } }
             .combine(importance) { list, model ->
                 // Scored, so the story sheet can still explain each result, but kept in
                 // the order the query returned: newest first. A search is asking when
@@ -324,6 +299,7 @@ class NewsRepository(
      * purpose. The offered-set is what separates the two cases.
      */
     suspend fun ensureFeedsSeeded() = withContext(ioDispatcher) {
+        retireFeeds()
         val existing = feedDao.all().mapTo(HashSet()) { it.id }
         val everSeeded = feedPreferences.everSeeded
         val shipped = DefaultFeeds.ALL.map { it.id }
@@ -356,6 +332,22 @@ class NewsRepository(
         feedPreferences.everSeeded = FeedSeeding.seededAfter(shipped, everSeeded)
 
         applyNseEnableCorrection(existing + missing)
+    }
+
+    /**
+     * Clears what older versions left behind: the World tab's feeds and stories, and built-in
+     * feeds that stopped publishing. Runs once.
+     *
+     * Saved World stories stay under Saved. A feed the reader added to World themselves is
+     * switched off rather than deleted, so its general news does not pour into Markets.
+     */
+    private suspend fun retireFeeds() {
+        if (FeedSeeding.REMOVE_WORLD in feedPreferences.corrections) return
+        feedDao.deleteRetired(DefaultFeeds.ALL.map { it.id })
+        feedDao.switchOffTopics(FeedSeeding.WORLD_TOPICS)
+        articleDao.deleteRetired(FeedSeeding.WORLD_TOPICS, FeedSeeding.DEAD_FEEDS)
+        articleDao.moveToGeneral(FeedSeeding.WORLD_TOPICS)
+        feedPreferences.corrections += FeedSeeding.REMOVE_WORLD
     }
 
     /**
@@ -414,7 +406,7 @@ class NewsRepository(
      */
     suspend fun importFeeds(text: String): FeedMergeResult = withContext(ioDispatcher) {
         val rows = BackupJson.decode(text)
-        val restored = FeedBackup.fromRecords(rows)
+        val restored = FeedBackup.fromRecords(rows).filterNot { it.categoryHint in FeedSeeding.WORLD_TOPICS || it.id in FeedSeeding.DEAD_FEEDS }
         val existing = feedDao.all()
         val result = FeedBackup.merge(
             existing = existing.map { it.toRecord() },
@@ -754,7 +746,6 @@ class NewsRepository(
     suspend fun alertCandidates(publishedSince: Long, fetchedAfter: Long): List<AlertCandidate> =
         withContext(ioDispatcher) {
             articleDao.alertCandidates(publishedSince, fetchedAfter)
-                .filter { enumOrDefault(it.category, Category.OTHER).desk == Desk.MARKETS }
                 .map { row ->
                 AlertCandidate(
                     id = row.id,
@@ -830,9 +821,6 @@ class NewsRepository(
             StoryBriefs.summarize(title, texts.map { OutletText(it.sourceName, it.title, it.summary) })
         }
 
-    /** When [desk] last finished a refresh, or 0 if never. */
-    fun lastSyncedAt(desk: Desk): Long = feedPreferences.lastSyncedAt(desk)
-
     /** The same story as each outlet carried it. */
     suspend fun coverage(clusterId: String): List<CoverageRow> =
         withContext(ioDispatcher) { articleDao.coverage(clusterId) }
@@ -843,12 +831,11 @@ class NewsRepository(
     // ----------------------------------------------------------------- write
 
     /**
-     * Polls the enabled feeds of [desks] and stores what is new.
+     * Polls the enabled feeds and stores what is new.
      *
-     * Split by desk because the two halves of the app want different cadences: market
-     * feeds by the minute while the market is open, world feeds every half hour or so
-     * around the clock. Fetching both every time would put eighty general-news requests
-     * into every one-minute market tick.
+     * Google News feeds sit out a refresh that follows a success, or a refusal, by under
+     * [GOOGLE_GAP_MS]: Google's index runs minutes behind anyway, and two dozen queries a
+     * minute is how a phone gets refused by it.
      *
      * @param minGapMillis when a refresh finished less than this ago, that refresh's
      *   report is returned instead of polling again. Zero, the default, always fetches.
@@ -859,11 +846,8 @@ class NewsRepository(
      *   request it just made. Most answer 304, but that is still a round trip per feed
      *   for nothing, on mobile data, during the session.
      */
-    suspend fun refresh(
-        minGapMillis: Long = 0L,
-        desks: Set<Desk> = ALL_DESKS,
-    ): SyncReport = refreshLock.withLock {
-        val previousRun = lastReports[desks]
+    suspend fun refresh(minGapMillis: Long = 0L): SyncReport = refreshLock.withLock {
+        val previousRun = lastReport
         if (previousRun != null && minGapMillis > 0L &&
             clock() - previousRun.finishedAt < minGapMillis
         ) {
@@ -878,18 +862,20 @@ class NewsRepository(
             // not "the store is small".
             val firstRun = articleDao.count() == 0
 
+            // Before the window below: its one-time clean-up deletes stories nothing new may join.
+            val feeds = activeFeeds().filter { feed ->
+                if (!feed.url.startsWith(DefaultFeeds.GOOGLE_NEWS)) return@filter true
+                val state = feedStateDao.get(feed.id)
+                // Asking again straight after "too many requests" only prolongs it.
+                val last = if (state?.lastStatus == 429) state.lastAttemptAt else state?.lastSuccessAt
+                startedAt - (last ?: 0L) >= GOOGLE_GAP_MS
+            }
+
             // Loaded once for the whole refresh and appended in memory as rows go in, so
             // items arriving in the same sync can cluster with each other and we do not
             // re-query per article.
-            //
-            // One window per desk. A world story and a market story about the same event —
-            // a ceasefire, a budget — are reported for different readers, and clustering
-            // them together would put one desk's story under the other desk's anchor,
-            // where its own tab would never show it.
-            val windows = HashMap<Desk, MutableList<ClusterMember>>()
-            for (row in articleDao.clusterWindow(Retention.clusterWindowStart(startedAt))) {
-                val desk = enumOrDefault(row.category, Category.OTHER).desk
-                windows.getOrPut(desk) { ArrayList() } += ClusterMember(
+            val window = articleDao.clusterWindow(Retention.clusterWindowStart(startedAt)).mapTo(ArrayList()) { row ->
+                ClusterMember(
                     clusterId = row.clusterId,
                     canonicalUrl = row.canonicalUrl,
                     tokens = splitTokens(row.tokens),
@@ -897,10 +883,7 @@ class NewsRepository(
                     publishedAtMillis = row.publishedAt,
                 )
             }
-
-            val feeds = activeFeeds().filter { (it.categoryHint?.desk ?: Desk.MARKETS) in desks }
             val tagger = lexicon()
-            val worldArrivals = ArrayList<AlertCandidate>()
             // Primed once, ahead of the fan-out rather than lazily on the first NSE feed.
             // The cookie jar is shared, so parallel NSE requests would otherwise each
             // decide they needed priming and race to install the same session.
@@ -914,13 +897,7 @@ class NewsRepository(
                 }
             }
             for (attempt in retryRejectedNse(fetchAll(feeds))) {
-                val desk = attempt.feed.categoryHint?.desk ?: Desk.MARKETS
-                val window = windows.getOrPut(desk) { ArrayList() }
-                outcomes += ingest(
-                    attempt, window,
-                    if (desk == Desk.WORLD) worldArrivals else candidates,
-                    tagger,
-                )
+                outcomes += ingest(attempt, window, candidates, tagger)
             }
 
             // Compacted, then deleted at the far floor. Compaction is not counted as
@@ -934,11 +911,10 @@ class NewsRepository(
             // has passed is still the anchor for the next one.
             calendarDao.pruneOlderThan(clock() - CALENDAR_KEEP_MS)
             val finished = clock()
-            for (desk in desks) feedPreferences.setLastSyncedAt(desk, finished)
-            SyncReport(startedAt, finished, outcomes, pruned, candidates, firstRun, worldArrivals)
+            SyncReport(startedAt, finished, outcomes, pruned, candidates, firstRun)
         }
 
-        lastReports[desks] = report
+        lastReport = report
         report
     }
 
@@ -1116,7 +1092,9 @@ class NewsRepository(
                     )
                 }
                 val inserted = store(
-                    items.map { Ingest.toArticle(it, feed, attemptedAt, lexicon) },
+                    // Exchange rows can carry an old date on purpose; a news feed's old item is just old.
+                    items.filterNot { !feed.kind.isNse && Ingest.isOld(it.publishedAtMillis, attemptedAt) }
+                        .map { Ingest.toArticle(it, feed, attemptedAt, lexicon) },
                     window,
                 )
                 candidates += inserted
@@ -1191,9 +1169,6 @@ class NewsRepository(
         for ((index, id) in rowIds.withIndex()) {
             if (id != -1L) accepted += entities[index].id
         }
-        // The caller files these by desk: market rows go to the alert policy, world rows
-        // only to keyword alerts. Every market alert rule is about a market event or a
-        // company you follow, and none of them should ring for a football score.
         return alerts.filter { it.id in accepted }
     }
 
@@ -1251,9 +1226,8 @@ class NewsRepository(
     companion object {
         private const val TAG = "NewsRepository"
 
-        private val ALL_DESKS: Set<Desk> = Desk.entries.toSet()
-        private val MARKET_CATEGORIES = Category.namesOn(Desk.MARKETS)
-        private val WORLD_CATEGORIES = Category.namesOn(Desk.WORLD)
+        private val MARKET_CATEGORIES = Category.entries.map { it.name }
+        private const val GOOGLE_GAP_MS = 3L * 60 * 1000
 
         /**
          * Below this a search matches most of the database.

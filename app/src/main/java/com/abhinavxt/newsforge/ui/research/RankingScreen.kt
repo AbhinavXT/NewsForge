@@ -75,7 +75,7 @@ fun RankingScreen(
             NfChip("Rule score", selected = !state.byStrength, onClick = { onSetByStrength(false) })
         }
         ChipStrip {
-            ScanUniverse.entries.forEach { u ->
+            ScanUniverse.QUICK.forEach { u ->
                 NfChip(u.label, selected = u == state.universe, onClick = { onSetUniverse(u) })
             }
         }

@@ -222,7 +222,7 @@ private fun TradesList(book: InsiderBook?, noneFollowed: Boolean, onOpenSymbol: 
 }
 
 @Composable
-private fun TradeCard(t: InsiderTrade, onOpenSymbol: (String) -> Unit, onOpenLink: (String) -> Unit) {
+internal fun TradeCard(t: InsiderTrade, onOpenSymbol: (String) -> Unit, onOpenLink: (String) -> Unit) {
     val colour = when (t.buy) {
         true -> QuoteUp
         false -> QuoteDown
@@ -292,7 +292,7 @@ private fun SastList(
 }
 
 @Composable
-private fun SastCard(d: SastDeal, onOpenSymbol: (String) -> Unit, onOpenLink: (String) -> Unit) {
+internal fun SastCard(d: SastDeal, onOpenSymbol: (String) -> Unit, onOpenLink: (String) -> Unit) {
     val colour = if (d.acquisition) QuoteUp else QuoteDown
     NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp), onClick = { onOpenSymbol(d.symbol) }, rail = colour) {
         Row(verticalAlignment = Alignment.CenterVertically) {

@@ -34,17 +34,6 @@ val Category.accent: Color
         // events around it, which is the entire reason it has its own bucket.
         Category.PRICE_TARGET -> CatViews
         Category.MANAGEMENT, Category.OTHER -> CatNeutral
-        // World topics reuse the same handful of hues. They never share a screen with the
-        // market categories, so a red that means "regulatory" there can mean "politics"
-        // here without the two being read against each other.
-        Category.POLITICS, Category.LAW -> CatRegulatory
-        Category.INDIA, Category.CITIES, Category.EDUCATION -> CatPolicy
-        Category.WORLD, Category.TRAVEL -> CatGlobal
-        Category.SCIENCE, Category.AUTO -> CatResults
-        Category.TECHNOLOGY, Category.GAMING -> CatDeal
-        Category.HEALTH, Category.ENVIRONMENT, Category.FOOD -> CatOrder
-        Category.SPORTS, Category.CULTURE, Category.ENTERTAINMENT, Category.LIFESTYLE -> CatViews
-        Category.HEADLINES, Category.OPINION -> CatNeutral
     }
 
 /**
@@ -61,5 +50,5 @@ val CategoryGroup.accent: Color
         CategoryGroup.POLICY -> CatPolicy
         CategoryGroup.GLOBAL -> CatGlobal
         CategoryGroup.VIEWS -> CatViews
-        CategoryGroup.OTHER, CategoryGroup.NEWS -> CatNeutral
+        CategoryGroup.OTHER -> CatNeutral
     }

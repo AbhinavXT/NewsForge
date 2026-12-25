@@ -22,7 +22,6 @@ import com.abhinavxt.newsforge.data.ReaderRepository
 import com.abhinavxt.newsforge.data.SavedArticles
 import com.abhinavxt.newsforge.data.VolumeHistoryRepository
 import com.abhinavxt.newsforge.data.WatchPreferences
-import com.abhinavxt.newsforge.data.WorldPreferences
 import com.abhinavxt.newsforge.data.db.NewsForgeDatabase
 import com.abhinavxt.newsforge.data.net.FeedFetcher
 import com.abhinavxt.newsforge.data.tag.InstrumentRepository
@@ -56,7 +55,6 @@ class AppContainer(context: Context) {
 
     val appearancePreferences: AppearancePreferences by lazy { AppearancePreferences(appContext) }
 
-    val worldPreferences: WorldPreferences by lazy { WorldPreferences(appContext) }
 
     val notifier: Notifier by lazy { Notifier(appContext) }
 
@@ -92,6 +90,7 @@ class AppContainer(context: Context) {
             fallback = { symbol, bars -> marketDataRepository.history(symbol, bars) },
             // And today's bars from the exchange's price line when the desk is silent.
             intradayFallback = { symbol, minutes -> marketDataRepository.intraday(symbol, minutes) },
+            broker = { symbol, interval, days -> kiteRepository.history(symbol, interval, days) },
         )
     }
 
@@ -114,7 +113,7 @@ class AppContainer(context: Context) {
     }
 
     val strategyRepository: com.abhinavxt.newsforge.data.StrategyRepository by lazy {
-        com.abhinavxt.newsforge.data.StrategyRepository(appContext, marketDataRepository, candleRepository)
+        com.abhinavxt.newsforge.data.StrategyRepository(appContext, marketDataRepository, candleRepository, broker = { symbol, days -> kiteRepository.history(symbol, com.abhinavxt.newsforge.core.quote.CandleInterval.DAY, days) })
     }
     val deliveryRepository: com.abhinavxt.newsforge.data.DeliveryRepository by lazy {
         com.abhinavxt.newsforge.data.DeliveryRepository(marketDataRepository, appContext.cacheDir)
@@ -123,7 +122,7 @@ class AppContainer(context: Context) {
 
     /** The reader's own Zerodha account: holdings and live prices, never orders. */
     val kiteRepository: com.abhinavxt.newsforge.data.KiteRepository by lazy {
-        com.abhinavxt.newsforge.data.KiteRepository(appContext, holdingsRepository, quoteRepository, symbols = {
+        com.abhinavxt.newsforge.data.KiteRepository(appContext, holdingsRepository, quoteRepository, tradingPreferences, symbols = {
             kotlinx.coroutines.flow.combine(repository.watchlist(), holdingsRepository.holdings, quoteRepository.quotes()) { followed, held, quoted ->
                 (followed + held.map { it.symbol } + quoted.keys).toSet()
             }
@@ -232,8 +231,13 @@ class AppContainer(context: Context) {
         com.abhinavxt.newsforge.data.PaperRepository(appContext, "scan_paper")
     }
 
+    /** What the watched strategies earn: every flip, traded on paper. */
+    val strategyPaperRepository: com.abhinavxt.newsforge.data.PaperRepository by lazy {
+        com.abhinavxt.newsforge.data.PaperRepository(appContext, "strategy_paper")
+    }
+
     val tradeBooks: com.abhinavxt.newsforge.data.TradeBooks by lazy {
-        com.abhinavxt.newsforge.data.TradeBooks(paperRepository, scanPaperRepository, tradingPreferences, portfolioRepository, holdingsRepository, chartPreferences)
+        com.abhinavxt.newsforge.data.TradeBooks(paperRepository, scanPaperRepository, strategyPaperRepository, tradingPreferences, portfolioRepository, holdingsRepository, chartPreferences)
     }
 
     val holidayRepository: com.abhinavxt.newsforge.data.HolidayRepository by lazy {

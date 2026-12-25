@@ -58,9 +58,11 @@ import com.abhinavxt.newsforge.core.plan.ChartMark
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.ta.ChartBars
 import com.abhinavxt.newsforge.core.ta.ChartDrawing
+import com.abhinavxt.newsforge.core.ta.ChartEvent
 import com.abhinavxt.newsforge.core.ta.ChartPoint
 import com.abhinavxt.newsforge.core.ta.ChartStudies
 import com.abhinavxt.newsforge.core.ta.ChartType
+import com.abhinavxt.newsforge.core.ta.DrawingShape
 import com.abhinavxt.newsforge.core.ta.Placement
 import com.abhinavxt.newsforge.core.ta.SeriesStyle
 import com.abhinavxt.newsforge.core.ta.StudyContext
@@ -135,7 +137,7 @@ private val DAY_MONTH_YEAR: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE
 private val TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.ENGLISH)
 
 /** Studies left out of the price scale: they would squash the candles to fit. */
-private val NO_AUTOSCALE = setOf("hl52", "pivots", "pdohlc", "ichimoku")
+private val NO_AUTOSCALE = setOf("hl52", "pivots", "cpr", "pdohlc", "ichimoku")
 
 /**
  * A trading-terminal chart: candles with overlays and volume, oscillator panes stacked
@@ -170,6 +172,8 @@ fun StudyChart(
     overlayStart: Int = 0,
     priceHeight: Dp = 300.dp,
     paneHeight: Dp = 112.dp,
+    /** Buys, sells and turns to mark on their bars. */
+    events: List<ChartEvent> = emptyList(),
     /** Set on the full-screen chart; [modifier] must then bound the height. */
     full: FullChart? = null,
     onStudyClick: (StudyInstance) -> Unit = {},
@@ -342,6 +346,8 @@ fun StudyChart(
                                             full != null || abs(d.x) > abs(d.y) -> 1
                                             else -> -1
                                         }
+                                        // Claimed at once, or a page that swipes sideways would turn as well.
+                                        if (mode != -1) c.consume()
                                         settled = true
                                     }
                                 }
@@ -510,7 +516,12 @@ fun StudyChart(
                         val (a, b) = ends(d) ?: return@forEach
                         val on = d == full?.selected || d == moving
                         val width = (if (on) 2.5f else 1.5f).dp.toPx()
-                        if (d.fib) {
+                        if (d.shape == DrawingShape.BOX) {
+                            val corner = Offset(min(a.x, b.x), min(a.y, b.y))
+                            val box = Size(abs(b.x - a.x), abs(b.y - a.y))
+                            drawRect(palette[0].copy(alpha = 0.10f), corner, box)
+                            drawRect(palette[0], corner, box, style = Stroke(width))
+                        } else if (d.shape == DrawingShape.FIB) {
                             val left = min(a.x, b.x)
                             drawLine(palette[0].copy(alpha = 0.5f), a, b, 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f)))
                             for ((ratio, price) in d.fibLevels()) {
@@ -519,11 +530,25 @@ fun StudyChart(
                                 drawText(label, topLeft = Offset(max(left, 0f) + 4f, py(price) - label.size.height))
                             }
                         } else {
-                            drawLine(palette[0], a, b, width)
+                            val (from, to) = if (d.shape == DrawingShape.RAY) ray(a, b, plotW) else a to b
+                            drawLine(palette[0], from, to, width)
                         }
                         if (on && d.b != null) for (p in listOf(a, b)) drawCircle(palette[0], 5.dp.toPx(), p)
                     }
                     full?.pending?.let { p -> ends(ChartDrawing(p, p))?.let { drawCircle(palette[0], 5.dp.toPx(), it.first) } }
+                    for (e in events) {
+                        val i = candles.binarySearchBy(e.atMillis) { it.openTimeMillis }
+                        if (i !in first..last) continue
+                        val color = if (e.up) up else down
+                        val side = 5.dp.toPx()
+                        val x = xAt(i.toFloat())
+                        // The tip points at the bar, from below for a buy and from above for a sell.
+                        val away = if (e.up) 1 else -1
+                        val tip = py(if (e.up) shown[i].low else shown[i].high) + away * 4.dp.toPx()
+                        drawPath(Path().apply { moveTo(x, tip); lineTo(x - side, tip + away * side * 1.6f); lineTo(x + side, tip + away * side * 1.6f); close() }, color)
+                        val label = measurer.measure(e.label, axisStyle.copy(fontSize = 8.sp, color = color, fontWeight = FontWeight.Bold))
+                        drawText(label, topLeft = Offset(x - label.size.width / 2f, tip + away * side * 1.6f - if (e.up) 0f else label.size.height.toFloat()))
+                    }
                     // Last price rule.
                     val lastBar = candles[lastIdx]
                     val lastColor = if (lastBar.close >= lastBar.open) up else down
@@ -789,10 +814,23 @@ private fun shifted(p: ChartPoint, by: Offset, candles: List<Candle>, bar: Int, 
     p.price - by.y / priceH * (scale[0] - scale[1]),
 )
 
-/** How far [at] is from a drawing with ends [a] and [b]; a retracement counts by its nearest level. */
-private fun distanceToLine(at: Offset, d: ChartDrawing, a: Offset, b: Offset, y: (Double) -> Float, right: Float): Float =
-    if (!d.fib) distanceToSegment(at, a, b)
-    else d.fibLevels().minOf { (_, price) -> distanceToSegment(at, Offset(min(a.x, b.x), y(price)), Offset(right, y(price))) }
+/** A ray through [a] and [b], from the earlier one to the [right] edge; straight up and down it is just the two points. */
+private fun ray(a: Offset, b: Offset, right: Float): Pair<Offset, Offset> {
+    val (from, to) = if (a.x <= b.x) a to b else b to a
+    if (to.x - from.x < 1f || to.x >= right) return from to to
+    return from to from + (to - from) * ((right - from.x) / (to.x - from.x))
+}
+
+/** How far [at] is from a drawing with ends [a] and [b]; a retracement counts by its nearest level, a box by its nearest side. */
+private fun distanceToLine(at: Offset, d: ChartDrawing, a: Offset, b: Offset, y: (Double) -> Float, right: Float): Float = when (d.shape) {
+    DrawingShape.LINE -> distanceToSegment(at, a, b)
+    DrawingShape.RAY -> ray(a, b, right).let { (from, to) -> distanceToSegment(at, from, to) }
+    DrawingShape.FIB -> d.fibLevels().minOf { (_, price) -> distanceToSegment(at, Offset(min(a.x, b.x), y(price)), Offset(right, y(price))) }
+    DrawingShape.BOX -> {
+        val corners = listOf(a, Offset(b.x, a.y), b, Offset(a.x, b.y))
+        corners.indices.minOf { distanceToSegment(at, corners[it], corners[(it + 1) % 4]) }
+    }
+}
 
 private fun distanceToSegment(p: Offset, a: Offset, b: Offset): Float {
     val ab = b - a
@@ -812,12 +850,26 @@ private fun DrawScope.drawCandlesIn(
     type: ChartType, lineColor: Color,
 ) {
     if (last < first) return
-    val asLine = type == ChartType.LINE || type == ChartType.AREA
+    val asLine = type == ChartType.LINE || type == ChartType.AREA || type == ChartType.STEP || type == ChartType.BASELINE
     if (slot < 2.5f || asLine) {
         val path = Path()
         for (i in first..last) {
             val px = x(i.toFloat()); val py = y(candles[i].close)
+            if (i > first && type == ChartType.STEP) path.lineTo(px, y(candles[i - 1].close))
             if (i == first) path.moveTo(px, py) else path.lineTo(px, py)
+        }
+        if (type == ChartType.BASELINE) {
+            // Green above the first close on screen, red below it.
+            val base = y(candles[first].close)
+            drawLine(lineColor.copy(alpha = 0.5f), Offset(0f, base), Offset(size.width, base), 1f)
+            val fill = Path().apply { addPath(path); lineTo(x(last.toFloat()), base); lineTo(x(first.toFloat()), base); close() }
+            for ((color, top, bottom) in listOf(Triple(up, 0f, base), Triple(down, base, size.height))) {
+                clipRect(0f, top.coerceIn(0f, size.height), size.width, bottom.coerceIn(0f, size.height)) {
+                    drawPath(fill, color.copy(alpha = 0.12f))
+                    drawPath(path, color, style = Stroke(1.5.dp.toPx()))
+                }
+            }
+            return
         }
         val color = if (asLine) lineColor else if (candles[last].close >= candles[first].close) up else down
         drawPath(path, color, style = Stroke(if (asLine) 1.5.dp.toPx() else 1.5f))
@@ -836,9 +888,9 @@ private fun DrawScope.drawCandlesIn(
         val cx = x(i.toFloat())
         val wick = max(1f, slot * 0.1f)
         val top = min(y(c.open), y(c.close))
-        if (type == ChartType.BARS) {
+        if (type == ChartType.BARS || type == ChartType.HLC) {
             drawLine(color, Offset(cx, y(c.high)), Offset(cx, y(c.low)), wick)
-            drawLine(color, Offset(cx - body / 2f, y(c.open)), Offset(cx, y(c.open)), wick)
+            if (type == ChartType.BARS) drawLine(color, Offset(cx - body / 2f, y(c.open)), Offset(cx, y(c.open)), wick)
             drawLine(color, Offset(cx, y(c.close)), Offset(cx + body / 2f, y(c.close)), wick)
             continue
         }

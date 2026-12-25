@@ -521,7 +521,7 @@ private fun FilterRow(
         )
         NfChip("Saved", selected = filter.savedOnly, onClick = onToggleSaved)
         NfChip("Unread", selected = filter.unreadOnly, onClick = onToggleUnread)
-        for (group in CategoryGroup.MARKETS) {
+        for (group in CategoryGroup.entries) {
             val count = counts[group] ?: 0
             if (count == 0) continue
             NfChip(

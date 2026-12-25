@@ -116,6 +116,8 @@ object Studies {
         val s1: Double,
         val s2: Double,
         val s3: Double,
+        /** The central pivot range, lower edge first: price holding above it favours buyers, below it sellers. */
+        val cpr: Pair<Double, Double>,
     ) {
         /** Resistances above and supports below, nearest first, as labelled levels. */
         fun levels(): List<Pair<String, Double>> = listOf(
@@ -134,6 +136,7 @@ object Studies {
             s2 = p - range,
             r3 = session.high + 2 * (p - session.low),
             s3 = session.low - 2 * (session.high - p),
+            cpr = ((session.high + session.low) / 2).let { bc -> minOf(bc, 2 * p - bc) to maxOf(bc, 2 * p - bc) },
         )
     }
 

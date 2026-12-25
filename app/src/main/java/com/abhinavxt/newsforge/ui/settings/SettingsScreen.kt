@@ -109,6 +109,8 @@ fun SettingsScreen(
     onSelectTheme: (AppTheme) -> Unit,
     mode: ThemeMode,
     onSelectMode: (ThemeMode) -> Unit,
+    swipeStockTabs: Boolean,
+    onSetSwipeStockTabs: (Boolean) -> Unit,
     nowMillis: Long,
     alertsEnabled: Boolean,
     onToggleAlerts: (Boolean) -> Unit,
@@ -176,6 +178,13 @@ fun SettingsScreen(
                 SectionTitle("Appearance")
                 GroupCard(Modifier.padding(horizontal = ScreenGutter)) {
                     ThemePicker(theme, onSelectTheme, mode, onSelectMode)
+                    GroupDivider()
+                    SettingToggle(
+                        title = "Swipe between stock tabs",
+                        subtitle = "Swipe left or right on a stock's page to go from Overview to Score, Trade, Alerts, Company, Owners and News. Tapping the names always works.",
+                        enabled = swipeStockTabs,
+                        onToggle = onSetSwipeStockTabs,
+                    )
                 }
             }
 

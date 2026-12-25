@@ -94,7 +94,7 @@ fun FundXrayScreen(app: AppContainer, onBack: () -> Unit) {
         LazyColumn(Modifier.padding(padding).fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
             item("add") {
                 NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 6.dp)) {
-                    Text("Every fund house publishes a monthly portfolio file for each scheme. Download yours from its site and add it here (Excel .xlsx or CSV).", style = MaterialTheme.typography.bodyMedium)
+                    Text("Open a fund under Tools, Funds & ETFs and tap \"I own this\". If its holdings are not there, download the monthly portfolio file from the fund house and add it here (Excel .xlsx or CSV).", style = MaterialTheme.typography.bodyMedium)
                     PrimaryButton("Add a portfolio file", { picker.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth().padding(top = 10.dp))
                     error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = QuoteDown, modifier = Modifier.padding(top = 6.dp)) }
                 }

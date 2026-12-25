@@ -180,7 +180,7 @@ class AskViewModel(private val app: AppContainer, private val clock: () -> Long 
             guard { app.priceAlertRepository.all().first() }.orEmpty().forEach { a ->
                 add("${a.rule.symbol}: ${com.abhinavxt.newsforge.core.quote.PriceAlerts.describe(a.rule.kind, a.rule.threshold)}" + if (a.triggeredAt != null) " (fired)" else " (armed)")
             }
-            app.indicatorAlertRepository.alerts.value.forEach { a -> add("${a.symbol}: ${a.label} [${a.formula}]" + if (a.armed) " (armed)" else " (fired)") }
+            app.indicatorAlertRepository.alerts.value.forEach { a -> add("${a.symbol}: ${a.label} [${a.formula}, ${a.frame.label} bars]" + if (a.armed) " (armed)" else " (fired)") }
         }
 
         val insiders = guard { app.marketExtrasRepository.insiderBook(scanSymbols, days = 30) }?.trades.orEmpty()

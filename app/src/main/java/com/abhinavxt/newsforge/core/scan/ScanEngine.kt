@@ -115,6 +115,13 @@ object ScanEngine {
         return rule.steps.all { it.at(input, i) } && (rule.formula == null || Formula.holds(rule.formula, input, i))
     }
 
+    /** Each part of [rule] on the newest bar, so a reader can see what kept a stock off the list. */
+    fun explain(rule: ScanRule, input: ScanInput): List<Formula.Reading> {
+        val i = input.size - 1
+        return rule.steps.map { Formula.Reading(it.label, if (i < it.minBars - 1) null else it.at(input, i), it.blurb) } +
+            rule.formula?.let { Formula.explain(it, input, i) }.orEmpty()
+    }
+
     /** Sessions in a row, ending at bar [end], that [rule] has fired. */
     fun streak(rule: ScanRule, input: ScanInput, end: Int = input.size - 1): Int {
         var n = 0

@@ -55,6 +55,12 @@ class MarketDataRepository(
         fresh
     }
 
+    /** Every constituent of [index] with today's open, range, last price and volume, in one request. */
+    suspend fun indexQuotes(index: String): List<com.abhinavxt.newsforge.core.desk.DeskPayload> = withContext(Dispatchers.IO) {
+        val bytes = get(ExchangeQuotes.urlFor(index)) ?: return@withContext emptyList()
+        runCatching { ExchangeQuotes.fromRows(NseJson.rows(bytes), emptySet(), clock()) }.getOrDefault(emptyList())
+    }
+
     /**
      * Daily bars from the exchange; null when it would not answer.
      *

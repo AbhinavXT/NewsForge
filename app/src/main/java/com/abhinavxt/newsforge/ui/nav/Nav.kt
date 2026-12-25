@@ -2,11 +2,7 @@ package com.abhinavxt.newsforge.ui.nav
 
 /** Top-level destinations, one per bottom-bar entry. */
 enum class Tab(val label: String) {
-    /** The market feed. Named for what it covers now that there is a second news tab. */
     NEWS("Markets"),
-
-    /** General news — politics, science, international — kept apart from the markets. */
-    WORLD("World"),
     CALENDAR("Calendar"),
     DESK("Desk"),
     FEEDS("Feeds"),
@@ -35,8 +31,8 @@ sealed interface Detail {
     /** Trades logged from the planner, and how each setup has paid. */
     data object Journal : Detail
 
-    /** One company's public-data report; an empty symbol opens on the search box. */
-    data class Research(val symbol: String = "") : Detail
+    /** Find a stock, or pick from the best scores. */
+    data object Research : Detail
 
     /** A universe of stocks ranked on a rule-based score. */
     data object Rankings : Detail
@@ -96,8 +92,8 @@ sealed interface Detail {
     /** What to focus on this morning, and why. */
     data object MorningBrief : Detail
 
-    /** Trading rules tested on one stock or a whole index. */
-    data object StrategyLab : Detail
+    /** Trading rules tested on one stock, [symbol] to start with, or a whole index. */
+    data class StrategyLab(val symbol: String = "") : Detail
 
     /** Stocks below fair value that are rising and beating the Nifty. */
     data object Value : Detail

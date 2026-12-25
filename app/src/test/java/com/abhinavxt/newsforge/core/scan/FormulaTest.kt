@@ -2,6 +2,8 @@ package com.abhinavxt.newsforge.core.scan
 
 import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.quote.Candle
+import com.abhinavxt.newsforge.core.ta.ChartBars
+import com.abhinavxt.newsforge.core.ta.Timeframe
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -192,7 +194,148 @@ class FormulaTest {
 
     @Test
     fun alertsSurviveStorage() {
-        val a = IndicatorAlert("x", "BEL", "RSI up", "rsi(14) crosses above 30", repeat = false, armed = true, lastHeld = false, lastFiredMillis = 5L)
+        val a = IndicatorAlert("x", "BEL", "RSI up", "rsi(14) crosses above 30", repeat = false, armed = true, lastHeld = false, lastFiredMillis = 5L, frame = Timeframe.H1, lastBarMillis = 7L)
         assertEquals(listOf(a), IndicatorAlerts.decode(IndicatorAlerts.encode(listOf(a))))
+        // One saved before alerts had a bar size.
+        assertEquals(Timeframe.DAY, IndicatorAlerts.decode("x\tBEL\tRSI\trsi(14) > 70\ttrue\ttrue\tfalse\t").single().frame)
+    }
+
+    // 09:15 in India on Monday 5 January 2026.
+    private val open = java.time.ZonedDateTime.of(2026, 1, 5, 9, 15, 0, 0, java.time.ZoneId.of("Asia/Kolkata")).toInstant().toEpochMilli()
+    private val minute = 60_000L
+
+    private fun five(closes: List<Double>) = closes.mapIndexed { i, c -> Candle(open + i * 5 * minute, c, c, c, c, 0.0) }
+
+    @Test
+    fun anIntradayBarCountsOnlyOnceItIsFinal() {
+        val bars = five(List(6) { 100.0 })
+        fun finished(at: Long, from: List<Candle> = bars) = IndicatorAlerts.finishedBars(from, Timeframe.M15, open + at * minute).size
+        // 09:45 has struck, but the 09:40 bar may be a copy taken while it formed.
+        assertEquals(1, finished(30))
+        assertEquals(2, finished(30, five(List(7) { 100.0 })))
+        assertEquals(2, finished(40))
+        // The day's last hourly bar ends at the close, not at 16:15.
+        val last = Candle(open + 360 * minute, 1.0, 1.0, 1.0, 1.0, 0.0)
+        assertEquals(open + 375 * minute, ChartBars.endMillis(last, Timeframe.H1))
+    }
+
+    @Test
+    fun anIntradayCrossBetweenTwoChecksStillRingsOnce() {
+        val alert = IndicatorAlert("a", "ABC", "Up", "close crosses above 105", lastHeld = false, frame = Timeframe.M5, lastBarMillis = open)
+        // Crosses on the third bar and has moved on by the time anyone looks.
+        val bars = mapOf("ABC" to five(listOf(100.0, 100.0, 110.0, 111.0, 112.0, 112.0)))
+        val now = open + 26 * minute
+        val (after, hits) = IndicatorAlerts.check(listOf(alert), emptyMap(), emptyMap(), now, bars)
+        assertEquals(110.0, hits.single().price, 0.0)
+        assertTrue(IndicatorAlerts.detail(hits.single()).contains("5m bar to 09:30"))
+        assertTrue(IndicatorAlerts.check(after, emptyMap(), emptyMap(), now, bars).second.isEmpty())
+        // The same bars read the next day are old news, and a new alert only takes its bearings.
+        assertTrue(IndicatorAlerts.check(listOf(alert), emptyMap(), emptyMap(), now + day, bars).second.isEmpty())
+        assertTrue(IndicatorAlerts.check(listOf(alert.copy(lastHeld = null, lastBarMillis = null)), emptyMap(), emptyMap(), now, bars).second.isEmpty())
+    }
+
+    @Test
+    fun theTrailingStopRingsWhenThePriceFallsThroughIt() {
+        val rising = (0 until 60).map { bar(it, 100.0 + it) }
+        val alert = IndicatorAlert("t", "ABC", "Stop", IndicatorAlerts.TRAIL_FORMULA, lastHeld = false)
+        assertEquals(IndicatorAlerts.TRAIL_FORMULA, Formula.format(ok(IndicatorAlerts.TRAIL_FORMULA)))
+        val (calm, none) = IndicatorAlerts.check(listOf(alert), mapOf("ABC" to rising), emptyMap(), 59 * day)
+        assertTrue(none.isEmpty())
+        val fell = rising + bar(60, 140.0)
+        val (after, hits) = IndicatorAlerts.check(calm, mapOf("ABC" to fell), emptyMap(), 60 * day)
+        assertEquals(1, hits.size)
+        assertTrue(IndicatorAlerts.check(after, mapOf("ABC" to fell + bar(61, 139.0)), emptyMap(), 61 * day).second.isEmpty())
+    }
+
+    @Test
+    fun supertrendTurnsWithThePriceAndAdxKnowsATrend() {
+        val up = (0 until 60).map { bar(it, 100.0 + it) }
+        assertEquals(true, IndicatorAlerts.holds("adx(14) > 25 and close > supertrend(10)", up))
+        assertEquals(true, IndicatorAlerts.holds("close crosses below supertrend(10)", up + bar(60, 120.0)))
+        assertNull(IndicatorAlerts.holds("adx(14) > 25", up.take(20)))
+    }
+
+    @Test
+    fun valuesThatNeedDailyBarsAreRefusedOnShorterOnes() {
+        assertNull(IndicatorAlerts.problem(ok("from52h > -2"), Timeframe.DAY))
+        assertTrue(IndicatorAlerts.problem(ok("from52h > -2"), Timeframe.M15) != null)
+        assertTrue(IndicatorAlerts.problem(ok("weekly(rsi(14)) > 55"), Timeframe.H1) != null)
+        assertTrue(IndicatorAlerts.problem(ok("close > sma(200)"), Timeframe.H1) != null)
+        assertNull(IndicatorAlerts.problem(ok("close > sma(200)"), Timeframe.M15))
+    }
+
+    @Test
+    fun rangesAndLookBacksParseAndRoundTrip() {
+        for (text in listOf(
+            "within(5, rsi(14) crosses above 30) and close > 1.1 * ago(close, 20)",
+            "bars_since(close > sma(200)) > 60", "2 * streak(close > open or change > 1) >= 4", "ago(weekly(rsi(14)), 5) < 40",
+            "not within(3, close < 5)", "close crosses above avwap(20260105)", "stoch(14) < 20 and cci(20) > -100 and close > kcupper(20)",
+        )) assertEquals(text, Formula.format(ok(text)))
+        assertEquals("40 < rsi(14) and rsi(14) < 60", Formula.format(ok("40 < rsi < 60")))
+        assertEquals(setOf(Formula.Fact.PE), ok("streak(pe > 5) > 1").facts)
+        for (bad in listOf("1 < rsi < 5 < 9", "close crosses above ema(9) > 3", "within(close > 5)", "within(0, close > 5)", "ago(close, 0) > 1", "ago(5, 2) < close", "ago(pe, 2) > 1", "avwap > 5", "avwap(20261399) > 5", "weekly(ago(close, 2)) > 1", "streak(close) > 2")) {
+            assertTrue(bad, Formula.parse(bad) is Formula.Parsed.Error)
+        }
+    }
+
+    @Test
+    fun lookBacksCountBars() {
+        // Up on bars 1, 2, 3; down on 4; up on 5 and 6.
+        val input = ScanInput(listOf(10.0, 11.0, 12.0, 13.0, 9.0, 10.0, 11.0).mapIndexed { i, c -> bar(i, c) })
+        fun at(text: String, i: Int = 6) = Formula.holds(ok(text), input, i)
+        val up = "close > ago(close, 1)"
+        assertTrue(at("streak($up) >= 2"))
+        assertFalse(at("streak($up) > 2"))
+        assertTrue(at("streak($up) >= 3", 3))
+        assertTrue(at("bars_since(close < 10) <= 2 and bars_since(close < 10) >= 2"))
+        assertFalse("never held is not recent", at("bars_since(close > 50) < 5"))
+        assertTrue(at("within(4, close > 12.5)"))
+        assertFalse(at("within(3, close > 12.5)"))
+        assertTrue(at("9 < close < 12"))
+        assertFalse(at("9 < close < 11"))
+    }
+
+    @Test
+    fun anchoredVwapStartsOnItsDateAndNeedsBarsFromThen() {
+        val bars = (0 until 6).map { Candle(open + it * day, 0.0, 10.0 + it, 10.0 + it, 10.0 + it, if (it == 3) 3.0 else 1.0) }
+        val avwap = ok("close > avwap(20260107)").conditions.single().right
+        assertNull(Formula.value(avwap, ScanInput(bars), 1))
+        assertEquals((12.0 + 3 * 13.0) / 4, Formula.value(avwap, ScanInput(bars), 3)!!, 1e-9)
+        assertNull(Formula.value(ok("close > avwap(20251001)").conditions.single().right, ScanInput(bars), 5))
+        assertEquals(listOf("close crosses below avwap(20260105)", "close crosses above avwap(20260110)"), IndicatorAlerts.anchored(bars).map { it.second })
+    }
+
+    @Test
+    fun explainNamesTheConditionThatFailed() {
+        val input = ScanInput((0 until 30).map { bar(it, 100.0 + it) }, mapOf(Formula.Fact.PE to 50.0))
+        val parts = Formula.explain(ok("close > sma(20) and pe < 30 and roe > 15 and close > sma(200)"), input, 29)
+        assertEquals(listOf(true, false, null, null), parts.map { it.holds })
+        assertEquals("pe is 50.00", parts[1].values)
+        assertEquals("roe is not known", parts[2].values)
+    }
+
+    @Test
+    fun agreementRingsWhenItIsReachedAndNeverBeforeItIsKnown() {
+        assertNull(IndicatorAlerts.problem(ok("agree >= 60"), Timeframe.DAY))
+        assertTrue(IndicatorAlerts.problem(ok("agree >= 60"), Timeframe.M15) != null)
+        assertTrue(IndicatorAlerts.problem(ok("agree >= 60 and pe < 5"), Timeframe.DAY) != null)
+        val now = open + 21 * day
+        val daily = (0..60).map { Candle(now - (60 - it) * day, 100.0 + it, 101.0 + it, 99.0 + it, 100.0 + it, 1.0) }
+        fun rising(up: Boolean) = mapOf("ABC" to five(List(500) { 100.0 + it * (if (up) 0.1 else -0.1) }))
+        val alert = IndicatorAlert("g", "ABC", "Up", "agree >= 60", lastHeld = null)
+        assertNull(IndicatorAlerts.check(listOf(alert), mapOf("ABC" to daily), emptyMap(), now).first.single().lastHeld)
+        val (after, none) = IndicatorAlerts.check(listOf(alert), mapOf("ABC" to daily), emptyMap(), now, rising(false))
+        assertTrue(none.isEmpty())
+        assertEquals(false, after.single().lastHeld)
+        assertEquals(1, IndicatorAlerts.check(after, mapOf("ABC" to daily), emptyMap(), now, rising(true)).second.size)
+    }
+
+    @Test
+    fun oneMinuteAlertsReadOneMinuteBars() {
+        val bars = listOf(100.0, 100.0, 110.0, 110.0).mapIndexed { i, c -> Candle(open + i * minute, c, c, c, c, 0.0) }
+        val alert = IndicatorAlert("m", "ABC", "Up", "close > 105", lastHeld = false, frame = Timeframe.M1, lastBarMillis = open)
+        fun check(minuteBars: Map<String, List<Candle>>) = IndicatorAlerts.check(listOf(alert), emptyMap(), emptyMap(), open + 4 * minute, minute = minuteBars).second
+        assertEquals(1, check(mapOf("ABC" to bars)).size)
+        assertTrue(check(emptyMap()).isEmpty())
     }
 }

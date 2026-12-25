@@ -8,6 +8,9 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.abhinavxt.newsforge.core.desk.DeskPayload
+import com.abhinavxt.newsforge.core.filings.InsiderTrade
+import com.abhinavxt.newsforge.core.filings.PledgeReading
+import com.abhinavxt.newsforge.core.filings.SastDeal
 import com.abhinavxt.newsforge.core.quote.NseSymbolQuotes
 import com.abhinavxt.newsforge.core.quote.SymbolSnapshot
 import com.abhinavxt.newsforge.core.quote.Candle
@@ -28,12 +31,10 @@ import com.abhinavxt.newsforge.core.scan.ScanHit
 import com.abhinavxt.newsforge.core.scan.ScanRule
 import com.abhinavxt.newsforge.data.CandleRepository
 import com.abhinavxt.newsforge.data.MarketDataRepository
-import com.abhinavxt.newsforge.data.NewsRepository
 import com.abhinavxt.newsforge.data.QuoteRepository
 import com.abhinavxt.newsforge.data.ResearchRepository
 import com.abhinavxt.newsforge.data.StrengthRepository
 import com.abhinavxt.newsforge.data.WebStory
-import com.abhinavxt.newsforge.data.model.ScoredArticle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -44,7 +45,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
@@ -68,10 +68,11 @@ data class StockReport(
     /** True once insider filings and pledges were read into [strength]. */
     val strengthComplete: Boolean = false,
     val hits: List<ScanHit> = emptyList(),
-    /** Half a year of closes, for the small chart at the top. */
-    val recent: List<Candle> = emptyList(),
+    /** Insider trades, takeover-code deals and the pledge in this company; read with the deep score. */
+    val insiderTrades: List<InsiderTrade> = emptyList(),
+    val sast: List<SastDeal> = emptyList(),
+    val pledge: PledgeReading? = null,
     val webNews: List<WebStory> = emptyList(),
-    val appStories: List<ScoredArticle> = emptyList(),
     /** Swing scores kept for this stock, oldest first. */
     val scoreHistory: List<com.abhinavxt.newsforge.core.research.ScoreMark> = emptyList(),
     val updatedAtMillis: Long? = null,
@@ -82,7 +83,6 @@ data class ResearchUiState(
     val matches: List<CompanyMatch> = emptyList(),
     val searching: Boolean = false,
     val report: StockReport? = null,
-    val followed: Set<String> = emptySet(),
     val finds: Finds = Finds(),
 )
 
@@ -95,7 +95,7 @@ data class Finds(
 )
 
 /**
- * Search a company, then gather everything public about it into one report: the
+ * Searches for a company, or gathers everything public about one into a report: the
  * exchange's live quote, technicals from a year of daily bars, Screener's fundamentals,
  * the web's news and the app's own stories, and a rule-based score for each horizon.
  */
@@ -105,7 +105,6 @@ class ResearchViewModel(
     private val market: MarketDataRepository,
     private val candles: CandleRepository,
     private val quotes: QuoteRepository,
-    private val news: NewsRepository,
     private val strength: StrengthRepository,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
@@ -135,9 +134,9 @@ class ResearchViewModel(
         matches,
         searching,
         report,
-        combine(news.watchlist(), strength.marketScores, scoring, ::Triple),
-    ) { q, m, s, r, (f, scores, left) ->
-        ResearchUiState(q, if (q.isBlank()) emptyList() else m, s, r, f.toSet(), finds(scores, left))
+        combine(strength.marketScores, scoring, ::Pair),
+    ) { q, m, s, r, (scores, left) ->
+        ResearchUiState(q, if (q.isBlank()) emptyList() else m, s, r, finds(scores, left))
     }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ResearchUiState())
 
@@ -149,10 +148,9 @@ class ResearchViewModel(
         query.value = text
     }
 
-    fun open(symbol: String, name: String? = null, force: Boolean = false) {
+    private fun open(symbol: String, name: String? = null, force: Boolean = false) {
         val key = symbol.trim().uppercase()
         if (key.isEmpty()) return
-        query.value = ""
         loadJob?.cancel()
         report.value = StockReport(key, name = name)
         loadJob = viewModelScope.launch { load(key, force) }
@@ -160,11 +158,6 @@ class ResearchViewModel(
 
     fun refresh() {
         report.value?.let { open(it.symbol, it.name, force = true) }
-    }
-
-    fun close() {
-        loadJob?.cancel()
-        report.value = null
     }
 
     /** Scores the whole Nifty 200 now instead of waiting for the after-close run. */
@@ -193,11 +186,6 @@ class ResearchViewModel(
         )
     }
 
-    fun toggleFollow() {
-        val symbol = report.value?.symbol ?: return
-        viewModelScope.launch { news.toggleWatchlist(symbol) }
-    }
-
     private suspend fun load(symbol: String, force: Boolean) = coroutineScope {
         fun patch(change: (StockReport) -> StockReport) = report.update { current ->
             if (current?.symbol == symbol) change(current) else current
@@ -207,7 +195,6 @@ class ResearchViewModel(
         val snapshotJob = async { guard { market.symbolQuote(symbol) } }
         val barsJob = async { guard { candles.dailyBars(symbol) }.orEmpty() }
         val fundamentalsJob = async { guard { research.fundamentals(symbol, force) } }
-        val storiesJob = async { guard { news.storiesForSymbol(symbol).first().take(MAX_APP_STORIES) }.orEmpty() }
 
         val snapshot = snapshotJob.await()
         val bars = barsJob.await()
@@ -220,7 +207,7 @@ class ResearchViewModel(
         } else {
             ScanEngine.run(symbol, bars, ScanRule.BUILT_IN, newerThanMillis = clock() - FRESH_BAR_MS)
         }
-        patch { it.copy(snapshot = snapshot, quote = quote, technicals = technicals, hits = hits, recent = bars.takeLast(126)) }
+        patch { it.copy(snapshot = snapshot, quote = quote, technicals = technicals, hits = hits) }
         rescore(symbol)
         restrength(symbol, bars, deep = false)
 
@@ -234,8 +221,6 @@ class ResearchViewModel(
         }
         rescore(symbol)
         restrength(symbol, bars, deep = false)
-        val appStories = storiesJob.await()
-        patch { it.copy(appStories = appStories) }
 
         // Insider filings cost several requests: read them while the web news loads.
         val deepJob = async {
@@ -262,7 +247,9 @@ class ResearchViewModel(
         } ?: return
         val scored = Horizon.entries.associateWith { BuyStrengthScorer.score(inputs, it) }
         report.update { current ->
-            if (current?.symbol == symbol) current.copy(strength = scored, strengthComplete = current.strengthComplete || deep) else current
+            if (current?.symbol != symbol) return@update current
+            val next = current.copy(strength = scored, strengthComplete = current.strengthComplete || deep)
+            if (deep) next.copy(insiderTrades = inputs.insiderTrades, sast = inputs.sast.filter { it.symbol == symbol }, pledge = inputs.pledge) else next
         }
     }
 
@@ -289,7 +276,6 @@ class ResearchViewModel(
 
     companion object {
         private const val SEARCH_DEBOUNCE_MS = 300L
-        private const val MAX_APP_STORIES = 6
         private const val MAX_FINDS = 10
         private const val FRESH_BAR_MS = 5L * 24 * 60 * 60 * 1000
 
@@ -299,10 +285,9 @@ class ResearchViewModel(
             market: MarketDataRepository,
             candles: CandleRepository,
             quotes: QuoteRepository,
-            news: NewsRepository,
             strength: StrengthRepository,
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { ResearchViewModel(symbol, research, market, candles, quotes, news, strength) }
+            initializer { ResearchViewModel(symbol, research, market, candles, quotes, strength) }
         }
     }
 }

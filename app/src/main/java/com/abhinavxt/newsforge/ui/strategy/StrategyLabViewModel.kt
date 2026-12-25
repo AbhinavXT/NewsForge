@@ -11,6 +11,8 @@ import com.abhinavxt.newsforge.core.strategy.BtResult
 import com.abhinavxt.newsforge.core.strategy.BtStats
 import com.abhinavxt.newsforge.core.strategy.Exits
 import com.abhinavxt.newsforge.core.strategy.Heatmap
+import com.abhinavxt.newsforge.core.quote.Candle
+import com.abhinavxt.newsforge.core.strategy.MarketFilter
 import com.abhinavxt.newsforge.core.strategy.MarketType
 import com.abhinavxt.newsforge.core.strategy.MarketTypes
 import com.abhinavxt.newsforge.core.strategy.MonteCarlo
@@ -31,10 +33,20 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 
+/** What is being tested: one of the listed strategies, or a typed formula, which has no settings to vary. */
+class LabRule(val title: String, val watched: Watched?, val positions: (List<Candle>) -> BooleanArray) {
+    constructor(w: Watched) : this(w.title, w, { w.strategy.positions(it, w.params) })
+
+    fun run(bars: List<Candle>, exits: Exits): BtResult? = if (bars.size < MIN_BARS) null else Backtester.simulate(bars, positions(bars), exits)
+
+    private companion object { const val MIN_BARS = 30 }
+}
+
 /** One stock's test, with the checks that say whether to believe it. Those arrive after the result. */
 data class LabResult(
     val symbol: String,
-    val watched: Watched,
+    val rule: LabRule,
+    val exits: Exits,
     val test: BtResult,
     val markets: List<MarketTypes.Slice> = emptyList(),
     val marketNow: MarketType? = null,
@@ -46,7 +58,7 @@ data class LabResult(
 
 data class BatchRow(val symbol: String, val stats: BtStats, val holdPercent: Double, val owns: Boolean)
 
-data class BatchResult(val watched: Watched, val universe: ScanUniverse, val rows: List<BatchRow>, val skipped: Int) {
+data class BatchResult(val title: String, val universe: ScanUniverse, val rows: List<BatchRow>, val skipped: Int) {
     val beatHolding: Int get() = rows.count { it.stats.totalPercent > it.holdPercent }
     val profitable: Int get() = rows.count { it.stats.totalPercent > 0 }
 }
@@ -73,34 +85,55 @@ class StrategyLabViewModel(
         state.update { it.copy(busy = null, result = it.result?.copy(checking = false)) }
     }
 
-    fun run(symbol: String, watched: Watched, exits: Exits) = start("Reading five years of ${symbol.uppercase()}…") {
+    /** @param marketFilter hold only while the Nifty is above its 200-day average. */
+    fun run(symbol: String, rule: LabRule, exits: Exits, marketFilter: Boolean) = start("Reading five years of ${symbol.uppercase()}…") {
         val bars = strategies.longBars(symbol)
-        val test = withContext(Dispatchers.Default) { Backtester.run(bars, watched.strategy, watched.params, exits) }
+        val index = closeBars(facts.nifty())
+        val limits = if (marketFilter) exits.filtered(index) else exits
+        val test = withContext(Dispatchers.Default) { rule.run(bars, limits) }
             ?: throw IllegalStateException("NSE did not send enough history for ${symbol.uppercase()}. Check the symbol, or try again in a minute.")
-        var result = LabResult(symbol.uppercase(), watched, test)
+        var result = LabResult(symbol.uppercase(), rule, limits, test)
         fun show(next: LabResult) { result = next; state.update { it.copy(busy = null, result = next) } }
         show(result)
-        val index = closeBars(facts.nifty())
         withContext(Dispatchers.Default) {
-            show(result.copy(markets = MarketTypes.split(test, index), marketNow = MarketTypes.of(index).lastOrNull(), shuffled = MonteCarlo.run(test.closed.map { it.netPercent })))
+            show(result.copy(markets = MarketTypes.split(test, index), marketNow = MarketTypes.of(index).lastOrNull(), shuffled = MonteCarlo.run(test.closed.map { it.accountPercent })))
             yield()
-            show(result.copy(heat = Heatmap.run(bars, watched.strategy, watched.params, exits)))
-            yield()
-            show(result.copy(walk = WalkForward.run(bars, watched.strategy, watched.params, exits), checking = false))
+            rule.watched?.let { w ->
+                show(result.copy(heat = Heatmap.run(bars, w.strategy, w.params, limits)))
+                yield()
+                show(result.copy(walk = WalkForward.run(bars, w.strategy, w.params, limits)))
+            }
+            show(result.copy(checking = false))
         }
     }
 
-    fun batch(universe: ScanUniverse, watched: Watched, exits: Exits) = start("Finding the stocks…") {
+    /** The nearby-settings grid again, on the reader's own values. */
+    fun heat(xs: List<Double>, ys: List<Double>) {
+        val r = state.value.result ?: return
+        val w = r.rule.watched ?: return
+        start("Testing ${xs.size * ys.size} settings…") {
+            val heat = withContext(Dispatchers.Default) { Heatmap.run(r.test.bars, w.strategy, w.params, r.exits, xs, ys) }
+            state.update { it.copy(busy = null, result = r.copy(heat = heat, checking = false)) }
+        }
+    }
+
+    fun batch(universe: ScanUniverse, rule: LabRule, exits: Exits, marketFilter: Boolean) = start("Finding the stocks…") {
+        val limits = if (marketFilter) exits.filtered(closeBars(facts.nifty())) else exits
         val series = backtests.series(universe) { done, total -> state.update { it.copy(busy = "Reading prices: $done of $total") } }
         val rows = withContext(Dispatchers.Default) {
             series.mapNotNull { (s, all) ->
                 yield()
-                val bars = strategies.finished(all)
-                Backtester.run(bars, watched.strategy, watched.params, exits)?.let { BatchRow(s, it.stats, it.holdPercent, it.trades.lastOrNull()?.open == true) }
+                rule.run(strategies.finished(all), limits)?.let { BatchRow(s, it.stats, it.holdPercent, it.trades.lastOrNull()?.open == true) }
             }.sortedByDescending { it.stats.totalPercent - it.holdPercent }
         }
         if (rows.isEmpty()) throw IllegalStateException("None of these stocks had enough history.")
-        state.update { it.copy(busy = null, batch = BatchResult(watched, universe, rows, series.size - rows.size)) }
+        state.update { it.copy(busy = null, batch = BatchResult(rule.title, universe, rows, series.size - rows.size)) }
+    }
+
+    private fun Exits.filtered(index: List<Candle>): Exits {
+        // With no index the filter would answer "stay out" for ever and call it a result.
+        if (index.isEmpty()) throw IllegalStateException("The Nifty's history did not arrive, so its filter cannot be used. Try again in a minute.")
+        return copy(allowed = MarketFilter.of(index))
     }
 
     private fun start(first: String, block: suspend () -> Unit) {

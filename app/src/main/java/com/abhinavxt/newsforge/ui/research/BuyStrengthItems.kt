@@ -84,6 +84,30 @@ internal fun LazyListScope.buyStrengthItems(
     }
 }
 
+/**
+ * The score in short, with the strongest point each way; opens the whole of it. Drawn before
+ * [s] is known too: a list keeps its place when an empty first item grows, hiding it.
+ */
+@Composable
+internal fun ScoreCard(s: BuyStrength?, onOpen: () -> Unit) {
+    if (s == null) {
+        NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 6.dp), onClick = onOpen) { Eyebrow("Buy strength · scoring…") }
+        return
+    }
+    val judged = s.verdict != Verdict.UNKNOWN
+    val color = if (judged) verdictColor(s.verdict) else Chalk500
+    NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 6.dp), onClick = onOpen, rail = color) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Eyebrow("Buy strength", Modifier.weight(1f))
+            Text(if (judged) "${s.score} / 100 · ${s.verdict.label}" else s.verdict.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = color)
+        }
+        s.redFlags.firstOrNull()?.let { Text("⚑ ${it.label}", style = MaterialTheme.typography.bodySmall, color = QuoteDown, modifier = Modifier.padding(top = 4.dp)) }
+        s.reasonsFor.firstOrNull()?.let { FactorLine(it, up = true) }
+        s.reasonsAgainst.firstOrNull()?.let { FactorLine(it, up = false) }
+        Text("Every point behind it", style = MaterialTheme.typography.labelMedium, color = Accent, modifier = Modifier.padding(top = 4.dp))
+    }
+}
+
 @Composable
 private fun HeadlineCard(s: BuyStrength, complete: Boolean) {
     val judged = s.verdict != Verdict.UNKNOWN

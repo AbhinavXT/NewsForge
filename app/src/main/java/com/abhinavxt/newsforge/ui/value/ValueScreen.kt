@@ -85,7 +85,7 @@ fun ValueScreen(app: AppContainer, onOpenSymbol: (String) -> Unit, onBack: () ->
         topBar = { ScreenHeader("Cheap and rising", subtitle = "Below fair value, above its 200-day average, beating the Nifty", onBack = onBack) },
     ) { padding ->
         LazyColumn(Modifier.padding(padding).fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-            item("universe") { ChipStrip { ScanUniverse.entries.forEach { NfChip(it.label, it == universe, { universe = it }) } } }
+            item("universe") { ChipStrip { ScanUniverse.QUICK.forEach { NfChip(it.label, it == universe, { universe = it }) } } }
             item("filter") {
                 ChipStrip {
                     NfChip("Fits all three", !all, { all = false }, count = state.rows.count { it.fits })

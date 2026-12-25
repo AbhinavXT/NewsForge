@@ -65,7 +65,23 @@ class CandleRepository(
      */
     private val intradayFallback: (suspend (symbol: String, minutes: Int) -> List<Candle>?)? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    /** Bars from the reader's own broker for this many days back; null when it has none to give. Asked before everyone else. */
+    private val broker: (suspend (symbol: String, interval: CandleInterval, days: Int) -> List<Candle>?)? = null,
 ) {
+    /** What the broker has sent in full since the app started; after that only the newest days are asked for. */
+    private val brokerFilled = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    private suspend fun fetchBroker(symbol: String, interval: CandleInterval): Boolean {
+        val source = broker ?: return false
+        val key = "$symbol/${interval.wireName}"
+        val newest = dao.newestOpenTime(symbol, interval.wireName)
+        val days = if (key in brokerFilled && newest != null) ((clock() - newest) / DAY_MS).toInt() + 1 else (keepMillis(interval) / DAY_MS).toInt()
+        val bars = source(symbol, interval, days)
+        if (bars.isNullOrEmpty()) return false
+        storeBars(listOf(CandleBatch(symbol, interval, bars)))
+        brokerFilled += key
+        return true
+    }
 
     /** When the desk last delivered intraday bars; zero when it never has. */
     @Volatile
@@ -236,6 +252,8 @@ class CandleRepository(
             clock() - newest < staleAfterMillis(interval) &&
             held >= bars / 2
         if (fresh) return@withContext false
+        // Already stored, so there is no reply for the caller to wait for.
+        if (fetchBroker(wanted, interval)) return@withContext false
         val failure = publish(Candles.request(wanted, interval, bars))
         if (failure != null) {
             Log.w(TAG, "candle request for $wanted: $failure")
@@ -275,8 +293,18 @@ class CandleRepository(
         if (kept.isNotEmpty()) storeBars(listOf(CandleBatch(symbol, interval, kept)))
     }
 
+    /** Adds the session [quotes] describe to every stock whose history ends the day before it. */
+    suspend fun addSession(quotes: List<com.abhinavxt.newsforge.core.desk.DeskPayload>) {
+        val newest = dailySeries(quotes.map { it.symbol }, windowMillis = 14 * DAY_MS).first().mapValues { it.value.last() }
+        storeBars(quotes.mapNotNull { q ->
+            val bar = newest[q.symbol]?.let { com.abhinavxt.newsforge.core.ta.ChartBars.nextSession(it, q) } ?: return@mapNotNull null
+            CandleBatch(q.symbol, CandleInterval.DAY, listOf(bar))
+        })
+    }
+
     /** Pulls a year of daily bars from [fallback] and stores them; quiet on failure. */
     private suspend fun fetchFallback(symbol: String, bars: Int) {
+        if (fetchBroker(symbol, CandleInterval.DAY)) return
         val source = fallback ?: return
         val fetched = try {
             source(symbol, bars)
@@ -293,13 +321,17 @@ class CandleRepository(
      * Daily bars for many symbols together, keyed by symbol.
      *
      * The scans' read: one query for the whole universe rather than a flow per name.
+     * shortcut: past [MANY] names only 400 days are read, to keep 500 stocks in memory; read them in batches if scans need more.
      */
-    fun dailySeries(symbols: Collection<String>): Flow<Map<String, List<Candle>>> {
+    fun dailySeries(
+        symbols: Collection<String>,
+        windowMillis: Long = if (symbols.size > MANY) 400 * DAY_MS else keepMillis(CandleInterval.DAY),
+    ): Flow<Map<String, List<Candle>>> {
         val wanted = symbols.map { it.trim().uppercase() }.filter { it.isNotEmpty() }.distinct().sorted()
         if (wanted.isEmpty()) return kotlinx.coroutines.flow.flowOf(emptyMap())
         return ticks(WINDOW_TICK_MS, clock)
             .flatMapLatest { now ->
-                dao.observeMany(wanted, CandleInterval.DAY.wireName, now - keepMillis(CandleInterval.DAY))
+                dao.observeMany(wanted, CandleInterval.DAY.wireName, now - windowMillis)
             }
             .map { rows -> rows.groupBy({ it.symbol }, { it.toDomain() }) }
             .flowOn(Dispatchers.Default)
@@ -321,16 +353,22 @@ class CandleRepository(
      *
      * @return how many requests were published.
      */
-    suspend fun warm(symbols: List<String>, max: Int = WARM_PER_SYNC): Int =
+    suspend fun warm(
+        symbols: List<String>,
+        max: Int = WARM_PER_SYNC,
+        /** Only names missing the last finished session, for a source that never sends an unfinished one. */
+        upToLastClose: Boolean = false,
+    ): Int =
         withContext(ioDispatcher) {
             val interval = CandleInterval.DAY
+            val oldest = if (upToLastClose) com.abhinavxt.newsforge.core.rank.MarketClock.lastCloseMillis(clock()) - DAY_MS else clock() - staleAfterMillis(interval)
             val due = symbols
                 .map { it.trim().uppercase() }
                 .filter { it.isNotEmpty() }
                 .distinct()
                 .map { it to dao.newestOpenTime(it, interval.wireName) }
                 .filter { (_, newest) ->
-                    newest == null || clock() - newest >= staleAfterMillis(interval)
+                    newest == null || newest <= oldest
                 }
                 // Never-fetched first, then stalest. A watchlist added to yesterday should
                 // fill the new names in before re-topping the ones that are a day old.
@@ -350,14 +388,14 @@ class CandleRepository(
      * How much history is worth keeping, by bar size.
      *
      * Two years of daily bars so the 52-week range has a full window either side of
-     * today, a month of five-minute bars for the hourly chart, and three days of
-     * one-minute. Intraday bars are the ones that accumulate — a single
+     * today, three months of five-minute bars for the hourly chart, and ten days of
+     * one-minute, which only a broker's history fills. Intraday bars are the ones that accumulate — a single
      * name at one-minute resolution is 375 rows a day — so they get the short lease.
      */
     fun keepMillis(interval: CandleInterval): Long = when (interval) {
         CandleInterval.DAY -> DAILY_KEEP_MS
         CandleInterval.FIVE_MINUTE -> FIVE_MINUTE_KEEP_MS
-        CandleInterval.MINUTE -> INTRADAY_KEEP_MS
+        CandleInterval.MINUTE -> MINUTE_KEEP_MS
     }
 
     /**
@@ -368,19 +406,26 @@ class CandleRepository(
      * construction.
      */
     private fun staleAfterMillis(interval: CandleInterval): Long =
-        if (interval.isIntraday) INTRADAY_STALE_MS else DAILY_STALE_MS
+        when (interval) {
+            CandleInterval.MINUTE -> 60_000L
+            CandleInterval.FIVE_MINUTE -> INTRADAY_STALE_MS
+            CandleInterval.DAY -> DAILY_STALE_MS
+        }
 
     private companion object {
         const val TAG = "CandleRepository"
+        const val MANY = 250
 
         const val DAILY_KEEP_MS = 2L * 365 * 24 * 60 * 60 * 1000
         const val INTRADAY_KEEP_MS = 3L * 24 * 60 * 60 * 1000
 
-        /** A month, so the 15-minute to hourly charts merged from these have a past. */
-        const val FIVE_MINUTE_KEEP_MS = 30L * 24 * 60 * 60 * 1000
+        const val MINUTE_KEEP_MS = 10L * 24 * 60 * 60 * 1000
 
-        /** Above a month of five-minute bars (about 1,700) and three days of one-minute (1,125). */
-        const val INTRADAY_LIMIT = 3_000
+        /** So the 15-minute to hourly charts merged from these have a past. */
+        const val FIVE_MINUTE_KEEP_MS = 90L * 24 * 60 * 60 * 1000
+
+        /** Above ninety days of five-minute bars (about 4,900) and ten of one-minute (3,000). */
+        const val INTRADAY_LIMIT = 6_000
 
         /** A desk that has sent no intraday bars for this long is treated as off. */
         const val DESK_SILENT_MS = 30L * 60 * 1000

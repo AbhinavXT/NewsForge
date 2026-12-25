@@ -45,6 +45,7 @@ data class OpenRisk(
             val bySymbol = stocks.toMap()
             val sides = open.groupBy { it.symbol }.mapValues { (_, es) -> es.map { it.long }.toSet() }
             val warnings = buildList {
+                open.count { !it.hasStop }.takeIf { it > 0 }?.let { add("$it open ${if (it == 1) "trade has" else "trades have"} no stop, so the real risk is higher than this.") }
                 if (percent != null && percent > MAX_CAPITAL_PERCENT) {
                     add("More than %.0f%% of your capital is at risk at once. Consider closing or trimming before adding a trade.".format(Locale.US, MAX_CAPITAL_PERCENT))
                 }

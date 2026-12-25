@@ -2,6 +2,7 @@ package com.abhinavxt.newsforge.data
 
 import android.content.Context
 import com.abhinavxt.newsforge.core.ta.ChartDrawing
+import com.abhinavxt.newsforge.core.ta.ChartLayout
 import com.abhinavxt.newsforge.core.ta.ChartStudies
 import com.abhinavxt.newsforge.core.ta.ChartType
 import com.abhinavxt.newsforge.core.ta.StudyInstance
@@ -36,6 +37,32 @@ class ChartPreferences(context: Context) {
     var chartType: ChartType
         get() = ChartType.entries.firstOrNull { it.name == prefs.getString(KEY_TYPE, null) } ?: ChartType.CANDLES
         set(value) = prefs.edit().putString(KEY_TYPE, value.name).apply()
+
+    /** Whether the full-screen chart marks Supertrend turns and EMA crosses. */
+    var signals: Boolean
+        get() = prefs.getBoolean(KEY_SIGNALS, false)
+        set(value) = prefs.edit().putBoolean(KEY_SIGNALS, value).apply()
+
+    private val layoutState = MutableStateFlow(ChartLayout.decode(prefs.getString(KEY_LAYOUTS, null)))
+
+    /** Named set-ups the reader saved: bar size, look and indicators. */
+    val layouts: StateFlow<List<ChartLayout>> = layoutState.asStateFlow()
+
+    /** Keeps the chart as it is under [name], over any layout already called that. */
+    fun saveLayout(name: String) = writeLayouts(layoutState.value.filterNot { it.name == name } + ChartLayout(name, timeframe, chartType, studiesState.value))
+
+    fun deleteLayout(name: String) = writeLayouts(layoutState.value.filterNot { it.name == name })
+
+    fun apply(layout: ChartLayout) {
+        timeframe = layout.frame
+        chartType = layout.type
+        save(layout.studies)
+    }
+
+    private fun writeLayouts(list: List<ChartLayout>) {
+        layoutState.value = list
+        prefs.edit().putString(KEY_LAYOUTS, ChartLayout.encode(list)).apply()
+    }
 
     fun drawings(symbol: String): List<ChartDrawing> = ChartDrawing.decode(prefs.getString(KEY_DRAWINGS + symbol, null))
 
@@ -93,6 +120,8 @@ class ChartPreferences(context: Context) {
         const val KEY_FAVOURITES = "favourites"
         const val KEY_TIMEFRAME = "timeframe"
         const val KEY_TYPE = "type"
+        const val KEY_SIGNALS = "signals"
+        const val KEY_LAYOUTS = "layouts"
         const val KEY_DRAWINGS = "drawings:"
     }
 }

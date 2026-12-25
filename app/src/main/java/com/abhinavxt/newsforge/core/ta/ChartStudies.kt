@@ -305,6 +305,16 @@ object ChartStudies {
         return DoubleArray(src.size) { i -> Series.safeDiv(src[i] - l[i], h[i] - l[i]).let { if (it.isNaN() && h[i] == l[i] && !h[i].isNaN()) 50.0 else it * 100 } }
     }
 
+    internal fun cci(ctx: StudyContext, n: Int): DoubleArray {
+        val typical = ctx.hlc3
+        val mean = Series.sma(typical, n)
+        return DoubleArray(ctx.size) { i ->
+            if (mean[i].isNaN()) return@DoubleArray Double.NaN
+            val spread = (i - n + 1..i).sumOf { kotlin.math.abs(typical[it] - mean[i]) } / n
+            if (spread == 0.0) 0.0 else (typical[i] - mean[i]) / (0.015 * spread)
+        }
+    }
+
     /** +DI, −DI and ADX with Wilder's smoothing. */
     internal fun dmi(ctx: StudyContext, diLen: Int, adxLen: Int): Triple<DoubleArray, DoubleArray, DoubleArray> {
         val up = DoubleArray(ctx.size) { i -> if (i == 0) Double.NaN else ctx.high[i] - ctx.high[i - 1] }
@@ -347,6 +357,21 @@ object ChartStudies {
     }
 
     private fun StudyContext.indices() = 0 until size
+
+    /** Three ATRs under the highest price of the last [n] bars, never lowered until a close falls through it. */
+    internal fun trailingStop(ctx: StudyContext, n: Int): DoubleArray {
+        val high = Series.highest(ctx.high, n)
+        val atr = rma(ctx.trueRange(), n)
+        val out = nan(ctx.size)
+        var stop = Double.NaN
+        for (i in ctx.indices()) {
+            val raw = high[i] - 3 * atr[i]
+            if (raw.isNaN()) continue
+            stop = if (!stop.isNaN() && ctx.close[i - 1] > stop) maxOf(stop, raw) else raw
+            out[i] = stop
+        }
+        return out
+    }
 
     internal fun psar(ctx: StudyContext, start: Double, inc: Double, maxAf: Double): Pair<DoubleArray, IntArray> {
         val out = nan(ctx.size)
@@ -481,6 +506,21 @@ object ChartStudies {
             val sd = stdev(ctx.close, n)
             oscillator(line("BBW", map2(sd, mid) { s, m -> Series.safeDiv(2 * p[1] * s, m) }, 0))
         },
+        StudyDef("cpr", "Central Pivot Range", "CPR", Placement.OVERLAY,
+            about = "The middle of the previous session (intraday) or month (daily). A narrow range often comes before a trending one.") { ctx, _ ->
+            val p = nan(ctx.size); val low = nan(ctx.size); val high = nan(ctx.size)
+            var start = 0
+            var range: Studies.Pivots? = null
+            for (i in ctx.indices()) {
+                if (i > 0 && ctx.periodKey(i) != ctx.periodKey(i - 1)) {
+                    val before = ctx.candles.subList(start, i)
+                    range = Studies.pivots(before.last().copy(high = before.maxOf { it.high }, low = before.minOf { it.low }))
+                    start = i
+                }
+                range?.let { p[i] = it.pivot; low[i] = it.cpr.first; high[i] = it.cpr.second }
+            }
+            overlay(line("P", p, 5, 1f, SeriesStyle.STEP), line("Top", high, 0, 1f, SeriesStyle.STEP), line("Bottom", low, 0, 1f, SeriesStyle.STEP))
+        },
         StudyDef("cmf", "Chaikin Money Flow", "CMF", Placement.PANE, listOf(len(d = 20.0)),
             "Volume-weighted close location over 20 bars: buying above zero.") { ctx, p ->
             val n = p[0].toInt()
@@ -522,17 +562,7 @@ object ChartStudies {
         },
         StudyDef("cci", "Commodity Channel Index", "CCI", Placement.PANE, listOf(len(d = 20.0)),
             "Distance of the typical price from its average, in mean deviations.") { ctx, p ->
-            val n = p[0].toInt()
-            val tp = ctx.hlc3
-            val m = sma(tp, n)
-            val cci = DoubleArray(ctx.size) { i ->
-                if (m[i].isNaN()) Double.NaN else {
-                    var dev = 0.0
-                    for (j in i - n + 1..i) dev += abs(tp[j] - m[i])
-                    Series.safeDiv(tp[i] - m[i], 0.015 * dev / n)
-                }
-            }
-            oscillator(line("CCI", cci, 0), levels = listOf(100.0, -100.0), band = -100.0 to 100.0)
+            oscillator(line("CCI", cci(ctx, p[0].toInt()), 0), levels = listOf(100.0, -100.0), band = -100.0 to 100.0)
         },
         StudyDef("crsi", "Connors RSI", "CRSI", Placement.PANE,
             listOf(len("RSI length", 3.0), len("Up/down length", 2.0), len("ROC length", 100.0)),

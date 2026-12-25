@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,13 +45,19 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.strategy.BtTrade
 import com.abhinavxt.newsforge.core.strategy.Exits
+import com.abhinavxt.newsforge.core.scan.Formula
+import com.abhinavxt.newsforge.core.strategy.FormulaStrategy
 import com.abhinavxt.newsforge.core.strategy.Heatmap
+import com.abhinavxt.newsforge.core.strategy.Param
 import com.abhinavxt.newsforge.core.strategy.Strategy
 import com.abhinavxt.newsforge.core.strategy.Watched
 import com.abhinavxt.newsforge.data.ScanUniverse
+import com.abhinavxt.newsforge.core.ta.ChartEvent
 import com.abhinavxt.newsforge.data.StrategyRepository
+import com.abhinavxt.newsforge.ui.chart.StudyChart
 import com.abhinavxt.newsforge.ui.components.ChipStrip
 import com.abhinavxt.newsforge.ui.components.Delta
+import com.abhinavxt.newsforge.ui.components.ExcelButton
 import com.abhinavxt.newsforge.ui.components.KeyValue
 import com.abhinavxt.newsforge.ui.components.NfCard
 import com.abhinavxt.newsforge.ui.components.NfChip
@@ -80,22 +87,38 @@ private fun plain(v: Double) = if (v % 1.0 == 0.0) v.toInt().toString() else v.t
 /** Test a trading rule on one stock's five years or across an index, and see whether to believe the answer. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun StrategyLabScreen(vm: StrategyLabViewModel, strategies: StrategyRepository, onOpenSymbol: (String) -> Unit, onBack: () -> Unit) {
+fun StrategyLabScreen(vm: StrategyLabViewModel, strategies: StrategyRepository, onOpenSymbol: (String) -> Unit, onBack: () -> Unit, startSymbol: String = "") {
     val state by vm.uiState.collectAsStateWithLifecycle()
     val watchedList by strategies.watched.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableStateOf(0) }
-    var symbol by rememberSaveable { mutableStateOf("") }
+    var symbol by rememberSaveable { mutableStateOf(startSymbol) }
     var universe by rememberSaveable { mutableStateOf(ScanUniverse.NIFTY_50) }
     var strategy by rememberSaveable { mutableStateOf(Strategy.SMA_CROSS) }
     var params by rememberSaveable(strategy) { mutableStateOf(strategy.defaults.map(::plain)) }
-    // Stop %, target %, trail in ATRs, most days held, cost each way in %.
-    var exits by rememberSaveable { mutableStateOf(listOf("", "", "", "", "0.1")) }
+    // Stop %, target %, trail in ATRs, most days held, cost each way in %, account risked on each trade in %.
+    var exits by rememberSaveable { mutableStateOf(listOf("", "", "", "", "0.1", "")) }
+    var typed by rememberSaveable { mutableStateOf(false) }
+    var buyText by rememberSaveable { mutableStateOf("") }
+    var sellText by rememberSaveable { mutableStateOf("") }
+    var marketFilter by rememberSaveable { mutableStateOf(false) }
 
     val values = params.map { it.toDoubleOrNull() }
-    val problem = if (values.any { it == null }) "Fill in every setting" else strategy.problem(values.filterNotNull())
-    val watched = if (problem == null) Watched(strategy, values.filterNotNull()) else null
+    val buy = remember(buyText) { Formula.parse(buyText) }
+    val sell = remember(sellText) { if (sellText.isBlank()) null else Formula.parse(sellText) }
     fun exit(i: Int) = exits[i].toDoubleOrNull()?.takeIf { it > 0 }
-    val rules = Exits(stopPercent = exit(0)?.coerceAtMost(99.0), targetPercent = exit(1), trailAtr = exit(2), maxBars = exit(3)?.toInt()?.coerceAtLeast(1), costBps = (exits[4].toDoubleOrNull() ?: 0.0).coerceIn(0.0, 5.0) * 100)
+    val problem = when {
+        exit(5) != null && exit(0) == null && exit(2) == null -> "Risk per trade needs a stop or a trail to measure from"
+        typed && buyText.isBlank() -> "Write when to buy"
+        typed -> listOfNotNull(buy, sell).firstNotNullOfOrNull { p -> when (p) { is Formula.Parsed.Error -> p.message; is Formula.Parsed.Ok -> FormulaStrategy.problem(p.query) } }
+        values.any { it == null } -> "Fill in every setting"
+        else -> strategy.problem(values.filterNotNull())
+    }
+    val watched = if (problem == null && !typed) Watched(strategy, values.filterNotNull()) else null
+    val rule = watched?.let(::LabRule) ?: (buy as? Formula.Parsed.Ok)?.takeIf { typed && problem == null }?.let { b ->
+        val out = (sell as? Formula.Parsed.Ok)?.query
+        LabRule(Formula.format(b.query) + (out?.let { ", out on ${Formula.format(it)}" } ?: ""), null) { FormulaStrategy.positions(it, b.query, out) }
+    }
+    val rules = Exits(stopPercent = exit(0)?.coerceAtMost(99.0), targetPercent = exit(1), trailAtr = exit(2), maxBars = exit(3)?.toInt()?.coerceAtLeast(1), costBps = (exits[4].toDoubleOrNull() ?: 0.0).coerceIn(0.0, 5.0) * 100, riskPercent = exit(5)?.coerceAtMost(100.0))
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -105,30 +128,45 @@ fun StrategyLabScreen(vm: StrategyLabViewModel, strategies: StrategyRepository, 
             item("tabs") { SegmentedControl(listOf("One stock", "Many stocks"), tab, { tab = it }, Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 6.dp)) }
             item("where") {
                 if (tab == 0) SymbolField(symbol, { symbol = it }, "Stock", Modifier.padding(horizontal = ScreenGutter))
-                else ChipStrip { ScanUniverse.entries.forEach { NfChip(it.label, it == universe, { universe = it }) } }
+                else ChipStrip { ScanUniverse.QUICK.forEach { NfChip(it.label, it == universe, { universe = it }) } }
             }
-            item("strategies") { ChipStrip(Modifier.padding(top = 6.dp)) { Strategy.entries.forEach { NfChip(it.label, it == strategy, { strategy = it }) } } }
+            item("strategies") { ChipStrip(Modifier.padding(top = 6.dp)) {
+                NfChip("My own formula", typed, { typed = true })
+                Strategy.entries.forEach { NfChip(it.label, !typed && it == strategy, { strategy = it; typed = false }) }
+            } }
             item("settings") {
                 NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 6.dp)) {
-                    Text(strategy.blurb, style = MaterialTheme.typography.bodyMedium)
-                    Fields(strategy.params.map { it.name }, params) { params = it }
+                    if (typed) {
+                        Text("The same language as Scans. With no selling rule it holds while the buying one is true.", style = MaterialTheme.typography.bodyMedium)
+                        OutlinedTextField(buyText, { buyText = it.take(400) }, label = { Text("Buy when") }, placeholder = { Text("rsi(14) crosses above 30 and close > sma(200)") }, textStyle = NumStyle, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+                        OutlinedTextField(sellText, { sellText = it.take(400) }, label = { Text("Sell when (optional)") }, placeholder = { Text("rsi(14) > 65") }, textStyle = NumStyle, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+                    } else {
+                        Text(strategy.blurb, style = MaterialTheme.typography.bodyMedium)
+                        Fields(strategy.params.map { it.name }, params) { params = it }
+                    }
                     Text("Leave a box empty to skip that exit.", style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(top = 10.dp))
-                    Fields(listOf("Stop %", "Target %", "Trail (ATRs)", "Most days", "Cost % each way"), exits) { exits = it }
+                    Fields(listOf("Stop %", "Target %", "Trail (ATRs)", "Most days", "Cost % each way", "Risk % a trade"), exits) { exits = it }
+                    Text(
+                        "Risk % buys only as much as would lose that share of the account at the stop, and never borrows. Empty puts everything into each trade.",
+                        style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(vertical = 6.dp),
+                    )
+                    NfChip("Only while the Nifty is above its 200-day average", marketFilter, { marketFilter = !marketFilter })
+                    if (marketFilter) Text("Judged on the day before. The first 200 days of the test are sat out while the average forms.", style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(top = 4.dp))
                     problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = QuoteDown, modifier = Modifier.padding(top = 6.dp)) }
                     PrimaryButton(
                         if (tab == 0) "Test it" else "Test them all",
-                        { watched?.let { if (tab == 0) vm.run(symbol.trim(), it, rules) else vm.batch(universe, it, rules) } },
+                        { rule?.let { if (tab == 0) vm.run(symbol.trim(), it, rules, marketFilter) else vm.batch(universe, it, rules, marketFilter) } },
                         Modifier.fillMaxWidth().padding(top = 10.dp),
-                        enabled = watched != null && state.busy == null && (tab == 1 || symbol.isNotBlank()),
+                        enabled = rule != null && state.busy == null && (tab == 1 || symbol.isNotBlank()),
                     )
                     watched?.let { w ->
-                        TonalButton(if (w in watchedList) "Stop alerts for these settings" else "Alert me when it flips", { strategies.toggle(w) }, Modifier.fillMaxWidth().padding(top = 6.dp))
+                        TonalButton(if (w in watchedList) "Stop following these settings" else "Follow it: alerts and paper trades", { strategies.toggle(w) }, Modifier.fillMaxWidth().padding(top = 6.dp))
                     }
                 }
             }
             if (watchedList.isNotEmpty()) item("watched") {
                 NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp)) {
-                    Text("Checked after each close on stocks you follow or hold. Tap one to stop it.", style = MaterialTheme.typography.labelSmall, color = Chalk500)
+                    Text("Checked after each close on stocks you follow or hold. Each flip also trades ₹25,000 on paper: see Paper trading, Strategies. Tap one to stop it.", style = MaterialTheme.typography.labelSmall, color = Chalk500)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) { watchedList.forEach { w -> NfChip(w.title, true, { strategies.toggle(w) }) } }
                 }
             }
@@ -142,7 +180,7 @@ fun StrategyLabScreen(vm: StrategyLabViewModel, strategies: StrategyRepository, 
                 }
             }
             state.error?.let { text -> item("error") { Text(text, style = MaterialTheme.typography.bodyMedium, color = QuoteDown, modifier = Modifier.padding(ScreenGutter)) } }
-            if (tab == 0) state.result?.let { resultItems(it, onOpenSymbol) } else state.batch?.let { batchItems(it, onOpenSymbol) }
+            if (tab == 0) state.result?.let { resultItems(it, vm::heat, onOpenSymbol) } else state.batch?.let { batchItems(it, onOpenSymbol) }
         }
     }
 }
@@ -164,9 +202,9 @@ private fun Fields(names: List<String>, values: List<String>, onChange: (List<St
     }
 }
 
-private fun LazyListScope.resultItems(r: LabResult, onOpenSymbol: (String) -> Unit) {
+private fun LazyListScope.resultItems(r: LabResult, onHeat: (List<Double>, List<Double>) -> Unit, onOpenSymbol: (String) -> Unit) {
     val s = r.test.stats
-    item("r-title") { SectionTitle("${r.symbol} · ${r.watched.title}") }
+    item("r-title") { SectionTitle("${r.symbol} · ${r.rule.title}") }
     item("r-stats") {
         Column(Modifier.padding(horizontal = ScreenGutter), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             StatStrip(
@@ -186,12 +224,20 @@ private fun LazyListScope.resultItems(r: LabResult, onOpenSymbol: (String) -> Un
                 KeyValue("A year", pc(s.cagrPercent))
                 KeyValue("Trades", "${s.trades}" + (s.winPercent?.let { ", %.0f%% won".format(Locale.US, it) } ?: "") + if (r.test.trades.lastOrNull()?.open == true) ", one still open" else "")
                 s.expectancyPercent?.let { KeyValue("Average closed trade", pc(it, 2)) }
+                s.expectancyR?.let { KeyValue("Average trade against its stop", "%+.2fR".format(Locale.US, it)) }
                 s.profitFactor?.let { KeyValue("Won for each ₹1 lost", "₹%.2f".format(Locale.US, it)) }
                 s.sharpe?.let { KeyValue("Return for the bumps (Sharpe)", "%.2f".format(Locale.US, it)) }
                 KeyValue("Time in the market", "%.0f%%".format(Locale.US, s.exposurePercent))
                 KeyValue("Longest wait for a new high", "${s.longestDrawdownBars} sessions")
             }
         }
+    }
+    if (r.test.trades.isNotEmpty()) item("r-chart") {
+        StudyChart(
+            candles = r.test.bars, visibleBars = 120, instances = emptyList(), intraday = false, title = "${r.symbol} · buys and sells",
+            events = remember(r.test) { r.test.trades.flatMap { t -> listOfNotNull(ChartEvent(t.entryMillis, true, "B"), if (t.open) null else ChartEvent(t.exitMillis, false, "S")) } },
+            modifier = Modifier.padding(start = ScreenGutter, top = 10.dp),
+        )
     }
     item("r-believe") { SectionTitle("Can you believe it?") }
     if (r.checking) item("r-checking") { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = ScreenGutter)) }
@@ -217,7 +263,7 @@ private fun LazyListScope.resultItems(r: LabResult, onOpenSymbol: (String) -> Un
             }
         }
     }
-    r.heat?.let { item("r-heat") { HeatCard(it) } }
+    r.heat?.let { heat -> item("r-heat") { HeatCard(heat, r.rule.watched!!.strategy.params, onHeat) } }
     if (r.markets.isNotEmpty()) item("r-markets") {
         NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp)) {
             Text("By what the Nifty was doing", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
@@ -227,6 +273,13 @@ private fun LazyListScope.resultItems(r: LabResult, onOpenSymbol: (String) -> Un
     }
     if (r.test.trades.isNotEmpty()) {
         item("r-trades") { SectionTitle("Trades", count = r.test.trades.size) }
+        item("r-export") {
+            ExcelButton("${r.symbol} trades", "Trades") {
+                listOf(listOf("In", "Price in", "Out", "Price out", "Sessions", "After costs %", "R", "Why it ended")) + r.test.trades.map { t ->
+                    listOf(day(t.entryMillis), t.entry, if (t.open) "" else day(t.exitMillis), t.exit, t.bars, t.netPercent, t.r, t.reason)
+                }
+            }
+        }
         items(r.test.trades.asReversed().take(100), key = { "t:${it.entryIndex}" }) { TradeRow(it) }
     }
     item("r-open") { TonalButton("Open ${r.symbol}", { onOpenSymbol(r.symbol) }, Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 8.dp)) }
@@ -236,7 +289,7 @@ private fun LazyListScope.resultItems(r: LabResult, onOpenSymbol: (String) -> Un
 private fun TradeRow(t: BtTrade) = Row(Modifier.fillMaxWidth().padding(horizontal = ScreenGutter + 2.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
     Column(Modifier.weight(1f)) {
         Text("${day(t.entryMillis)} → ${if (t.open) "still in" else day(t.exitMillis)}", style = MaterialTheme.typography.bodyMedium)
-        Text("₹%,.2f → ₹%,.2f · %d sessions · %s".format(Locale.US, t.entry, t.exit, t.bars, t.reason), style = MaterialTheme.typography.labelSmall, color = Chalk500)
+        Text("₹%,.2f → ₹%,.2f · %d sessions · %s".format(Locale.US, t.entry, t.exit, t.bars, t.reason) + (t.r?.let { " · %+.1fR".format(Locale.US, it) } ?: ""), style = MaterialTheme.typography.labelSmall, color = Chalk500)
     }
     Delta(t.netPercent)
 }
@@ -265,7 +318,7 @@ private fun Curve(rule: List<Double>, hold: List<Double>) {
 }
 
 @Composable
-private fun HeatCard(h: Heatmap) = NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp)) {
+private fun HeatCard(h: Heatmap, params: List<Param>, onRun: (List<Double>, List<Double>) -> Unit) = NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp)) {
     Text("Nearby settings", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
     Text(h.verdict, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 4.dp))
     val best = h.cells.mapNotNull { it.score }.maxOrNull()?.coerceAtLeast(0.01) ?: 1.0
@@ -292,10 +345,18 @@ private fun HeatCard(h: Heatmap) = NfCard(Modifier.padding(horizontal = ScreenGu
         }
     }
     Text("Across: ${h.xName}. Down: ${h.yName}. Each number is return for the bumps (Sharpe); higher is better.", style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(top = 6.dp))
+    var across by remember(h) { mutableStateOf(h.xs.joinToString(", ", transform = ::plain)) }
+    var down by remember(h) { mutableStateOf(h.ys.joinToString(", ", transform = ::plain)) }
+    val xs = Heatmap.values(across, params[0])
+    val ys = Heatmap.values(down, params[1])
+    OutlinedTextField(across, { across = it }, label = { Text("${h.xName} values to try") }, isError = xs == null, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+    OutlinedTextField(down, { down = it }, label = { Text("${h.yName} values to try") }, isError = ys == null, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+    if (xs == null || ys == null) Text("Two to ${Heatmap.MAX_SIDE} numbers, separated by commas.", style = MaterialTheme.typography.labelSmall, color = QuoteDown)
+    TonalButton("Test these values", { if (xs != null && ys != null) onRun(xs, ys) }, Modifier.fillMaxWidth().padding(top = 6.dp), enabled = xs != null && ys != null)
 }
 
 private fun LazyListScope.batchItems(b: BatchResult, onOpenSymbol: (String) -> Unit) {
-    item("b-title") { SectionTitle("${b.universe.label} · ${b.watched.title}", count = b.rows.size) }
+    item("b-title") { SectionTitle("${b.universe.label} · ${b.title}", count = b.rows.size) }
     item("b-stats") {
         Column(Modifier.padding(horizontal = ScreenGutter)) {
             StatStrip(

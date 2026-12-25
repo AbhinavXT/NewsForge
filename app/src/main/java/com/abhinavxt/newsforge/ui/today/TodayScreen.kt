@@ -437,6 +437,8 @@ private fun PlanCard(card: GamePlanCard, onClick: () -> Unit) {
             card.previousClose?.let { add("PDC" to it) }
             card.pivots?.let {
                 add("P" to it.pivot)
+                add("CPR low" to it.cpr.first)
+                add("CPR high" to it.cpr.second)
                 add("R1" to it.r1)
                 add("S1" to it.s1)
             }

@@ -8,12 +8,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -38,8 +44,11 @@ import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.rank.MarketPhase
 import com.abhinavxt.newsforge.core.ta.ChartBars
 import com.abhinavxt.newsforge.core.ta.ChartDrawing
+import com.abhinavxt.newsforge.core.ta.ChartEvents
+import com.abhinavxt.newsforge.core.ta.ChartLayout
 import com.abhinavxt.newsforge.core.ta.ChartPoint
 import com.abhinavxt.newsforge.core.ta.ChartType
+import com.abhinavxt.newsforge.core.ta.DrawingShape
 import com.abhinavxt.newsforge.core.ta.StudyInstance
 import com.abhinavxt.newsforge.core.ta.Timeframe
 import com.abhinavxt.newsforge.data.ChartPreferences
@@ -50,10 +59,13 @@ import com.abhinavxt.newsforge.ui.symbol.SymbolViewModel
 import com.abhinavxt.newsforge.ui.theme.Chalk500
 import kotlinx.coroutines.delay
 
-private enum class Tool(val label: String, val hint: String) {
-    LEVEL("Horizontal line", "Tap a price to draw a line there"),
-    TREND("Trend line", "Tap two points to join them"),
-    FIB("Fibonacci", "Tap where the move began, then where it ended"),
+/** [shape] is what two taps draw; a tool without one needs a single tap. */
+private enum class Tool(val label: String, val hint: String, val shape: DrawingShape?) {
+    LEVEL("Horizontal line", "Tap a price to draw a line there", null),
+    TREND("Trend line", "Tap two points to join them", DrawingShape.LINE),
+    RAY("Ray", "Tap two points; the line runs on past the later one", DrawingShape.RAY),
+    BOX("Rectangle", "Tap two opposite corners", DrawingShape.BOX),
+    FIB("Fibonacci", "Tap where the move began, then where it ended", DrawingShape.FIB),
 }
 
 /** One stock's chart on the whole screen: bar size, chart type, indicators and lines. */
@@ -67,6 +79,9 @@ fun FullChartScreen(symbol: String, model: SymbolViewModel, settings: ChartPrefe
     var selected by remember { mutableStateOf<ChartDrawing?>(null) }
     var picking by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<StudyInstance?>(null) }
+    var signals by remember { mutableStateOf(settings.signals) }
+    var arranging by remember { mutableStateOf(false) }
+    val layouts by settings.layouts.collectAsStateWithLifecycle()
     fun save(list: List<ChartDrawing>) {
         drawings = list
         settings.saveDrawings(symbol, list)
@@ -97,6 +112,8 @@ fun FullChartScreen(symbol: String, model: SymbolViewModel, settings: ChartPrefe
         }
         ChartBars.resample(live, frame)
     }
+
+    val events = remember(bars, signals) { if (signals) ChartEvents.of(bars, intraday) else emptyList() }
 
     val owner = LocalLifecycleOwner.current
     LaunchedEffect(frame.source) {
@@ -143,6 +160,8 @@ fun FullChartScreen(symbol: String, model: SymbolViewModel, settings: ChartPrefe
                     }
                     NfChip("Delete line", selected = true, onClick = { save(drawings - line); selected = null })
                 }
+                NfChip("Signals", selected = signals, onClick = { signals = !signals; settings.signals = signals })
+                NfChip("Layouts", selected = false, onClick = { arranging = true }, count = layouts.size.takeIf { it > 0 })
                 NfChip("Rotate", selected = landscape, onClick = {
                     activity?.requestedOrientation = if (landscape) {
                         ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
@@ -152,7 +171,7 @@ fun FullChartScreen(symbol: String, model: SymbolViewModel, settings: ChartPrefe
                 })
             }
         }
-        val hint = tool?.hint ?: if (selected != null) "Drag the line or either end to move it" else null
+        val hint = tool?.hint ?: if (selected != null) "Drag the line or either end to move it" else if (signals) "ST: Supertrend turned. EMA: the 20-bar average crossed the 50." else null
         hint?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(horizontal = 16.dp)) }
 
         if (bars.size < 2) {
@@ -175,6 +194,7 @@ fun FullChartScreen(symbol: String, model: SymbolViewModel, settings: ChartPrefe
                     modifier = Modifier.weight(1f).padding(start = 6.dp, top = 4.dp),
                     yearHigh = chart.yearRange?.high,
                     yearLow = chart.yearRange?.low,
+                    events = events,
                     full = FullChart(
                         type, drawings, selected, pending, marks,
                         onMove = { moved ->
@@ -183,11 +203,13 @@ fun FullChartScreen(symbol: String, model: SymbolViewModel, settings: ChartPrefe
                         },
                     ) { spot, hit ->
                         val first = pending
-                        when (tool) {
-                            null -> selected = hit
-                            Tool.LEVEL -> { save(drawings + ChartDrawing(spot)); tool = null }
-                            Tool.TREND, Tool.FIB -> if (first == null) pending = spot else {
-                                save(drawings + ChartDrawing(first, spot, fib = tool == Tool.FIB))
+                        val shape = tool?.shape
+                        when {
+                            tool == null -> selected = hit
+                            shape == null -> { save(drawings + ChartDrawing(spot)); tool = null }
+                            first == null -> pending = spot
+                            else -> {
+                                save(drawings + ChartDrawing(first, spot, shape))
                                 pending = null
                                 tool = null
                             }
@@ -211,6 +233,15 @@ fun FullChartScreen(symbol: String, model: SymbolViewModel, settings: ChartPrefe
             onDismiss = { picking = false },
         )
     }
+    if (arranging) {
+        LayoutsDialog(
+            layouts,
+            onPick = { settings.apply(it); frame = it.frame; type = it.type; arranging = false },
+            onSave = { settings.saveLayout(it); arranging = false },
+            onDelete = settings::deleteLayout,
+            onDismiss = { arranging = false },
+        )
+    }
     editing?.let { inst ->
         StudyEditor(
             instance = inst,
@@ -219,6 +250,32 @@ fun FullChartScreen(symbol: String, model: SymbolViewModel, settings: ChartPrefe
             onDismiss = { editing = null },
         )
     }
+}
+
+/** Saved set-ups: tap one to use it, or keep the chart as it is now under a name. */
+@Composable
+private fun LayoutsDialog(layouts: List<ChartLayout>, onPick: (ChartLayout) -> Unit, onSave: (String) -> Unit, onDelete: (String) -> Unit, onDismiss: () -> Unit) {
+    var name by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Layouts") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                layouts.forEach { layout ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { onPick(layout) }, modifier = Modifier.weight(1f)) {
+                            Text("${layout.name} · ${layout.frame.label}, ${layout.studies.size} indicators", modifier = Modifier.fillMaxWidth())
+                        }
+                        IconCircleButton(R.drawable.ic_close, "Delete ${layout.name}", { onDelete(layout.name) }, size = 36.dp)
+                    }
+                }
+                OutlinedTextField(name, { name = it.take(30) }, label = { Text("Save this chart as") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Text("Keeps the bar size, chart type and indicators. Lines stay with their stock.", style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(top = 6.dp))
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(name.trim()) }, enabled = name.isNotBlank()) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+    )
 }
 
 /** A chip that opens a menu of [options]. */

@@ -27,7 +27,7 @@ class IndicatorAlertRepository(context: Context) {
     fun remove(id: String) = write(state.value.filterNot { it.id == id })
 
     @Synchronized
-    fun rearm(id: String) = write(state.value.map { if (it.id == id) it.copy(armed = true, lastHeld = null) else it })
+    fun rearm(id: String) = write(state.value.map { if (it.id == id) it.copy(armed = true, lastHeld = null, lastBarMillis = null) else it })
 
     @Synchronized
     fun setRepeat(id: String, repeat: Boolean) = write(state.value.map { if (it.id == id) it.copy(repeat = repeat) else it })
@@ -42,7 +42,7 @@ class IndicatorAlertRepository(context: Context) {
         write(state.value.map { current ->
             val after = byId[current.id] ?: return@map current
             // The check's state, with the reader's own setting kept.
-            current.copy(armed = after.armed, lastHeld = after.lastHeld, lastFiredMillis = after.lastFiredMillis)
+            current.copy(armed = after.armed, lastHeld = after.lastHeld, lastFiredMillis = after.lastFiredMillis, lastBarMillis = after.lastBarMillis)
         })
     }
 

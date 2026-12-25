@@ -164,7 +164,7 @@ object FeedFiltering {
      * surviving the current filter".
      */
     fun chipCounts(items: List<ScoredArticle>): Map<CategoryGroup, Int> =
-        CategoryGroup.MARKETS.associateWith { group ->
+        CategoryGroup.entries.associateWith { group ->
             items.count { it.article.category.group == group }
         }
 }

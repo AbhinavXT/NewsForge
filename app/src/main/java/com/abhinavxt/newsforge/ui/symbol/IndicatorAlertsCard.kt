@@ -34,9 +34,11 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.abhinavxt.newsforge.R
 import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.quote.Candle
+import com.abhinavxt.newsforge.core.quote.CandleInterval
 import com.abhinavxt.newsforge.core.scan.Formula
 import com.abhinavxt.newsforge.core.scan.IndicatorAlert
 import com.abhinavxt.newsforge.core.scan.IndicatorAlerts
+import com.abhinavxt.newsforge.core.ta.Timeframe
 import com.abhinavxt.newsforge.data.CandleRepository
 import com.abhinavxt.newsforge.data.IndicatorAlertRepository
 import com.abhinavxt.newsforge.ui.components.GroupDivider
@@ -63,6 +65,8 @@ data class IndicatorAlertsState(
     val rows: List<IndicatorAlertRow> = emptyList(),
     /** "RSI 54.1 · MACD above signal …" for the bars now, shown above the list. */
     val context: String = "",
+    /** Alerts on the average price since this stock's own recent low and high. */
+    val anchored: List<Pair<String, String>> = emptyList(),
 )
 
 /** One stock's indicator alerts, with whether each formula holds on today's bars. */
@@ -75,6 +79,10 @@ class IndicatorAlertsViewModel(
 ) : ViewModel() {
     private val bars = MutableStateFlow<List<Candle>>(emptyList())
 
+    private val fiveMinute: StateFlow<List<Candle>> =
+        candles.series(symbol, CandleInterval.FIVE_MINUTE, candles.keepMillis(CandleInterval.FIVE_MINUTE))
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
     init {
         viewModelScope.launch { bars.value = runCatching { candles.dailyBars(symbol, 300) }.getOrDefault(emptyList()) }
     }
@@ -82,17 +90,32 @@ class IndicatorAlertsViewModel(
     private val live: StateFlow<List<Candle>> = combine(bars, quote) { b, q -> IndicatorAlerts.withLive(b, q, clock()) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    val state: StateFlow<IndicatorAlertsState> = combine(repo.alertsFor(symbol), live) { alerts, series ->
+    private val minute: StateFlow<List<Candle>> = candles.series(symbol, CandleInterval.MINUTE)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** What [formula] says now on [frame] bars, live for daily ones. */
+    private fun holds(formula: String, frame: Timeframe, daily: List<Candle>, five: List<Candle>, one: List<Candle>): Boolean? =
+        if (frame != Timeframe.DAY) IndicatorAlerts.holds(formula, IndicatorAlerts.finishedBars(if (frame.source == CandleInterval.MINUTE) one else five, frame, clock()))
+        else IndicatorAlerts.holds(formula, daily, if (IndicatorAlerts.needsAgreement(formula)) IndicatorAlerts.agreement(five, daily) else emptyMap())
+
+    val state: StateFlow<IndicatorAlertsState> = combine(repo.alertsFor(symbol), live, fiveMinute, minute, bars) { alerts, series, five, one, daily ->
         IndicatorAlertsState(
-            rows = alerts.map { IndicatorAlertRow(it, IndicatorAlerts.holds(it.formula, series)) },
+            rows = alerts.map { IndicatorAlertRow(it, holds(it.formula, it.frame, series, five, one)) },
             context = IndicatorAlerts.context(series),
+            anchored = IndicatorAlerts.anchored(daily),
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), IndicatorAlertsState())
 
     /** Adds an alert; its first state is today's, so it rings on the next change, not now. */
-    fun add(label: String, formula: String, repeat: Boolean) {
+    fun add(label: String, formula: String, repeat: Boolean, frame: Timeframe) {
         val parsed = Formula.parse(formula) as? Formula.Parsed.Ok ?: return
+        if (IndicatorAlerts.problem(parsed.query, frame) != null) return
         val canonical = Formula.format(parsed.query)
+        val intraday = frame != Timeframe.DAY
+        val finished = if (intraday) IndicatorAlerts.finishedBars((if (frame.source == CandleInterval.MINUTE) minute else fiveMinute).value, frame, clock()) else emptyList()
+        val agreement = IndicatorAlerts.needsAgreement(canonical)
+        // So the bars start arriving now, not at the next check.
+        if (intraday || agreement) viewModelScope.launch { runCatching { candles.request(symbol, if (intraday) frame.source else CandleInterval.FIVE_MINUTE) } }
         repo.add(
             IndicatorAlert(
                 id = "ind-${clock()}",
@@ -100,7 +123,10 @@ class IndicatorAlertsViewModel(
                 label = label.trim().ifBlank { canonical }.take(60),
                 formula = canonical,
                 repeat = repeat,
-                lastHeld = IndicatorAlerts.holds(canonical, live.value) ?: false,
+                // Unknown until the shorter bars arrive; a plain daily alert starts from "no".
+                lastHeld = holds(canonical, frame, live.value, fiveMinute.value, minute.value) ?: if (intraday || agreement) null else false,
+                frame = frame,
+                lastBarMillis = finished.lastOrNull()?.openTimeMillis,
             ),
         )
     }
@@ -125,7 +151,7 @@ class IndicatorAlertsViewModel(
 fun IndicatorAlertsCard(
     state: IndicatorAlertsState,
     nowMillis: Long,
-    onAdd: (label: String, formula: String, repeat: Boolean) -> Unit,
+    onAdd: (label: String, formula: String, repeat: Boolean, frame: Timeframe) -> Unit,
     onRemove: (String) -> Unit,
     onRearm: (String) -> Unit,
     onSetRepeat: (String, Boolean) -> Unit,
@@ -149,8 +175,8 @@ fun IndicatorAlertsCard(
         }
         if (state.rows.isEmpty()) {
             Text(
-                "Get a notification when RSI, MACD, a moving average, volume or any formula you write crosses — " +
-                    "checked against the live price through the session.",
+                "Get a notification when RSI, MACD, a moving average, volume or any formula you write crosses, " +
+                    "on the live price or on 1-minute to hourly bars.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -165,7 +191,7 @@ fun IndicatorAlertsCard(
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(a.label, style = MaterialTheme.typography.bodyMedium)
-                    Text(a.formula, style = NumStyle, color = Chalk500)
+                    Text(if (a.frame == Timeframe.DAY) a.formula else "${a.formula} · ${a.frame.label} bars", style = NumStyle, color = Chalk500)
                     val status = buildString {
                         append(if (a.armed) "Armed" else "Fired, waiting to be re-armed")
                         a.lastFiredMillis?.let { append(" · last fired ").append(RelativeTime.ago(it, nowMillis)) }
@@ -203,31 +229,52 @@ fun IndicatorAlertsCard(
     }
     if (adding) {
         AddIndicatorAlertDialog(
+            anchored = state.anchored,
             onDismiss = { adding = false },
-            onAdd = { label, formula, repeat ->
+            onAdd = { label, formula, repeat, frame ->
                 adding = false
-                onAdd(label, formula, repeat)
+                onAdd(label, formula, repeat, frame)
             },
         )
     }
 }
 
 @Composable
-private fun AddIndicatorAlertDialog(onDismiss: () -> Unit, onAdd: (String, String, Boolean) -> Unit) {
+private fun AddIndicatorAlertDialog(anchored: List<Pair<String, String>>, onDismiss: () -> Unit, onAdd: (String, String, Boolean, Timeframe) -> Unit) {
     var label by rememberSaveable { mutableStateOf("") }
     var formula by rememberSaveable { mutableStateOf("") }
     var repeat by rememberSaveable { mutableStateOf(true) }
+    var frame by rememberSaveable { mutableStateOf(Timeframe.DAY) }
     val parsed = remember(formula) { if (formula.isBlank()) null else Formula.parse(formula) }
+    val problem = (parsed as? Formula.Parsed.Ok)?.let { IndicatorAlerts.problem(it.query, frame) }
+    // "20-day high" is a 20-bar high on hourly bars.
+    fun named(name: String, on: Timeframe) = if (on == Timeframe.DAY) name.replace("-bar ", "-day ") else name.replace("-day ", "-bar ")
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("New indicator alert") },
         text = {
             Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for ((name, text) in IndicatorAlerts.PRESETS) {
-                        NfChip(name, selected = formula == text, onClick = {
+                    for (choice in IndicatorAlerts.FRAMES) {
+                        NfChip(if (choice == Timeframe.DAY) "Daily" else choice.label, selected = frame == choice, onClick = {
+                            frame = choice
+                            label = named(label, choice)
+                        })
+                    }
+                }
+                if (frame != Timeframe.DAY) {
+                    Text(
+                        "Checked when each ${frame.label} bar finishes. Without your desk, bars collect from today on, and volume, MFI and volume-average alerts cannot work." +
+                            if (frame == Timeframe.M1) " One-minute bars reach the phone a minute or two late." else "",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Chalk500,
+                    )
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for ((name, text) in IndicatorAlerts.PRESETS + anchored) {
+                        NfChip(named(name, frame), selected = formula == text, onClick = {
                             formula = text
-                            label = name
+                            label = named(name, frame)
                         })
                     }
                 }
@@ -236,12 +283,12 @@ private fun AddIndicatorAlertDialog(onDismiss: () -> Unit, onAdd: (String, Strin
                     onValueChange = { formula = it.take(300) },
                     label = { Text("Or write a formula") },
                     placeholder = { Text("rsi(14) crosses above 50 and volratio(20) > 1.5") },
-                    isError = parsed is Formula.Parsed.Error,
+                    isError = parsed is Formula.Parsed.Error || problem != null,
                     supportingText = {
                         Text(
                             when (parsed) {
                                 is Formula.Parsed.Error -> parsed.message
-                                is Formula.Parsed.Ok -> if (parsed.query.facts.isEmpty()) "Rings when this turns true" else "Company facts work in scans, not in price alerts"
+                                is Formula.Parsed.Ok -> problem ?: "Rings when this turns true"
                                 null -> "Same language as Scans: rsi, macd, signal, sma, ema, volratio, high, low, bbupper…"
                             },
                         )
@@ -270,7 +317,7 @@ private fun AddIndicatorAlertDialog(onDismiss: () -> Unit, onAdd: (String, Strin
             }
         },
         confirmButton = {
-            TextButton(onClick = { onAdd(label, formula, repeat) }, enabled = parsed is Formula.Parsed.Ok && parsed.query.facts.isEmpty()) { Text("Add") }
+            TextButton(onClick = { onAdd(label, formula, repeat, frame) }, enabled = parsed is Formula.Parsed.Ok && problem == null) { Text("Add") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )

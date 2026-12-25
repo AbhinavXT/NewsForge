@@ -2,6 +2,8 @@ package com.abhinavxt.newsforge.data
 
 import android.content.Context
 import com.abhinavxt.newsforge.core.plan.Journal
+import com.abhinavxt.newsforge.core.kite.KiteFill
+import com.abhinavxt.newsforge.core.plan.BrokerTrades
 import com.abhinavxt.newsforge.core.plan.JournalEntry
 import com.abhinavxt.newsforge.core.plan.Mistake
 import com.abhinavxt.newsforge.core.scan.SignalTracker
@@ -61,6 +63,16 @@ class TradingPreferences(context: Context) {
 
     @Synchronized
     fun addTrade(entry: JournalEntry) = saveJournal(journalState.value + entry)
+
+    /** Adds the broker's fills to the journal. */
+    @Synchronized
+    fun addFills(fills: List<KiteFill>, charges: Map<String, Double>): BrokerTrades.Result =
+        BrokerTrades.apply(journalState.value, fills, charges).also { saveJournal(it.entries) }
+
+    /** @param stop null for none. */
+    @Synchronized
+    fun setPlan(id: Long, setup: String, stop: Double?) =
+        saveJournal(journalState.value.map { if (it.id == id) it.copy(setup = setup, stop = stop ?: it.entry) else it })
 
     @Synchronized
     fun closeTrade(id: Long, exit: Double, atMillis: Long) = saveJournal(

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -26,7 +27,6 @@ import com.abhinavxt.newsforge.core.market.Strength
 import com.abhinavxt.newsforge.core.quote.CandleInterval
 import com.abhinavxt.newsforge.core.research.Fundamentals
 import com.abhinavxt.newsforge.core.research.PeRange
-import com.abhinavxt.newsforge.core.research.Valuation
 import com.abhinavxt.newsforge.core.research.Valuations
 import com.abhinavxt.newsforge.core.ta.Confluence
 import com.abhinavxt.newsforge.di.AppContainer
@@ -66,7 +66,7 @@ fun StockInsights(symbol: String, f: Fundamentals?, app: AppContainer) {
     Column {
         TrendCard(trends)
         if (f != null) {
-            remember(f) { Valuations.of(f) }?.let { ValuationCard(it, pe) }
+            ValuationCard(f, pe)
             QualityCard(f)
         }
     }
@@ -104,7 +104,13 @@ private fun TrendCard(t: Trends) {
 }
 
 @Composable
-private fun ValuationCard(v: Valuation, pe: PeRange?) {
+private fun ValuationCard(f: Fundamentals, pe: PeRange?) {
+    var growthText by rememberSaveable(f.symbol) { mutableStateOf("") }
+    var requiredText by rememberSaveable(f.symbol) { mutableStateOf("") }
+    // Past these the sums stop meaning anything: a return must beat the 5% growth assumed for ever after.
+    val growth = growthText.toDoubleOrNull()?.takeIf { it in 0.0..40.0 }
+    val required = requiredText.toDoubleOrNull()?.takeIf { it in 8.0..30.0 }
+    val v = remember(f, growth, required) { Valuations.of(f, growth?.div(100), required?.div(100)) } ?: return
     var guesses by rememberSaveable { mutableStateOf(false) }
     fun rs(x: Double) = "₹%,.0f".format(Locale.US, x)
     SectionTitle("What is it worth?")
@@ -121,11 +127,16 @@ private fun ValuationCard(v: Valuation, pe: PeRange?) {
             v.models.forEach { (name, x) -> KeyValue(name, rs(x)) }
             v.impliedGrowth?.let { g ->
                 KeyValue("Growth the price needs, 10 years", "%.0f%% a year".format(Locale.US, g * 100), valueColor = if (g > v.growth + 0.03) QuoteDown else if (g < v.growth) QuoteUp else MaterialTheme.colorScheme.onSurface)
-                KeyValue("Growth used, from its record", "%.0f%% a year".format(Locale.US, v.growth * 100))
+                KeyValue(if (growth == null) "Growth used, from its record" else "Growth used, yours", "%.0f%% a year".format(Locale.US, v.growth * 100))
             }
             pe?.let { p -> KeyValue("P/E now, and usual", "%.0f, %.0f: ${p.read}".format(Locale.US, p.now, p.median)) }
+            KeyValue("Return asked for", "%.1f%% a year".format(Locale.US, v.required * 100))
             TextButton(onClick = { guesses = !guesses }) { Text(if (guesses) "Hide other guesses" else "Try other guesses") }
             if (guesses) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PercentField("Growth % a year", growthText, growthText.isNotBlank() && growth == null, "0 to 40", Modifier.weight(1f)) { growthText = it }
+                    PercentField("Return you want %", requiredText, requiredText.isNotBlank() && required == null, "8 to 30", Modifier.weight(1f)) { requiredText = it }
+                }
                 Row(Modifier.fillMaxWidth()) {
                     Cell("")
                     v.grid.requireds.forEach { Cell("%.1f%%".format(Locale.US, it * 100), head = true) }
@@ -142,6 +153,13 @@ private fun ValuationCard(v: Valuation, pe: PeRange?) {
         }
     }
 }
+
+@Composable
+private fun PercentField(label: String, value: String, bad: Boolean, range: String, modifier: Modifier, onChange: (String) -> Unit) = OutlinedTextField(
+    value, { text -> onChange(text.filter { it.isDigit() || it == '.' }.take(5)) }, modifier, label = { Text(label, maxLines = 1) }, isError = bad, singleLine = true,
+    supportingText = { Text(if (bad) "Between $range" else "Empty uses ours") },
+    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal),
+)
 
 @Composable
 private fun androidx.compose.foundation.layout.RowScope.Cell(text: String, head: Boolean = false, good: Boolean? = null) = Text(

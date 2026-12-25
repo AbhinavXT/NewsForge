@@ -1,6 +1,5 @@
 package com.abhinavxt.newsforge.work
 
-import com.abhinavxt.newsforge.core.model.Desk
 import com.abhinavxt.newsforge.core.rank.PollingPolicy
 
 import android.content.Context
@@ -70,16 +69,7 @@ class SyncWorker(
             // articles this very sync is about to store, not in tomorrow's.
             tolerate(TAG, "holidays") { container.holidayRepository.refresh() }
             tolerate(TAG, "company list") { container.instrumentRepository.refresh() }
-            // The world feeds ride along only when due: every run is the market's
-            // fifteen minutes, and eighty general-news feeds have no use for that pace.
-            val now = System.currentTimeMillis()
-            val lastWorldSync = repository.lastSyncedAt(Desk.WORLD)
-            val desks = if (PollingPolicy.worldDue(lastWorldSync, now)) {
-                setOf(Desk.MARKETS, Desk.WORLD)
-            } else {
-                setOf(Desk.MARKETS)
-            }
-            val report = repository.refresh(desks = desks)
+            val report = repository.refresh()
             syncQuotes(container)
             // After quotes, so the sweep sees the prices this sync just sampled; before
             // alerts, only because it is cheap and ordering it last would change nothing.
@@ -90,11 +80,9 @@ class SyncWorker(
             // retrying the whole refresh would not help it.
             tolerate(TAG, "story alerts") { postStoryAlerts(container) }
             tolerate(TAG, "link alerts") { checkLinks(container) }
-            tolerate(TAG, "world alerts") {
-                postWorldKeywordAlerts(container, report.worldArrivals, firstSync = lastWorldSync == 0L)
-            }
-            tolerate(TAG, "world digest") { postWorldDigest(container) }
             tolerate(TAG, "morning brief") { postMorningBrief(container) }
+            tolerate(TAG, "zerodha trades") { container.kiteRepository.importAfterClose() }
+            tolerate(TAG, "index bars") { addIndexSession(container) }
             tolerate(TAG, "scan digests") { postScanDigests(container) }
             tolerate(TAG, "evening wrap") { postEveningWrap(container) }
             tolerate(TAG, "thesis checks") { checkTheses(container) }

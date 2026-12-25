@@ -3,11 +3,14 @@ package com.abhinavxt.newsforge.ui.learn
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,8 +26,10 @@ import com.abhinavxt.newsforge.ui.components.Eyebrow
 import com.abhinavxt.newsforge.ui.components.NfCard
 import com.abhinavxt.newsforge.ui.components.ScreenGutter
 import com.abhinavxt.newsforge.ui.components.ScreenHeader
+import com.abhinavxt.newsforge.ui.components.SegmentedControl
 import com.abhinavxt.newsforge.ui.theme.Accent
 import com.abhinavxt.newsforge.ui.theme.Chalk500
+import com.abhinavxt.newsforge.ui.theme.NumStyle
 
 /** One lesson: what the signal is, why it tends to work, and how the score reads it. */
 data class Lesson(
@@ -207,8 +212,20 @@ fun LearnScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
         containerColor = MaterialTheme.colorScheme.background,
         topBar = { ScreenHeader(title = "What moves a stock", subtitle = "And how the buy-strength score reads it", onBack = onBack) },
     ) { padding ->
-        LazyColumn(Modifier.padding(padding).fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
-            items(Lessons.ALL, key = { it.title }) { lesson -> LessonCard(lesson, startOpen = lesson == Lessons.ALL.first()) }
+        var ratios by rememberSaveable { mutableStateOf(false) }
+        var query by rememberSaveable { mutableStateOf("") }
+        LazyColumn(Modifier.padding(padding).fillMaxSize().imePadding(), contentPadding = PaddingValues(bottom = 32.dp)) {
+            item("tabs") {
+                SegmentedControl(listOf("Signals", "Ratios"), if (ratios) 1 else 0, { ratios = it == 1 }, Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 6.dp))
+            }
+            if (ratios) {
+                item("search") {
+                    OutlinedTextField(query, { query = it }, label = { Text("Find a ratio: roe, debt, moat") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 4.dp))
+                }
+                val found = Glossary.find(query)
+                if (found.isEmpty()) item("none") { Text("Nothing here is called that.", color = Chalk500, modifier = Modifier.padding(ScreenGutter)) }
+                items(found, key = { "g:${it.name}" }) { TermCard(it) }
+            } else items(Lessons.ALL, key = { it.title }) { lesson -> LessonCard(lesson, startOpen = lesson == Lessons.ALL.first()) }
         }
     }
 }
@@ -228,6 +245,25 @@ private fun LessonCard(lesson: Lesson, startOpen: Boolean) {
                 }
             }
             Text(lesson.inScore, style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(top = 10.dp))
+        } else {
+            Text("Tap to read", style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(top = 6.dp))
+        }
+    }
+}
+
+@Composable
+private fun TermCard(term: Term) {
+    var open by rememberSaveable(term.name) { mutableStateOf(false) }
+    NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp), onClick = { open = !open }) {
+        Eyebrow(term.group, color = Accent)
+        Text("${term.name} (${term.short})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 2.dp))
+        Text(term.meaning, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
+        if (open) {
+            Text(term.formula, style = NumStyle, modifier = Modifier.padding(top = 8.dp))
+            for ((label, text) in listOf("Why it matters" to term.why, "What moves it" to term.drivers, "Rule of thumb" to term.rule, "Careful" to term.caveat)) {
+                Text(label, style = MaterialTheme.typography.labelMedium, color = Chalk500, modifier = Modifier.padding(top = 8.dp))
+                Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         } else {
             Text("Tap to read", style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(top = 6.dp))
         }

@@ -58,12 +58,23 @@ data class Fundamentals(
         return names.firstNotNullOfOrNull { statements[it] }.orEmpty().filterKeys { it in years }
     }
 
+    /** The newest full year of one line; null when that year is blank, rather than an older one's figure. */
+    fun lastYear(name: String): Double? = statements["Net Profit"]?.keys?.lastOrNull { it != "TTM" }?.let { statements[name]?.get(it) }
+
     /** Borrowings for each rupee of shareholders' money. */
     val debtToEquity: Double?
         get() {
             val debt = yearly("Borrowings", "Borrowing").values.lastOrNull() ?: return null
             val own = (yearly("Equity Capital").values.lastOrNull() ?: 0.0) + (yearly("Reserves").values.lastOrNull() ?: 0.0)
             return if (own > 0) debt / own else null
+        }
+
+    /** Last full year's profit before interest and tax for each rupee of interest; null for lenders, whose interest is a raw material. */
+    val interestCover: Double?
+        get() {
+            if ("Financing Profit" in statements) return null
+            val interest = yearly("Interest").values.lastOrNull()?.takeIf { it > 0 } ?: return null
+            return ((yearly("Profit before tax").values.lastOrNull() ?: return null) + interest) / interest
         }
 
     /** Price to book, from the page's own price and book value. */
@@ -208,7 +219,7 @@ object ScreenerParser {
     }
 
     private fun statements(doc: Document): Map<String, Map<String, Double>> =
-        listOf("profit-loss", "balance-sheet", "cash-flow").mapNotNull { doc.selectFirst("#$it table.data-table") }.flatMap { table ->
+        listOf("profit-loss", "balance-sheet", "cash-flow", "ratios").mapNotNull { doc.selectFirst("#$it table.data-table") }.flatMap { table ->
             val periods = table.select("thead th").drop(1).map { it.text().trim() }
             rows(table).map { (name, cells) -> name to periods.zip(cells).mapNotNull { (p, v) -> v?.let { p to it } }.toMap() }
         }.toMap()

@@ -37,7 +37,7 @@ class QuickReadTest {
 
     @Test
     fun aBigPileFitsOnePageWithoutOneCategoryFillingIt() {
-        val pile = List(200) { story("r$it") } + Category.MARKETS.filter { it != Category.RESULTS }.map { story(it.name, it) }
+        val pile = List(200) { story("r$it") } + Category.entries.filter { it != Category.RESULTS }.map { story(it.name, it) }
         val lines = QuickRead.build(pile, emptySet())
         assertEquals(QuickRead.MAX_LINES, lines.size)
         assertEquals(3, lines.count { it.story.article.category == Category.RESULTS })

@@ -110,6 +110,7 @@ fun SignalsCard(signals: SymbolSignals, modifier: Modifier = Modifier) {
             }
             Eyebrow(if (from != null) "Pivots from $from" else "Pivots")
             Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                KeyValue("Central range", "%,.2f to %,.2f".format(Locale.US, p.cpr.first, p.cpr.second))
                 for ((label, value) in p.levels()) {
                     KeyValue(
                         label,

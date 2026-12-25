@@ -4,6 +4,8 @@ import android.content.Context
 import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.plan.PaperBook
 import com.abhinavxt.newsforge.core.plan.PaperTrade
+import com.abhinavxt.newsforge.core.plan.StrategyTrades
+import com.abhinavxt.newsforge.core.strategy.Flip
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,6 +29,10 @@ class PaperRepository(context: Context, name: String = "paper") {
 
     @Synchronized
     fun update(id: Long, change: (PaperTrade) -> PaperTrade) = write(state.value.first, state.value.second.map { if (it.id == id) change(it) else it })
+
+    /** Turns a strategy's changes of mind into orders for the next open. */
+    @Synchronized
+    fun applyFlips(flips: List<Flip>, nowMillis: Long) = write(state.value.first, StrategyTrades.apply(state.value.second, state.value.first, flips, nowMillis))
 
     /** Carries the book to the latest quotes; returns the trades that filled or closed, so each rings once. */
     @Synchronized

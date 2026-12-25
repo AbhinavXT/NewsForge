@@ -17,8 +17,6 @@ data class ClusterWindowRow(
     val tokens: String,
     val symbols: String,
     val publishedAt: Long,
-    /** Which desk the row is on; the market and world stories cluster separately. */
-    val category: String,
 )
 
 /**
@@ -127,7 +125,7 @@ interface ArticleDao {
     suspend fun existingIds(ids: List<String>): List<String>
 
     @Query(
-        "SELECT id, clusterId, canonicalUrl, tokens, symbols, publishedAt, category FROM article " +
+        "SELECT id, clusterId, canonicalUrl, tokens, symbols, publishedAt FROM article " +
             "WHERE publishedAt >= :since"
     )
     suspend fun clusterWindow(since: Long): List<ClusterWindowRow>
@@ -272,6 +270,12 @@ interface ArticleDao {
      */
     @Query("DELETE FROM article WHERE publishedAt < :cutoff AND saved = 0")
     suspend fun pruneToHardFloor(cutoff: Long): Int
+
+    @Query("DELETE FROM article WHERE (category IN (:categories) OR feedId IN (:feeds)) AND saved = 0")
+    suspend fun deleteRetired(categories: Set<String>, feeds: Set<String>)
+
+    @Query("UPDATE article SET category = 'OTHER' WHERE category IN (:categories)")
+    suspend fun moveToGeneral(categories: Set<String>)
 
     /**
      * Bounded like every other story query, and for the same reason.
@@ -467,6 +471,12 @@ interface FeedDao {
 
     @Query("UPDATE feed SET enabled = :enabled WHERE id = :id")
     suspend fun setEnabled(id: String, enabled: Boolean)
+
+    @Query("DELETE FROM feed WHERE builtIn = 1 AND id NOT IN (:shipped)")
+    suspend fun deleteRetired(shipped: List<String>)
+
+    @Query("UPDATE feed SET enabled = 0, categoryHint = NULL WHERE categoryHint IN (:topics)")
+    suspend fun switchOffTopics(topics: Set<String>)
 
     /** Built-in feeds are protected here as well as in the UI. */
     @Query("DELETE FROM feed WHERE id = :id AND builtIn = 0")

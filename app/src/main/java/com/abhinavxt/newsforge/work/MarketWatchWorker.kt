@@ -1,6 +1,5 @@
 package com.abhinavxt.newsforge.work
 
-import com.abhinavxt.newsforge.core.model.Desk
 
 import android.app.ForegroundServiceStartNotAllowedException
 import android.app.NotificationChannel
@@ -114,9 +113,7 @@ class MarketWatchWorker(
             // Asked now, answered on a later tick's poll — which is when its traps ring.
             requestBoard(container)
             val report = tolerate(TAG, "refresh") {
-                // Markets only. The watch ticks every minute through the session, and
-                // the world feeds have their own, much slower schedule in the sync.
-                container.repository.refresh(desks = setOf(Desk.MARKETS))
+                container.repository.refresh()
             }
             syncQuotes(container)
             // Every tick, not only the periodic sync's: this is the stretch of the day an

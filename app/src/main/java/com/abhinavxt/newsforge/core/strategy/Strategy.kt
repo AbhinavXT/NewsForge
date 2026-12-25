@@ -1,6 +1,8 @@
 package com.abhinavxt.newsforge.core.strategy
 
 import com.abhinavxt.newsforge.core.quote.Candle
+import com.abhinavxt.newsforge.core.scan.Formula
+import com.abhinavxt.newsforge.core.scan.ScanInput
 import com.abhinavxt.newsforge.core.ta.ChartStudies
 import com.abhinavxt.newsforge.core.ta.Series
 import com.abhinavxt.newsforge.core.ta.StudyContext
@@ -59,7 +61,7 @@ enum class Strategy(val label: String, val blurb: String, val params: List<Param
         latch(c.size, { k[it] < p[2] && k[it] > d[it] }, { k[it] > p[3] })
     }),
     CCI_REVERT("CCI dip", "Buy a stretched fall, sell a stretched rise", ints("Length" to 20, "Buy below" to -100, "Sell above" to 100), { c, p ->
-        val cci = cci(c, p[0].toInt())
+        val cci = ChartStudies.cci(c, p[0].toInt())
         latch(c.size, { cci[it] < p[1] }, { cci[it] > p[2] })
     }),
     DONCHIAN("Channel breakout", "Buy a new high, sell a new low", ints("Entry high" to 20, "Exit low" to 10), { c, p ->
@@ -137,12 +139,23 @@ private fun bands(c: StudyContext, p: List<Double>): Triple<DoubleArray, DoubleA
     return Triple(mid, Series.map2(mid, sd) { m, s -> m + p[1] * s }, Series.map2(mid, sd) { m, s -> m - p[1] * s })
 }
 
-private fun cci(c: StudyContext, n: Int): DoubleArray {
-    val typical = c.hlc3
-    val mean = Series.sma(typical, n)
-    return DoubleArray(c.size) { i ->
-        if (mean[i].isNaN()) return@DoubleArray Double.NaN
-        val spread = (i - n + 1..i).sumOf { abs(typical[it] - mean[i]) } / n
-        if (spread == 0.0) 0.0 else (typical[i] - mean[i]) / (0.015 * spread)
+/**
+ * Two typed formulas as a strategy: in when [buy] turns true, out when [sell] does. With no
+ * [sell] it is held for as long as [buy] holds.
+ */
+object FormulaStrategy {
+    fun problem(query: Formula.Query): String? = when {
+        query.facts.isNotEmpty() -> "Company facts are today's, so testing them on old prices would be cheating"
+        query.sort != null || query.top != null -> "Sorting and “top” rank a list; a test looks at one stock"
+        else -> null
+    }
+
+    fun positions(bars: List<Candle>, buy: Formula.Query, sell: Formula.Query?): BooleanArray {
+        val input = ScanInput(bars)
+        fun holds(q: Formula.Query, first: Int, i: Int) = i >= first && Formula.holds(q, input, i)
+        val buyFrom = Formula.minBars(buy.root) - 1
+        if (sell == null) return BooleanArray(bars.size) { holds(buy, buyFrom, it) }
+        val sellFrom = Formula.minBars(sell.root) - 1
+        return latch(bars.size, { holds(buy, buyFrom, it) }, { holds(sell, sellFrom, it) })
     }
 }

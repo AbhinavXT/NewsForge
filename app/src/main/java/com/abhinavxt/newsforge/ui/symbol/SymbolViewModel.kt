@@ -178,6 +178,9 @@ class SymbolViewModel(
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
+    /** The stock page's open tab, while the app runs. */
+    var openTab = 0
+
     /** The exchange quote page's read on this stock: book, delivery so far, band, P/E. */
     val snapshotState: StateFlow<com.abhinavxt.newsforge.core.quote.SymbolSnapshot?> =
         snapshots.map { it[symbol.trim().uppercase()] }

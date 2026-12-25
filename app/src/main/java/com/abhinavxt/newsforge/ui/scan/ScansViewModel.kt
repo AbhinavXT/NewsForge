@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -241,6 +242,17 @@ class ScansViewModel(
 
     fun select(id: String) {
         selected.value = id
+    }
+
+    /** Each part of [rule] on [symbol]'s newest bar; null when the phone has no prices for it. */
+    suspend fun explain(rule: ScanRule, symbol: String): List<com.abhinavxt.newsforge.core.scan.Formula.Reading>? {
+        val key = symbol.trim().uppercase()
+        val bars = candles.dailyBars(key).ifEmpty { return null }
+        // Ranks and sector figures only mean something among the stocks scanned.
+        val all = series.first().second + (key to bars)
+        return kotlinx.coroutines.withContext(Dispatchers.Default) {
+            ScanEngine.explain(rule, com.abhinavxt.newsforge.core.scan.ScanInput(bars, facts?.of(listOf(rule), all)?.get(key).orEmpty()))
+        }
     }
 
     fun setUniverse(universe: ScanUniverse) = preferences.setUniverse(universe)

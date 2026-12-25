@@ -57,6 +57,8 @@ object Valuations {
 
     /** Below this gap between required return and growth, a perpetual-growth formula explodes; the model is left out instead. */
     private const val MIN_SPREAD = 0.02
+    private const val BOOK = "Price to book it earns"
+    private const val DIVIDENDS = "Dividends"
 
     /** Return a buyer should ask: government bond, plus equity risk, plus more for a small company. */
     fun requiredReturn(marketCapCrore: Double?): Double = 0.069 + 0.055 + when {
@@ -75,23 +77,26 @@ object Valuations {
         }
     }
 
-    fun of(f: Fundamentals): Valuation? {
+    /** [ownGrowth] and [ownRequired] are the reader's guesses, as fractions; null uses the company's record and size. */
+    fun of(f: Fundamentals, ownGrowth: Double? = null, ownRequired: Double? = null): Valuation? {
         val price = f.price?.takeIf { it > 0 } ?: return null
         val eps = f.statements["EPS in Rs"]?.values?.lastOrNull() ?: f.pe?.takeIf { it > 0 }?.let { price / it }
-        val required = requiredReturn(f.marketCapCrore)
-        val growth = (pastGrowth(f) ?: TERMINAL).coerceIn(0.0, GROWTH_CAP)
+        val required = ownRequired ?: requiredReturn(f.marketCapCrore)
+        val growth = ownGrowth ?: (pastGrowth(f) ?: TERMINAL).coerceIn(0.0, GROWTH_CAP)
 
         fun models(g: Double, re: Double): List<Pair<String, Double>> = listOfNotNull(
             eps?.let { dcf(it, g, re) }?.let { "Discounted earnings" to it },
             if (eps != null && f.bookValue != null && eps > 0 && f.bookValue > 0) "Graham number" to sqrt(22.5 * eps * f.bookValue) else null,
             eps?.takeIf { it > 0 }?.let { "Graham with growth" to it * (8.5 + 2 * g * 100) * 4.4 / (BOND * 100) },
-            if (f.bookValue != null && f.roe != null && re - g >= MIN_SPREAD) "Price to book it earns" to (f.roe / 100 - g) / (re - g) * f.bookValue else null,
-            if (f.dividendYield != null && f.dividendYield > 0 && re - g >= MIN_SPREAD) "Dividends" to price * f.dividendYield / 100 * (1 + g) / (re - g) else null,
-        ).filter { it.second > 0 }
+            if (f.bookValue != null && f.roe != null) BOOK to minOf(g, re - MIN_SPREAD).let { (f.roe / 100 - it) / (re - it) * f.bookValue } else null,
+            if (f.dividendYield != null && f.dividendYield > 0) DIVIDENDS to price * f.dividendYield / 100 * (1 + g) / maxOf(re - g, MIN_SPREAD) else null,
+        )
 
-        fun fair(g: Double, re: Double): Double? = median(models(g, re).map { it.second })
+        val base = models(growth, required).filter { (name, x) -> x > 0 && (required - growth >= MIN_SPREAD || name != BOOK && name != DIVIDENDS) }
+        // Every guess is judged by the same methods, or the answer jumps where one drops out.
+        val used = base.map { it.first }.toSet()
+        fun fair(g: Double, re: Double): Double? = median(models(g, re).filter { it.first in used }.map { maxOf(0.0, it.second) })
 
-        val base = models(growth, required)
         val growths = listOf(-0.06, -0.03, 0.0, 0.03, 0.06).map { maxOf(0.0, growth + it) }.distinct()
         val requireds = listOf(-0.02, -0.01, 0.0, 0.01, 0.02).map { maxOf(0.08, required + it) }.distinct()
         return Valuation(
@@ -102,7 +107,7 @@ object Valuations {
             required = required,
             impliedGrowth = eps?.let { impliedGrowth(it, price, required) },
             bear = fair(growth * 0.5, required + 0.02),
-            bull = fair(minOf(GROWTH_CAP, growth * 1.5 + 0.02), maxOf(0.08, required - 0.01)),
+            bull = fair(minOf(maxOf(GROWTH_CAP, growth), growth * 1.5 + 0.02), maxOf(0.08, required - 0.01)),
             grid = Valuation.Grid(growths, requireds, growths.map { g -> requireds.map { fair(g, it) } }),
         )
     }

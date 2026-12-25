@@ -2,13 +2,18 @@ package com.abhinavxt.newsforge.core.kite
 
 import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.quote.Candle
-import com.abhinavxt.newsforge.core.ta.Series
+import com.abhinavxt.newsforge.core.rank.MarketClock
+import com.abhinavxt.newsforge.core.ta.ChartStudies
 import com.abhinavxt.newsforge.core.ta.StudyContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.math.BigDecimal
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.format.DateTimeFormatter
 
 /** Something held at Zerodha: a delivery holding, or an open position when [product] is set. */
 data class KitePosition(val symbol: String, val quantity: Int, val averagePrice: Double, val lastPrice: Double, val product: String? = null, val pnl: Double) {
@@ -21,10 +26,19 @@ data class KiteFund(val name: String, val units: Double, val averageNav: Double,
 
 data class KiteSip(val fund: String, val amount: Double, val next: LocalDate?, val frequency: String, val active: Boolean)
 
+/** One order's fill today, on NSE or BSE. */
+data class KiteFill(val id: String, val orderId: String, val symbol: String, val exchange: String, val buy: Boolean, val quantity: Int, val price: Double, val product: String, val atMillis: Long)
+
+/** A price alert Zerodha keeps on its own servers. */
+data class KiteAlert(val id: String, val symbol: String, val above: Boolean, val price: Double, val active: Boolean, val fired: Int)
+
+/** What an order would take from the account: the money blocked, and the fees. */
+data class KiteCost(val needed: Double, val charges: Double)
+
 /** Where a trailing stop would sit now. */
 data class TrailingStop(val price: Double, val belowPercent: Double)
 
-/** Zerodha's Kite Connect formats. Reading only: nothing here places, changes or cancels an order. */
+/** Zerodha's Kite Connect formats. Nothing here places, changes or cancels an order. */
 object Kite {
 
     /** Proof that this app holds the secret, which itself is never sent. */
@@ -53,6 +67,87 @@ object Kite {
             o.optString("frequency"), o.optString("status").equals("ACTIVE", ignoreCase = true),
         )
     }.sortedWith(compareBy(nullsLast()) { it.next })
+
+    /** Today's share trades. Futures, options, currency and commodities are left out: the journal counts shares. */
+    fun fills(json: String): List<KiteFill> = rows(JSONObject(json).optJSONArray("data")).mapNotNull { o ->
+        val exchange = o.optString("exchange")
+        val quantity = o.optInt("quantity")
+        val price = o.optDouble("average_price", 0.0)
+        val at = runCatching { LocalDateTime.parse(o.getString("fill_timestamp").replace(' ', 'T')) }.getOrNull()
+        if (exchange != "NSE" && exchange != "BSE" || quantity <= 0 || price <= 0 || at == null) return@mapNotNull null
+        KiteFill(
+            // A trade's number is only unique within its exchange.
+            exchange + o.getString("trade_id"), o.getString("order_id"), o.getString("tradingsymbol"), exchange, o.optString("transaction_type") == "BUY",
+            quantity, price, o.optString("product"), at.atZone(MarketClock.ZONE).toInstant().toEpochMilli(),
+        )
+    }
+
+    /** Money free for shares; null when the answer has none. */
+    fun freeCash(json: String): Double? = JSONObject(json).optJSONObject("data")?.optJSONObject("equity")?.optDouble("net")?.takeIf { !it.isNaN() }
+
+    /** Alerts on one share's last price against a fixed level; other kinds made in Kite itself are left alone. */
+    fun alerts(json: String): List<KiteAlert> = rows(JSONObject(json).optJSONArray("data")).mapNotNull { o ->
+        val operator = o.optString("operator")
+        if (o.optString("type") != "simple" || o.optString("rhs_type") != "constant" || o.optString("lhs_attribute") != LAST_PRICE || operator.take(1) !in ABOVE_BELOW || o.optString("status") == "deleted") null
+        else KiteAlert(o.getString("uuid"), o.optString("lhs_tradingsymbol"), operator.startsWith(">"), o.optDouble("rhs_constant", 0.0), o.optString("status") == "enabled", o.optInt("alert_count"))
+    }
+
+    fun alertForm(symbol: String, above: Boolean, price: Double): Map<String, String> {
+        val level = BigDecimal.valueOf(price).toPlainString()
+        return mapOf(
+            "name" to "$symbol ${if (above) "above" else "below"} $level", "type" to "simple", "lhs_exchange" to "NSE", "lhs_tradingsymbol" to symbol,
+            "lhs_attribute" to LAST_PRICE, "operator" to if (above) ">=" else "<=", "rhs_type" to "constant", "rhs_constant" to level,
+        )
+    }
+
+    /** Price history, oldest first; a bar that cannot be read is left out. */
+    fun candles(json: String): List<Candle> {
+        val list = JSONObject(json).optJSONObject("data")?.optJSONArray("candles") ?: return emptyList()
+        return (0 until list.length()).mapNotNull { i ->
+            val c = list.optJSONArray(i)?.takeIf { it.length() >= 6 } ?: return@mapNotNull null
+            val at = runCatching { OffsetDateTime.parse(c.getString(0), CANDLE_TIME).toInstant().toEpochMilli() }.getOrNull() ?: return@mapNotNull null
+            Candle(at, c.optDouble(1), c.optDouble(2), c.optDouble(3), c.optDouble(4), c.optDouble(5)).takeIf { it.close > 0 }
+        }.sortedBy { it.openTimeMillis }
+    }
+
+    /** One order described once per product, so their costs can be compared in a single question. Nothing is placed. */
+    fun costQuestion(symbol: String, buy: Boolean, quantity: Int, price: Double, products: List<String>): String = JSONArray(
+        products.map { product ->
+            JSONObject().put("exchange", "NSE").put("tradingsymbol", symbol).put("transaction_type", if (buy) "BUY" else "SELL").put("variety", "regular")
+                .put("product", product).put("order_type", "LIMIT").put("quantity", quantity).put("price", price).put("trigger_price", 0)
+        },
+    ).toString()
+
+    /** One cost per order asked about, in the same order. */
+    fun costs(json: String): List<KiteCost> = rows(JSONObject(json).optJSONArray("data")).map { o ->
+        KiteCost(o.optDouble("total", 0.0), o.optJSONObject("charges")?.optDouble("total", 0.0) ?: 0.0)
+    }
+
+    /** The day's orders in [fills], for Zerodha to say what each one was charged; [orders] gives the same sequence. */
+    fun chargesQuestion(fills: List<KiteFill>): String = JSONArray(
+        orders(fills).map { (id, parts) ->
+            val f = parts.first()
+            val shares = parts.sumOf { it.quantity }
+            JSONObject().put("order_id", id).put("exchange", f.exchange).put("tradingsymbol", f.symbol).put("transaction_type", if (f.buy) "BUY" else "SELL").put("variety", "regular")
+                .put("product", f.product).put("order_type", "MARKET").put("quantity", shares).put("average_price", parts.sumOf { it.quantity * it.price } / shares)
+        },
+    ).toString()
+
+    /** Charges by order number; empty when the answers do not line up with the orders. */
+    fun charges(json: String, fills: List<KiteFill>): Map<String, Double> {
+        val answers = rows(JSONObject(json).optJSONArray("data"))
+        val asked = orders(fills)
+        if (answers.size != asked.size) return emptyMap()
+        return asked.zip(answers).mapNotNull { (order, o) -> o.optJSONObject("charges")?.optDouble("total")?.takeIf { !it.isNaN() }?.let { order.first to it } }.toMap()
+    }
+
+    private fun orders(fills: List<KiteFill>) = fills.groupBy { it.orderId }.toList()
+
+    private const val LAST_PRICE = "LastTradedPrice"
+    private val ABOVE_BELOW = setOf(">", "<")
+
+    /** Kite writes the offset as +0530, which the standard reader refuses. */
+    private val CANDLE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssZ")
 
     private fun rows(a: JSONArray?): List<JSONObject> = if (a == null) emptyList() else (0 until a.length()).mapNotNull(a::optJSONObject)
 
@@ -107,15 +202,7 @@ object Kite {
      */
     fun trailingStop(bars: List<Candle>, last: Double): TrailingStop? {
         if (bars.size < 45 || last <= 0) return null
-        val c = StudyContext(bars, intraday = false)
-        val high = Series.highest(c.high, 22)
-        val atr = Series.rma(c.trueRange(), 22)
-        var stop = Double.NaN
-        for (i in bars.indices) {
-            val raw = high[i] - 3 * atr[i]
-            if (raw.isNaN()) continue
-            stop = if (!stop.isNaN() && c.close[i - 1] > stop) maxOf(stop, raw) else raw
-        }
+        val stop = ChartStudies.trailingStop(StudyContext(bars, intraday = false), 22).last()
         return if (stop.isNaN()) null else TrailingStop(stop, (last - stop) / last * 100)
     }
 }

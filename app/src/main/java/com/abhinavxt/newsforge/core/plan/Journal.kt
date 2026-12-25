@@ -19,7 +19,14 @@ data class JournalEntry(
     val mistakes: Set<Mistake> = emptySet(),
     /** What the checklist warned about when the trade was logged. */
     val flags: Set<PreTrade> = emptySet(),
+    /** Zerodha's product (CNC, MIS) for a trade it filled; empty for one logged by hand. */
+    val product: String = "",
+    /** What the broker charged so far, ₹; null when unknown. */
+    val charges: Double? = null,
 ) {
+    /** An imported trade has no stop until the reader gives it one; it is kept equal to the entry until then. */
+    val hasStop: Boolean get() = riskPerShare >= 1e-9
+
     val open: Boolean get() = exit == null
 
     private val riskPerShare: Double get() = kotlin.math.abs(entry - stop)
@@ -35,7 +42,8 @@ data class JournalEntry(
             return pointsAt(out) / riskPerShare
         }
 
-    val profitRupees: Double? get() = exit?.let { pointsAt(it) * quantity }
+    /** After the broker's charges, when they are known. */
+    val profitRupees: Double? get() = exit?.let { pointsAt(it) * quantity - (charges ?: 0.0) }
 }
 
 /** How one setup has done across the closed trades logged with it. */
@@ -76,7 +84,7 @@ object Journal {
         entries.takeLast(MAX_ENTRIES).joinToString("\n") { e ->
             listOf(
                 e.id, clean(e.symbol), clean(e.setup), if (e.long) "L" else "S", e.entry, e.stop, e.quantity,
-                e.openedAtMillis, e.exit ?: "", e.closedAtMillis ?: "", clean(e.note), Mistake.encode(e.mistakes), PreTrade.encode(e.flags),
+                e.openedAtMillis, e.exit ?: "", e.closedAtMillis ?: "", clean(e.note), Mistake.encode(e.mistakes), PreTrade.encode(e.flags), clean(e.product), e.charges ?: "",
             ).joinToString("|")
         }
 
@@ -97,6 +105,8 @@ object Journal {
             note = f[10],
             mistakes = Mistake.decode(f.getOrNull(11)),
             flags = PreTrade.decode(f.getOrNull(12)),
+            product = f.getOrNull(13).orEmpty(),
+            charges = f.getOrNull(14)?.toDoubleOrNull(),
         )
     }.toList()
 

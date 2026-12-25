@@ -1,5 +1,8 @@
 package com.abhinavxt.newsforge.ui.today
 
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -65,12 +68,15 @@ fun JournalScreen(
     onDelete: (Long) -> Unit,
     onSetQuantity: (Long, Int) -> Unit = { _, _ -> },
     onSetMistakes: (Long, Set<Mistake>) -> Unit = { _, _ -> },
+    /** Setup and stop, null for none; imported trades arrive with neither. */
+    onSetPlan: (Long, String, Double?) -> Unit = { _, _, _ -> },
     onOpenSymbol: (String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var closing by rememberSaveable { mutableStateOf<Long?>(null) }
     var reviewing by rememberSaveable { mutableStateOf<Long?>(null) }
+    var planning by rememberSaveable { mutableStateOf<Long?>(null) }
     var resizing by rememberSaveable { mutableStateOf<Long?>(null) }
     var settingLimit by rememberSaveable { mutableStateOf(false) }
     var settingCapital by rememberSaveable { mutableStateOf(false) }
@@ -96,7 +102,7 @@ fun JournalScreen(
             if (stats.isEmpty()) {
                 item(key = "stats-empty") {
                     Text(
-                        "Log trades from a stock's planner and close them here. After a few, this says which setups pay you.",
+                        "Log trades from a stock's planner, or log in to Zerodha and they arrive by themselves. Give each a stop, and after a few this says which setups pay you.",
                         style = MaterialTheme.typography.bodySmall,
                         color = Chalk500,
                         modifier = Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp),
@@ -132,6 +138,7 @@ fun JournalScreen(
                 val mark = quotes[entry.symbol]?.ltp
                 TradeCard(entry, mark, onOpenSymbol) {
                     TextButton(onClick = { closing = entry.id }) { Text("Close") }
+                    TextButton(onClick = { planning = entry.id }) { Text("Stop") }
                     TextButton(onClick = { resizing = entry.id }) { Text("Shares") }
                     TextButton(onClick = { onDelete(entry.id) }) { Text("Delete") }
                 }
@@ -141,6 +148,7 @@ fun JournalScreen(
             items(closed.take(100), key = { "closed-${it.id}" }) { entry ->
                 TradeCard(entry, null, onOpenSymbol) {
                     TextButton(onClick = { reviewing = entry.id }) { Text("Review") }
+                    TextButton(onClick = { planning = entry.id }) { Text("Stop") }
                     TextButton(onClick = { onDelete(entry.id) }) { Text("Delete") }
                 }
             }
@@ -175,6 +183,10 @@ fun JournalScreen(
         )
     }
 
+    entries.firstOrNull { it.id == planning }?.let { entry ->
+        PlanDialog(entry, onDismiss = { planning = null }) { setup, stop -> onSetPlan(entry.id, setup, stop); planning = null }
+    }
+
     resizing?.let { id ->
         val entry = entries.firstOrNull { it.id == id }
         AmountDialog(
@@ -205,7 +217,7 @@ fun JournalScreen(
 }
 
 @Composable
-private fun TradeCard(
+internal fun TradeCard(
     entry: JournalEntry,
     mark: Double?,
     onOpenSymbol: (String) -> Unit,
@@ -240,9 +252,10 @@ private fun TradeCard(
         }
         Text(
             buildString {
-                append("Entry %,.2f · stop %,.2f".format(Locale.US, entry.entry, entry.stop))
+                append("Entry %,.2f · ".format(Locale.US, entry.entry) + if (entry.hasStop) "stop %,.2f".format(Locale.US, entry.stop) else "no stop set")
                 entry.exit?.let { append(" · exit %,.2f".format(Locale.US, it)) }
                 entry.profitRupees?.let { append(" · ₹%,+.0f".format(Locale.US, it)) }
+                entry.charges?.let { append((if (entry.open) " · charges ₹%,.2f" else " after ₹%,.2f charges").format(Locale.US, it)) }
             },
             style = NumStyle,
             color = Chalk500,
@@ -302,4 +315,25 @@ private fun OpenRiskCard(risk: com.abhinavxt.newsforge.core.plan.OpenRisk, onSet
             style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(top = 6.dp),
         )
     }
+}
+
+/** The two things Zerodha cannot know about a trade: why it was taken, and where it is wrong. */
+@Composable
+private fun PlanDialog(entry: JournalEntry, onDismiss: () -> Unit, onSave: (String, Double?) -> Unit) {
+    var setup by rememberSaveable(entry.id) { mutableStateOf(entry.setup) }
+    var stop by rememberSaveable(entry.id) { mutableStateOf(if (entry.hasStop) "%.2f".format(Locale.US, entry.stop) else "") }
+    val level = stop.toDoubleOrNull()?.takeIf { it > 0 }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("${entry.symbol}: setup and stop") },
+        text = {
+            Column {
+                OutlinedTextField(setup, { setup = it }, label = { Text("Setup") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(stop, { stop = it }, label = { Text("Stop you had in mind, ₹") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                Text("With a stop, this trade counts in the by-setup table and gets a result in R.", style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(top = 6.dp))
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(setup.trim(), level) }, enabled = stop.isBlank() || level != null) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }

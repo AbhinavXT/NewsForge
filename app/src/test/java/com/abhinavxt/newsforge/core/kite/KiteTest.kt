@@ -62,4 +62,51 @@ class KiteTest {
         assertTrue(dipped.price >= stop.price - 1e-9)
         assertNull(Kite.trailingStop(bars(20) { 100.0 }, 100.0))
     }
+
+    // The answers below are Zerodha's own published samples, shortened.
+    private val trades = """{"status":"success","data":[
+        {"trade_id":"10000000","order_id":"200000000000000","exchange":"NSE","tradingsymbol":"SBIN","instrument_token":779521,"product":"CNC","average_price":420.65,"quantity":1,"transaction_type":"BUY","fill_timestamp":"2021-05-31 09:16:39","order_timestamp":"09:16:39"},
+        {"trade_id":"10000001","order_id":"200000000000000","exchange":"NSE","tradingsymbol":"SBIN","product":"CNC","average_price":422.65,"quantity":3,"transaction_type":"BUY","fill_timestamp":"2021-05-31 09:16:41"},
+        {"trade_id":"40000000","order_id":"500000000000000","exchange":"CDS","tradingsymbol":"USDINR21JUNFUT","product":"MIS","average_price":72.755,"quantity":1,"transaction_type":"BUY","fill_timestamp":"2021-05-31 11:18:27"}]}"""
+
+    @Test
+    fun `only share trades are read, and an order in pieces is asked about once`() {
+        val fills = Kite.fills(trades)
+        assertEquals(listOf("NSE10000000", "NSE10000001"), fills.map { it.id })
+        assertEquals("2021-05-31T03:46:39Z", java.time.Instant.ofEpochMilli(fills[0].atMillis).toString())
+        val asked = org.json.JSONArray(Kite.chargesQuestion(fills)).getJSONObject(0)
+        assertEquals(4, asked.getInt("quantity"))
+        assertEquals(422.15, asked.getDouble("average_price"), 1e-9)
+        val note = """{"data":[{"transaction_type":"BUY","tradingsymbol":"SBIN","quantity":4,"charges":{"brokerage":0,"gst":{"total":0.0033},"total":0.58}}]}"""
+        assertEquals(mapOf("200000000000000" to 0.58), Kite.charges(note, fills))
+        assertTrue(Kite.charges("""{"data":[]}""", fills).isEmpty())
+    }
+
+    @Test
+    fun `cash and the cost of an order`() {
+        assertEquals(99725.05, Kite.freeCash("""{"data":{"equity":{"enabled":true,"net":99725.05,"available":{"cash":245431.6}}}}""")!!, 0.0)
+        assertNull(Kite.freeCash("""{"data":{}}"""))
+        assertEquals(listOf(KiteCost(1498.0, 1.79255122)), Kite.costs("""{"data":[{"type":"equity","tradingsymbol":"INFY","var":1498,"leverage":1,"charges":{"brokerage":0.01,"total":1.79255122},"total":1498}]}"""))
+        val question = org.json.JSONArray(Kite.costQuestion("INFY", true, 2, 1500.0, listOf("CNC", "MIS")))
+        assertEquals(listOf("CNC", "MIS"), List(question.length()) { question.getJSONObject(it).getString("product") })
+    }
+
+    @Test
+    fun `alerts are read, and one is written the way Zerodha reads it`() {
+        val list = Kite.alerts("""{"data":[
+            {"type":"simple","uuid":"550e","name":"NIFTY 50","status":"enabled","lhs_attribute":"LastTradedPrice","lhs_exchange":"INDICES","lhs_tradingsymbol":"NIFTY 50","operator":">=","rhs_type":"constant","rhs_constant":27000,"alert_count":0},
+            {"type":"ato","uuid":"e888","status":"disabled","lhs_attribute":"LastTradedPrice","operator":"<=","rhs_type":"constant","rhs_constant":1}]}""")
+        assertEquals(listOf(KiteAlert("550e", "NIFTY 50", true, 27000.0, true, 0)), list)
+        val form = Kite.alertForm("MRF", false, 12345678.5)
+        assertEquals("<=", form["operator"])
+        assertEquals("no 1.2E7", "12345678.5", form["rhs_constant"])
+    }
+
+    @Test
+    fun `history bars carry their time in India`() {
+        val bars = Kite.candles("""{"data":{"candles":[["2019-12-04T09:16:00+0530",12001,12003,11998.25,12001,105750,13667775],["2019-12-04T09:15:00+0530",12009.9,12019.35,12001.25,12001.5,163275],["bad",1,2,3,4,5]]}}""")
+        assertEquals(listOf(12001.5, 12001.0), bars.map { it.close })
+        assertEquals("2019-12-04T03:45:00Z", java.time.Instant.ofEpochMilli(bars[0].openTimeMillis).toString())
+        assertTrue(Kite.candles("""{"status":"error"}""").isEmpty())
+    }
 }

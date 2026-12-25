@@ -62,8 +62,10 @@ object FundHoldings {
     }
 
     fun overlap(a: FundPortfolio, b: FundPortfolio): FundOverlap {
-        val other = b.stakes.associateBy(::key)
-        val shared = a.stakes.mapNotNull { s -> other[key(s)]?.let { SharedStake(s.name, s.percent, it.percent) } }.sortedByDescending { it.common }
+        val byIsin = b.stakes.filter { it.isin != null }.associateBy { it.isin }
+        val byName = b.stakes.associateBy { cleanName(it.name) }
+        // Fund houses spell names differently, so the ISIN decides; a fund's public page gives only names.
+        val shared = a.stakes.mapNotNull { s -> (s.isin?.let(byIsin::get) ?: byName[cleanName(s.name)]?.takeIf { s.isin == null || it.isin == null })?.let { SharedStake(s.name, s.percent, it.percent) } }.sortedByDescending { it.common }
         return FundOverlap(shared.sumOf { it.common }, shared)
     }
 
@@ -80,8 +82,14 @@ object FundHoldings {
         return out.values.sortedByDescending { it.total }
     }
 
-    /** ISIN when known, since fund houses spell company names differently. */
-    private fun key(s: FundStake) = s.isin ?: cleanName(s.name)
+    /** The funds that hold [company], with its share of each; names are matched because public fund pages give nothing else. */
+    fun holding(funds: Collection<FundPortfolio>, company: String): List<Pair<String, Double>> {
+        val wanted = cleanName(company)
+        if (wanted.isEmpty()) return emptyList()
+        return funds.mapNotNull { f ->
+            f.stakes.filter { cleanName(it.name) == wanted }.sumOf { it.percent }.takeIf { it > 0 }?.let { f.fund to it }
+        }.sortedByDescending { it.second }
+    }
 
     /** "Infosys Limited" and "INFOSYS LTD." are one company. */
     internal fun cleanName(name: String): String {

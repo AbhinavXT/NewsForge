@@ -15,6 +15,10 @@ data class Exits(
     val maxBars: Int? = null,
     /** Per side: 10 is 0.1%, about what delivery trading costs with taxes and slippage. */
     val costBps: Double = 10.0,
+    /** Per cent of the account lost if a trade's first stop is hit; null puts everything into each trade. Needs a stop. */
+    val riskPercent: Double? = null,
+    /** Whether the market allows holding on the bar at a time; false sells and stays out. */
+    val allowed: ((Long) -> Boolean)? = null,
 )
 
 data class BtTrade(
@@ -28,7 +32,14 @@ data class BtTrade(
     val reason: String,
     val entryIndex: Int,
     val open: Boolean = false,
-)
+    /** The result in units of the first stop's distance; null without a stop. */
+    val r: Double? = null,
+    /** The part of the account it was bought with. */
+    val share: Double = 1.0,
+) {
+    /** What it did to the whole account. */
+    val accountPercent: Double get() = netPercent * share
+}
 
 data class BtStats(
     val totalPercent: Double,
@@ -44,6 +55,8 @@ data class BtStats(
     val profitFactor: Double?,
     val expectancyPercent: Double?,
     val exposurePercent: Double,
+    /** Average closed trade in R. */
+    val expectancyR: Double? = null,
 )
 
 data class BtResult(
@@ -71,13 +84,18 @@ object Backtester {
     fun run(bars: List<Candle>, strategy: Strategy, params: List<Double> = strategy.defaults, exits: Exits = Exits()): BtResult? =
         if (bars.size < 30 || strategy.problem(params) != null) null else simulate(bars, strategy.positions(bars, params), exits)
 
-    fun simulate(bars: List<Candle>, want: BooleanArray, exits: Exits = Exits()): BtResult {
+    fun simulate(bars: List<Candle>, signal: BooleanArray, exits: Exits = Exits()): BtResult {
+        val want = exits.allowed?.let { ok -> BooleanArray(bars.size) { signal[it] && ok(bars[it].openTimeMillis) } } ?: signal
         val cost = exits.costBps / 10_000
         val atr = exits.trailAtr?.let { Series.rma(StudyContext(bars, intraday = false).trueRange(), TRAIL_PERIOD) }
         val equity = ArrayList<Double>(bars.size).apply { add(1.0) }
         val returns = ArrayList<Double>(bars.size)
         val trades = ArrayList<BtTrade>()
         var worth = 1.0
+        /** The part of [worth] in shares; the rest is cash and earns nothing. */
+        var invested = 0.0
+        var risk: Double? = null
+        var share = 1.0
         var entryAt = -1
         var stop: Double? = null
         var target: Double? = null
@@ -89,7 +107,8 @@ object Backtester {
         fun trail(i: Int): Double? = atr?.get(i)?.takeIf { !it.isNaN() }?.let { high - exits.trailAtr * it }
         fun close(price: Double, i: Int, reason: String, open: Boolean = false) {
             val entry = bars[entryAt].close
-            trades += BtTrade(bars[entryAt].openTimeMillis, entry, bars[i].openTimeMillis, price, i - entryAt, (price / entry * (1 - cost).pow(2) - 1) * 100, reason, entryAt, open)
+            val net = (price / entry * (1 - cost).pow(2) - 1) * 100
+            trades += BtTrade(bars[entryAt].openTimeMillis, entry, bars[i].openTimeMillis, price, i - entryAt, net, reason, entryAt, open, risk?.let { net / it }, share)
             entryAt = -1
         }
 
@@ -98,14 +117,21 @@ object Backtester {
             if (blocked && !want[i]) blocked = false
             if (entryAt >= 0 && !want[i]) {
                 close(bars[i].close, i, "signal")
-                worth *= 1 - cost
+                worth -= invested * cost
+                invested = 0.0
             }
             if (entryAt < 0 && want[i] && !blocked) {
-                entryAt = i
                 high = bars[i].high
                 stop = listOfNotNull(exits.stopPercent?.let { bars[i].close * (1 - it / 100) }, trail(i)).maxOrNull()
-                target = exits.targetPercent?.let { bars[i].close * (1 + it / 100) }
-                worth *= 1 - cost
+                risk = stop?.let { (1 - it / bars[i].close) * 100 }?.takeIf { it > 0 }
+                // Sized by risk, a trade with no stop yet has no size, so it waits. Never more than the account: no borrowing.
+                share = if (exits.riskPercent == null) 1.0 else risk?.let { minOf(1.0, exits.riskPercent / it) } ?: 0.0
+                if (share > 0) {
+                    entryAt = i
+                    target = exits.targetPercent?.let { bars[i].close * (1 + it / 100) }
+                    invested = worth * share * (1 - cost)
+                    worth -= worth * share * cost
+                }
             }
             if (entryAt >= 0) {
                 exposed++
@@ -121,10 +147,13 @@ object Backtester {
                     exits.maxBars != null && i + 1 - entryAt >= exits.maxBars -> next.close to "time"
                     else -> null
                 }
-                worth *= (out?.first ?: next.close) / bars[i].close
+                val moved = invested * ((out?.first ?: next.close) / bars[i].close)
+                worth += moved - invested
+                invested = moved
                 if (out != null) {
                     close(out.first, i + 1, out.second)
-                    worth *= 1 - cost
+                    worth -= invested * cost
+                    invested = 0.0
                     blocked = true
                 } else {
                     high = maxOf(high, next.high)
@@ -177,6 +206,7 @@ object Backtester {
             profitFactor = if (lost > 0) won / lost else null,
             expectancyPercent = if (nets.isEmpty()) null else nets.average(),
             exposurePercent = exposedBars * 100.0 / returns.size.coerceAtLeast(1),
+            expectancyR = trades.filterNot { it.open }.mapNotNull { it.r }.ifEmpty { null }?.average(),
         )
     }
 }

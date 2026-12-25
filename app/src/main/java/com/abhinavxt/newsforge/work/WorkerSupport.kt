@@ -1,9 +1,6 @@
 package com.abhinavxt.newsforge.work
 
-import com.abhinavxt.newsforge.core.model.Desk
-import com.abhinavxt.newsforge.core.world.WorldDigest
 import com.abhinavxt.newsforge.core.notify.AlertCandidate
-import com.abhinavxt.newsforge.core.world.KeywordAlerts
 import android.util.Log
 import com.abhinavxt.newsforge.core.desk.DeskMessage
 import com.abhinavxt.newsforge.core.mute.MuteRule
@@ -61,11 +58,15 @@ internal suspend fun syncDesk(container: AppContainer) {
     // index fills in over a morning without crowding out the names actually followed.
     tolerate(TAG_DESK, "universe warm-up") {
         val extra = scanUniverse(container) - followed.toSet()
-        if (extra.isNotEmpty()) container.candleRepository.warm(extra.toList(), max = UNIVERSE_WARM_PER_SYNC)
+        val kite = container.kiteRepository.hasHistory
+        if (extra.isNotEmpty()) container.candleRepository.warm(extra.toList(), max = if (kite) UNIVERSE_WARM_WITH_KITE else UNIVERSE_WARM_PER_SYNC, upToLastClose = kite)
     }
 }
 
 private const val UNIVERSE_WARM_PER_SYNC = 6
+
+/** One quick request a stock, about half a minute in all. */
+private const val UNIVERSE_WARM_WITH_KITE = 60
 
 /** Every name the scans cover: the watchlist, plus the chosen index's constituents. */
 internal suspend fun scanUniverse(container: AppContainer): Set<String> {
@@ -74,12 +75,28 @@ internal suspend fun scanUniverse(container: AppContainer): Set<String> {
     return followed + container.marketDataRepository.members(index)
 }
 
+/** After the close, today's bar for every stock in the scanned index, from one request. */
+internal suspend fun addIndexSession(container: AppContainer) {
+    val preferences = container.scanPreferences
+    val index = preferences.current().universe.index ?: return
+    val now = System.currentTimeMillis()
+    val today = com.abhinavxt.newsforge.core.scan.ScanDigest.dayOf(now)
+    if (preferences.lastBarsDay == today || com.abhinavxt.newsforge.core.rank.MarketClock.phase(now) != com.abhinavxt.newsforge.core.rank.MarketPhase.POST_CLOSE) return
+    // Closing prices are settled some minutes after the bell.
+    if (now - com.abhinavxt.newsforge.core.rank.MarketClock.lastCloseMillis(now) < AFTER_CLOSE_MS) return
+    val quotes = container.marketDataRepository.indexQuotes(index)
+        .filter { q -> q.timestampMillis?.let { com.abhinavxt.newsforge.core.scan.ScanDigest.dayOf(it) } == today }
+    if (quotes.isEmpty()) return
+    container.candleRepository.addSession(quotes)
+    preferences.lastBarsDay = today
+}
+
 /**
  * Sends the morning and closing scan digests, each once per weekday after its hour.
  *
  * Reports on the digest rules — the ready-made pipes unless the reader picked others —
- * plus any pipes the reader built. Marked as sent even when nothing fired, for the
- * reason the world digest is: "nothing today" is an answer, and asking again every
+ * plus any pipes the reader built. Marked as sent even when nothing fired: "nothing
+ * today" is an answer, and asking again every
  * fifteen minutes would only send whatever crept in late.
  */
 internal suspend fun postScanDigests(container: AppContainer) {
@@ -159,12 +176,12 @@ internal suspend fun checkTheses(container: AppContainer) {
     repository.markNotified(nudges.filter { container.notifier.postThesis(it) }.map { it.key })
 }
 
-/** After the close: which followed or held stocks a watched strategy now wants in, or out of. */
+/** After the close: which followed or held stocks a watched strategy now wants in, or out of. Each is traded on paper. */
 internal suspend fun checkStrategies(container: AppContainer) {
     val strategies = container.strategyRepository
     val now = System.currentTimeMillis()
     val digest = com.abhinavxt.newsforge.core.scan.ScanDigest
-    if (strategies.watched.value.isEmpty() || !container.alertPreferences.settings().enabled || !digest.isDue(com.abhinavxt.newsforge.core.scan.ScanDigest.Kind.CLOSE, now, strategies.lastDay)) return
+    if (strategies.watched.value.isEmpty() || !digest.isDue(com.abhinavxt.newsforge.core.scan.ScanDigest.Kind.CLOSE, now, strategies.lastDay)) return
     val today = digest.dayOf(now)
     val symbols = container.holdingsRepository.symbols() + container.repository.watchlistSymbols().keys
     // Only stocks whose bar for today has arrived; the rest are looked at on the next run that has them.
@@ -172,7 +189,8 @@ internal suspend fun checkStrategies(container: AppContainer) {
         .filterValues { bars -> bars.lastOrNull()?.let { digest.dayOf(it.openTimeMillis) } == today }
     if (series.isEmpty()) return
     val flips = strategies.flips(series)
-    if (flips.isNotEmpty()) container.notifier.postScanDigest("${flips.size} strategy ${if (flips.size == 1) "flip" else "flips"} today", flips.map { it.line }, morning = false, id = com.abhinavxt.newsforge.notify.Notifier.FLIPS_ID)
+    if (flips.isNotEmpty()) container.strategyPaperRepository.applyFlips(flips, now)
+    if (flips.isNotEmpty() && container.alertPreferences.settings().enabled) container.notifier.postScanDigest("${flips.size} strategy ${if (flips.size == 1) "flip" else "flips"} today", flips.map { it.line }, morning = false, id = com.abhinavxt.newsforge.notify.Notifier.FLIPS_ID)
     strategies.lastDay = today
 }
 
@@ -330,7 +348,7 @@ internal suspend fun syncQuotes(container: AppContainer) {
         container.repository.pricedSymbols() +
             container.priceAlertRepository.armed().map { it.symbol } +
             container.indicatorAlertRepository.armedSymbols() +
-            container.paperRepository.openSymbols() + container.scanPaperRepository.openSymbols() +
+            container.paperRepository.openSymbols() + container.scanPaperRepository.openSymbols() + container.strategyPaperRepository.openSymbols() +
             container.tradingPreferences.openSymbols()
     } ?: return
     tolerate(TAG_QUOTES, "exchange quotes") { container.quoteRepository.refresh(wanted) }
@@ -344,10 +362,12 @@ internal suspend fun syncQuotes(container: AppContainer) {
 internal suspend fun checkPaperTrades(container: AppContainer) {
     val repo = container.paperRepository
     val scans = container.scanPaperRepository
-    if (repo.openSymbols().isEmpty() && scans.openSymbols().isEmpty()) return
+    val strategies = container.strategyPaperRepository
+    if (listOf(repo, scans, strategies).all { it.openSymbols().isEmpty() }) return
     val quotes = container.quoteRepository.quotes().value + container.deskRepository.latestQuotes().first()
-    // Silent: the scans' own trades are a record to read later, not something to act on.
+    // Silent: the scans' and strategies' own trades are a record to read later, not something to act on.
     scans.advance(quotes, System.currentTimeMillis())
+    strategies.advance(quotes, System.currentTimeMillis())
     for (t in repo.advance(quotes, System.currentTimeMillis())) {
         if (t.open) {
             container.notifier.postSetup(
@@ -370,7 +390,8 @@ internal suspend fun checkPaperTrades(container: AppContainer) {
 }
 
 /**
- * Indicator alerts against daily bars with the live price folded in as today's bar.
+ * Indicator alerts against daily bars with the live price folded in as today's bar, or
+ * against finished intraday bars for the alerts that ask for them.
  *
  * Each fires when its formula turns true, so a level that holds all afternoon rings once.
  * The store is updated before posting, and merged by id, so a check racing the screen
@@ -382,12 +403,42 @@ internal suspend fun checkIndicatorAlerts(container: AppContainer) {
     if (alerts.isEmpty()) return
     val quotes = container.quoteRepository.quotes().value +
         container.deskRepository.latestQuotes().first()
-    val bars = alerts.map { it.symbol }.distinct().associateWith { symbol ->
+    val (daily, intraday) = alerts.partition { it.frame == com.abhinavxt.newsforge.core.ta.Timeframe.DAY }
+    val alerting = com.abhinavxt.newsforge.core.scan.IndicatorAlerts
+    val (oneMinute, longer) = intraday.partition { it.frame.source == com.abhinavxt.newsforge.core.quote.CandleInterval.MINUTE }
+    val fiveMinute = intradayBars(container, (longer + daily.filter { alerting.needsAgreement(it.formula) }).map { it.symbol }.distinct(), com.abhinavxt.newsforge.core.quote.CandleInterval.FIVE_MINUTE)
+    val minute = intradayBars(container, oneMinute.map { it.symbol }.distinct(), com.abhinavxt.newsforge.core.quote.CandleInterval.MINUTE)
+    val bars = daily.map { it.symbol }.distinct().associateWith { symbol ->
         tolerate(TAG_QUOTES, "bars for $symbol") { container.candleRepository.dailyBars(symbol, 300, upToLastClose = true) }.orEmpty()
     }
-    val (next, hits) = com.abhinavxt.newsforge.core.scan.IndicatorAlerts.check(alerts, bars, quotes, System.currentTimeMillis())
+    val (next, hits) = alerting.check(alerts, bars, quotes, System.currentTimeMillis(), fiveMinute, minute)
     repo.applyCheck(next)
     container.notifier.postIndicatorAlerts(hits)
+}
+
+/**
+ * All the stored bars of size [interval] for [symbols], topped up once per bar while there are new ones.
+ *
+ * Asked for [BAR_LAG_MS] into each five-minute bar, when the one before it has settled. The desk's answer
+ * lands on a later poll; the exchange's is stored before this returns.
+ */
+private suspend fun intradayBars(container: AppContainer, symbols: List<String>, interval: com.abhinavxt.newsforge.core.quote.CandleInterval): Map<String, List<com.abhinavxt.newsforge.core.quote.Candle>> {
+    if (symbols.isEmpty()) return emptyMap()
+    val candles = container.candleRepository
+    val now = System.currentTimeMillis()
+    val slot = if (interval == com.abhinavxt.newsforge.core.quote.CandleInterval.MINUTE) now / MINUTE_MS else (now - BAR_LAG_MS) / RANGE_CHECK_GAP_MS
+    val trading = com.abhinavxt.newsforge.core.rank.MarketClock.phase(now) == com.abhinavxt.newsforge.core.rank.MarketPhase.OPEN ||
+        now - com.abhinavxt.newsforge.core.rank.MarketClock.lastCloseMillis(now) < AFTER_CLOSE_MS
+    val ask = trading && slot != lastBarSlots.put(interval, slot)
+    return symbols.associateWith { symbol ->
+        tolerate(TAG_QUOTES, "${interval.wireName} bars for $symbol") {
+            suspend fun stored() = candles.series(symbol, interval, candles.keepMillis(interval)).first()
+            // Asked for every minute, so once there is a history only the newest few are sent for.
+            if (ask && interval == com.abhinavxt.newsforge.core.quote.CandleInterval.MINUTE && stored().size >= 60) candles.request(symbol, interval, 10)
+            else if (ask) candles.request(symbol, interval)
+            stored()
+        }.orEmpty()
+    }
 }
 
 /**
@@ -402,7 +453,7 @@ internal suspend fun syncLiveQuotes(container: AppContainer) {
     val now = System.currentTimeMillis()
     if (com.abhinavxt.newsforge.core.rank.MarketClock.phase(now) != com.abhinavxt.newsforge.core.rank.MarketPhase.OPEN) return
     val alerting = container.priceAlertRepository.armed().map { it.symbol } +
-        container.indicatorAlertRepository.armedSymbols() + container.paperRepository.openSymbols() + container.scanPaperRepository.openSymbols() +
+        container.indicatorAlertRepository.armedSymbols() + container.paperRepository.openSymbols() + container.scanPaperRepository.openSymbols() + container.strategyPaperRepository.openSymbols() +
         container.tradingPreferences.openSymbols()
     val followed = container.repository.watchlistSymbols().keys
     // Ask the desk's API first: one request, Kite's real-time prices, filed with the
@@ -611,73 +662,6 @@ private const val MAX_LINK_STORIES = 2
 private const val STORY_DEDUPE_WINDOW_MS = 48L * 60 * 60 * 1000
 
 /**
- * Rings for new world stories that mention a followed keyword.
- *
- * Under the same master switch and quiet hours as market alerts — one "alerts off" should
- * mean off — but otherwise its own rules, in [KeywordAlerts].
- */
-internal suspend fun postWorldKeywordAlerts(
-    container: AppContainer,
-    arrivals: List<AlertCandidate>,
-    firstSync: Boolean,
-) {
-    if (arrivals.isEmpty()) return
-    val world = container.worldPreferences.current()
-    if (!world.keywordAlerts || world.keywords.isEmpty()) return
-    val settings = container.alertPreferences.settings()
-    if (!settings.enabled) return
-    val now = System.currentTimeMillis()
-    if (NotificationPolicy.isQuiet(now, settings)) return
-
-    val repository = container.repository
-    val alerts = KeywordAlerts.select(
-        arrivals = arrivals,
-        keywords = world.keywords,
-        alreadyNotified = repository.alreadyNotified(now - STORY_DEDUPE_WINDOW_MS),
-        firstSync = firstSync,
-    )
-    if (alerts.isEmpty()) return
-    val posted = container.notifier.postWorldKeywords(alerts)
-    if (posted.isNotEmpty()) repository.markNotified(posted.map { it.candidate.clusterId })
-}
-
-/**
- * Sends the evening world digest once a day, after the hour the reader chose.
- *
- * Marked as sent even when nothing qualified: an evening with no unread world news is an
- * answer, and checking again every fifteen minutes until midnight would only send a
- * digest of whatever trickled in at 23:45.
- */
-internal suspend fun postWorldDigest(container: AppContainer) {
-    val preferences = container.worldPreferences
-    val world = preferences.current()
-    if (!world.digestEnabled) return
-    val now = System.currentTimeMillis()
-    val zone = java.time.ZoneId.systemDefault()
-    if (!WorldDigest.isDue(now, world.digestHour, preferences.lastDigestDay, zone)) return
-    // Nothing to summarise until the world feeds have been read at least once.
-    if (container.repository.lastSyncedAt(Desk.WORLD) == 0L) return
-
-    val ranked = container.repository.worldStories().first()
-    val byId = ranked.associateBy { it.article.clusterId }
-    val picked = WorldDigest.select(
-        ranked = ranked.map {
-            WorldDigest.Story(
-                clusterId = it.article.clusterId,
-                category = it.article.category,
-                publishedAt = it.article.publishedAt,
-                read = it.article.read,
-            )
-        },
-        hidden = world.hidden,
-        nowMillis = now,
-    ).mapNotNull { byId[it]?.article }
-    if (picked.isEmpty() || container.notifier.postWorldDigest(picked)) {
-        preferences.lastDigestDay = WorldDigest.dayOf(now, zone)
-    }
-}
-
-/**
  * The pre-open read and its one notification: the followed names gapping hardest.
  *
  * Fetched from 09:08, when the auction has matched, until the bell; the notification goes
@@ -796,5 +780,11 @@ internal const val LIVE_SYMBOLS = 25
 internal const val LIVE_SCAN_GAP_MS = 10L * 60 * 1000
 internal const val RANGE_CHECK_GAP_MS = 5L * 60 * 1000
 
+private const val BAR_LAG_MS = 45_000L
+private const val MINUTE_MS = 60_000L
+private const val AFTER_CLOSE_MS = 30L * 60 * 1000
+
 @Volatile
 private var lastRangeCheckAt = 0L
+
+private val lastBarSlots = java.util.concurrent.ConcurrentHashMap<com.abhinavxt.newsforge.core.quote.CandleInterval, Long>()

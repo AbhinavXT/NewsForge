@@ -585,6 +585,11 @@ fun StatStrip(
     stats: List<Stat>,
     modifier: Modifier = Modifier,
 ) {
+    // A phone has room for three prices side by side; four were cut short.
+    if (stats.size > 3) {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) { stats.chunked(2).forEach { StatStrip(it) } }
+        return
+    }
     Row(
         modifier
             .fillMaxWidth()
@@ -606,6 +611,8 @@ fun StatStrip(
                     fontWeight = FontWeight.SemiBold,
                     color = stat.color ?: MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
+                    // A number cut without a mark reads as a different number.
+                    overflow = TextOverflow.Ellipsis,
                 )
                 if (stat.caption != null) {
                     Text(

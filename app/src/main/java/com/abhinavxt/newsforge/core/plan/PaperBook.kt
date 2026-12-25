@@ -36,6 +36,8 @@ data class PaperTrade(
     /** Where the stop started, which is the risk R is counted in; [stop] may have moved since. */
     val firstStop: Double? = stop,
     val mistakes: Set<Mistake> = emptySet(),
+    /** When its strategy said to get out; it sells at the next session's open. */
+    val sellAfter: Long? = null,
 ) {
     val open: Boolean get() = exit == null
     fun pnlAt(price: Double): Double = (if (long) price - entry else entry - price) * quantity
@@ -175,6 +177,9 @@ object PaperBook {
             return t.copy(exit = slipped(q.previousClose?.takeIf { it > 0 } ?: ltp, buying = !t.long), closedAtMillis = squareOffAt(t.openedAtMillis), exitReason = "Square-off")
         }
         val ranged = !sameDay && minuteOfDay(stamp) >= OPEN_MINUTE
+        if (ranged && t.sellAfter != null && istDay(stamp) > istDay(t.sellAfter)) {
+            return t.copy(exit = slipped(q.dayOpen?.takeIf { it > 0 } ?: ltp, buying = !t.long), closedAtMillis = nowMillis, exitReason = "Strategy sold")
+        }
         val low = if (ranged) minOf(ltp, q.dayLow ?: ltp) else ltp
         val high = if (ranged) maxOf(ltp, q.dayHigh ?: ltp) else ltp
         val stopHit = t.stop?.let { if (t.long) low <= it else high >= it } == true
@@ -264,7 +269,7 @@ object PaperBook {
                     t.id, t.symbol, if (t.long) "L" else "S", t.quantity, t.entry, t.stop ?: "", t.target ?: "", t.openedAtMillis,
                     t.setup.replace('|', '/').replace('\n', ' '), t.exit ?: "", t.closedAtMillis ?: "", t.exitReason.orEmpty(),
                     if (t.pending) 1 else 0, t.limit ?: "", t.trail ?: "", if (t.intraday) 1 else 0, t.best ?: "", t.worst ?: "",
-                    t.note.replace('|', '/').replace('\n', ' '), t.firstStop ?: "", Mistake.encode(t.mistakes),
+                    t.note.replace('|', '/').replace('\n', ' '), t.firstStop ?: "", Mistake.encode(t.mistakes), t.sellAfter ?: "",
                 ).joinToString("|"),
             ).append('\n')
         }
@@ -303,6 +308,7 @@ object PaperBook {
                 note = p.getOrNull(18).orEmpty(),
                 firstStop = if (p.size > 19) p[19].toDoubleOrNull() else p[5].toDoubleOrNull(),
                 mistakes = Mistake.decode(p.getOrNull(20)),
+                sellAfter = p.getOrNull(21)?.toLongOrNull(),
             )
         }
         return cash to trades

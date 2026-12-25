@@ -1,5 +1,7 @@
 package com.abhinavxt.newsforge.data
 
+import com.abhinavxt.newsforge.core.funds.FundPages
+import com.abhinavxt.newsforge.core.funds.FundFacts
 import android.util.Log
 import com.abhinavxt.newsforge.core.filings.InsiderFiling
 import com.abhinavxt.newsforge.core.filings.InsiderTrade
@@ -101,6 +103,27 @@ class MarketExtrasRepository(
         if (record != null) synchronized(fundCache) { fundCache[code] = clock() to record }
         record
     }
+
+    private val factsCache = HashMap<Int, Pair<Long, FundFacts>>()
+    private var fundPages: Pair<Long, String>? = null
+
+    /** What a fund holds, its costs and who runs it; null when no page could be confirmed as this fund's. */
+    suspend fun fundFacts(fund: FundRecord): FundFacts? = withContext(Dispatchers.IO) {
+        synchronized(factsCache) { factsCache[fund.code] }?.let { (at, facts) -> if (clock() - at < FACTS_MAX_AGE_MS) return@withContext facts }
+        val tried = HashSet<String>()
+        suspend fun firstMatch(slugs: List<String>): FundFacts? = slugs.filter(tried::add).firstNotNullOfOrNull { slug ->
+            page(FundPages.SITE + slug)?.let { runCatching { FundPages.read(it) }.getOrNull() }?.takeIf { FundPages.isFor(it, fund.code, fund.name) }
+        }
+        val facts = firstMatch(page(FundPages.houseUrl(fund.house))?.let { FundPages.inHouse(it, fund.name) }.orEmpty().take(2))
+            ?: firstMatch(allFundPages()?.let { FundPages.closest(it, fund.name) }.orEmpty())
+        if (facts != null) synchronized(factsCache) { factsCache[fund.code] = clock() to facts }
+        facts
+    }
+
+    private suspend fun allFundPages(): String? = fundPages?.takeIf { clock() - it.first < FACTS_MAX_AGE_MS }?.second
+        ?: page(FundPages.ALL)?.also { fundPages = clock() to it }
+
+    private suspend fun page(url: String): String? = get(url, nse = false, accept = "text/html, application/xml, */*")?.decodeToString()
 
     private var etfCache: Pair<Long, Pair<List<EtfQuote>, String?>>? = null
 
@@ -256,6 +279,8 @@ class MarketExtrasRepository(
         const val JSON = "application/json, text/xml, */*"
         const val CUE_GAP_MS = 5L * 60 * 1000
         const val ETF_GAP_MS = 5L * 60 * 1000
+        /** Holdings change once a month. */
+        const val FACTS_MAX_AGE_MS = 24L * 60 * 60 * 1000
         const val FUND_MAX_AGE_MS = 6L * 60 * 60 * 1000
         const val CLOSES_MAX_AGE_MS = 6L * 60 * 60 * 1000
         const val DAY_MS = 24L * 60 * 60 * 1000

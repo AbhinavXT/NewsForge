@@ -1,7 +1,6 @@
 package com.abhinavxt.newsforge.core.feed
 
 import com.abhinavxt.newsforge.core.model.Category
-import com.abhinavxt.newsforge.core.model.Desk
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -71,34 +70,13 @@ class DefaultFeedsTest {
     }
 
     @Test
-    fun everyWorldFeedLandsOnTheWorldDeskAndNoMarketFeedDoes() {
-        // The hint is the only thing that decides which tab a feed's stories reach, so a
-        // world feed without one would pour general news into the market feed.
-        for (feed in DefaultFeeds.WORLD_FEEDS + DefaultFeeds.WORLD_AGGREGATOR_FEEDS) {
-            assertEquals("${feed.id} is not a world feed", Desk.WORLD, feed.categoryHint?.desk)
-        }
-        for (feed in DefaultFeeds.QUERY_FEEDS + DefaultFeeds.PUBLISHER_FEEDS + DefaultFeeds.NSE_FEEDS) {
-            assertTrue("${feed.id} is on the world desk", feed.categoryHint?.desk != Desk.WORLD)
-        }
+    fun feedsThatStoppedPublishingAreNotShippedAgain() {
+        assertTrue(DefaultFeeds.ALL.none { it.id in FeedSeeding.DEAD_FEEDS })
     }
 
     @Test
-    fun googleNewsTopicSectionsCarryTheIndiaEdition() {
-        assertEquals(
-            "https://news.google.com/rss/headlines/section/topic/WORLD?hl=en-IN&gl=IN&ceid=IN%3Aen",
-            DefaultFeeds.googleNewsTopic("WORLD"),
-        )
-        assertEquals(
-            "https://news.google.com/rss?hl=en-IN&gl=IN&ceid=IN%3Aen",
-            DefaultFeeds.googleNewsTopic(null),
-        )
-    }
-
-    @Test
-    fun everyWorldTopicHasAFeed() {
-        val covered = (DefaultFeeds.WORLD_FEEDS + DefaultFeeds.WORLD_AGGREGATOR_FEEDS).mapNotNull { it.categoryHint }.toSet()
-        for (topic in Category.WORLD_TOPICS) {
-            assertTrue("no feed for ${topic.name}", topic in covered)
-        }
+    fun noShippedCategoryIsClearedAsAWorldTopic() {
+        // The clean-up deletes stored stories by these names.
+        assertTrue(Category.entries.none { it.name in FeedSeeding.WORLD_TOPICS })
     }
 }

@@ -3,6 +3,7 @@ package com.abhinavxt.newsforge.core.ta
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDateTime
@@ -75,11 +76,58 @@ class ChartBarsTest {
 
     @Test
     fun `a retracement measures back from the end of the move and is saved as one`() {
-        val fib = ChartDrawing(ChartPoint(1, 100.0), ChartPoint(9, 200.0), fib = true)
+        val fib = ChartDrawing(ChartPoint(1, 100.0), ChartPoint(9, 200.0), DrawingShape.FIB)
         assertEquals(listOf(fib), ChartDrawing.decode(ChartDrawing.encode(listOf(fib))))
         val levels = fib.fibLevels().toMap()
         assertEquals(200.0, levels.getValue(0.0), 1e-9)
         assertEquals(138.2, levels.getValue(0.618), 1e-9)
         assertEquals(100.0, levels.getValue(1.0), 1e-9)
+    }
+
+    @Test
+    fun `a ray runs on into bars after its points, a box does not, and both are saved`() {
+        val ray = ChartDrawing(ChartPoint(0, 10.0), ChartPoint(100, 20.0), DrawingShape.RAY)
+        assertEquals(ChartDrawing(ChartPoint(200, 30.0), ChartPoint(300, 40.0), DrawingShape.RAY), ray.from(200))
+        val box = ChartDrawing(ChartPoint(0, 10.0), ChartPoint(100, 20.0), DrawingShape.BOX)
+        assertEquals(box.copy(a = ChartPoint(50, 10.0)), box.from(50))
+        assertNull(box.from(100))
+        assertEquals(listOf(ray, box), ChartDrawing.decode(ChartDrawing.encode(listOf(ray, box))))
+        assertTrue(ChartDrawing.decode("B5,1.0;R5,1.0").isEmpty())
+    }
+
+    @Test
+    fun `layouts survive storage`() {
+        val layout = ChartLayout("Day trade", Timeframe.M3, ChartType.BASELINE, listOf(StudyInstance(1, "cpr", emptyList())))
+        assertEquals(listOf(layout), ChartLayout.decode(ChartLayout.encode(listOf(layout))))
+        assertTrue(ChartLayout.decode("broken\tM3").isEmpty())
+    }
+
+    @Test
+    fun `a session follows only the bar before it, at the same time of day`() {
+        // Friday 2 January 2026, midnight in India, then Monday's quote at the close.
+        val friday = java.time.ZonedDateTime.of(2026, 1, 2, 0, 0, 0, 0, java.time.ZoneId.of("Asia/Kolkata")).toInstant().toEpochMilli()
+        val last = Candle(friday, 100.0, 101.0, 99.0, 100.0, 5.0)
+        val quote = com.abhinavxt.newsforge.core.desk.DeskPayload(
+            symbol = "A", kind = "exchange", timestampMillis = friday + 3 * 86_400_000L + 16 * 3_600_000L, ltp = 104.0, previousClose = 100.1, dayOpen = 101.0, dayHigh = 105.0, dayLow = 100.5, volume = 9,
+        )
+        assertEquals(Candle(friday + 3 * 86_400_000L, 101.0, 105.0, 100.5, 104.0, 9.0), ChartBars.nextSession(last, quote))
+        assertNull("a split", ChartBars.nextSession(last, quote.copy(previousClose = 50.0)))
+        assertNull("a missed day", ChartBars.nextSession(last, quote.copy(timestampMillis = quote.timestampMillis!! + 86_400_000L)))
+    }
+
+    @Test
+    fun `a turn in the trend is marked once each way`() {
+        val closes = List(80) { 100.0 + it } + List(80) { 180.0 - 2 * it }
+        val bars = closes.mapIndexed { i, c -> Candle(i * 86_400_000L, c, c + 1, c - 1, c, 1.0) }
+        val events = ChartEvents.of(bars, intraday = false)
+        assertEquals(listOf(false), events.filter { it.label == "ST" }.map { it.up })
+        assertEquals(listOf(false), events.filter { it.label == "EMA" }.map { it.up })
+    }
+
+    @Test
+    fun `the central range is the middle of the session, lower edge first`() {
+        val cpr = Studies.pivots(Candle(0, 100.0, 110.0, 90.0, 97.0, 1.0)).cpr
+        assertEquals(98.0, cpr.first, 1e-9)
+        assertEquals(100.0, cpr.second, 1e-9)
     }
 }

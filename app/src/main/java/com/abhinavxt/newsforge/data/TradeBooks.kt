@@ -4,6 +4,7 @@ package com.abhinavxt.newsforge.data
 class TradeBooks(
     private val paper: PaperRepository,
     private val scanPaper: PaperRepository,
+    private val strategyPaper: PaperRepository,
     private val trading: TradingPreferences,
     private val portfolio: PortfolioRepository,
     private val holdings: HoldingsRepository,
@@ -12,6 +13,7 @@ class TradeBooks(
     fun export(): Map<String, String> = mapOf(
         "paper" to paper.export(),
         "scanPaper" to scanPaper.export(),
+        "strategyPaper" to strategyPaper.export(),
         "journal" to trading.exportJournal(),
         "portfolio" to portfolio.export(),
         "holdings" to holdings.export(),
@@ -23,6 +25,7 @@ class TradeBooks(
         when (name) {
             "paper" -> paper.restore(raw)
             "scanPaper" -> scanPaper.restore(raw)
+            "strategyPaper" -> strategyPaper.restore(raw)
             "journal" -> trading.restoreJournal(raw)
             "portfolio" -> portfolio.restore(raw)
             "holdings" -> holdings.restore(raw)

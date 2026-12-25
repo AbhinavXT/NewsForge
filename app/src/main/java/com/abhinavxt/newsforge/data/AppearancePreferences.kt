@@ -1,5 +1,8 @@
 package com.abhinavxt.newsforge.data
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import android.content.Context
 import com.abhinavxt.newsforge.ui.theme.AppTheme
 import com.abhinavxt.newsforge.ui.theme.ThemeMode
@@ -23,7 +26,17 @@ class AppearancePreferences(context: Context) {
         get() = ThemeMode.parse(prefs.getString(KEY_MODE, null))
         set(value) = prefs.edit().putString(KEY_MODE, value.name).apply()
 
+    private val swipeState = MutableStateFlow(prefs.getBoolean(KEY_SWIPE, true))
+    /** Whether a stock's tabs also change with a swipe left or right. */
+    val swipeStockTabs: StateFlow<Boolean> = swipeState.asStateFlow()
+
+    fun setSwipeStockTabs(on: Boolean) {
+        prefs.edit().putBoolean(KEY_SWIPE, on).apply()
+        swipeState.value = on
+    }
+
     private companion object {
+        const val KEY_SWIPE = "swipe_stock_tabs"
         const val KEY_THEME = "theme"
         const val KEY_MODE = "mode"
     }

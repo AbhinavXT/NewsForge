@@ -55,4 +55,33 @@ class ValuationTest {
         assertNull(Valuations.peRange(tcs, closes.entries.take(2).associate { it.toPair() }))
         assertNotNull(tcs.pe)
     }
+
+    @Test
+    fun `the reader's own growth and return replace the guesses`() {
+        val base = Valuations.of(tcs)!!
+        val own = Valuations.of(tcs, ownGrowth = 0.20, ownRequired = 0.10)!!
+        assertEquals(0.20, own.growth, 1e-9)
+        assertEquals(0.10, own.required, 1e-9)
+        assertTrue(own.fair > base.fair)
+        assertTrue(own.bull!! >= own.fair)
+    }
+
+    @Test
+    fun `the accounts carry cash flow, debtor days and interest cover`() {
+        assertEquals(48_013.0, tcs.lastYear("Free Cash Flow")!!, 0.0)
+        assertEquals(93.0, tcs.lastYear("Debtor Days")!!, 0.0)
+        assertTrue(tcs.interestCover!! > 20)
+        assertNull("a bank's interest is its raw material", ScreenerParser.parse("SBIN", page("sbin"), 0L)!!.interestCover)
+    }
+
+    @Test
+    fun `asking for more return never raises the value, and more growth never lowers it`() {
+        for (own in listOf(null, 0.04, 0.08, 0.10, 0.15, 0.30)) {
+            val v = Valuations.of(tcs, ownGrowth = own)!!
+            val grid = v.grid.fair.map { row -> row.map { it!! } }
+            grid.forEach { row -> row.zipWithNext { a, b -> assertTrue("$own $row", b <= a + 1e-6) } }
+            grid.zipWithNext { a, b -> a.indices.forEach { assertTrue("$own column $it", b[it] >= a[it] - 1e-6) } }
+            assertEquals(v.fair, grid[v.grid.growths.indexOf(v.growth)][v.grid.requireds.indexOf(v.required)], 1e-6)
+        }
+    }
 }

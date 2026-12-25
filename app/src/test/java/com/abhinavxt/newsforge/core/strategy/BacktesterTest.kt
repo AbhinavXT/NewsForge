@@ -112,4 +112,52 @@ class BacktesterTest {
     }
 
     private companion object { const val DAY = 86_400_000L }
+
+    @Test
+    fun `risk sizing loses the chosen share at the stop and counts it as one R`() {
+        val bars = listOf(bar(0, 100.0, 100.0, 100.0, 100.0), bar(1, 100.0, 100.0, 90.0, 92.0), bar(2, 92.0, 92.0, 92.0, 92.0))
+        val want = booleanArrayOf(true, true, true)
+        val r = Backtester.simulate(bars, want, Exits(stopPercent = 5.0, costBps = 0.0, riskPercent = 1.0))
+        assertEquals(0.99, r.equity.last(), 1e-9)
+        assertEquals("what the shuffle reorders", -1.0, r.trades.single().accountPercent, 1e-9)
+        assertEquals(-1.0, r.trades.single().r!!, 1e-9)
+        assertEquals(-1.0, r.stats.expectancyR!!, 1e-9)
+        // A tight stop would ask for more than the account holds; it never borrows.
+        assertEquals(0.95, Backtester.simulate(bars, want, Exits(stopPercent = 5.0, costBps = 0.0, riskPercent = 50.0)).equity.last(), 1e-9)
+        assertTrue("no stop, no size", Backtester.simulate(bars, want, Exits(riskPercent = 1.0)).trades.isEmpty())
+    }
+
+    @Test
+    fun `the market filter reads the session before and stays out while its average forms`() {
+        val index = List(202) { Candle(it * DAY, 0.0, 0.0, 0.0, if (it == 201) 1.0 else 100.0 + it, 0.0) }
+        val ok = MarketFilter.of(index)
+        assertFalse(ok(199 * DAY))
+        assertTrue(ok(200 * DAY))
+        assertTrue("the fall on day 201 is not known that day", ok(201 * DAY))
+        assertFalse(ok(202 * DAY))
+        assertFalse(MarketFilter.of(emptyList())(5 * DAY))
+        val r = Backtester.simulate(flat(100.0, 110.0, 120.0, 130.0), BooleanArray(4) { true }, Exits(costBps = 0.0, allowed = { it != 2 * DAY }))
+        assertEquals("signal", r.trades.first().reason)
+        assertEquals(1.2, r.equity.last(), 1e-9)
+    }
+
+    @Test
+    fun `typed formulas trade like a strategy`() {
+        fun q(text: String) = (com.abhinavxt.newsforge.core.scan.Formula.parse(text) as com.abhinavxt.newsforge.core.scan.Formula.Parsed.Ok).query
+        val bars = flat(10.0, 12.0, 11.0, 9.0, 8.0, 12.0)
+        assertEquals(listOf(false, true, true, false, false, true), FormulaStrategy.positions(bars, q("close > 10.5"), null).toList())
+        assertEquals(listOf(false, true, true, true, false, true), FormulaStrategy.positions(bars, q("close crosses above 11.5"), q("close < 8.5")).toList())
+        assertNotNull(FormulaStrategy.problem(q("pe < 20 and close > 5")))
+        assertNotNull(FormulaStrategy.problem(q("close > 5 sort by volume top 3")))
+    }
+
+    @Test
+    fun `the grid takes the reader's own values`() {
+        val p = Strategy.SMA_CROSS.params
+        assertEquals(listOf(5.0, 10.0, 20.0), Heatmap.values("10, 5,20 10", p[0]))
+        for (bad in listOf("5", "a, b", "5.5, 6", (1..9).joinToString())) assertNull(bad, Heatmap.values(bad, p[0]))
+        val h = Heatmap.run(waves(400), Strategy.SMA_CROSS, listOf(10.0, 30.0), Exits(), listOf(5.0, 40.0), listOf(30.0, 60.0))!!
+        assertEquals(4, h.cells.size)
+        assertNull("fast slower than slow", h.at(40.0, 30.0)!!.score)
+    }
 }

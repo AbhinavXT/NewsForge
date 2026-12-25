@@ -11,13 +11,22 @@ import kotlinx.coroutines.flow.asStateFlow
  * Which names the scans cover.
  *
  * Followed names always; an index adds its constituents, whose bars fill in a few per
- * sync — a fresh Nifty 100 takes a few hours of background syncs to be fully scannable.
+ * sync — a fresh Nifty 100 takes a few hours of background syncs to be fully scannable,
+ * a Nifty 500 about a day. After that one request a day keeps an index current.
  */
 enum class ScanUniverse(val label: String, val index: String?) {
     FOLLOWED("Followed", null),
     NIFTY_50("Nifty 50", "NIFTY 50"),
     NEXT_50("Next 50", "NIFTY NEXT 50"),
     NIFTY_100("Nifty 100", "NIFTY 100"),
+    NIFTY_200("Nifty 200", "NIFTY 200"),
+    NIFTY_500("Nifty 500", "NIFTY 500"),
+    ;
+
+    companion object {
+        /** For screens that fetch two years or a company page for every stock while you wait. */
+        val QUICK = listOf(FOLLOWED, NIFTY_50, NEXT_50, NIFTY_100)
+    }
 }
 
 data class ScanSettings(
@@ -60,6 +69,11 @@ class ScanPreferences(context: Context) {
     var lastMorningDay: Long
         get() = prefs.getLong(KEY_MORNING_DAY, -1L)
         set(value) = prefs.edit().putLong(KEY_MORNING_DAY, value).apply()
+
+    /** The last session whose bars were added to the whole index in one go. */
+    var lastBarsDay: Long
+        get() = prefs.getLong(KEY_BARS_DAY, -1L)
+        set(value) = prefs.edit().putLong(KEY_BARS_DAY, value).apply()
 
     var lastCloseDay: Long
         get() = prefs.getLong(KEY_CLOSE_DAY, -1L)
@@ -110,6 +124,7 @@ class ScanPreferences(context: Context) {
         const val KEY_PAPER = "paper_trade"
         const val KEY_DIGEST_RULES = "digest_rules"
         const val KEY_MORNING_DAY = "last_morning_day"
+        const val KEY_BARS_DAY = "last_bars_day"
         const val KEY_CLOSE_DAY = "last_close_day"
         const val KEY_MEMBERS = "members:"
         const val KEY_MEMBERS_AT = "members_at:"

@@ -220,7 +220,7 @@ fun BacktestScreen(
 private fun LazyListScope.settingsItems(state: BacktestUiState, vm: BacktestViewModel) {
     item("universe") {
         ChipStrip {
-            ScanUniverse.entries.forEach { u -> NfChip(u.label, selected = u == state.universe, onClick = { vm.setUniverse(u) }) }
+            ScanUniverse.QUICK.forEach { u -> NfChip(u.label, selected = u == state.universe, onClick = { vm.setUniverse(u) }) }
         }
     }
     item("horizon") {

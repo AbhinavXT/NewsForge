@@ -61,6 +61,8 @@ fun QuotePanel(
     modifier: Modifier = Modifier,
     /** Draw the monogram and symbol at the top; off where the screen already names it. */
     showSymbol: Boolean = false,
+    /** Off where the screen already shows the price above. */
+    showPrice: Boolean = true,
 ) {
     val change = payload.changePercent
     // The same up and down colours the feed's ticker chips use, and the panel takes its
@@ -98,7 +100,7 @@ fun QuotePanel(
                 StatusPill(payload, nowMillis)
             }
         }
-        Row(verticalAlignment = Alignment.Bottom) {
+        if (showPrice) Row(verticalAlignment = Alignment.Bottom) {
             Text(
                 text = payload.ltp?.let { "₹" + format(it) } ?: "—",
                 style = com.abhinavxt.newsforge.ui.theme.PriceStyle,
@@ -188,7 +190,7 @@ fun QuotePanel(
  * labelled rather than quietly shown as current.
  */
 @Composable
-private fun StatusPill(payload: DeskPayload, nowMillis: Long) {
+internal fun StatusPill(payload: DeskPayload, nowMillis: Long) {
     val stale = payload.isStale(nowMillis)
     Pill(
         text = when {

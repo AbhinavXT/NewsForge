@@ -1,10 +1,16 @@
 package com.abhinavxt.newsforge.core.scan
 
 import com.abhinavxt.newsforge.core.ta.ChartBars
+import com.abhinavxt.newsforge.core.ta.ChartStudies
 import com.abhinavxt.newsforge.core.ta.Indicators
 import com.abhinavxt.newsforge.core.ta.Studies
+import com.abhinavxt.newsforge.core.ta.StudyContext
 import com.abhinavxt.newsforge.core.ta.Timeframe
+import com.abhinavxt.newsforge.core.rank.MarketClock
+import java.time.DateTimeException
+import java.time.LocalDate
 import java.util.Locale
+import com.abhinavxt.newsforge.core.ta.Series as TaSeries
 
 /**
  * A typed scan: conditions on daily bars, in a small language a reader can write on a
@@ -17,6 +23,8 @@ import java.util.Locale
  * close > 1.02 * ema(21)
  * (rsi(2) < 10 or close < bblower(20)) and not pe > 40 sort by rs top 10
  * weekly(rsi(14)) > 55
+ * within(5, rsi(14) crosses above 30) and close > 1.1 * ago(close, 20)
+ * 40 < rsi(14) < 60 and streak(close > open) >= 3
  * ```
  *
  * Conditions join with `and`, `or`, `not` and brackets. The values are the [Series] and
@@ -52,6 +60,15 @@ object Formula {
         FROM_LOW("from52l", "Distance above the 52-week low, %", null),
         BB_UPPER("bbupper", "Upper Bollinger band (n, 2σ)", 20),
         BB_LOWER("bblower", "Lower Bollinger band (n, 2σ)", 20),
+        SUPERTREND("supertrend", "Supertrend line (n, 3 ATRs): under the price in an uptrend, over it in a downtrend", 10),
+        ADX("adx", "Trend strength, 0–100, whichever way it points; over 25 is a trend", 14),
+        TRAIL("trail", "Trailing stop: 3 ATRs under the highest price of the last n bars", 22),
+        STOCH("stoch", "Stochastic %K, 0–100: where the close sits in the last n bars' range", 14),
+        CCI("cci", "Commodity channel index: distance from the usual price, ±100 is stretched", 20),
+        KELT_UPPER("kcupper", "Upper Keltner channel (n-bar EMA plus 2 ATRs)", 20),
+        KELT_LOWER("kclower", "Lower Keltner channel (n-bar EMA less 2 ATRs)", 20),
+        /** Its number is a date, so the anchor cannot move once written. */
+        AVWAP("avwap", "Average price paid since a date, written avwap(20260115)", null),
         RANGE_PCT("rangepct", "The bar's high–low range as % of the close", null),
         ;
 
@@ -75,6 +92,17 @@ object Formula {
         PROMOTER("promoter", "Promoters' holding, %"),
         DEBT_EQUITY("debtequity", "Borrowings against shareholders' money"),
         MARGIN("margin", "Fair value over the price, % of fair value; higher is cheaper"),
+        SECTOR_PE("sectorpe", "Middle P/E of the scanned companies in its sector"),
+        INDUSTRY_PE("industrype", "Middle P/E of the scanned companies in its industry"),
+        OPERATING_CASH("ocf", "Cash from operations last year, ₹ crore"),
+        FREE_CASH("fcf", "Free cash flow last year, ₹ crore"),
+        CASH_SHARE("cashprofit", "Cash from operations against net profit last year, %"),
+        OPERATING_MARGIN("opm", "Operating margin last year, %"),
+        DEBTOR_DAYS("debtordays", "Days customers take to pay"),
+        CASH_CYCLE("cashcycle", "Days from paying suppliers to being paid"),
+        INTEREST_COVER("intcover", "Times profit before interest covers the interest bill"),
+        PAYOUT("payout", "Share of profit paid as dividends last year, %"),
+        AGREE("agree", "How far the 5m, 15m, 1h and daily trends agree, −100 to 100; alerts only"),
         STRENGTH("rs", "Rank by strength against the Nifty among the stocks scanned, 0–100"),
         LEAD("lead", "Lead over the Nifty across 3, 6 and 12 months, % points"),
         ;
@@ -90,8 +118,11 @@ object Formula {
 
     /** A value: a series (scaled by [factor]) or a constant. */
     sealed interface Operand {
-        /** [frame] reads the value on weekly or monthly bars, up to the last finished one. */
-        data class Of(val series: Series, val period: Int?, val factor: Double = 1.0, val frame: Timeframe = Timeframe.DAY) : Operand
+        /** [frame] reads the value on weekly or monthly bars, up to the last finished one; [back] reads it that many bars ago. */
+        data class Of(val series: Series, val period: Int?, val factor: Double = 1.0, val frame: Timeframe = Timeframe.DAY, val back: Int = 0) : Operand
+
+        /** Bars since [node] last held (0 when it holds now), or with [streak], bars in a row it has held. */
+        data class Count(val node: Node, val streak: Boolean, val factor: Double = 1.0) : Operand
         data class Known(val fact: Fact, val factor: Double = 1.0) : Operand
         data class Const(val value: Double) : Operand
     }
@@ -104,18 +135,26 @@ object Formula {
         data class All(val parts: List<Node>) : Node
         data class Either(val parts: List<Node>) : Node
         data class Not(val part: Node) : Node
+        /** Held on any of the last [bars] bars, today included. */
+        data class Within(val bars: Int, val part: Node) : Node
     }
 
     /** A whole formula: what must hold, and how to order and cut the stocks that pass. */
     data class Query(val root: Node, val sort: Operand? = null, val ascending: Boolean = false, val top: Int? = null) {
         val conditions: List<Condition> get() = leaves(root)
-        val facts: Set<Fact> get() = (conditions.flatMap { listOf(it.left, it.right) } + listOfNotNull(sort)).filterIsInstance<Operand.Known>().map { it.fact }.toSet()
+
+        /** Every value the formula reads, those inside bars_since() and streak() included. */
+        val operands: List<Operand> get() = (conditions.flatMap { listOf(it.left, it.right) } + listOfNotNull(sort)).flatMap(::inside)
+        val facts: Set<Fact> get() = operands.filterIsInstance<Operand.Known>().map { it.fact }.toSet()
+
+        private fun inside(o: Operand): List<Operand> = if (o is Operand.Count) leaves(o.node).flatMap { inside(it.left) + inside(it.right) } else listOf(o)
 
         private fun leaves(n: Node): List<Condition> = when (n) {
             is Node.Test -> listOf(n.condition)
             is Node.All -> n.parts.flatMap(::leaves)
             is Node.Either -> n.parts.flatMap(::leaves)
             is Node.Not -> leaves(n.part)
+            is Node.Within -> leaves(n.part)
         }
     }
 
@@ -171,11 +210,25 @@ object Formula {
         }
         if (text.startsWith("not ") || text.startsWith("not(")) return Node.Not(node(text.substring(3).trim(), seen))
         if (text.startsWith("(") && closing(text, 0) == text.lastIndex) return node(text.substring(1, text.lastIndex).trim(), seen)
+        if (text.startsWith("within(") && closing(text, 6) == text.lastIndex) {
+            val inner = text.substring(7, text.lastIndex)
+            val bars = inner.substringBefore(',').trim().toIntOrNull()?.takeIf { it in 1..MAX_PERIOD }
+            if (bars == null || ',' !in inner) throw Bad("within() needs a number of bars from 1 to $MAX_PERIOD and a condition, like within(5, rsi(14) > 70)")
+            return Node.Within(bars, node(inner.substringAfter(',').trim(), seen))
+        }
         val n = ++seen[0]
-        val c = condition(text) ?: throw Bad("Condition $n (“$text”) isn't one I can read")
-        if (c is String) throw Bad("Condition $n: $c")
-        return Node.Test(c as Condition)
+        val parts = conditions(text)
+        if (parts is String) throw Bad("Condition $n: $parts")
+        val tests = (parts as List<*>).map { Node.Test(it as Condition) }
+        return when (tests.size) {
+            0 -> throw Bad("Condition $n (“$text”) isn't one I can read")
+            1 -> tests.single()
+            else -> Node.All(tests)
+        }
     }
+
+    /** Whether position [at] of [text] is outside every bracket. */
+    private fun outside(text: String, at: Int): Boolean = text.take(at).let { head -> head.count { it == '(' } == head.count { it == ')' } }
 
     private fun closing(text: String, open: Int): Int {
         var depth = 0
@@ -185,29 +238,29 @@ object Formula {
         return -1
     }
 
-    /** A condition, or a String saying what is wrong, or null when no operator was found. */
-    private fun condition(clause: String): Any? {
-        val ops = listOf(
-            "crosses above" to Op.CROSS_ABOVE, "crosses below" to Op.CROSS_BELOW,
-            ">=" to Op.GE, "<=" to Op.LE, ">" to Op.GT, "<" to Op.LT,
-        )
-        for ((text, op) in ops) {
-            val at = clause.indexOf(text)
-            if (at < 0) continue
-            val left = operand(clause.substring(0, at).trim())
-            val right = operand(clause.substring(at + text.length).trim())
-            if (left is String) return left
-            if (right is String) return right
-            left as Operand
-            right as Operand
+    private val COMPARE = Regex("crosses above|crosses below|>=|<=|>|<")
+
+    /** The conditions in one clause (two for a range, `20 < rsi(14) < 30`), or a String saying what is wrong. */
+    private fun conditions(clause: String): Any {
+        val marks = COMPARE.findAll(clause).filter { outside(clause, it.range.first) }.toList()
+        if (marks.isEmpty()) return emptyList<Condition>()
+        val ops = marks.map { m -> Op.entries.first { it.text == m.value } }
+        if (marks.size > 2 || marks.size == 2 && ops.any { it == Op.CROSS_ABOVE || it == Op.CROSS_BELOW }) return "too many comparisons; join them with “and”"
+        val edges = listOf(-1) + marks.map { it.range.last } + clause.length
+        val sides = (0..marks.size).map { i ->
+            val raw = clause.substring(edges[i] + 1, marks.getOrNull(i)?.range?.first ?: clause.length).trim()
+            operand(raw).let { it as? Operand ?: return it }
+        }
+        return ops.mapIndexed { i, op ->
+            val (left, right) = sides[i] to sides[i + 1]
             if (left is Operand.Const && right is Operand.Const) return "both sides are numbers"
             if ((op == Op.CROSS_ABOVE || op == Op.CROSS_BELOW) && left !is Operand.Of && right !is Operand.Of) return "only a price value can cross"
-            return Condition(left, op, right)
+            Condition(left, op, right)
         }
-        return null
     }
 
     private val FRAMES = mapOf("weekly" to Timeframe.WEEK, "monthly" to Timeframe.MONTH)
+    private val COUNTS = listOf("bars_since", "streak")
     private val SERIES = Regex("^([a-z0-9]+)(?:\\(\\s*(\\d+)\\s*\\))?$")
 
     /** An operand, or a String saying what is wrong with it. */
@@ -215,7 +268,7 @@ object Formula {
         if (raw.isEmpty()) return "a side is empty"
         raw.toDoubleOrNull()?.let { return Operand.Const(it) }
         // "2 * atr(14)" or "atr(14) * 2"
-        val star = raw.indices.firstOrNull { i -> raw[i] == '*' && raw.take(i).count { it == '(' } == raw.take(i).count { it == ')' } } ?: -1
+        val star = raw.indices.firstOrNull { i -> raw[i] == '*' && outside(raw, i) } ?: -1
         if (star >= 0) {
             val a = raw.substring(0, star).trim()
             val b = raw.substring(star + 1).trim()
@@ -224,6 +277,7 @@ object Formula {
             return when (inner) {
                 is Operand.Of -> inner.copy(factor = inner.factor * num)
                 is Operand.Known -> inner.copy(factor = inner.factor * num)
+                is Operand.Count -> inner.copy(factor = inner.factor * num)
                 is String -> inner
                 else -> "“$raw” multiplies two numbers"
             }
@@ -231,18 +285,32 @@ object Formula {
         FRAMES.entries.firstOrNull { raw.startsWith(it.key + "(") && raw.endsWith(")") }?.let { (word, frame) ->
             val inner = operand(raw.substring(word.length + 1, raw.length - 1).trim())
             if (inner is String) return inner
-            if (inner !is Operand.Of || inner.frame != Timeframe.DAY) return "$word() needs a price value inside, like $word(rsi(14))"
+            if (inner !is Operand.Of || inner.frame != Timeframe.DAY || inner.back > 0 || inner.series == Series.AVWAP) return "$word() needs a price value inside, like $word(rsi(14))"
             return inner.copy(frame = frame)
+        }
+        if (raw.startsWith("ago(") && closing(raw, 3) == raw.lastIndex) {
+            val inner = raw.substring(4, raw.lastIndex)
+            val back = inner.substringAfterLast(',', "").trim().toIntOrNull()?.takeIf { it in 1..MAX_PERIOD }
+            val value = operand(inner.substringBeforeLast(',').trim())
+            if (value is String) return value
+            if (back == null || value !is Operand.Of) return "ago() needs a price value and a number of bars up to $MAX_PERIOD, like ago(close, 20)"
+            return value.copy(back = value.back + back)
+        }
+        COUNTS.firstOrNull { raw.startsWith("$it(") && closing(raw, it.length) == raw.lastIndex }?.let { word ->
+            return Operand.Count(node(raw.substring(word.length + 1, raw.lastIndex).trim(), IntArray(1)), streak = word == "streak")
         }
         Fact.of(raw)?.let { return Operand.Known(it) }
         val m = SERIES.matchEntire(raw) ?: return "“$raw” isn't a value I know"
         val series = Series.of(m.groupValues[1]) ?: return "“${m.groupValues[1]}” isn't a value I know"
         val given = m.groupValues[2].toIntOrNull()
+        if (series == Series.AVWAP) return if (given != null && dateOf(given) != null) Operand.Of(series, given) else "avwap() needs a date, like avwap(20260115)"
         if (given != null && series.defaultPeriod == null) return "${series.word} takes no period"
         val period = given ?: series.defaultPeriod
         if (period != null && (period < 1 || period > MAX_PERIOD)) return "${series.word}'s period must be 1–$MAX_PERIOD"
         return Operand.Of(series, period)
     }
+
+    private fun dateOf(number: Int): LocalDate? = try { LocalDate.of(number / 10_000, number / 100 % 100, number % 100) } catch (_: DateTimeException) { null }
 
     /** The formula written back in one canonical form, for storage and display. */
     fun format(q: Query): String = format(q.root) +
@@ -254,15 +322,18 @@ object Formula {
         is Node.Test -> format(n.condition)
         is Node.All -> n.parts.joinToString(" and ") { if (it is Node.Either) "(${format(it)})" else format(it) }
         is Node.Either -> n.parts.joinToString(" or ") { format(it) }
-        is Node.Not -> if (n.part is Node.Test) "not ${format(n.part)}" else "not (${format(n.part)})"
+        is Node.Not -> if (n.part is Node.Test || n.part is Node.Within) "not ${format(n.part)}" else "not (${format(n.part)})"
+        is Node.Within -> "within(${n.bars}, ${format(n.part)})"
     }
 
     fun format(o: Operand): String = when (o) {
         is Operand.Const -> number(o.value)
         is Operand.Of -> {
             val base = if (o.period != null) "${o.series.word}(${o.period})" else o.series.word
-            scaled(o.factor, FRAMES.entries.firstOrNull { it.value == o.frame }?.let { "${it.key}($base)" } ?: base)
+            val framed = FRAMES.entries.firstOrNull { it.value == o.frame }?.let { "${it.key}($base)" } ?: base
+            scaled(o.factor, if (o.back > 0) "ago($framed, ${o.back})" else framed)
         }
+        is Operand.Count -> scaled(o.factor, "${if (o.streak) "streak" else "bars_since"}(${format(o.node)})")
         is Operand.Known -> scaled(o.factor, o.fact.word)
     }
 
@@ -277,9 +348,18 @@ object Formula {
         is Node.All -> n.parts.maxOf(::minBars)
         is Node.Either -> n.parts.minOf(::minBars)
         is Node.Not -> minBars(n.part)
+        is Node.Within -> minBars(n.part)
     }
 
-    private fun need(o: Operand): Int = if (o is Operand.Of) daily(o) * when (o.frame) { Timeframe.WEEK -> 5; Timeframe.MONTH -> 21; else -> 1 } else 1
+    private fun need(o: Operand): Int = when (o) {
+        is Operand.Of -> o.back + daily(o) * when (o.frame) {
+            Timeframe.WEEK -> 5
+            Timeframe.MONTH -> 21
+            else -> 1
+        }
+        is Operand.Count -> minBars(o.node)
+        is Operand.Known, is Operand.Const -> 1
+    }
 
     private fun daily(o: Operand.Of): Int = when (o.series) {
             Series.MACD -> 26
@@ -288,6 +368,8 @@ object Formula {
             Series.CHANGE, Series.GAP -> 2
             Series.HIGHEST, Series.LOWEST, Series.VOL_AVG, Series.VOL_RATIO, Series.RETURN, Series.RSI, Series.MFI, Series.ATR, Series.ATR_PCT ->
                 (o.period ?: 1) + 1
+            Series.AVWAP -> 1
+            Series.SUPERTREND, Series.ADX, Series.TRAIL -> (o.period ?: 1) * 2 + 1
             else -> o.period ?: 1
     }
 
@@ -299,6 +381,16 @@ object Formula {
         is Node.Not -> holds(n.part, s, i)?.not()
         is Node.All -> n.parts.map { holds(it, s, i) }.let { if (false in it) false else if (null in it) null else true }
         is Node.Either -> n.parts.map { holds(it, s, i) }.let { if (true in it) true else if (null in it) null else false }
+        is Node.Within -> (i downTo maxOf(minBars(n.part) - 1, i - n.bars + 1)).map { holds(n.part, s, it) }.let { if (true in it) true else if (it.isEmpty() || it.first() == null) null else false }
+    }
+
+    /** One part of a formula as it stands on a bar: null when a value it needs is missing. */
+    data class Reading(val text: String, val holds: Boolean?, val values: String)
+
+    /** Each part that must hold, with its values, so a reader can see which one kept a stock out. */
+    fun explain(q: Query, s: ScanInput, i: Int): List<Reading> = ((q.root as? Node.All)?.parts ?: listOf(q.root)).map { part ->
+        val values = Query(part).conditions.flatMap { listOf(it.left, it.right) }.filter { it !is Operand.Const }.distinct()
+        Reading(format(part), if (i < minBars(part) - 1) null else holds(part, s, i), values.joinToString(", ") { o -> "${format(o)} is ${value(o, s, i)?.let { "%,.2f".format(Locale.US, it) } ?: "not known"}" })
     }
 
     private fun holds(c: Condition, s: ScanInput, i: Int): Boolean? {
@@ -320,8 +412,19 @@ object Formula {
 
     fun value(o: Operand, s: ScanInput, i: Int): Double? = when (o) {
         is Operand.Const -> o.value
-        is Operand.Of -> s.series(o.series, o.period, o.frame).getOrNull(i)?.let { it * o.factor }
+        is Operand.Of -> s.series(o.series, o.period, o.frame).getOrNull(i - o.back)?.let { it * o.factor }
+        is Operand.Count -> count(o, s, i)?.let { it * o.factor }
         is Operand.Known -> s.facts[o.fact]?.let { it * o.factor }
+    }
+
+    /** Null when the condition has not held in [MAX_PERIOD] bars, so "bars_since(x) < 5" does not pass a stock where it never did. */
+    private fun count(o: Operand.Count, s: ScanInput, i: Int): Int? {
+        val oldest = maxOf(minBars(o.node) - 1, i - MAX_PERIOD)
+        if (i < oldest) return null
+        val now = holds(o.node, s, i)
+        if (!o.streak) return (i downTo oldest).firstOrNull { holds(o.node, s, it) == true }?.let { i - it }
+        if (now == null) return null
+        return (i downTo oldest).takeWhile { holds(o.node, s, it) == true }.size
     }
 
     /** [series] on weekly or monthly bars, laid over the days: each day reads the last period that had already ended. */
@@ -375,11 +478,36 @@ object Formula {
             }
             Series.BB_UPPER -> Studies.bollinger(s.closes, p).upper
             Series.BB_LOWER -> Studies.bollinger(s.closes, p).lower
+            Series.SUPERTREND -> TaSeries.toList(ChartStudies.superTrend(StudyContext(c, intraday = false), p, 3.0).first)
+            Series.ADX -> TaSeries.toList(ChartStudies.dmi(StudyContext(c, intraday = false), p, p).third)
+            Series.TRAIL -> TaSeries.toList(ChartStudies.trailingStop(StudyContext(c, intraday = false), p))
+            Series.STOCH -> TaSeries.toList(ChartStudies.stoch(DoubleArray(n) { c[it].close }, DoubleArray(n) { c[it].high }, DoubleArray(n) { c[it].low }, p))
+            Series.CCI -> TaSeries.toList(ChartStudies.cci(StudyContext(c, intraday = false), p))
+            Series.KELT_UPPER, Series.KELT_LOWER -> {
+                val mid = Indicators.ema(s.closes, p)
+                val atr = Studies.atr(c, 10)
+                val side = if (series == Series.KELT_UPPER) 2 else -2
+                each { i -> mid[i]?.let { m -> atr[i]?.let { m + side * it } } }
+            }
+            Series.AVWAP -> {
+                val from = dateOf(p)?.atStartOfDay(MarketClock.ZONE)?.toInstant()?.toEpochMilli()
+                // Bars that start after the date would silently begin the average late.
+                if (from == null || c.isEmpty() || c.first().openTimeMillis > from + ANCHOR_SLACK_MS) return List(n) { null }
+                var money = 0.0
+                var shares = 0.0
+                c.map { bar ->
+                    if (bar.openTimeMillis >= from) { money += bar.typicalPrice * bar.volume; shares += bar.volume }
+                    if (shares > 0) money / shares else null
+                }
+            }
             Series.RANGE_PCT -> each { i -> if (c[i].close <= 0) null else (c[i].high - c[i].low) / c[i].close * 100 }
         }
     }
 
     private const val YEAR = 252
+
+    /** A long weekend between the date written and the first bar is not a gap in the history. */
+    private const val ANCHOR_SLACK_MS = 4L * 24 * 60 * 60 * 1000
 
     /** Ready-to-edit examples for the builder. */
     val EXAMPLES: List<Pair<String, String>> = listOf(
@@ -394,6 +522,9 @@ object Formula {
         "Quality, not dear" to "roe > 18 and debtequity < 0.5 and pe < 30 sort by rs top 10",
         "Cheap and rising" to "margin > 0 and rs > 70 and close > sma(50)",
         "Either kind of dip" to "close > sma(200) and (rsi(2) < 10 or close < bblower(20))",
+        "Oversold this week, turning" to "within(5, rsi(14) < 30) and close > ago(close, 1)",
+        "Four up days" to "streak(close > ago(close, 1)) >= 4 and rsi(14) < 70",
+        "Cheaper than its sector" to "pe < 0.8 * sectorpe and roe > 15 and fcf > 0",
         "Bollinger squeeze break" to "close crosses above bbupper(20) and volratio(20) > 1.5",
     )
 }

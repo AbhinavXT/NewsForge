@@ -52,6 +52,19 @@ object FeedSeeding {
      */
     const val ENABLE_NSE_FEEDS = "enable-nse-feeds-v1"
 
+    /** Id of the one-time clean-up after the World tab was removed. */
+    const val REMOVE_WORLD = "remove-world-v1"
+
+    /** Feed hints and stored story categories that only the World tab used. */
+    val WORLD_TOPICS: Set<String> = setOf(
+        "HEADLINES", "INDIA", "POLITICS", "WORLD", "SCIENCE", "TECHNOLOGY", "HEALTH",
+        "ENVIRONMENT", "SPORTS", "CULTURE", "ENTERTAINMENT", "EDUCATION", "LAW", "CITIES",
+        "AUTO", "GAMING", "TRAVEL", "FOOD", "LIFESTYLE", "OPINION",
+    )
+
+    /** Built-in feeds that stopped publishing. Moneycontrol's still answer, with stories from 2024. */
+    val DEAD_FEEDS: Set<String> = setOf("mc-markets", "mc-business", "mc-results", "fe-markets", "gn-sebi", "gn-rbi")
+
     /**
      * @param correction the id being considered.
      * @param applied corrections this install has already run.

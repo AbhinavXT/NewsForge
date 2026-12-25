@@ -4,9 +4,13 @@ import android.content.Context
 import android.util.Log
 import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.kite.Kite
+import com.abhinavxt.newsforge.core.kite.KiteAlert
+import com.abhinavxt.newsforge.core.kite.KiteCost
 import com.abhinavxt.newsforge.core.kite.KiteFund
 import com.abhinavxt.newsforge.core.kite.KitePosition
 import com.abhinavxt.newsforge.core.kite.KiteSip
+import com.abhinavxt.newsforge.core.quote.Candle
+import com.abhinavxt.newsforge.core.quote.CandleInterval
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.rank.MarketPhase
 import com.abhinavxt.newsforge.core.research.Holding
@@ -26,10 +30,14 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -46,17 +54,20 @@ data class KiteAccount(
     val positions: List<KitePosition> = emptyList(),
     val funds: List<KiteFund> = emptyList(),
     val sips: List<KiteSip> = emptyList(),
+    /** Money free to trade with; null when Zerodha did not say. */
+    val free: Double? = null,
     val atMillis: Long,
 )
 
 /**
  * The reader's own Zerodha account, read directly with their own Kite Connect app's keys:
- * what they hold, and live prices while the app is open. It cannot trade: no order call exists here.
+ * what they hold and traded, prices, and alerts kept on Zerodha's side. It cannot trade: no order call exists here.
  */
 class KiteRepository(
     context: Context,
     private val holdings: HoldingsRepository,
     private val quotes: QuoteRepository,
+    private val trading: TradingPreferences,
     /** Everything whose live price is worth streaming. */
     private val symbols: () -> Flow<Set<String>>,
     private val client: OkHttpClient = TickerForgeApi.defaultClient(),
@@ -77,13 +88,29 @@ class KiteRepository(
     private val streamState = MutableStateFlow(false)
     val streaming: StateFlow<Boolean> = streamState.asStateFlow()
 
-    fun setKeys(key: String, secret: String) = prefs.edit().putString(API_KEY, key.trim()).putString(API_SECRET, secret.trim()).remove(TOKEN).apply().also { loginState.value = false }
+    private val alertState = MutableStateFlow<List<KiteAlert>?>(null)
+    /** Alerts at Zerodha; null until asked for. */
+    val alerts: StateFlow<List<KiteAlert>?> = alertState.asStateFlow()
+    private val importState = MutableStateFlow<String?>(null)
+    /** What the last import of trades did. */
+    val imported: StateFlow<String?> = importState.asStateFlow()
+
+    /** The day Zerodha last refused each paid feature: a free key has no live prices or history, and asking again only wastes requests. */
+    @Volatile private var streamRefused = -1L
+    @Volatile private var historyRefused = -1L
+    @Volatile private var historyWorked = false
+    /** Whether price history has been arriving from Zerodha, which is quick enough to fill a whole index. */
+    val hasHistory: Boolean get() = historyWorked && historyRefused != today() && token() != null
+
+    fun setKeys(key: String, secret: String) = prefs.edit().putString(API_KEY, key.filterNot(Char::isWhitespace)).putString(API_SECRET, secret.filterNot(Char::isWhitespace)).remove(TOKEN).apply().also { loginState.value = false; streamRefused = -1L; historyRefused = -1L; historyWorked = false }
 
     fun forget() {
         pause()
         prefs.edit().remove(API_KEY).remove(API_SECRET).remove(TOKEN).remove(TOKEN_DAY).apply()
         loginState.value = false
         accountState.value = null
+        alertState.value = null
+        importState.value = null
     }
 
     val loginUrl: String get() = "https://kite.zerodha.com/connect/login?v=3&api_key=$apiKey"
@@ -108,8 +135,87 @@ class KiteRepository(
         // Funds are a separate permission at Zerodha; an account without it still has shares to show.
         val funds = optional { Kite.funds(get("mf/holdings")) }
         val sips = optional { Kite.sips(get("mf/sips")) }
-        accountState.value = KiteAccount(held, positions, funds, sips, System.currentTimeMillis())
+        val free = optional { listOfNotNull(Kite.freeCash(get("user/margins"))) }.firstOrNull()
+        accountState.value = KiteAccount(held, positions, funds, sips, free, System.currentTimeMillis())
         copyToHoldings(held)
+        readTrades()
+    }
+
+    /** Once after each close, while the day's login lasts: Zerodha only ever lists the current day's trades. */
+    suspend fun importAfterClose() {
+        val now = System.currentTimeMillis()
+        if (token() == null || MarketClock.phase(now) != MarketPhase.POST_CLOSE || prefs.getLong(IMPORTED_AT, 0L) > MarketClock.lastCloseMillis(now)) return
+        attempt { readTrades() }?.let { Log.w(TAG, "trades were not read: $it") }
+    }
+
+    private val importing = Mutex()
+
+    private suspend fun readTrades() = importing.withLock {
+        val fills = Kite.fills(get("trades"))
+        val day = today()
+        val seen = if (prefs.getLong(SEEN_DAY, -1L) == day) prefs.getStringSet(SEEN_TRADES, emptySet()).orEmpty() else emptySet()
+        val fresh = fills.filter { it.id !in seen }
+        if (fresh.isNotEmpty()) {
+            val charges = try { Kite.charges(post("charges/orders", Kite.chargesQuestion(fresh)), fresh) } catch (e: Exception) { if (e is CancellationException || token() == null) throw e else emptyMap() }
+            val r = trading.addFills(fresh, charges)
+            importState.value = listOfNotNull(
+                "Journal: ${r.opened} new, ${r.closed} closed.",
+                if (r.skipped > 0) "${r.skipped} ${if (r.skipped == 1) "sale" else "sales"} of shares bought earlier left out, because Zerodha does not say what they cost." else null,
+                if (charges.isEmpty()) "Zerodha did not send the charges, so these results are before them." else null,
+            ).joinToString(" ")
+        }
+        // Kept even when a trade is later deleted from the journal, so it does not come back.
+        prefs.edit().putLong(SEEN_DAY, day).putStringSet(SEEN_TRADES, seen + fresh.map { it.id }).putLong(IMPORTED_AT, System.currentTimeMillis()).apply()
+    }
+
+    suspend fun loadAlerts(): String? = attempt { alertState.value = Kite.alerts(get("alerts")) }
+
+    /** Zerodha itself tells the reader when the price gets there, even with this phone off. */
+    suspend fun addAlert(symbol: String, above: Boolean, price: Double): String? = attempt {
+        val form = FormBody.Builder().apply { Kite.alertForm(symbol, above, price).forEach { (k, v) -> add(k, v) } }.build()
+        send(signed("alerts").post(form))
+        alertState.value = Kite.alerts(get("alerts"))
+    }
+
+    suspend fun removeAlert(id: String): String? = attempt {
+        send(signed("alerts?uuid=" + java.net.URLEncoder.encode(id, "UTF-8")).delete())
+        alertState.value = alertState.value?.filterNot { it.id == id }
+    }
+
+    /** What this order would need, by product (CNC to keep, MIS for the day), and the money free now; null when Zerodha cannot say. Places nothing. */
+    suspend fun cost(symbol: String, buy: Boolean, quantity: Int, price: Double): Pair<Double?, Map<String, KiteCost>>? {
+        if (token() == null || quantity < 1) return null
+        // Only shares already owned can be sold for delivery.
+        val products = if (buy) listOf("CNC", "MIS") else listOf("MIS")
+        var answer: Pair<Double?, Map<String, KiteCost>>? = null
+        attempt {
+            val costs = Kite.costs(post("margins/orders", Kite.costQuestion(symbol, buy, quantity, price, products)))
+            if (costs.size == products.size) answer = Kite.freeCash(get("user/margins")) to products.zip(costs).toMap()
+        }
+        return answer
+    }
+
+    private val historyTurn = Mutex()
+
+    /**
+     * Price history from Zerodha, adjusted for splits; null when it has none to give this reader.
+     * The day's own bar is left out until the close, because nothing would come back to finish it.
+     */
+    suspend fun history(symbol: String, interval: CandleInterval, days: Int): List<Candle>? {
+        if (token() == null || historyRefused == today()) return null
+        var bars: List<Candle>? = null
+        val problem = attempt {
+            val id = tokens()[symbol] ?: return@attempt
+            val now = Instant.now().atZone(MarketClock.ZONE)
+            val name = when (interval) { CandleInterval.DAY -> "day"; CandleInterval.FIVE_MINUTE -> "5minute"; CandleInterval.MINUTE -> "minute" }
+            val path = "instruments/historical/$id/$name?from=${now.toLocalDate().minusDays(days.toLong())}+00:00:00&to=${now.toLocalDate()}+23:59:59"
+            val json = historyTurn.withLock { delay(HISTORY_GAP_MS); try { get(path) } catch (e: KiteRefused) { historyRefused = today(); throw e } }
+            historyWorked = true
+            val open = interval == CandleInterval.DAY && MarketClock.phase(now.toInstant().toEpochMilli()) == MarketPhase.OPEN
+            bars = Kite.candles(json).filterNot { open && Instant.ofEpochMilli(it.openTimeMillis).atZone(MarketClock.ZONE).toLocalDate() == now.toLocalDate() }
+        }
+        problem?.let { Log.w(TAG, "no history for $symbol: $it") }
+        return bars?.takeIf { it.isNotEmpty() }
     }
 
     /** Adds and updates what Zerodha holds, and removes what an earlier copy added and has since been sold. Typed-in holdings and notes stay. */
@@ -128,7 +234,7 @@ class KiteRepository(
     @Synchronized
     fun goLive() {
         loginState.value = token() != null
-        if (!loginState.value || live?.isActive == true) return
+        if (!loginState.value || streamRefused == today() || live?.isActive == true) return
         live = scope.launch {
             symbols().distinctUntilChanged().debounce(1_000).collectLatest { wanted ->
                 var wait = 2_000L
@@ -137,7 +243,7 @@ class KiteRepository(
                     val byToken = tokens().filterKeys { it in wanted }.entries.take(MAX_STREAMED).associate { (s, t) -> t to s }
                     if (byToken.isNotEmpty()) runCatching { stream(byToken).collect { wait = 2_000L; quotes.accept(it) } }.onFailure { if (it is CancellationException) throw it }
                     streamState.value = false
-                    if (token() == null) return@collectLatest
+                    if (token() == null || streamRefused == today()) return@collectLatest
                     delay(wait)
                     wait = (wait * 2).coerceAtMost(60_000L)
                 }
@@ -168,7 +274,8 @@ class KiteRepository(
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { close() }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                if (response?.code == 403) signedOut()
+                // Refused either because the login ended or because a free key has no live prices; an ordinary request tells which.
+                if (response?.code == 403) launch { attempt { get("user/profile"); streamRefused = today() } }
                 // The address carries the login, so only the kind of failure is logged.
                 Log.w(TAG, "live prices stopped: ${t.javaClass.simpleName} ${response?.code ?: ""}")
                 close()
@@ -197,13 +304,29 @@ class KiteRepository(
         return if (tokenFile.exists()) Kite.tokens(tokenFile.readText()) else emptyMap()
     }
 
-    private fun get(path: String): String = send(Request.Builder().url("$API/$path").header("Authorization", "token $apiKey:${token() ?: throw IOException(LOGIN_AGAIN)}"))
+    private fun signed(path: String) = Request.Builder().url("$API/$path").header("Authorization", "token $apiKey:${token() ?: throw IOException(LOGIN_AGAIN)}")
+
+    private fun get(path: String): String = send(signed(path))
+
+    private fun post(path: String, json: String): String = send(signed(path).post(json.toRequestBody("application/json".toMediaType())))
+
+    /** Signed in, but this key may not use that feature. */
+    private class KiteRefused(message: String) : IOException(message)
 
     private fun send(request: Request.Builder): String = client.newCall(request.header("X-Kite-Version", "3").build()).execute().use { r ->
         val text = r.body.string()
         if (r.isSuccessful) return text
-        if (r.code == 403 && r.request.url.encodedPath != "/session/token") { signedOut(); throw IOException(LOGIN_AGAIN) }
-        throw IOException(runCatching { JSONObject(text).getString("message") }.getOrNull() ?: "Zerodha answered ${r.code}")
+        val error = runCatching { JSONObject(text) }.getOrNull()
+        val message = error?.optString("message")?.ifBlank { null }
+        if (r.code == 403 && r.request.url.encodedPath != "/session/token") {
+            // A free key is refused paid features with the same code as an ended login.
+            if (error?.optString("error_type") == "PermissionException") throw KiteRefused(message ?: "Your Kite plan does not include this")
+            signedOut()
+            throw IOException(LOGIN_AGAIN)
+        }
+        // The login page already accepted the key, so the secret is what does not match.
+        if (message?.contains("checksum", ignoreCase = true) == true) throw IOException(WRONG_SECRET)
+        throw IOException(message ?: "Zerodha answered ${r.code}")
     }
 
     private fun signedOut() {
@@ -236,6 +359,13 @@ class KiteRepository(
         const val TOKEN = "kite_token"
         const val TOKEN_DAY = "kite_token_day"
         const val COPIED = "copied_symbols"
+        const val SEEN_DAY = "seen_trades_day"
+        const val SEEN_TRADES = "seen_trades"
+        const val IMPORTED_AT = "trades_read_at"
+
+        /** Zerodha answers three history requests a second. */
+        const val HISTORY_GAP_MS = 350L
+        const val WRONG_SECRET = "Zerodha says the API secret does not match this API key. Tap “Remove my Kite keys” below, then copy both again from the same app on developers.kite.trade."
         const val LOGIN_AGAIN = "Zerodha signed you out. Log in again."
         const val MAX_STREAMED = 500
         const val WEEK_MS = 7L * 24 * 60 * 60 * 1000
