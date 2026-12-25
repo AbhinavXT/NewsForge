@@ -42,6 +42,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.abhinavxt.newsforge.R
 import com.abhinavxt.newsforge.core.notify.WatchTier
 import com.abhinavxt.newsforge.core.quote.NseSymbolQuotes
+import com.abhinavxt.newsforge.core.quote.SnapshotFreshness
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.rank.MarketPhase
 import com.abhinavxt.newsforge.core.research.BuyStrength
@@ -190,7 +191,10 @@ class HoldingsViewModel(
         val symbol = h.symbol
         val bars = guard { candles.dailyBars(symbol) }.orEmpty()
         val held = quotes.quotes().value[symbol]
-        val snapshot = market.snapshots().value[symbol] ?: if (open || held == null || read) guard { market.symbolQuote(symbol) } else null
+        // A kept quote gone stale is asked for again; were it to fail, the polled quote stands in.
+        val kept = market.snapshots().value[symbol]
+        val snapshot = kept?.takeIf { SnapshotFreshness.usable(it.fetchedAtMillis, clock()) }
+            ?: if (kept != null || open || held == null || read) guard { market.symbolQuote(symbol) } else null
         // The same order as the stock's page, or the two score it differently.
         val quote = snapshot?.let { NseSymbolQuotes.toPayload(it, guard { candles.averageDailyVolume(symbol) }, clock()) } ?: held
         val live = snapshot?.ltp ?: quote?.ltp

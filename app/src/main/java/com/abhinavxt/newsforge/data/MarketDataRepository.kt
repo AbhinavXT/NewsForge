@@ -193,7 +193,7 @@ class MarketDataRepository(
     suspend fun symbolQuote(symbol: String): com.abhinavxt.newsforge.core.quote.SymbolSnapshot? = withContext(Dispatchers.IO) {
         val bytes = get(com.abhinavxt.newsforge.core.quote.NseSymbolQuotes.url(symbol)) ?: return@withContext null
         val snapshot = com.abhinavxt.newsforge.core.quote.NseSymbolQuotes.parse(NseJson.flattenFirst(bytes, "equityResponse"))
-            ?: return@withContext null
+            ?.copy(fetchedAtMillis = clock()) ?: return@withContext null
         snapshotState.value = snapshotState.value + (snapshot.symbol to snapshot)
         snapshot
     }

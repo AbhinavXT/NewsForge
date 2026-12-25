@@ -184,7 +184,8 @@ class StrengthRepository(
     /** One stock's swing score from [bars] and what the phone already holds, with the price it was given at. */
     private suspend fun scoreHeld(symbol: String, bars: List<Candle>, quote: DeskPayload?): Pair<BuyStrength, Double?>? {
         if (bars.size < MIN_SWEEP_BARS) return null
-        val snapshot = market.snapshots().value[symbol]
+        // A quote read at ten in the morning must not be scored as the day's close.
+        val snapshot = market.snapshots().value[symbol]?.takeIf { com.abhinavxt.newsforge.core.quote.SnapshotFreshness.usable(it.fetchedAtMillis, clock()) }
         val technicals = Technicals.from(bars, snapshot?.ltp ?: quote?.ltp)
         val hits = com.abhinavxt.newsforge.core.scan.ScanEngine.run(
             symbol, bars, com.abhinavxt.newsforge.core.scan.ScanRule.BUILT_IN, newerThanMillis = clock() - 5 * DAY_MS,
