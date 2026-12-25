@@ -3,6 +3,8 @@ package com.abhinavxt.newsforge.data
 import android.content.Context
 import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.calendar.ResultHeadlines
+import com.abhinavxt.newsforge.core.filings.InsiderRead
+import com.abhinavxt.newsforge.core.filings.InsiderReads
 import com.abhinavxt.newsforge.core.model.Category
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.quote.EarningsHistory
@@ -64,11 +66,34 @@ class StrengthRepository(
     private val prefs = context.applicationContext.getSharedPreferences("score_ledger", Context.MODE_PRIVATE)
     private val ledgerLock = Mutex()
 
-    /** Fully answered insider reads, with the day each was made. */
-    private val insiderReads = java.util.concurrent.ConcurrentHashMap<String, Pair<String, InsiderBook>>()
+    /** Today's fully answered insider reads. In the cache folder, which is never backed up. */
+    private val keptFile = java.io.File(context.applicationContext.cacheDir, "insider_reads.json")
+    private var keptDay = ""
+    private var kept = emptyMap<String, InsiderRead>()
     private val readTried = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
-    private fun keptInsiders(key: String): InsiderBook? = insiderReads[key]?.takeIf { it.first == ScoreLedger.dayOf(clock()) }?.second
+    @Synchronized
+    private fun todaysReads(): Map<String, InsiderRead> {
+        val today = ScoreLedger.dayOf(clock())
+        if (keptDay != today) {
+            kept = InsiderReads.decode(runCatching { keptFile.readText() }.getOrNull(), today)
+            keptDay = today
+            if (kept.isEmpty()) keptFile.delete()
+        }
+        return kept
+    }
+
+    @Synchronized
+    private fun keep(key: String, read: InsiderRead) {
+        kept = todaysReads() + (key to read)
+        runCatching {
+            val tmp = java.io.File(keptFile.path + ".tmp")
+            tmp.writeText(InsiderReads.encode(keptDay, kept))
+            tmp.renameTo(keptFile)
+        }
+    }
+
+    private fun keptInsiders(key: String): InsiderRead? = todaysReads()[key]
 
     fun hasInsiders(symbol: String): Boolean = keptInsiders(symbol.uppercase()) != null
 
@@ -79,10 +104,13 @@ class StrengthRepository(
         readTried[symbol.uppercase()] = clock()
     }
 
-    private suspend fun readInsiders(key: String): InsiderBook? {
-        val book = guard { extras.insiderBook(listOf(key)) }
-        if (book?.complete == true) insiderReads[key] = ScoreLedger.dayOf(clock()) to book
-        return book?.takeIf { it.complete } ?: keptInsiders(key) ?: book
+    private suspend fun readInsiders(key: String): InsiderRead? {
+        val read = guard { extras.insiderBook(listOf(key)) }?.let { book ->
+            // Only this stock's deals: the list NSE gives is the whole market's.
+            InsiderRead(book.trades, book.sast.filter { it.symbol == key }, book.pledges[key], book.complete)
+        }
+        if (read?.complete == true) keep(key, read)
+        return read?.takeIf { it.complete } ?: keptInsiders(key) ?: read
     }
 
     /** The day's exchange files, fetched at most as often as the repository allows. */
@@ -141,7 +169,7 @@ class StrengthRepository(
             sector = sector?.let { quotes.sectorBreadth().value[it] },
             insiderTrades = insiders?.trades.orEmpty(),
             sast = insiders?.sast.orEmpty(),
-            pledge = insiders?.pledges?.get(key),
+            pledge = insiders?.pledge,
             insidersRead = insiders?.complete == true,
             bulkDeals = derivatives.bulkDeals.filter { it.symbol == key },
             events = eventsJob.await(),

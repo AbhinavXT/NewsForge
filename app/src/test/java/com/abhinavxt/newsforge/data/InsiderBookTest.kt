@@ -22,8 +22,22 @@ class InsiderBookTest {
             .body(body.toResponseBody("application/json".toMediaType())).build()
     }.build()
 
+    @Test fun readingStockAfterStockWarmsTheSessionOnce() = runBlocking {
+        val asked = mutableListOf<String>()
+        val counting = OkHttpClient.Builder().addInterceptor { chain ->
+            synchronized(asked) { asked += chain.request().url.encodedPath }
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body("[]".toResponseBody("application/json".toMediaType())).build()
+        }.build()
+        val repository = MarketExtrasRepository(FeedFetcher(counting))
+        repository.insiderBook(listOf("HAL"))
+        repository.insiderBook(listOf("BEL"))
+        // Two warm-up pages, a filing and a pledge list a stock, and one market-wide takeover list.
+        assertEquals(2 + 2 * 2 + 1, asked.size)
+    }
+
     @Test fun anUnreadableFilingListIsNotAnEmptyOne() = runBlocking {
-        val book = MarketExtrasRepository(FeedFetcher(client)).insiderBook(listOf("BEL", "HAL"))
+        val book = MarketExtrasRepository(FeedFetcher(client), warn = {}).insiderBook(listOf("BEL", "HAL"))
         assertEquals(setOf("BEL"), book.unanswered)
         assertEquals(setOf("BEL"), book.pledgesUnanswered)
         assertEquals(0, book.trades.size)

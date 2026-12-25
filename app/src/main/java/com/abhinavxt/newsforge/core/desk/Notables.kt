@@ -15,6 +15,9 @@ object Notables {
     /** NSE is asked about one stock at a time, so a session's check stops here. */
     const val INSIDER_STOCKS = 30
 
+    /** And one pass over the Portfolio's missing filings stops here. */
+    const val HOLDING_READS = 10
+
     /** [days] is how far back this session must look so a stock waiting its turn misses nothing. */
     data class InsiderBatch(val symbols: List<String>, val nextCursor: Int, val days: Long, val notice: DeskNotice?)
 

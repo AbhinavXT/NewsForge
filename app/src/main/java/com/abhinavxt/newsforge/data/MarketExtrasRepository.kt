@@ -3,6 +3,8 @@ package com.abhinavxt.newsforge.data
 import com.abhinavxt.newsforge.core.funds.FundPages
 import com.abhinavxt.newsforge.core.funds.FundFacts
 import android.util.Log
+import com.abhinavxt.newsforge.core.feed.NseSession
+import com.abhinavxt.newsforge.data.net.NsePrimer
 import com.abhinavxt.newsforge.core.filings.InsiderFiling
 import com.abhinavxt.newsforge.core.filings.InsiderTrade
 import com.abhinavxt.newsforge.core.filings.Insiders
@@ -67,6 +69,7 @@ data class InsiderBook(
  */
 class MarketExtrasRepository(
     private val fetcher: FeedFetcher,
+    private val warn: (String) -> Unit = { Log.w("MarketExtras", it) },
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
 
@@ -283,25 +286,34 @@ class MarketExtrasRepository(
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
+    private val primer = NsePrimer { fetcher.primeNse() }
+
     private suspend fun get(url: String, nse: Boolean, accept: String = JSON): ByteArray? {
         val result = try {
-            if (nse) fetcher.fetch(url = url, validators = null, referer = FeedFetcher.NSE_HOME, prime = true, accept = accept)
-            else fetcher.fetch(url = url, validators = null, accept = accept)
+            if (!nse) fetcher.fetch(url = url, validators = null, accept = accept)
+            // Primed once and again only after a refusal: priming before each request trebles the load.
+            else primer.fetch {
+                val answer = fetcher.fetch(url = url, validators = null, referer = FeedFetcher.NSE_HOME, accept = accept)
+                if (accept == JSON && answer is FetchResult.Success && NseSession.isBlocked(answer.bytes)) {
+                    FetchResult.Failure(NseSession.REJECTED_STATUS, NseSession.REJECTED_MESSAGE)
+                } else {
+                    answer
+                }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "fetch failed: ${url.substringBefore('?')}: ${e.javaClass.simpleName}")
+            warn("fetch failed: ${url.substringBefore('?')}: ${e.javaClass.simpleName}")
             return null
         }
         if (result !is FetchResult.Success) {
-            Log.w(TAG, "${url.substringBefore('?')}: ${(result as? FetchResult.Failure)?.status ?: result.javaClass.simpleName}")
+            warn("${url.substringBefore('?')}: ${(result as? FetchResult.Failure)?.status ?: result.javaClass.simpleName}")
             return null
         }
         return result.bytes
     }
 
     private companion object {
-        const val TAG = "MarketExtras"
         const val NSE_API = "https://www.nseindia.com/api"
         const val MFAPI = "https://api.mfapi.in"
         const val JSON = "application/json, text/xml, */*"

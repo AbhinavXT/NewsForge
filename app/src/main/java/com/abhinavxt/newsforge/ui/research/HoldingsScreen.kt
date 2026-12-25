@@ -37,9 +37,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.abhinavxt.newsforge.R
+import com.abhinavxt.newsforge.core.desk.Notables
+import com.abhinavxt.newsforge.core.research.ReadBudget
 import com.abhinavxt.newsforge.core.notify.WatchTier
 import com.abhinavxt.newsforge.core.quote.NseSymbolQuotes
 import com.abhinavxt.newsforge.core.quote.SnapshotFreshness
@@ -87,6 +90,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -123,6 +130,12 @@ class HoldingsViewModel(
     private val state = MutableStateFlow(HoldingsUiState(alerts = alertPrefs.strengthAlerts))
     val uiState: StateFlow<HoldingsUiState> = state.asStateFlow()
     private var job: Job? = null
+    private val watching = MutableStateFlow(0)
+
+    /** The slow reading runs only while a Portfolio screen is up. */
+    fun shown() = watching.update { it + 1 }
+
+    fun hidden() = watching.update { it - 1 }
 
     init {
         viewModelScope.launch { holdings.holdings.collect { refresh() } }
@@ -160,19 +173,27 @@ class HoldingsViewModel(
             val horizon = state.value.horizon
             val gate = Semaphore(PARALLEL)
             val open = MarketClock.phase(clock()) == MarketPhase.OPEN
+            val started = clock()
             val views = coroutineScope {
-                all.map { h -> async { gate.withPermit { view(h, h.symbol in desk, horizon, open) } } }.awaitAll()
+                all.map { h -> async { gate.withPermit { view(h, h.symbol in desk, horizon, open, started) } } }.awaitAll()
             }.toMutableList()
             show(views)
             record(views, horizon)
             // Then what the quick scores lacked, one stock at a time: NSE refuses bursts.
-            guard { strengths.warm() }
-            for (i in views.indices) {
-                val v = views[i]
-                views[i] = view(all[i], v.fromDesk, horizon, open, read = v.strength?.complete != true && strengths.readDue(v.symbol))
-                show(views)
+            val budget = ReadBudget(Notables.HOLDING_READS)
+            watching.map { it > 0 }.distinctUntilChanged().collectLatest { shown ->
+                if (!shown) return@collectLatest
+                guard { strengths.warm() }
+                for (i in views.indices) {
+                    val v = views[i]
+                    val read = budget.open && v.strength?.complete != true && strengths.readDue(v.symbol)
+                    if (read && budget.used > 0) delay(READ_GAP_MS)
+                    views[i] = view(all[i], v.fromDesk, horizon, open, started, quick = false, read = read)
+                    if (read) budget.spent(answered = strengths.hasInsiders(v.symbol))
+                    show(views)
+                }
+                record(views, horizon)
             }
-            record(views, horizon)
         }
     }
 
@@ -186,15 +207,22 @@ class HoldingsViewModel(
         guard { strengths.record(views.mapNotNull { v -> v.strength?.let { it to v.last } }) }
     }
 
-    /** @param read also fetch what the phone does not hold, as the stock's own page does. */
-    private suspend fun view(h: Holding, fromDesk: Boolean, horizon: Horizon, open: Boolean, read: Boolean = false): HoldingView {
+    /**
+     * @param quick the first scoring, which asks only for a live quote.
+     * @param read also fetch what the phone does not hold, as the stock's own page does.
+     */
+    private suspend fun view(
+        h: Holding, fromDesk: Boolean, horizon: Horizon, open: Boolean, started: Long,
+        quick: Boolean = true, read: Boolean = false,
+    ): HoldingView {
         val symbol = h.symbol
         val bars = guard { candles.dailyBars(symbol) }.orEmpty()
         val held = quotes.quotes().value[symbol]
         // A kept quote gone stale is asked for again; were it to fail, the polled quote stands in.
         val kept = market.snapshots().value[symbol]
-        val snapshot = kept?.takeIf { SnapshotFreshness.usable(it.fetchedAtMillis, clock()) }
-            ?: if (kept != null || open || held == null || read) guard { market.symbolQuote(symbol) } else null
+        // One read for this refresh stays good while the slow reading goes on.
+        val snapshot = kept?.takeIf { it.fetchedAtMillis >= started || SnapshotFreshness.usable(it.fetchedAtMillis, clock()) }
+            ?: if (read || quick && (kept != null || open || held == null)) guard { market.symbolQuote(symbol) } else null
         // The same order as the stock's page, or the two score it differently.
         val quote = snapshot?.let { NseSymbolQuotes.toPayload(it, guard { candles.averageDailyVolume(symbol) }, clock()) } ?: held
         val live = snapshot?.ltp ?: quote?.ltp
@@ -218,6 +246,7 @@ class HoldingsViewModel(
 
     companion object {
         private const val PARALLEL = 3
+        private const val READ_GAP_MS = 1_000L
         private const val FRESH_BAR_MS = 5L * 24 * 60 * 60 * 1000
 
         fun factory(
@@ -247,6 +276,10 @@ fun HoldingsScreen(
 ) {
     var editing by remember { mutableStateOf<Holding?>(null) }
     val undo = rememberUndo()
+    LifecycleStartEffect(vm) {
+        vm.shown()
+        onStopOrDispose { vm.hidden() }
+    }
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
