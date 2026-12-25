@@ -8,6 +8,7 @@ import com.abhinavxt.newsforge.core.desk.DeskReply
 import com.abhinavxt.newsforge.core.desk.NewsAnswers
 import com.abhinavxt.newsforge.core.desk.NewsAnswers.Headline
 import com.abhinavxt.newsforge.core.market.DeliveryHistory
+import com.abhinavxt.newsforge.core.quote.CandleInterval
 import com.abhinavxt.newsforge.core.ta.OrderBlocks
 import com.abhinavxt.newsforge.data.NewsRepository
 import com.abhinavxt.newsforge.data.model.ScoredArticle
@@ -85,6 +86,8 @@ class NewsCommands(private val app: AppContainer) {
 
     private suspend fun orderBlock(line: DeskLine.Run): DeskAnswer {
         val symbol = lookup.symbol(line.args.firstOrNull(), line.command.usage).symbol
+        // As the stock page does: held bars may be some days old.
+        app.candleRepository.request(symbol, CandleInterval.DAY)
         val daily = app.candleRepository.dailyBars(symbol)
         if (daily.size < MIN_BARS) return DeskAnswer("Needs $MIN_BARS daily bars; the phone has ${daily.size} for $symbol.", listOf(symbol))
         val price = lookup.price(symbol)
