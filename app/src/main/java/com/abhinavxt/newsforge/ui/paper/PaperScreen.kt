@@ -144,7 +144,7 @@ fun PaperScreen(app: AppContainer, onOpenSymbol: (String) -> Unit, onBack: () ->
         val from = repo
         val index = trades.indexOf(t)
         from.delete(t.id)
-        undo.offer(if (t.pending) "${t.symbol} order cancelled" else "${t.symbol} trade deleted") { from.putBack(t, index) }
+        undo.offer(if (t.pending && t.open) "${t.symbol} order cancelled" else "${t.symbol} trade deleted") { from.putBack(t, index) }
     }
 
     Scaffold(
@@ -212,7 +212,7 @@ fun PaperScreen(app: AppContainer, onOpenSymbol: (String) -> Unit, onBack: () ->
                     }
                 }
             }
-            val waiting = trades.filter { it.pending }.sortedByDescending { it.openedAtMillis }
+            val waiting = trades.filter { it.pending && it.open }.sortedByDescending { it.openedAtMillis }
             if (waiting.isNotEmpty()) item(key = "waiting-title") { SectionTitle("Waiting orders", count = waiting.size) }
             items(waiting, key = { "w${it.id}" }) { t ->
                 TradeRow(t, prices[t.symbol], onOpen = { onOpenSymbol(t.symbol) }, onEdit = { editing = t.id }, onDelete = { delete(t) }, deleteLabel = "Cancel order")
@@ -368,14 +368,15 @@ private fun TradeRow(
             Column(Modifier.weight(1f)) {
                 Text("${t.symbol} · ${if (t.long) "Long" else "Short"} ${t.quantity} shares", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    (if (t.pending) t.limit?.let { "Limit ${price(it)}" } ?: "At the next open" else "In ${price(t.entry)}") +
+                    (if (t.pending) t.limit?.let { "Limit ${price(it)}" } ?: "Market order" else "In ${price(t.entry)}") +
                         (t.stop?.let { " · stop ${price(it)}" } ?: "") + (t.trail?.let { " trailing ${price(it)}" } ?: "") +
                         (t.target?.let { " · target ${price(it)}" } ?: "") +
                         (if (t.intraday) " · intraday" else "") + (if (t.open && t.sellAfter != null) " · sells at the next open" else "") + (if (t.setup.isNotBlank()) " · ${t.setup}" else ""),
                     style = MaterialTheme.typography.labelSmall, color = Chalk500,
                 )
                 Text(
-                    if (t.pending) "Placed ${at(t.openedAtMillis)}, waiting to fill"
+                    if (t.pending && t.open) "Placed ${at(t.openedAtMillis)}, waiting to fill" + if (t.limit == null) ". Cancelled if not filled in one session" else ""
+                    else if (t.pending) "${t.exitReason} · placed ${at(t.openedAtMillis)}"
                     else if (t.open) "${PaperBook.rupees(t.cost)} invested · opened ${at(t.openedAtMillis)}"
                     else "${t.exitReason ?: "Closed"} at ${price(t.exit ?: 0.0)} · ${at(t.closedAtMillis ?: 0)} · charges ${PaperBook.rupees(t.charges)}",
                     style = MaterialTheme.typography.labelSmall, color = Chalk500,

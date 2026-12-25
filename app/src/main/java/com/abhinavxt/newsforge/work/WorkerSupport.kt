@@ -387,11 +387,11 @@ internal suspend fun checkPaperTrades(container: AppContainer) {
     val strategies = container.strategyPaperRepository
     if (listOf(repo, scans, strategies).all { it.openSymbols().isEmpty() }) return
     val quotes = container.quoteRepository.quotes().value
-    val shares = shareChanges(container, listOf(repo, scans, strategies), quotes)
+    val (shares, unasked) = shareChanges(container, listOf(repo, scans, strategies), quotes)
     // Silent: the scans' and strategies' own trades are a record to read later, not something to act on.
-    scans.advance(quotes, System.currentTimeMillis(), shares)
-    strategies.advance(quotes, System.currentTimeMillis(), shares)
-    for (t in repo.advance(quotes, System.currentTimeMillis(), shares)) {
+    scans.advance(quotes, System.currentTimeMillis(), shares, unasked)
+    strategies.advance(quotes, System.currentTimeMillis(), shares, unasked)
+    for (t in repo.advance(quotes, System.currentTimeMillis(), shares, unasked)) {
         if (t.open) {
             container.notifier.postSetup(
                 key = "paper#${t.id}",
@@ -399,6 +399,10 @@ internal suspend fun checkPaperTrades(container: AppContainer) {
                 title = "Paper: ${t.symbol} order filled at ${com.abhinavxt.newsforge.core.quote.PriceAlerts.rupees(t.entry)}",
                 detail = "${if (t.long) "Long" else "Short"} ${t.quantity} shares",
             )
+            continue
+        }
+        if (t.pending) {
+            container.notifier.postSetup(key = "paper#${t.id}", symbol = t.symbol, title = "Paper: ${t.symbol} order cancelled", detail = t.exitReason.orEmpty())
             continue
         }
         val pnl = t.realised ?: 0.0
@@ -415,12 +419,14 @@ internal suspend fun checkPaperTrades(container: AppContainer) {
 /**
  * Splits and bonuses for the open trades that have reached a new session, a few stocks a pass:
  * see [com.abhinavxt.newsforge.core.plan.PaperBook.readShares]. A stock left out is asked later.
+ * Also returns the stocks with a waiting order that have not been asked yet.
  */
 private suspend fun shareChanges(
     container: AppContainer,
     books: List<com.abhinavxt.newsforge.data.PaperRepository>,
     quotes: Map<String, com.abhinavxt.newsforge.core.desk.DeskPayload>,
-): Map<String, List<Pair<java.time.LocalDate, Double>>> {
+): Pair<Map<String, List<Pair<java.time.LocalDate, Double>>>, Set<String>> {
+    val waiting = books.flatMap { it.book.value.second }.filter { it.open && it.pending && it.limit == null }.mapTo(HashSet()) { it.symbol }
     val due = HashMap<String, Long>()
     val gapped = HashSet<String>()
     for (book in books) {
@@ -430,11 +436,13 @@ private suspend fun shareChanges(
         }
         trades.filter { t -> t.open && quotes[t.symbol]?.let { com.abhinavxt.newsforge.core.plan.PaperBook.gapped(t, it) } == true }.forEach { gapped += it.symbol }
     }
-    return com.abhinavxt.newsforge.core.plan.PaperBook.readShares(due.keys, gapped, shareAskedAt, shareFailedAt, System.currentTimeMillis()) { symbol ->
+    val now = System.currentTimeMillis()
+    val read = com.abhinavxt.newsforge.core.plan.PaperBook.readShares(due.keys, gapped, shareAskedAt, shareFailedAt, now, waiting) { symbol ->
         tolerate(TAG_QUOTES, "share events for $symbol") {
             container.marketExtrasRepository.shareEvents(symbol, java.time.LocalDate.ofEpochDay(due.getValue(symbol) + 1))
         }?.factors
     }
+    return read to com.abhinavxt.newsforge.core.plan.PaperBook.unasked(waiting, read.keys, shareFailedAt, System.currentTimeMillis())
 }
 
 private val shareAskedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()

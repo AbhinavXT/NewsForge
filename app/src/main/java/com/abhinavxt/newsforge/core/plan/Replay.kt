@@ -45,10 +45,10 @@ data class Replay(val symbol: String, val bars: List<Candle>, val start: Int, va
         val waiting = position?.takeIf { it.pending }
         // Its bars are already adjusted for splits and bonuses.
         val none = mapOf(symbol to emptyList<Pair<java.time.LocalDate, Double>>())
-        var after = PaperBook.advance(trades, quotes, stamp, shares = none)
+        var after = PaperBook.advance(trades, quotes, stamp, shares = none, cash = CASH, dayOrders = false)
         if (waiting != null) {
             // Filled at the open, so all of this day's range came after it: check the stop against it too.
-            after = PaperBook.advance(after.map { if (it.id == waiting.id) it.copy(openedAtMillis = waiting.openedAtMillis) else it }, quotes, stamp, shares = none)
+            after = PaperBook.advance(after.map { if (it.id == waiting.id) it.copy(openedAtMillis = waiting.openedAtMillis) else it }, quotes, stamp, shares = none, cash = CASH, dayOrders = false)
                 .map { if (it.id == waiting.id) it.copy(openedAtMillis = bar.openTimeMillis) else it }
         }
         val moved = copy(at = at + 1, trades = after)
