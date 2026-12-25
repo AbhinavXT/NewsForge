@@ -23,7 +23,10 @@ import com.abhinavxt.newsforge.core.rank.MarketPhase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
-import com.abhinavxt.newsforge.core.sync.turn
+import com.abhinavxt.newsforge.core.sync.TickLimits
+import com.abhinavxt.newsforge.core.sync.TickSteps
+import com.abhinavxt.newsforge.core.sync.tick
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import com.abhinavxt.newsforge.data.model.SyncReport
@@ -60,29 +63,36 @@ private val tickTurn = Mutex()
  * Given up after [TICK_LIMIT_MS], so a string of slow NSE calls cannot hold the lock until
  * WorkManager stops the sync with its own alerts unsent.
  *
- * @return the refresh's report, or null when it failed or ran out of time.
+ * @return the refresh's report, or null when it failed or never got to run.
  */
-internal suspend fun runWatchTick(container: AppContainer): SyncReport? = tickTurn.turn(TICK_LIMIT_MS) {
-    // Exposure first. The tiers decide who gets alerted and how loudly, so positions
-    // read after the refresh would judge this poll's headlines against the previous
-    // ones. They are read at most every quarter hour (sooner after a failure), so
-    // something just opened or closed can take that long to count.
-    tolerate(TAG_TICK, "login reminder") { remindZerodhaLogin(container) }
-    syncPositions(container)
-    warmCandles(container)
-    scanFollowedBoard(container)
-    val report = tolerate(TAG_TICK, "refresh") { container.repository.refresh() }
-    syncQuotes(container)
-    tolerate(TAG_TICK, "alerts") { postStoryAlerts(container) }
-    tolerate(TAG_TICK, "pre-open") { checkPreOpen(container) }
-    tolerate(TAG_TICK, "set-ups") { postLiveSetups(container) }
-    report
-}
+internal suspend fun runWatchTick(container: AppContainer): SyncReport? = tickTurn.tick(
+    TickLimits(TICK_LIMIT_MS, BOARD_LIMIT_MS, WARM_LIMIT_MS),
+    TickSteps(
+        before = {
+            // Exposure first. The tiers decide who gets alerted and how loudly, so positions
+            // read after the refresh would judge this poll's headlines against the previous
+            // ones. They are read at most every quarter hour (sooner after a failure), so
+            // something just opened or closed can take that long to count.
+            tolerate(TAG_TICK, "login reminder") { remindZerodhaLogin(container) }
+            syncPositions(container)
+        },
+        refresh = { tolerate(TAG_TICK, "refresh") { container.repository.refresh() } },
+        stories = { tolerate(TAG_TICK, "alerts") { postStoryAlerts(container) } },
+        preOpen = { tolerate(TAG_TICK, "pre-open") { checkPreOpen(container) } },
+        quotes = { syncQuotes(container) },
+        board = { scanFollowedBoard(container) },
+        setUps = { tolerate(TAG_TICK, "set-ups") { postLiveSetups(container) } },
+        warmUp = { warmCandles(container) },
+    ),
+)
 
 private const val TAG_TICK = "Tick"
 
 /** Half of the ten minutes WorkManager gives ordinary work. */
 private const val TICK_LIMIT_MS = 5L * 60 * 1000
+private const val BOARD_LIMIT_MS = 90_000L
+private const val WARM_LIMIT_MS = 60_000L
+private const val FOLLOWED_WARM_LIMIT_MS = 30_000L
 
 /** Brings exposure up to date from the broker, so this pass's alerts are judged against it. */
 internal suspend fun syncPositions(container: AppContainer) {
@@ -838,6 +848,8 @@ internal suspend fun postLiveSetups(container: AppContainer) {
         trading.lastLiveScanAt = now
         val rules = digestRules(container.scanPreferences.current())
         val quotes = container.quoteRepository.quotes().value
+        // These scans read only what is stored, and the tick's warm-up comes after them.
+        withTimeoutOrNull(FOLLOWED_WARM_LIMIT_MS) { tolerate(TAG_TICK, "followed bars") { container.candleRepository.warm(followed.toList()) } }
         val series = container.candleRepository.dailySeries(followed).first()
         val tracked = ArrayList<com.abhinavxt.newsforge.core.scan.TrackedSignal>()
         val facts = container.factsRepository.of(rules, series)
