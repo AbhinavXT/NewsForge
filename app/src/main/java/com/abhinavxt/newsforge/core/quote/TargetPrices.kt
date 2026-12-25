@@ -13,6 +13,9 @@ data class BrokerTarget(
     val price: Double,
     val publishedAt: Long,
     val source: String,
+    /** The headline it was read from, for the reader to judge. */
+    val title: String = "",
+    val link: String = "",
 )
 
 /** What several brokers think, taken together. */
@@ -22,6 +25,8 @@ data class TargetConsensus(
     val median: Double,
     val count: Int,
     val newestAt: Long,
+    /** What the figures above were worked out from, newest first. */
+    val notes: List<BrokerTarget> = emptyList(),
 )
 
 object TargetPrices {
@@ -37,6 +42,9 @@ object TargetPrices {
 
     /** How long a target counts for. Older than this and it is describing a different company. */
     const val MAX_AGE_MS = 120L * 24 * 60 * 60 * 1000
+
+    /** The same figure this close together is one note reported by several papers. */
+    private const val SAME_NOTE_MS = 7L * 24 * 60 * 60 * 1000
 
     /**
      * A figure a target could plausibly be, in rupees.
@@ -76,7 +84,11 @@ object TargetPrices {
     /** Units that turn a share price into something else entirely. */
     private val SCALE = Regex("^\\s*(crore|cr\\b|lakh|billion|bn\\b|million|mn\\b)", RegexOption.IGNORE_CASE)
 
+    /** "Share Price Target 2030": a website's guess years out, not a broker's call. */
+    private val YEARS_OUT = Regex("(?:targets?|prediction|forecast)\\s+(?:(?:for|by|in|to)\\s+)?20[2-9][0-9]\\b(?!\\.)", RegexOption.IGNORE_CASE)
+
     fun parse(text: String): Double? {
+        if (YEARS_OUT.containsMatchIn(text)) return null
         for (regex in listOf(TARGET, TRAILING)) {
             val match = regex.find(text) ?: continue
             // A unit immediately after the figure means it was never a share price.
@@ -97,7 +109,8 @@ object TargetPrices {
      *   of it.
      */
     fun consensus(notes: List<BrokerTarget>, nowMillis: Long): TargetConsensus? {
-        val fresh = notes.filter { nowMillis - it.publishedAt <= MAX_AGE_MS }
+        val fresh = notes.filter { nowMillis - it.publishedAt <= MAX_AGE_MS }.sortedByDescending { it.publishedAt }
+            .fold(emptyList<BrokerTarget>()) { kept, n -> if (kept.any { it.price == n.price && it.publishedAt - n.publishedAt <= SAME_NOTE_MS }) kept else kept + n }
         if (fresh.size < MIN_NOTES) return null
         val prices = fresh.map { it.price }.sorted()
         val middle = prices.size / 2
@@ -111,6 +124,7 @@ object TargetPrices {
             },
             count = fresh.size,
             newestAt = fresh.maxOf { it.publishedAt },
+            notes = fresh,
         )
     }
 }

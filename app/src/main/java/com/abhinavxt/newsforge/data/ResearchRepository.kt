@@ -7,6 +7,8 @@ import com.abhinavxt.newsforge.core.research.Fundamentals
 import com.abhinavxt.newsforge.core.links.Industries
 import com.abhinavxt.newsforge.core.links.Industry
 import com.abhinavxt.newsforge.core.links.Listed
+import com.abhinavxt.newsforge.core.quote.BrokerTarget
+import com.abhinavxt.newsforge.core.quote.TargetPrices
 import com.abhinavxt.newsforge.core.research.ScreenerParser
 import com.abhinavxt.newsforge.data.net.FeedFetcher
 import com.abhinavxt.newsforge.data.net.FetchResult
@@ -122,6 +124,20 @@ class ResearchRepository(
         stories
     }
 
+    /**
+     * Broker targets on [symbol] in the last four months' headlines, beyond the feeds the app reads.
+     *
+     * @param about the companies a headline names. One naming any other is left out: its figure may be the other's.
+     */
+    suspend fun brokerTargets(symbol: String, name: String?, about: (String) -> List<String>): List<BrokerTarget> {
+        val key = symbol.trim().uppercase()
+        val company = name?.let(::shortName)?.takeIf { it.isNotBlank() } ?: key
+        return searchNews("\"$company\" (\"target price\" OR \"price target\") when:120d", MAX_TARGET_STORIES).mapNotNull { story ->
+            val price = TargetPrices.parse(story.title)?.takeIf { about(story.title) == listOf(key) } ?: return@mapNotNull null
+            story.publishedAtMillis?.let { BrokerTarget(price, it, story.source.orEmpty(), story.title, story.link) }
+        }
+    }
+
     /** Every industry Screener sorts companies into. */
     suspend fun industries(): List<Industry> = withContext(Dispatchers.IO) { marketPage("market", Industries.URL)?.let(Industries::parse).orEmpty() }
 
@@ -217,6 +233,7 @@ class ResearchRepository(
         const val NEWS_MAX_AGE_MS = 20L * 60 * 1000
         const val SCREENER_GAP_MS = 1_500L
         const val MAX_STORIES = 15
+        const val MAX_TARGET_STORIES = 60
 
         /** "State Bank of India Ltd." → "State Bank of India", which is how papers write it. */
         internal fun shortName(name: String): String =

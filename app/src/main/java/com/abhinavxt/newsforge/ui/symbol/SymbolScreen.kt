@@ -5,6 +5,11 @@
 
 package com.abhinavxt.newsforge.ui.symbol
 
+import com.abhinavxt.newsforge.ui.util.Links
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.clickable
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.key
@@ -664,8 +669,12 @@ private fun RangeChips(selected: ChartRange, onSetRange: (ChartRange) -> Unit) {
  * Placed under the 52-week bar on purpose: one says where the price has been, the other
  * where somebody is paid to say it is going, and reading them together is the point.
  */
+private val NOTE_DAY = java.time.format.DateTimeFormatter.ofPattern("d MMM", java.util.Locale.US).withZone(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE)
+
 @Composable
 private fun TargetStrip(consensus: TargetConsensus, last: Double?) {
+    val context = LocalContext.current
+    var open by rememberSaveable { mutableStateOf(false) }
     val gap = last?.takeIf { it > 0 }?.let { (consensus.median - it) / it * 100.0 }
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -703,6 +712,17 @@ private fun TargetStrip(consensus: TargetConsensus, last: Double?) {
             style = MaterialTheme.typography.labelSmall,
             color = Chalk500,
         )
+        TextButton(onClick = { open = !open }) { Text(if (open) "Hide the notes" else "See the notes") }
+        if (open) for (note in consensus.notes) {
+            Column(Modifier.fillMaxWidth().clickable(role = Role.Button, enabled = note.link.isNotEmpty()) { Links.open(context, note.link) }.padding(vertical = 8.dp)) {
+                Text(
+                    formatPrice(note.price) + (last?.takeIf { it > 0 }?.let { String.format(java.util.Locale.US, " (%+.0f%% from now)", (note.price - it) / it * 100) } ?: "") +
+                        " · ${NOTE_DAY.format(java.time.Instant.ofEpochMilli(note.publishedAt))} · ${note.source}",
+                    style = MaterialTheme.typography.labelMedium,
+                )
+                Text(note.title, style = MaterialTheme.typography.bodySmall, color = Chalk500)
+            }
+        }
     }
 }
 
