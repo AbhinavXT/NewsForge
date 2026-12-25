@@ -1,0 +1,97 @@
+package com.abhinavxt.newsforge.core.desk
+
+import com.abhinavxt.newsforge.core.quote.Candle
+import com.abhinavxt.newsforge.core.strategy.Batch
+import com.abhinavxt.newsforge.core.strategy.Exits
+import com.abhinavxt.newsforge.core.strategy.Heatmap
+import com.abhinavxt.newsforge.core.strategy.MonteCarlo
+import com.abhinavxt.newsforge.core.strategy.Strategy
+import com.abhinavxt.newsforge.core.strategy.WalkForward
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.sin
+
+class TestAnswersTest {
+
+    private val bars = List(496) {
+        val c = 100 + 12 * sin(it / 9.0) + it * 0.05
+        Candle(1_700_000_000_000L + it * 86_400_000L, c, c + 1, c - 1, c, 1000.0)
+    }
+
+    private fun args(line: String) = line.split(' ')
+    private fun ask(line: String, command: DeskCommand = DeskCommand.WF) = TestAnswers.ask(args(line), command)
+
+    @Test
+    fun `strategies, stocks and settings are told apart`() {
+        assertEquals(Strategy.SMA_CROSS, ask("sma cross").strategy)
+        assertEquals(Strategy.SMA_CROSS, ask("sma_cross").strategy)
+        assertEquals(Strategy.PULLBACK, ask("pullback").strategy)
+        assertEquals(Strategy.ST_ADX, ask("supertrend + adx").strategy)
+        assertEquals(Strategy.SUPERTREND, ask("supertrend").strategy)
+        assertEquals(listOf(10.0, 30.0), ask("sma cross fast=10 slow=30").params)
+        assertEquals(20.0, ask("rsi dip buy_below=20").params[1], 0.0)
+        for (bad in listOf("macd", "nothing", "sma cross speed=1", "sma cross fast=1.5", "sma cross fast=90", "sma cross fast=5,10")) {
+            assertThrows(bad, DeskProblem::class.java) { ask(bad) }
+        }
+        val batch = TestAnswers.batchAsk(args("supertrend BEL HAL"))
+        assertEquals(Strategy.SUPERTREND, batch.rule.strategy)
+        assertEquals(listOf("BEL", "HAL"), batch.stocks)
+        assertEquals(listOf("held"), TestAnswers.batchAsk(args("ema cross Held fast=9")).stocks)
+        assertThrows(DeskProblem::class.java) { TestAnswers.batchAsk(args("supertrend held BEL")) }
+        assertThrows(DeskProblem::class.java) { TestAnswers.batchAsk(emptyList()) }
+    }
+
+    @Test
+    fun `heatmap settings can be several values, and need two settings`() {
+        val h = ask("sma cross fast=10:30:10 slow=60", DeskCommand.HEATMAP)
+        assertEquals(listOf(listOf(10.0, 20.0, 30.0), null), h.axes)
+        assertEquals(listOf(20.0, 60.0), h.params)
+        assertThrows(DeskProblem::class.java) { ask("momentum", DeskCommand.HEATMAP) }
+    }
+
+    @Test
+    fun `batch leads with the middle stock and says what was skipped`() {
+        val rule = ask("sma cross fast=5 slow=20")
+        val series = (1..7).associate { "S$it" to bars.drop(it) } + ("GONE" to emptyList())
+        val result = Batch.run(series, Exits(), { rule.strategy.positions(it, rule.params) })
+        val text = TestAnswers.batch(rule.title, "followed", result, leftOut = 0).text
+        val lines = text.lines()
+        assertEquals("SMA cross (5, 20) on 7 followed stocks", lines[0])
+        assertTrue(lines[1], lines[1].startsWith("Middle stock ") && "Made money on" in lines[1])
+        assertTrue(text, "and 2 more" in lines)
+        assertTrue(text, "Skipped 1, no price history: GONE." in lines)
+    }
+
+    @Test
+    fun `too little to go on gives a reason`() {
+        val rule = ask("sma cross")
+        assertTrue("needs 310" in TestAnswers.walk("BEL", rule, 200, null).text)
+        assertTrue("made no trade" in TestAnswers.walk("BEL", rule, 400, null).text)
+        assertTrue("needs ${MonteCarlo.MIN_TRADES}" in TestAnswers.shuffled("BEL", rule, bars, 1, null).text)
+        assertTrue("could be read" in TestAnswers.shortHistory("BEL", 0)!!.text)
+        val none = Batch.run(mapOf("A" to emptyList()), Exits(), { BooleanArray(it.size) })
+        assertTrue("could be tested" in TestAnswers.batch(rule.title, "held", none, 0).text)
+    }
+
+    @Test
+    fun `answers from a run`() {
+        val rule = ask("sma cross fast=5 slow=20")
+        val walk = TestAnswers.walk("BEL", rule, bars.size, WalkForward.run(bars, rule.strategy, rule.params, Exits())).text
+        assertTrue(walk, walk.startsWith("BEL, SMA cross: 4 windows"))
+        assertTrue(walk, "trained" in walk && "unseen" in walk)
+
+        val heat = Heatmap.run(bars, rule.strategy, rule.params, Exits())!!
+        val lines = TestAnswers.heatmap("BEL", rule, bars, heat).text.lines()
+        assertTrue(lines[1], lines[1].startsWith("Yours (5, 20): "))
+        val grid = lines.drop(3).dropLast(1)
+        assertEquals(heat.ys.size + 1, grid.size)
+        // Narrow enough for a phone in the monospaced face the Desk uses for it.
+        assertTrue(grid.joinToString("\n"), grid.all { it.length <= 40 })
+        assertEquals(1, grid.sumOf { row -> row.count { it == '*' } })
+
+        val mc = TestAnswers.shuffled("BEL", rule, bars, 12, MonteCarlo.run(List(8) { 5.0 } + List(4) { -6.0 })).text
+        assertTrue(mc, "Bad case, 1 in 20: a fall of " in mc && "Chance of ending with a loss" in mc)
+    }
+}

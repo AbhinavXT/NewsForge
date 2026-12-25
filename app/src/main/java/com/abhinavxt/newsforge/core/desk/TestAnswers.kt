@@ -1,0 +1,190 @@
+package com.abhinavxt.newsforge.core.desk
+
+import com.abhinavxt.newsforge.core.quote.Candle
+import com.abhinavxt.newsforge.core.rank.MarketClock
+import com.abhinavxt.newsforge.core.strategy.Batch
+import com.abhinavxt.newsforge.core.strategy.Heatmap
+import com.abhinavxt.newsforge.core.strategy.MonteCarlo
+import com.abhinavxt.newsforge.core.strategy.Param
+import com.abhinavxt.newsforge.core.strategy.Strategy
+import com.abhinavxt.newsforge.core.strategy.WalkForward
+import java.time.Instant
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+/** What the strategy tests are asked, read from the words, and what they answer. */
+object TestAnswers {
+
+    /** [axes] are the values a heatmap tries for its two settings; null for the usual spread. */
+    data class Ask(val strategy: Strategy, val params: List<Double>, val axes: List<List<Double>?> = listOf(null, null)) {
+        val title: String get() = strategy.title(params)
+    }
+
+    /** [stocks] is "followed", "held", tickers as typed, or nothing. */
+    data class BatchAsk(val rule: Ask, val stocks: List<String>)
+
+    private const val SHOWN = 5
+    private val DAY = DateTimeFormatter.ofPattern("d MMM yy", Locale.ENGLISH).withZone(MarketClock.ZONE)
+
+    // ---- Reading what was typed ---------------------------------------------------------
+
+    fun batchAsk(args: List<String>): BatchAsk {
+        val (set, words) = args.partition { it.indexOf('=') > 0 }
+        // The longest run of words that names a strategy; what follows are the stocks.
+        val used = (words.size downTo 1).firstOrNull { found(words.take(it)) != null } ?: throw DeskProblem(noStrategy(DeskCommand.BATCH))
+        val stocks = words.drop(used).map { if (it.lowercase(Locale.ROOT) in setOf("followed", "held")) it.lowercase(Locale.ROOT) else it }
+        if (stocks.size > 1 && stocks.any { it == "followed" || it == "held" }) {
+            throw DeskProblem("Say `followed`, `held` or the stocks, not a mix. ${DeskCommand.BATCH.usage}")
+        }
+        return BatchAsk(withSettings(found(words.take(used))!!, set, DeskCommand.BATCH), stocks)
+    }
+
+    /** The words after the stock. */
+    fun ask(args: List<String>, command: DeskCommand): Ask {
+        val (set, words) = args.partition { it.indexOf('=') > 0 }
+        val strategy = found(words) ?: throw DeskProblem(noStrategy(command))
+        if (command == DeskCommand.HEATMAP && strategy.params.size < 2) {
+            throw DeskProblem("${strategy.label} has one setting, and a heatmap needs two.")
+        }
+        return withSettings(strategy, set, command)
+    }
+
+    private fun plain(text: String) = text.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() }
+
+    /** By its name or label, or for one word the only strategy that starts with it. */
+    private fun found(words: List<String>): Strategy? {
+        val asked = plain(words.joinToString(""))
+        if (asked.isEmpty()) return null
+        fun names(s: Strategy) = listOf(plain(s.name), plain(s.label))
+        return Strategy.entries.firstOrNull { asked in names(it) }
+            ?: Strategy.entries.singleOrNull { s -> words.size == 1 && names(s).any { it.startsWith(asked) } }
+    }
+
+    private fun noStrategy(command: DeskCommand) =
+        "Which strategy? ${command.usage}\nStrategies: ${Strategy.entries.joinToString(", ") { it.label.lowercase(Locale.ROOT) }}."
+
+    private fun withSettings(strategy: Strategy, set: List<String>, command: DeskCommand): Ask {
+        val params = strategy.defaults.toMutableList()
+        val axes = mutableListOf<List<Double>?>(null, null)
+        for (word in set) {
+            val key = word.substringBefore('=')
+            val typed = word.substringAfter('=')
+            val i = strategy.params.indexOfFirst { plain(it.name) == plain(key) }
+            if (i < 0) throw DeskProblem("${strategy.label} has no setting \"$key\". It takes ${strategy.params.joinToString(", ") { key(it) }}.")
+            val p = strategy.params[i]
+            if (command == DeskCommand.HEATMAP && (',' in typed || ':' in typed)) {
+                if (i > 1) throw DeskProblem("Only ${key(strategy.params[0])} and ${key(strategy.params[1])} can take several values.")
+                axes[i] = Heatmap.values(typed, p)
+                    ?: throw DeskProblem("$word: give 2 to ${Heatmap.MAX_SIDE} values, as 5,10,20 or 5:20:5.")
+            } else {
+                params[i] = deskNumber(typed)?.takeIf { !p.whole || it % 1.0 == 0.0 } ?: throw DeskProblem("$word is not a value for ${p.name}.")
+            }
+        }
+        strategy.problem(params)?.let { throw DeskProblem("$it.") }
+        return Ask(strategy, params, axes)
+    }
+
+    /** A setting as it is typed: "Buy below" is `buy_below`. */
+    private fun key(p: Param) = p.name.lowercase(Locale.ROOT).replace(' ', '_').replace('-', '_')
+
+    // ---- Answers ------------------------------------------------------------------------
+
+    private fun pct(v: Double, digits: Int = 1) = "%+.${digits}f%%".format(Locale.US, v)
+    private fun whole(v: Double) = "%.0f%%".format(Locale.US, v)
+    private fun two(v: Double) = "%.2f".format(Locale.US, v)
+    private fun number(v: Double) = if (v % 1.0 == 0.0) v.toInt().toString() else v.toString()
+    private fun day(millis: Long) = DAY.format(Instant.ofEpochMilli(millis))
+    private fun span(bars: List<Candle>) = "${day(bars.first().openTimeMillis)} to ${day(bars.last().openTimeMillis)}"
+    private fun trades(n: Int) = if (n == 1) "1 trade" else "$n trades"
+    private const val COSTS = "Bought and sold at the next open, after charges."
+
+    fun shortHistory(symbol: String, bars: Int): DeskAnswer? = when {
+        bars >= Batch.MIN_BARS -> null
+        bars == 0 -> DeskAnswer("No price history for $symbol could be read.", listOf(symbol))
+        else -> DeskAnswer("$symbol has only $bars days of history; a test needs ${Batch.MIN_BARS}.", listOf(symbol))
+    }
+
+    fun batch(title: String, universe: String, b: Batch, leftOut: Int): DeskAnswer {
+        val skipped = b.skipped.map { (why, who) -> "Skipped ${who.size}, $why: ${some(who)}." } +
+            listOfNotNull("$leftOut more were left out: one run takes 100.".takeIf { leftOut > 0 })
+        if (b.scoredCount == 0) {
+            val none = if (b.rows.isEmpty()) "None of these stocks could be tested." else b.verdict
+            return DeskAnswer((listOf("$title on $universe stocks: $none") + skipped).joinToString("\n"), b.skipped.values.flatten())
+        }
+        val ranked = b.rows.take(SHOWN).map { r ->
+            val each = r.stats.expectancyPercent?.let { "${pct(it, 2)} a trade, ${trades(r.stats.trades)}" } ?: "no completed trade"
+            "${r.symbol}: $each, ${pct(r.stats.totalPercent)} in all"
+        }
+        val lines = listOf(
+            "$title on ${b.rows.size} $universe stocks",
+            "Middle stock ${pct(b.medianExpectancy!!, 2)} a trade. Made money on ${b.profitable} of ${b.scoredCount} (${whole(b.profitablePercent!!)}).",
+            b.verdict,
+            "Middle total ${pct(b.medianTotal!!)}; beat holding on ${b.beatHolding} of ${b.rows.size}.",
+        ) + ranked +
+            listOfNotNull("and ${b.rows.size - SHOWN} more".takeIf { b.rows.size > SHOWN }) +
+            listOfNotNull("${b.rows.size - b.scoredCount} completed no trade and are not counted.".takeIf { b.rows.size > b.scoredCount }) +
+            b.notes + skipped + "Up to two years each. $COSTS"
+        return DeskAnswer(lines.joinToString("\n"), b.rows.take(SHOWN).map { it.symbol } + b.skipped.values.flatten())
+    }
+
+    private fun some(who: List<String>) =
+        who.take(SHOWN).joinToString(", ") + if (who.size > SHOWN) " and ${who.size - SHOWN} more" else ""
+
+    fun walk(symbol: String, ask: Ask, bars: Int, w: WalkForward?): DeskAnswer {
+        fun say(text: String) = DeskAnswer(text, listOf(symbol))
+        val needed = WalkForward.TRAIN + WalkForward.TEST
+        if (w == null) {
+            return say(
+                if (bars < needed) "Walk-forward needs $needed days of $symbol; the phone could get $bars."
+                else "${ask.title} made no trade on $symbol in any training window, so there is nothing to carry forward.",
+            )
+        }
+        val trained = w.trained ?: return say("${ask.strategy.label} on $symbol: ${w.verdict}")
+        val lines = listOf(
+            "$symbol, ${ask.strategy.label}: ${w.windows.size} windows of ${WalkForward.TEST} days",
+            w.verdict,
+            "Return for the bumps (Sharpe): ${two(trained)} trained, ${two(w.tested!!)} unseen.",
+            "Unseen bars made ${pct(w.stats.totalPercent)} against ${pct(w.holdPercent)} holding; ${whole(w.positivePercent!!)} of windows were positive.",
+            w.stability,
+        ) + w.windows.takeLast(SHOWN).map { x ->
+            "${day(x.fromMillis)}: ${x.params.take(2).joinToString("/", transform = ::number)} made ${pct(x.testedPercent)}"
+        } + COSTS
+        return say(lines.joinToString("\n"))
+    }
+
+    /** Cells are five characters, so that the usual seven across fit a phone. */
+    fun heatmap(symbol: String, ask: Ask, bars: List<Candle>, h: Heatmap): DeskAnswer {
+        fun say(text: String) = DeskAnswer(text, listOf(symbol))
+        val head = "$symbol, ${ask.strategy.label}, ${span(bars)}"
+        if (h.cells.maxOf { it.trades } < MonteCarlo.MIN_TRADES) return say("$head\n${h.verdict}")
+        val x = ask.params[0]
+        val y = ask.params[1]
+        val width = maxOf(3, h.ys.maxOf { number(it).length })
+        val grid = listOf(" ".repeat(width) + h.xs.joinToString("") { number(it).padStart(4) + " " }) + h.ys.map { down ->
+            number(down).padStart(width) + h.xs.joinToString("") { across ->
+                val cell = h.at(across, down)!!
+                (cell.score?.let { "%.1f".format(Locale.US, it) } ?: "-").padStart(4) + if (across == x && down == y) "*" else " "
+            }
+        }.map { it.trimEnd() }
+        val lines = listOf(head, "Yours (${number(x)}, ${number(y)}): ${h.chosen(x, y)}", "Whole grid: ${h.verdict}") + grid +
+            "Across ${h.xName}, down ${h.yName}; * is yours. Each figure is Sharpe."
+        return say(lines.joinToString("\n"))
+    }
+
+    fun shuffled(symbol: String, ask: Ask, bars: List<Candle>, closed: Int, m: MonteCarlo?): DeskAnswer {
+        val head = "$symbol, ${ask.title}, ${span(bars)}"
+        if (m == null) {
+            return DeskAnswer("$head\nOnly ${trades(closed)} closed; reshuffling needs ${MonteCarlo.MIN_TRADES} to mean anything.", listOf(symbol))
+        }
+        val lines = listOf(
+            head,
+            "Bad case, 1 in 20: a fall of ${whole(-m.badDrawdown)} from a high.",
+            "Usual fall ${whole(-m.medianDrawdown)}; what happened ${whole(-m.actualDrawdown)}.",
+            "Redrawn $closed trades: 1 in 20 ends below ${pct(m.lowReturn)}, the middle ${pct(m.medianReturn)}, 1 in 20 above ${pct(m.highReturn)}.",
+            "Chance of ending with a loss: ${whole(m.lossChancePercent)}.",
+            m.verdict,
+            "2,000 reshuffles. $COSTS",
+        )
+        return DeskAnswer(lines.joinToString("\n"), listOf(symbol))
+    }
+}

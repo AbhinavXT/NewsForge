@@ -62,6 +62,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.abhinavxt.newsforge.core.desk.DeskCommand
+import com.abhinavxt.newsforge.core.desk.DeskCommands
+import com.abhinavxt.newsforge.core.desk.DeskLine
 import com.abhinavxt.newsforge.core.desk.DeskMessage
 import com.abhinavxt.newsforge.ui.theme.Chalk500
 import com.abhinavxt.newsforge.ui.util.RelativeTime
@@ -160,7 +163,7 @@ private fun RunningRow(job: DeskJob, onCancel: (String) -> Unit) {
     ) {
         Column(Modifier.weight(1f)) {
             Text(job.line, style = MaterialTheme.typography.bodySmall, fontFamily = Mono, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("Working…", style = MaterialTheme.typography.labelSmall, color = Chalk500)
+            Text(job.progress ?: "Working…", style = MaterialTheme.typography.labelSmall, color = Chalk500)
         }
         if (!job.changing) {
             TextButton(
@@ -170,6 +173,8 @@ private fun RunningRow(job: DeskJob, onCancel: (String) -> Unit) {
         }
     }
 }
+
+private fun isGrid(line: String?) = (line?.let(DeskCommands::parse) as? DeskLine.Run)?.command == DeskCommand.HEATMAP
 
 /** One row of the log, as a card. */
 @Composable
@@ -209,7 +214,8 @@ private fun MessageRow(
                     addLink(LinkAnnotation.Clickable(span.symbol, link) { onOpenSymbol(span.symbol) }, span.start, span.end)
                 }
             },
-            style = MaterialTheme.typography.bodySmall,
+            // A grid only lines up with every character the same width.
+            style = MaterialTheme.typography.bodySmall.let { if (isGrid(message.title)) it.copy(fontFamily = Mono, fontSize = 11.sp) else it },
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 4.dp),
         )

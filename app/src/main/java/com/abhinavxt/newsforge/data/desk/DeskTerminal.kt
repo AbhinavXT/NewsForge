@@ -26,10 +26,17 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 
 typealias DeskHandler = suspend (DeskLine.Run) -> DeskReply
 
-data class DeskJob(val key: String, val line: String, val changing: Boolean)
+data class DeskJob(val key: String, val line: String, val changing: Boolean, val progress: String? = null)
+
+/** In a handler's context, for a long command to say how far it has got. */
+class DeskProgress(val report: (String) -> Unit) : AbstractCoroutineContextElement(DeskProgress) {
+    companion object Key : CoroutineContext.Key<DeskProgress>
+}
 
 /** Answers what is typed on the Desk tab, outliving the screen it was typed on. */
 class DeskTerminal(
@@ -122,7 +129,8 @@ class DeskTerminal(
         }
         val handler = handlers()[command] ?: return DeskAnswer(DeskCommands.notReady(command))
         val millis = limit(command)
-        val reply = withTimeoutOrNull(millis) { handler(line) }
+        val progress = DeskProgress { text -> jobs.update { list -> list.map { if (it.key == key) it.copy(progress = text) else it } } }
+        val reply = withTimeoutOrNull(millis) { withContext(progress) { handler(line) } }
             ?: return DeskAnswer("`${command.word}`: no answer after ${span(millis)}, so it was stopped. Nothing was changed.")
         return when (reply) {
             is DeskReply.Say -> reply.answer

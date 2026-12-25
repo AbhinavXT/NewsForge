@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
@@ -83,6 +84,22 @@ class DeskTerminalTest {
         handlers[DeskCommand.FOLLOW] = { delay(60_000); DeskReply.Change { made = true; DeskAnswer("done") } }
         assertEquals("`follow`: no answer after 1 seconds, so it was stopped. Nothing was changed.", ask("follow BEL"))
         assertFalse(made)
+    }
+
+    @Test
+    fun `a long command says how far it has got`() = runBlocking {
+        val reported = CompletableDeferred<Unit>()
+        handlers[DeskCommand.BATCH] = {
+            currentCoroutineContext()[DeskProgress]!!.report("Testing: 1 of 2")
+            reported.complete(Unit)
+            delay(60_000)
+            DeskReply.Say(DeskAnswer("done"))
+        }
+        terminal.send("batch supertrend")
+        reported.await()
+        assertEquals("Testing: 1 of 2", terminal.running.value.single().progress)
+        terminal.cancel(terminal.running.value.single().key)
+        settle()
     }
 
     @Test

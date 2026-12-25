@@ -30,6 +30,7 @@ import com.abhinavxt.newsforge.data.desk.MarketCommands
 import com.abhinavxt.newsforge.data.desk.NewsCommands
 import com.abhinavxt.newsforge.data.desk.ScanCommands
 import com.abhinavxt.newsforge.data.desk.StockCommands
+import com.abhinavxt.newsforge.data.desk.TestCommands
 import com.abhinavxt.newsforge.data.desk.TradeCommands
 import com.abhinavxt.newsforge.data.net.FeedFetcher
 import com.abhinavxt.newsforge.data.tag.InstrumentRepository
@@ -326,7 +327,7 @@ class AppContainer(context: Context) {
     private val deskHandlers by lazy {
         StockCommands(this).handlers + CompanyCommands(this).handlers + NewsCommands(this).handlers +
             ScanCommands(this).handlers + MarketCommands(this).handlers + ListCommands(this).handlers +
-            TradeCommands(this).handlers
+            TradeCommands(this).handlers + TestCommands(this).handlers
     }
 
     val deskTerminal: DeskTerminal by lazy { DeskTerminal(deskRepository, appScope, { deskHandlers }) }

@@ -53,6 +53,11 @@ enum class DeskCommand(
     SIGNALS("signals", listOf("signal", "sig"), DeskTopic.SCANS, "signals [SYM]", "Where your strategies stand.", "signals BEL"),
     COMPARE("compare", emptyList(), DeskTopic.SCANS, "compare [STRATEGY]", "A strategy against its own test.", "compare supertrend", SLOW),
 
+    BATCH("batch", emptyList(), DeskTopic.SCANS, "batch STRATEGY [followed|held|SYM…] [SETTING=N]", "One strategy tested over many stocks.", "batch supertrend held", 600_000),
+    WF("wf", listOf("walkforward"), DeskTopic.SCANS, "wf SYM STRATEGY [SETTING=N]", "How much of a tested result survives on unseen bars.", "wf BEL ema cross", SLOW),
+    HEATMAP("heatmap", listOf("sweep"), DeskTopic.SCANS, "heatmap SYM STRATEGY [SETTING=N|N,N|FROM:TO:STEP]", "A result across two settings: plateau or lucky peak.", "heatmap BEL sma cross fast=10:30:5", SLOW),
+    MC("mc", listOf("montecarlo"), DeskTopic.SCANS, "mc SYM STRATEGY [SETTING=N]", "The range of outcomes from reshuffled trades.", "mc BEL supertrend", SLOW),
+
     PREOPEN("preopen", listOf("gaps"), DeskTopic.MARKET, "preopen", "Gaps in the pre-open.", "preopen"),
     BRIEF("brief", listOf("b", "morning", "premarket"), DeskTopic.MARKET, "brief [SYM]", "The morning brief, or one stock's.", "brief BEL"),
     MARKET("market", listOf("nifty", "mood"), DeskTopic.MARKET, "market", "Indices, breadth, VIX and mood.", "market"),
@@ -123,7 +128,6 @@ object DeskCommands {
         "NewsForge cannot place, change or approve orders. To practise, use `paper buy`; to note a trade, use `log buy`."
     private val refused: Map<String, String> =
         listOf("buy", "sell", "order", "approve", "reject", "amend").associateWith { NO_ORDERS } +
-            listOf("batch", "wf", "heatmap", "mc").associateWith { "Not built yet." } +
             ("mf" to "Mutual funds are on the Portfolio tab.")
 
     private val byWord: Map<String, DeskCommand> =
