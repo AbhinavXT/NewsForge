@@ -170,6 +170,8 @@ fun NewsForgeRoot(
     onBriefConsumed: () -> Unit = {},
     openStoryLink: String? = null,
     onStoryLinkConsumed: () -> Unit = {},
+    openLogin: Boolean = false,
+    onLoginConsumed: () -> Unit = {},
 ) {
     var nav by rememberSaveable(stateSaver = NavSaver) { mutableStateOf(NavState()) }
     // What each screen had saved (scroll, search text), kept while it is covered by another.
@@ -183,6 +185,7 @@ fun NewsForgeRoot(
         knownScreens = now
     }
     var alertsEnabled by rememberSaveable { mutableStateOf(alertPreferences.enabled) }
+    var loginReminder by rememberSaveable { mutableStateOf(alertPreferences.loginReminder) }
     var watchEnabled by rememberSaveable { mutableStateOf(watchPreferences.enabled) }
     // Saved as its name rather than the enum: rememberSaveable's default saver only
     // handles Bundle-friendly types, and an enum survives rotation by luck at best.
@@ -260,6 +263,11 @@ fun NewsForgeRoot(
     }
 
     val pushSymbol: (String) -> Unit = { symbol -> nav = Nav.push(nav, Detail.Symbol(symbol)) }
+    // Straight to Zerodha's page when a login is what is missing; else the Zerodha screen, which says why not.
+    val logInToZerodha: () -> Unit = {
+        val kite = app.kiteRepository
+        nav = Nav.push(nav, if (kite.hasKeys && !kite.checkLogin()) Detail.ZerodhaLogin else Detail.Kite)
+    }
     // The catch-up queue, as cluster ids, fixed when it starts. Saveable so a rotation
     // mid-session keeps the reader on the same card of the same pile.
     var catchUpIds by rememberSaveable { mutableStateOf(listOf<String>()) }
@@ -331,6 +339,13 @@ fun NewsForgeRoot(
         if (openBrief) {
             nav = Nav.pushOn(nav, Tab.NEWS, Detail.MorningBrief)
             onBriefConsumed()
+        }
+    }
+
+    LaunchedEffect(openLogin) {
+        if (openLogin) {
+            logInToZerodha()
+            onLoginConsumed()
         }
     }
 
@@ -566,7 +581,7 @@ fun NewsForgeRoot(
                                     )
                                 }
                                 item(key = "zerodha-alerts") {
-                                    com.abhinavxt.newsforge.ui.kite.KiteAlertsCard(app.kiteRepository, detail.symbol, symbolState.quote?.ltp ?: symbolChart.price?.last)
+                                    com.abhinavxt.newsforge.ui.kite.KiteAlertsCard(app.kiteRepository, detail.symbol, symbolState.quote?.ltp ?: symbolChart.price?.last, onLogin = logInToZerodha)
                                 }
                             },
                             companyItems = {
@@ -689,7 +704,8 @@ fun NewsForgeRoot(
                             state = board,
                             onRefresh = boardViewModel::refresh,
                             onOpenSymbol = pushSymbol,
-                            onOpenZerodha = { nav = Nav.push(nav, Detail.Kite) },
+                            hasKeys = app.kiteRepository.hasKeys,
+                            onOpenZerodha = logInToZerodha,
                             onBack = { Nav.pop(nav)?.let { nav = it } },
                         )
                     }
@@ -1119,9 +1135,19 @@ fun NewsForgeRoot(
 
                     is Detail.Delivery -> com.abhinavxt.newsforge.ui.value.DeliveryScreen(app, onOpenSymbol = pushSymbol, onBack = { Nav.pop(nav)?.let { nav = it } })
 
+                    is Detail.ZerodhaLogin -> com.abhinavxt.newsforge.ui.kite.ZerodhaLoginScreen(
+                        kite = app.kiteRepository,
+                        onLoggedIn = {
+                            android.widget.Toast.makeText(context, "Logged in to Zerodha for today", android.widget.Toast.LENGTH_SHORT).show()
+                            app.notifier.cancelLoginReminder()
+                            if (nav.current == Detail.ZerodhaLogin) Nav.pop(nav)?.let { nav = it }
+                        },
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                    )
+
                     is Detail.Kite -> {
                         val live by quoteRepository.quotes().collectAsStateWithLifecycle()
-                        com.abhinavxt.newsforge.ui.kite.KiteScreen(app.kiteRepository, candleRepository, app.indicatorAlertRepository, live, onOpenSymbol = pushSymbol, onBack = { Nav.pop(nav)?.let { nav = it } })
+                        com.abhinavxt.newsforge.ui.kite.KiteScreen(app.kiteRepository, candleRepository, app.indicatorAlertRepository, live, onOpenSymbol = pushSymbol, onLogin = logInToZerodha, onBack = { Nav.pop(nav)?.let { nav = it } })
                     }
 
                     is Detail.FundXray -> com.abhinavxt.newsforge.ui.funds.FundXrayScreen(app, onBack = { Nav.pop(nav)?.let { nav = it } })
@@ -1251,6 +1277,7 @@ fun NewsForgeRoot(
                     null -> when (screen.tab) {
                         Tab.NEWS -> FeedScreen(
                             state = state,
+                            banner = { com.abhinavxt.newsforge.ui.kite.ZerodhaLoginCard(app.kiteRepository, alertPreferences, logInToZerodha) },
                             impacts = filingImpacts,
                             onOpenAsk = { nav = Nav.push(nav, Detail.Ask) },
                             onOpenPortfolio = { nav = Nav.push(nav, Detail.Portfolio) },
@@ -1365,6 +1392,11 @@ fun NewsForgeRoot(
                                 onToggleAlerts = { enabled ->
                                     alertPreferences.enabled = enabled
                                     alertsEnabled = enabled
+                                },
+                                loginReminder = loginReminder.takeIf { app.kiteRepository.hasKeys },
+                                onToggleLoginReminder = { enabled ->
+                                    alertPreferences.loginReminder = enabled
+                                    loginReminder = enabled
                                 },
                                 sensitivity = sensitivity,
                                 onSelectSensitivity = { level ->
@@ -1569,6 +1601,7 @@ internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, St
                         is Detail.Value -> add("${tab.name}:VALUE:")
                         is Detail.Delivery -> add("${tab.name}:DELIVERY:")
                         is Detail.Kite -> add("${tab.name}:KITE:")
+                        is Detail.ZerodhaLogin -> add("${tab.name}:ZERODHA_LOGIN:")
                         is Detail.FundXray -> add("${tab.name}:FUND_XRAY:")
                         is Detail.Swings -> add("${tab.name}:SWINGS:")
                         is Detail.MorningBrief -> add("${tab.name}:BRIEF:")
@@ -1627,6 +1660,7 @@ internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, St
                 "VALUE" -> Detail.Value
                 "DELIVERY" -> Detail.Delivery
                 "KITE" -> Detail.Kite
+                "ZERODHA_LOGIN" -> Detail.ZerodhaLogin
                 "FUND_XRAY" -> Detail.FundXray
                 "SWINGS" -> Detail.Swings
                 "BRIEF" -> Detail.MorningBrief

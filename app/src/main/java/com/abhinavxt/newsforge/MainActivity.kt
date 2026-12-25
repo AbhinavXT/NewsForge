@@ -36,6 +36,7 @@ class MainActivity : ComponentActivity() {
     private val pendingSymbol = mutableStateOf<String?>(null)
     private val pendingDesk = mutableStateOf(false)
     private val pendingBrief = mutableStateOf(false)
+    private val pendingLogin = mutableStateOf(false)
     private val pendingStoryLink = mutableStateOf<String?>(null)
 
     /**
@@ -119,6 +120,8 @@ class MainActivity : ComponentActivity() {
                                 onBriefConsumed = { pendingBrief.value = false },
                                 openStoryLink = pendingStoryLink.value,
                                 onStoryLinkConsumed = { pendingStoryLink.value = null },
+                                openLogin = pendingLogin.value,
+                                onLoginConsumed = { pendingLogin.value = false },
                             )
                         }
                     }
@@ -182,6 +185,11 @@ class MainActivity : ComponentActivity() {
             intent.removeExtra(EXTRA_OPEN_BRIEF)
             pendingBrief.value = true
         }
+        // A flag and nothing else: this activity is exported, so no address or token is taken from it.
+        if (intent?.getBooleanExtra(EXTRA_OPEN_LOGIN, false) == true) {
+            intent.removeExtra(EXTRA_OPEN_LOGIN)
+            pendingLogin.value = true
+        }
         intent?.getStringExtra(EXTRA_SYMBOL)?.let { symbol ->
             intent.removeExtra(EXTRA_SYMBOL)
             pendingSymbol.value = symbol
@@ -231,5 +239,8 @@ class MainActivity : ComponentActivity() {
 
         /** Set by the morning brief's notification. */
         const val EXTRA_OPEN_BRIEF = "open_brief"
+
+        /** Set by the morning's Zerodha login reminder. */
+        const val EXTRA_OPEN_LOGIN = "open_zerodha_login"
     }
 }

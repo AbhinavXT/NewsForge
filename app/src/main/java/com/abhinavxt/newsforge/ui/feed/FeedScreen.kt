@@ -140,6 +140,8 @@ fun FeedScreen(
     onCatchUp: (List<String>) -> Unit = {},
     /** Companies matching the search box, listed above the stories. */
     symbolMatches: List<SymbolEntry> = emptyList(),
+    /** Above everything else on the tab. */
+    banner: @Composable () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val ready = state as? FeedUiState.Ready
@@ -212,6 +214,7 @@ fun FeedScreen(
         },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
+            banner()
             // Named shortcuts rather than a header of bare icons: the header keeps its
             // title, and every screen says what it is before it is tapped.
             ShortcutStrip(

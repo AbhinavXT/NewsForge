@@ -128,6 +128,36 @@ class Notifier(private val context: Context) {
         }
     }
 
+    /** The morning's reminder that Zerodha needs today's login; tapping it opens the login page. */
+    fun postLoginReminder(): Boolean {
+        if (!canPost()) return false
+        ensureChannels()
+        val intent = Intent(context, MainActivity::class.java).apply {
+            putExtra(MainActivity.EXTRA_OPEN_LOGIN, true)
+            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        val notification = NotificationCompat.Builder(context, CHANNEL_SCANS)
+            .setSmallIcon(R.drawable.ic_stat_newsforge)
+            .setContentTitle("Log in to Zerodha")
+            .setContentText("Today's login is needed for live prices and the Board.")
+            .setContentIntent(
+                PendingIntent.getActivity(context, LOGIN_ID, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE),
+            )
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .build()
+        return try {
+            NotificationManagerCompat.from(context).notify(LOGIN_ID, notification)
+            true
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Login reminder refused", e)
+            false
+        }
+    }
+
+    fun cancelLoginReminder() = NotificationManagerCompat.from(context).cancel(LOGIN_ID)
+
     /**
      * Buy-strength band changes from the after-close sweep: one stock opens its page,
      * several come as one inbox-style list. On the scan channel: an evening read.
@@ -875,6 +905,7 @@ class Notifier(private val context: Context) {
         const val FLIPS_ID = 4307
         const val NOTABLES_ID = 4302
         private const val STRENGTH_ID = 4310
+        private const val LOGIN_ID = 4311
         private const val MAX_STRENGTH_LINES = 6
         const val CHANNEL_SCANS = "scan_digests"
         const val CHANNEL_SETUPS = "live_setups"

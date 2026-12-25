@@ -83,6 +83,7 @@ fun BoardScreen(
     state: BoardUiState,
     onRefresh: () -> Unit,
     onOpenSymbol: (String) -> Unit,
+    hasKeys: Boolean,
     onOpenZerodha: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -121,7 +122,7 @@ fun BoardScreen(
                 title = "The board needs a Zerodha login",
                 body = state.error ?: "It is scanned on this phone from your own Zerodha account's " +
                     "prices. Kite ends every login early each morning.",
-                actionLabel = "Open Zerodha",
+                actionLabel = if (hasKeys) "Log in to Zerodha" else "Open Zerodha",
                 onAction = onOpenZerodha,
                 modifier = Modifier.padding(padding),
             )

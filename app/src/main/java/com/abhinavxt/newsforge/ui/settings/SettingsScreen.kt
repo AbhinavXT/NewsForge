@@ -113,6 +113,9 @@ fun SettingsScreen(
     nowMillis: Long,
     alertsEnabled: Boolean,
     onToggleAlerts: (Boolean) -> Unit,
+    /** Null for a reader with no Kite keys, who is not shown it. */
+    loginReminder: Boolean?,
+    onToggleLoginReminder: (Boolean) -> Unit,
     sensitivity: AlertSensitivity,
     onSelectSensitivity: (AlertSensitivity) -> Unit,
     quietHours: QuietHours,
@@ -190,6 +193,16 @@ fun SettingsScreen(
                         SensitivityPicker(sensitivity, onSelectSensitivity)
                         GroupDivider()
                         QuietHoursSetting(quietHours, onSetQuietHours)
+                        if (loginReminder != null) {
+                            GroupDivider()
+                            SettingToggle(
+                                title = "Zerodha login reminder",
+                                subtitle = "On trading days at about 8:00, if you are not logged in. " +
+                                    "Android may deliver it late; none is sent from 11:00.",
+                                enabled = loginReminder,
+                                onToggle = onToggleLoginReminder,
+                            )
+                        }
                     }
                     GroupDivider()
                     SettingToggle(
