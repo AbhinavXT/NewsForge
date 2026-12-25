@@ -41,6 +41,12 @@ class CompanyAnswersTest {
     }
 
     @Test
+    fun eachPointForAndAgainstStandsOnItsOwnLine() {
+        val text = CompanyAnswers.fundamentals(bare.copy(pros = listOf("Debt free", "Pays out"), cons = listOf("Dear", "Slow")))
+        assertTrue(text, "For:\n- Debt free\n- Pays out\nAgainst:\n- Dear\n- Slow\n" in text)
+    }
+
+    @Test
     fun lendersGetNoDebtRatioAndAreSaidToSkipQuality() {
         val years = mapOf("Mar 2025" to 100.0)
         val bank = bare.copy(
@@ -87,7 +93,7 @@ class CompanyAnswersTest {
         val who = CompanyAnswers.investor("kacholia")
         val positions = Shareholders.positions(who, mapOf("BEL" to listOf(quarter)))
         assertEquals(
-            "Ashish Kacholia:\nBEL 1.50% at Sep 2026\nFrom the 1 companies read so far. A namesake would be counted too.",
+            "Ashish Kacholia:\nBEL 1.50% at Sep 2026\nFrom the 1 company read so far. A namesake would be counted too.",
             CompanyAnswers.positions(who, positions, 1),
         )
         assertEquals("No filings read yet. Start it on the Investors screen.", CompanyAnswers.positions(who, emptyList(), 0))

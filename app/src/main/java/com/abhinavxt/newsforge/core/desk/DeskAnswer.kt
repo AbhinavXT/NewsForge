@@ -41,3 +41,6 @@ object DeskSpans {
         tags.substringBefore(CHART).split(',').filter { it.isNotEmpty() } to
             tags.substringAfter(CHART, "").ifEmpty { null }
 }
+
+/** "1 company", "2 companies". */
+internal fun counted(n: Int, noun: String, plural: String = "${noun}s") = "$n ${if (n == 1) noun else plural}"

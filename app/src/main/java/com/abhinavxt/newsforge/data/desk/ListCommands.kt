@@ -117,7 +117,7 @@ class ListCommands(private val app: AppContainer) {
         val now = System.currentTimeMillis()
         val quote = app.quoteRepository.quotes().value[symbol]
         val held = repo.all().first().map { HeldPriceAlert(it.rule, it.triggeredAt == null) }
-        val step = ListAnswers.priceStep(symbol, kind, threshold, held, quote, now)
+        val step = ListAnswers.priceStep(symbol, kind, threshold, held, quote, now, price?.last, price?.atMillis)
         val id = when (step) {
             is AlertStep.Refuse -> return@Change DeskAnswer(step.text, listOf(symbol))
             is AlertStep.Rearm -> step.key.toLong().also { repo.rearm(it) }

@@ -5,6 +5,7 @@ import com.abhinavxt.newsforge.core.mute.MuteRule
 import com.abhinavxt.newsforge.core.notify.WatchTier
 import com.abhinavxt.newsforge.core.quote.PriceAlertKind
 import com.abhinavxt.newsforge.core.quote.PriceAlertRule
+import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.scan.Formula
 import com.abhinavxt.newsforge.core.scan.IndicatorAlert
 import com.abhinavxt.newsforge.core.scan.IndicatorAlerts
@@ -12,6 +13,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.ZonedDateTime
 
 class ListAnswersTest {
 
@@ -48,6 +50,31 @@ class ListAnswersTest {
         )
         val unchecked = ListAnswers.priceSet(rule, false, null, 405.0, now, now)
         assertTrue(unchecked, "(last ₹405.00 at " in unchecked && "could not be checked" in unchecked)
+    }
+
+    private fun ist(day: Int, hour: Int, minute: Int = 0) =
+        ZonedDateTime.of(2027, 1, day, hour, minute, 0, 0, MarketClock.ZONE).toInstant().toEpochMilli()
+
+    @Test
+    fun `with the market shut a level is judged on the last session's price, a day's move is not`() {
+        // Friday's close, read on Saturday.
+        val close = ist(15, 15, 30)
+        val saturday = ist(16, 11)
+        val old = DeskPayload("BEL", DeskPayload.KIND_EXCHANGE, close, ltp = 412.4, previousClose = 390.0)
+        fun step(kind: PriceAlertKind, at: Double, quote: DeskPayload? = old, seen: Long = close, now: Long = saturday) =
+            ListAnswers.priceStep("BEL", kind, at, emptyList(), quote, now, 412.4, seen)
+
+        val refused = step(PriceAlertKind.ABOVE, 410.0) as AlertStep.Refuse
+        assertTrue(refused.text, refused.text.startsWith("BEL is already at ₹412.40 (last session, 15 Jan 15:30)"))
+        assertTrue(step(PriceAlertKind.BELOW, 450.0, quote = null) is AlertStep.Refuse)
+        assertEquals(AlertStep.Add, step(PriceAlertKind.ABOVE, 420.0))
+        assertEquals(AlertStep.Add, step(PriceAlertKind.MOVE, 3.0))
+        // A price from before the last session, or an old one in market hours, stays unjudged.
+        assertEquals(AlertStep.Add, step(PriceAlertKind.ABOVE, 410.0, quote = null, seen = ist(14, 15, 30)))
+        assertEquals(AlertStep.Add, step(PriceAlertKind.ABOVE, 410.0, now = ist(18, 11)))
+
+        val set = ListAnswers.priceSet(PriceAlertRule(1, "BEL", PriceAlertKind.ABOVE, 420.0), false, old, 412.4, close, saturday)
+        assertTrue(set, "(last ₹412.40 at 15 Jan 15:30)" in set && "could not be checked" !in set)
     }
 
     private val indicator = IndicatorAlert("ind-1700000048213", "BEL", "RSI", "rsi(14) > 70", lastHeld = true)

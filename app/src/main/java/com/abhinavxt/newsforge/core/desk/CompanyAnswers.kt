@@ -88,11 +88,14 @@ object CompanyAnswers {
                 f.profitYoY?.let { "profit ${AskContext.pct(it)} on a year ago" },
             ),
             line(f.promoterHolding?.let { "Promoters ${num(it)}%" }, f.fiiHolding?.let { "FII ${num(it)}%" }, f.diiHolding?.let { "DII ${num(it)}%" }),
-            f.pros.take(2).takeIf { it.isNotEmpty() }?.let { "For: ${it.joinToString(" ")}" },
-            f.cons.take(2).takeIf { it.isNotEmpty() }?.let { "Against: ${it.joinToString(" ")}" },
+            points("For", f.pros),
+            points("Against", f.cons),
             read(f),
         ).joinToString("\n")
     }
+
+    private fun points(head: String, all: List<String>): String? =
+        all.take(2).takeIf { it.isNotEmpty() }?.joinToString("", "$head:") { "\n- $it" }
 
     /** [f] is null when Screener could not be read; the next date comes from the calendar either way. */
     fun results(symbol: String, f: Fundamentals?, next: Long?): String {
@@ -209,7 +212,7 @@ object CompanyAnswers {
 
     fun positions(investor: Investor, positions: List<Position>, companies: Int): String {
         if (companies == 0) return "No filings read yet. Start it on the Investors screen."
-        val from = "From the $companies companies read so far. A namesake would be counted too."
+        val from = "From the ${counted(companies, "company", "companies")} read so far. A namesake would be counted too."
         if (positions.isEmpty()) return "${investor.name} is not named above 1% in any of them.\n$from"
         val lines = positions.map { p ->
             listOfNotNull(

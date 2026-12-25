@@ -164,7 +164,7 @@ object NewsAnswers {
     fun deliveryMine(on: LocalDate, mine: Int, spikes: List<DeliverySpike>): DeskAnswer {
         if (spikes.isEmpty()) {
             return DeskAnswer(
-                "None of your $mine stocks had ${times(DeliveryHistory.SPIKE)} its usual delivery on ${DAY.format(on)}.",
+                "None of your ${counted(mine, "stock")} had ${times(DeliveryHistory.SPIKE)} its usual delivery on ${DAY.format(on)}.",
             )
         }
         val shown = spikes.sortedByDescending { it.times }.take(10)

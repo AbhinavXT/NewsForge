@@ -173,7 +173,7 @@ class TradeAnswersTest {
         assertTrue("Nothing closed today." in TradeAnswers.journal(listOf(lastYear), emptyMap(), null, session).text)
         val held = listOf(Held("BEL", 10.0, 300.0, 400.0, 1.0), Held("TCS", null, null, 3000.0, 1.0))
         val text = TradeAnswers.portfolio(held, emptyList(), null, "Copy.", session, session + 2 * 86_400_000L).text
-        assertTrue(text, "On 24 Dec +" in text && "1 stocks" in text && "No quantity, so not counted: TCS." in text)
+        assertTrue(text, "On 24 Dec +" in text && "1 stock." in text && "No quantity, so not counted: TCS." in text)
         assertEquals(false, "could not" in TradeAnswers.accountNote(session + 1, session, "timeout"))
         assertTrue("could not" in TradeAnswers.accountNote(session - 1, session, "timeout"))
     }

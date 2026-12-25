@@ -207,7 +207,7 @@ object TradeAnswers {
         val plan = TradePlans.plan(PlanInputs(entry, stop, risk, maxCapital.takeIf { it > 0 }, atr))
             ?: throw DeskProblem("That could not be sized.")
         val lines = listOfNotNull(
-            "$symbol: ${plan.quantity} shares to ${if (plan.long) "buy" else "sell short"}.",
+            "$symbol: ${counted(plan.quantity, "share")} to ${if (plan.long) "buy" else "sell short"}.",
             "Entry ${price(entry)}" + (if (ask.entry == null && mark != null) ", the price: ${stamped(mark)}" else "") + ".",
             "Stop ${price(stop)}, ${price(plan.riskPerShare)} a share" + if (ask.stop == null) " (1.5 ATR below, as none was given; assumed a buy)." else ".",
             "Uses ${money(plan.capital)}; risks ${money(plan.riskRupees)} of ${money(risk)}.",
@@ -276,7 +276,7 @@ object TradeAnswers {
         val done = e.copy(exit = exit)
         val result = signed(done.profitRupees ?: 0.0) + done.rMultiple?.let { " (${r(it)})" }.orEmpty()
         return DeskAnswer(
-            "Closed: ${e.symbol} ${if (e.long) "" else "short "}${e.quantity} shares, ${price(e.entry)} to ${price(exit)}, $result before charges.\n" +
+            "Closed: ${e.symbol} ${if (e.long) "" else "short "}${counted(e.quantity, "share")}, ${price(e.entry)} to ${price(exit)}, $result before charges.\n" +
                 "This is a note in your journal; no order was placed. A mistake is undone on the Journal screen.",
             listOf(e.symbol),
         )
@@ -372,7 +372,7 @@ object TradeAnswers {
         val s = PaperBook.stats(startCash, trades, emptyMap())
         if (s.closed == 0) return DeskAnswer("No closed paper trades yet.")
         return DeskAnswer(
-            "${s.closed} closed paper trades: ${share(s.winRate ?: 0.0)}" + s.averageR?.let { ", ${r(it)} each" }.orEmpty() + ".\n" +
+            "${counted(s.closed, "closed paper trade")}: ${share(s.winRate ?: 0.0)}" + s.averageR?.let { ", ${r(it)} each" }.orEmpty() + ".\n" +
                 "Booked ${signed(s.realised)} after ${money(s.charges)} of charges.\n" +
                 String.format(Locale.US, "Worst fall %.1f%%.", s.maxDrawdown),
         )
@@ -448,7 +448,7 @@ object TradeAnswers {
                 it.openedAtMillis == t.openedAtMillis && it.entry == t.entry &&
                 it.closedAtMillis?.let { at -> now - at < REPEAT_MILLIS } == true
         }?.let { throw DeskProblem("${it.quantity} ${it.symbol} were closed at ${price(it.exit!!)} on ${time(it.closedAtMillis!!)}, less than a minute ago.") }
-        if (quantity != null && quantity > t.quantity) throw DeskProblem("Only ${t.quantity} shares are open.")
+        if (quantity != null && quantity > t.quantity) throw DeskProblem("Only ${counted(t.quantity, "share is", "shares are")} open.")
         if (MarketClock.phase(now) != MarketPhase.OPEN) throw DeskProblem("The market is shut.")
         if (mark == null || mark.source == "last close") throw DeskProblem("No live price for ${t.symbol}.")
         checkFresh(t.symbol, mark, now)
@@ -513,7 +513,7 @@ object TradeAnswers {
         val valued = views.filter { it.value != null }.sortedByDescending { it.value }
         val dayOf = views.count { it.dayPnl != null }
         val lines = buildList {
-            health.value?.let { add("Holdings worth ${money(it)}, ${valued.size} stocks.") }
+            health.value?.let { add("Holdings worth ${money(it)}, ${counted(valued.size, "stock")}.") }
             val session = if (date(sessionMillis) == date(nowMillis)) "Today" else "On ${day(sessionMillis)}"
             health.dayPnl?.let { add("$session ${signed(it)}" + if (dayOf < valued.size) " over the $dayOf with a price from then." else ".") }
             health.pnl?.let { add("Since bought ${signed(it)}" + health.pnlPercent?.let { p -> " (${percent(p)})" }.orEmpty() + ".") }

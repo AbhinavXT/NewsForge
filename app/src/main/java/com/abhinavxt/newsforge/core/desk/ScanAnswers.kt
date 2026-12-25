@@ -119,7 +119,7 @@ object ScanAnswers {
         val known = if (accounts) " Accounts known for ${results.withAccounts} of ${results.universe}." else ""
         val unread = "Relative strength could not be read: the Nifty's closes did not arrive."
         if (results.fresh.isEmpty()) {
-            return DeskAnswer("No recent price history on the phone for these ${results.universe} stocks, so nothing could be scanned. It fills in with syncs.$known")
+            return DeskAnswer("No recent price history on the phone for the ${counted(results.universe, "stock")} to scan, so nothing could be scanned. It fills in with syncs.$known")
         }
         val newest = results.fresh.filterKeys { it !in results.paged }.values.maxOfOrNull { it.lastMillis }
         val hits = passing(rules, results)
@@ -127,7 +127,7 @@ object ScanAnswers {
         val judged = maxOf(judged(rules, results), hits.size)
         if (judged == 0) {
             val why = if (strengthUnread) unread else "They lack the recent history or company accounts it needs."
-            return DeskAnswer("None of the ${results.universe} stocks could be judged on $label. $why$known")
+            return DeskAnswer("None of the ${counted(results.universe, "stock")} could be judged on $label. $why$known")
         }
         val shown = hits.take(SHOWN)
         val rows = shown.map { hit ->
@@ -149,7 +149,7 @@ object ScanAnswers {
         val foot = listOfNotNull(
             newest?.let { "Bars to ${date(it)}." },
             partial,
-            "$judged of ${results.universe} stocks could be judged.",
+            "$judged of ${counted(results.universe, "stock")} could be judged.",
             unread.takeIf { strengthUnread },
         ).joinToString(" ") + known
         return DeskAnswer((listOf(head) + rows + listOfNotNull(more, foot)).joinToString("\n"), shown.map { it.symbol })
@@ -245,7 +245,7 @@ object ScanAnswers {
         if (watched.isEmpty()) return DeskAnswer(NO_STRATEGY)
         if (symbols.isEmpty()) return DeskAnswer("You follow and hold no stocks. `follow BEL` adds one, or ask `signals BEL`.")
         val judged = series.filter { it.key in symbols && it.value.size >= STRATEGY_BARS }
-        if (judged.isEmpty()) return DeskAnswer("None of your ${symbols.size} stocks has $STRATEGY_BARS daily bars on the phone yet.")
+        if (judged.isEmpty()) return DeskAnswer("None of your ${counted(symbols.size, "stock")} has $STRATEGY_BARS daily bars on the phone yet.")
         val newest = judged.values.maxOf { it.last().openTimeMillis }
         val named = ArrayList<String>()
         val lines = watched.map { w ->
@@ -273,15 +273,21 @@ object ScanAnswers {
         if (asked.isEmpty()) return records
         return records.filter { asked in plain(it.title) }.ifEmpty {
             throw DeskProblem(
-                "compare checks a strategy against its test. To compare stocks, use the Compare screen. " +
+                "$COMPARE_STOCKS " +
                     "Your strategies: ${records.joinToString(", ") { it.title }}.",
             )
         }
     }
 
+    private const val COMPARE_STOCKS = "compare checks a strategy against its test. To compare stocks, use the Compare screen."
+
+    /** The answer with no strategy followed; [stocks] is whether the words typed were all stocks. */
+    fun nothingToCompare(stocks: Boolean): String =
+        if (stocks) COMPARE_STOCKS else "You follow no strategy, so there is nothing to compare."
+
     fun compare(records: List<StrategyRecord>, series: Collection<List<Candle>>): DeskAnswer {
         fun column(label: String, r: TradeRecord?) =
-            "$label: " + if (r == null) "no closed trades" else "${r.trades} trades, ${r.winPercent.toInt()}% won, ${AskContext.pct(r.averagePercent)} a trade"
+            "$label: " + if (r == null) "no closed trades" else "${counted(r.trades, "trade")}, ${r.winPercent.toInt()}% won, ${AskContext.pct(r.averagePercent)} a trade"
         val blocks = records.map { r ->
             listOf("${r.title}: ${r.verdict}", column("Test", r.backtest), column("Paper", r.paper), column("Yours", r.live)).joinToString("\n")
         }

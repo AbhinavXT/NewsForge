@@ -139,6 +139,8 @@ class ScanAnswersTest {
         val records = StrategyRecord.of(watched, listOf(rising), emptyList(), emptyList())
         assertEquals(records, ScanAnswers.comparing("channel", records))
         assertThrows(DeskProblem::class.java) { ScanAnswers.comparing("BEL TCS", records) }
+        assertTrue("use the Compare screen" in ScanAnswers.nothingToCompare(stocks = true))
+        assertTrue("follow no strategy" in ScanAnswers.nothingToCompare(stocks = false))
         val text = ScanAnswers.compare(records, listOf(rising)).text
         assertTrue(text, "Too early" in text && "Yours is before them" in text)
     }

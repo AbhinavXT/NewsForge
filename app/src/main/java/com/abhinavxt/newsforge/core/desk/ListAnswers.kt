@@ -7,6 +7,7 @@ import com.abhinavxt.newsforge.core.quote.PriceAlertKind
 import com.abhinavxt.newsforge.core.quote.PriceAlertRule
 import com.abhinavxt.newsforge.core.quote.PriceAlerts
 import com.abhinavxt.newsforge.core.rank.MarketClock
+import com.abhinavxt.newsforge.core.rank.MarketPhase
 import com.abhinavxt.newsforge.core.scan.IndicatorAlert
 import com.abhinavxt.newsforge.core.ta.Timeframe
 import java.math.BigDecimal
@@ -133,6 +134,8 @@ object ListAnswers {
         held: List<HeldPriceAlert>,
         quote: DeskPayload?,
         nowMillis: Long,
+        last: Double? = null,
+        atMillis: Long? = null,
     ): AlertStep {
         val same = held.filter {
             it.rule.symbol == symbol && it.rule.kind == kind && (!kind.needsThreshold || it.rule.threshold == threshold)
@@ -142,8 +145,11 @@ object ListAnswers {
         }
         // Price alerts ring as soon as the level is true, not on crossing.
         val rule = PriceAlertRule(0, symbol, kind, threshold)
-        if (quote != null && PriceAlerts.check(listOf(rule), mapOf(symbol to quote), nowMillis).isNotEmpty()) {
-            return AlertStep.Refuse("$symbol is already at ${PriceAlerts.rupees(quote.ltp!!)}: ${priceText(rule)} is true now. Nothing was set.")
+        val now = judged(symbol, kind, quote, last, atMillis, nowMillis)
+        // Its own stamp as the time, so a shut market's price is compared exactly as the worker compares a live one.
+        if (now != null && PriceAlerts.check(listOf(rule), mapOf(symbol to now), now.timestampMillis ?: nowMillis).isNotEmpty()) {
+            val from = if (now === quote) "" else now.timestampMillis?.let { " (last session, ${time(it)})" }.orEmpty()
+            return AlertStep.Refuse("$symbol is already at ${PriceAlerts.rupees(now.ltp!!)}$from: ${priceText(rule)} is true now. Nothing was set.")
         }
         return same.firstOrNull()?.let { AlertStep.Rearm(it.rule.id.toString()) } ?: AlertStep.Add
     }
@@ -161,6 +167,26 @@ object ListAnswers {
         }
     }
 
+    /**
+     * The price a new alert can be judged on: a quote the worker would read, or, for a price level with the
+     * market shut, [last] from the last session. A day's move, open, VWAP and volume start again next session.
+     */
+    private fun judged(
+        symbol: String,
+        kind: PriceAlertKind,
+        quote: DeskPayload?,
+        last: Double?,
+        atMillis: Long?,
+        nowMillis: Long,
+    ): DeskPayload? {
+        if (checkable(kind, quote, nowMillis)) return quote
+        if (!kind.isPrice || last == null || atMillis == null || MarketClock.phase(nowMillis) == MarketPhase.OPEN) return null
+        if (day(atMillis) < day(MarketClock.lastCloseMillis(nowMillis))) return null
+        return DeskPayload(symbol, DeskPayload.KIND_QUOTE, atMillis, ltp = last)
+    }
+
+    private fun day(millis: Long) = Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate()
+
     /** [last] and [atMillis] are the newest price on the phone, live or not. */
     fun priceSet(
         rule: PriceAlertRule,
@@ -170,13 +196,17 @@ object ListAnswers {
         atMillis: Long?,
         nowMillis: Long,
     ): String {
-        val checked = checkable(rule.kind, quote, nowMillis)
+        val judged = judged(rule.symbol, rule.kind, quote, last, atMillis, nowMillis)
         val price = when {
-            checked -> " (now ${PriceAlerts.rupees(quote!!.ltp!!)})"
+            judged != null && judged === quote -> " (now ${PriceAlerts.rupees(judged.ltp!!)})"
             last != null -> " (last ${PriceAlerts.rupees(last)}${atMillis?.let { " at ${time(it)}" }.orEmpty()})"
             else -> ""
         }
-        val unchecked = if (checked) "" else " It could not be checked against a live price."
+        val unchecked = when {
+            judged != null -> ""
+            !rule.kind.isPrice && MarketClock.phase(nowMillis) != MarketPhase.OPEN -> " The market is shut, so it is judged from the next session."
+            else -> " It could not be checked against a live price."
+        }
         val set = if (rearmed) "Set again" else "Set"
         return "$set: ${rule.symbol} ${priceText(rule)}$price. Rings once. Remove with `unalert ${priceId(rule.id)}`.$unchecked"
     }
@@ -237,7 +267,7 @@ object ListAnswers {
         if (word.equals("all", ignoreCase = true)) {
             return when {
                 all.isEmpty() -> UnalertPick.Refuse("No alerts set. Nothing was changed.")
-                !yes -> UnalertPick.Refuse("This removes ${count(all.size, "alert")}. Send `unalert all yes`. Nothing was changed.")
+                !yes -> UnalertPick.Refuse("This removes ${counted(all.size, "alert")}. Send `unalert all yes`. Nothing was changed.")
                 else -> UnalertPick.Remove(all)
             }
         }
@@ -263,14 +293,12 @@ object ListAnswers {
     /** Every alert that went is listed as the line that sets it again, however many: there is no other record of them. */
     fun removed(alerts: List<ListedAlert>, zerodha: Boolean): DeskAnswer {
         val head = if (alerts.size == 1) "Removed: ${alerts[0].symbol} ${alerts[0].text}. To set it again:"
-        else "Removed ${count(alerts.size, "alert")}. To set them again:"
+        else "Removed ${counted(alerts.size, "alert")}. To set them again:"
         val lines = alerts.map { it.retype ?: "${it.symbol} ${it.text}: cannot be typed, so set it on the stock's page." }
         val name = if (alerts.any { it.named }) listOf("Typed again, an alert does not get back a name you gave it.") else emptyList()
         val kept = if (zerodha) listOf("Alerts kept at Zerodha are separate and were not changed.") else emptyList()
         return DeskAnswer((listOf(head) + lines + name + kept).joinToString("\n"), alerts.map { it.symbol }.distinct())
     }
-
-    private fun count(n: Int, noun: String) = if (n == 1) "1 $noun" else "$n ${noun}s"
 
     // ---- the watchlist ----
 
@@ -324,7 +352,7 @@ object ListAnswers {
             val tier = manual.getValue(symbol).takeIf { it != WatchTier.DEFAULT }?.let { " (${it.label})" }.orEmpty()
             "$symbol$tier ${quoted(quotes[symbol], nowMillis)}"
         }
-        val text = (listOf("You follow ${count(followed.size, "stock")}.") + capped(lines) + listOfNotNull(also)).joinToString("\n")
+        val text = (listOf("You follow ${counted(followed.size, "stock")}.") + capped(lines) + listOfNotNull(also)).joinToString("\n")
         return DeskAnswer(text, followed + others)
     }
 

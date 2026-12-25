@@ -104,12 +104,22 @@ class ScanCommands(private val app: AppContainer) {
 
     private suspend fun compare(line: DeskLine.Run): DeskReply {
         val watched = app.strategyRepository.watched.value
-        if (watched.isEmpty()) return say(DeskAnswer("You follow no strategy, so there is nothing to compare."))
+        if (watched.isEmpty()) {
+            val stocks = line.args.isNotEmpty() && line.args.all { isStock(it, line.command.usage) }
+            return say(DeskAnswer(ScanAnswers.nothingToCompare(stocks)))
+        }
         // The names the Paper screen tests on, on finished sessions.
         val symbols = app.holdingsRepository.symbols() + app.repository.watchlistSymbols().keys
         val series = app.candleRepository.dailySeries(symbols, finalOnly = true).first().values
         val records = StrategyRecord.of(watched, series, app.strategyPaperRepository.book.value.second, app.tradingPreferences.journal.value)
         return say(ScanAnswers.compare(ScanAnswers.comparing(line.rest, records), series))
+    }
+
+    private suspend fun isStock(word: String, usage: String): Boolean = try {
+        lookup.symbol(word, usage)
+        true
+    } catch (_: DeskProblem) {
+        false
     }
 
     private companion object {

@@ -107,6 +107,7 @@ fun DeskScreen(
             ScreenHeader(
                 title = "Desk",
                 subtitle = "What the app noticed. Type help to ask.",
+                subtitleLines = 3,
                 actions = {
                     IconCircleButton(
                         icon = R.drawable.ic_done_all,

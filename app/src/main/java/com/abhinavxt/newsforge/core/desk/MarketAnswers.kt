@@ -288,7 +288,7 @@ object MarketAnswers {
                 "FII ${streak(summary.fiiStreak)}, DII ${streak(summary.diiStreak)}.",
                 sums(5, summary.fii5, summary.dii5),
                 sums(20, summary.fii20, summary.dii20),
-                "${summary.days} sessions kept on this phone.",
+                "${counted(summary.days, "session")} kept on this phone.",
             ),
         )
     }
