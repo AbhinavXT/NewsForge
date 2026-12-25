@@ -40,14 +40,14 @@ class CandleRepository(
     /** What the broker has sent in full since the app started; after that only the newest days are asked for. */
     private val brokerFilled = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
-    private suspend fun fetchBroker(symbol: String, interval: CandleInterval): Boolean {
+    private suspend fun fetchBroker(symbol: String, interval: CandleInterval, quiet: Boolean = false): Boolean {
         val source = broker ?: return false
         val key = "$symbol/${interval.wireName}"
         val newest = dao.newestOpenTime(symbol, interval.wireName)
         val days = if (key in brokerFilled && newest != null) ((clock() - newest) / DAY_MS).toInt() + 1 else (keepMillis(interval) / DAY_MS).toInt()
         val bars = source(symbol, interval, days)
         if (bars.isNullOrEmpty()) return false
-        storeBars(listOf(CandleBatch(symbol, interval, bars)))
+        storeBars(listOf(CandleBatch(symbol, interval, bars)), quiet)
         brokerFilled += key
         return true
     }
@@ -143,7 +143,29 @@ class CandleRepository(
         return done.map { it.volume }.average()
     }
 
-    private suspend fun storeBars(batches: List<CandleBatch>) = withContext(ioDispatcher) {
+    /**
+     * Asks for one stock's latest daily bars whatever is held; false when nothing came back.
+     * Not logged by name: the stock may be one the reader holds.
+     */
+    suspend fun topUp(symbol: String): Boolean = withContext(ioDispatcher) {
+        val wanted = symbol.trim().uppercase()
+        if (fetchBroker(wanted, CandleInterval.DAY, quiet = true)) return@withContext true
+        val newest = dao.newestOpenTime(wanted, CandleInterval.DAY.wireName)
+        val bars = if (newest == null || clock() - newest > LONG_GAP_MS) defaultBars(CandleInterval.DAY) else TOP_UP_BARS
+        val fetched = fallback?.invoke(wanted, bars)
+        if (fetched.isNullOrEmpty()) return@withContext false
+        storeBars(listOf(CandleBatch(wanted, CandleInterval.DAY, fetched)), quiet = true)
+        true
+    }
+
+    /** Stores daily bars read elsewhere; those older than are kept are dropped. */
+    suspend fun keep(symbol: String, bars: List<Candle>) {
+        val from = clock() - DAILY_KEEP_MS
+        val recent = bars.filter { it.openTimeMillis >= from }
+        if (recent.isNotEmpty()) storeBars(listOf(CandleBatch(symbol.trim().uppercase(), CandleInterval.DAY, recent)), quiet = true)
+    }
+
+    private suspend fun storeBars(batches: List<CandleBatch>, quiet: Boolean = false) = withContext(ioDispatcher) {
         if (batches.isEmpty()) return@withContext
         for (batch in batches) {
             dao.upsertAll(
@@ -166,7 +188,7 @@ class CandleRepository(
         for (interval in CandleInterval.entries) {
             dao.pruneOlderThan(interval.wireName, clock() - keepMillis(interval))
         }
-        Log.i(TAG, "candles: ${batches.joinToString { "${it.symbol}/${it.interval.wireName}=${it.candles.size}" }}")
+        if (!quiet) Log.i(TAG, "candles: ${batches.joinToString { "${it.symbol}/${it.interval.wireName}=${it.candles.size}" }}")
     }
 
     /**
@@ -357,6 +379,9 @@ class CandleRepository(
     private companion object {
         const val TAG = "CandleRepository"
         const val MANY = 250
+
+        /** Past this a ten-bar top-up would leave a hole. */
+        const val LONG_GAP_MS = 60L * 24 * 60 * 60 * 1000
 
         const val DAILY_KEEP_MS = 2L * 365 * 24 * 60 * 60 * 1000
         const val INTRADAY_KEEP_MS = 3L * 24 * 60 * 60 * 1000

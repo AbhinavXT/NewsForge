@@ -1,0 +1,479 @@
+package com.abhinavxt.newsforge.data
+
+import com.abhinavxt.newsforge.core.auto.Asked
+import com.abhinavxt.newsforge.core.auto.AutoLearner
+import com.abhinavxt.newsforge.core.auto.AutoPageState
+import com.abhinavxt.newsforge.core.auto.AutoRun
+import com.abhinavxt.newsforge.core.auto.AutoSettings
+import com.abhinavxt.newsforge.core.auto.AutoState
+import com.abhinavxt.newsforge.core.auto.AutoTrader
+import com.abhinavxt.newsforge.core.auto.Judgement
+import com.abhinavxt.newsforge.core.auto.LearnJob
+import com.abhinavxt.newsforge.core.auto.Learning
+import com.abhinavxt.newsforge.core.auto.Market
+import com.abhinavxt.newsforge.core.desk.DeskNotice
+import com.abhinavxt.newsforge.core.quote.Candle
+import com.abhinavxt.newsforge.core.scan.ScanDigest
+import com.abhinavxt.newsforge.core.strategy.Strategy
+import com.abhinavxt.newsforge.core.strategy.WalkForward
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.time.LocalDate
+
+/**
+ * The paper-only automatic trader, kept as one saved string.
+ *
+ * Every change is worked out from the string as read, without a lock, and written only if the
+ * string is still the same; otherwise it is worked out again. So the page, the daily step and the
+ * learner can run at once, and a kill loses nothing but work that will be redone.
+ */
+class AutoTraderRepository(
+    private val store: AutoStore,
+    private val sources: AutoSources,
+    /** The learner's frozen prices and finished strategies; losing it only costs the work again. */
+    private val cache: File,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    /** Held only to compare and write, never across a request or a calculation. */
+    private val lock = Any()
+    private val learnLock = Mutex()
+    private var undo: String? = null
+
+    private val pageState = MutableStateFlow(AutoPageState(null))
+    val page: StateFlow<AutoPageState> = pageState.asStateFlow()
+
+    init {
+        publish()
+    }
+
+    /** Whether a trader has been started here and can still be read. */
+    val started: Boolean get() = load()?.second != null
+
+    /** Works through the finished sessions, then starts a learning if one is due. */
+    suspend fun tick(): Unit = withContext(Dispatchers.Default) { work(fetch = true) }
+
+    suspend fun start(settings: AutoSettings): Unit = withContext(Dispatchers.Default) {
+        settings.problem()?.let { return@withContext say(it) }
+        val symbols = symbolsFor(settings) ?: return@withContext
+        val now = clock()
+        val through = AutoRun.lastFinished(now)
+        synchronized(lock) {
+            val (_, state) = load() ?: return@withContext
+            if (state != null) return@withContext
+            write(AutoState.start(settings, symbols, after = through).copy(job = LearnJob(now, through, symbols)))
+            undo = null
+        }
+        say(null)
+        publish()
+        sources.startLearning()
+    }
+
+    suspend fun change(settings: AutoSettings): Unit = withContext(Dispatchers.Default) {
+        settings.problem()?.let { return@withContext say(it) }
+        val before = load()?.second ?: return@withContext
+        if (settings.money != before.settings.money) return@withContext say("Changing the maximum money needs a reset")
+        // Sessions already finished are decided with the settings that were in force.
+        work(fetch = true)
+        val symbols = if (settings.list == before.settings.list) null else symbolsFor(settings) ?: return@withContext
+        edit { s ->
+            if (settings.money != s.settings.money || settings == s.settings) return@edit s
+            var next = s.copy(settings = settings, log = s.log + (s.lastSession to "Settings changed"))
+            if (symbols != null) {
+                next = next.copy(
+                    // Until the first learning ends there are no old choices to go on trading the old list.
+                    symbols = if (s.report == null) symbols else s.symbols,
+                    job = LearnJob(clock(), s.lastSession, symbols),
+                )
+            }
+            val report = s.report
+            if (settings.trial && !s.settings.trial && report != null && s.picks.isEmpty()) next = next.copy(picks = AutoLearner.picks(report, true))
+            next
+        }
+        say(null)
+        if (load()?.second?.job != null) sources.startLearning()
+    }
+
+    suspend fun setPaused(on: Boolean): Unit = withContext(Dispatchers.Default) {
+        // Pausing takes the phone's prices as they are, so it is immediate with no connection.
+        work(fetch = !on)
+        edit { s ->
+            when {
+                on && s.pause == null -> AutoTrader.paused(s).let { it.copy(log = it.log + (it.lastSession to "Paused by you")) }
+                !on && s.pause != null -> AutoTrader.resumed(s).let { it.copy(log = it.log + (it.lastSession to "Resumed")) }
+                else -> s
+            }
+        }
+    }
+
+    suspend fun learnAgain(): Unit = withContext(Dispatchers.Default) {
+        work(fetch = true)
+        val s = load()?.second ?: return@withContext
+        if (s.job != null) return@withContext sources.startLearning()
+        val symbols = symbolsFor(s.settings) ?: return@withContext
+        edit { if (it.job != null || it.settings.list != s.settings.list) it else it.copy(job = LearnJob(clock(), it.lastSession, symbols)) }
+        say(null)
+        sources.startLearning()
+    }
+
+    fun reset() {
+        synchronized(lock) {
+            val (raw, state) = load() ?: return
+            if (state == null) return
+            undo = raw
+            store.write(null)
+            cache.deleteRecursively()
+        }
+        pageState.update { it.copy(problem = null, pricesDue = null) }
+        publish()
+    }
+
+    /** Takes the last reset back, unless a trader has been started since. */
+    fun undoReset() {
+        synchronized(lock) {
+            val (_, state) = load() ?: return
+            val before = undo
+            if (state != null || before == null) return
+            store.write(before)
+            undo = null
+        }
+        publish()
+        if (load()?.second?.job != null) sources.startLearning()
+    }
+
+    /** The saved string, for the backup file; null when there is nothing readable to back up. */
+    fun export(): String? = load()?.takeIf { it.second != null }?.first
+
+    fun restore(raw: String): Int {
+        synchronized(lock) {
+            val (current, _) = load() ?: return 0
+            if (!AutoRun.restorable(current, raw)) return 0
+            store.write(raw)
+            undo = null
+        }
+        publish()
+        return 1
+    }
+
+    /**
+     * Learns until [untilMillis], keeping each stock read and each strategy tested.
+     * True when no learning is left to do; false when it has to carry on later.
+     */
+    suspend fun learnSome(untilMillis: Long): Boolean = withContext(Dispatchers.Default) {
+        if (!learnLock.tryLock()) return@withContext false
+        try {
+            learn(untilMillis)
+        } finally {
+            learnLock.unlock()
+            publish()
+        }
+    }
+
+    private suspend fun learn(untilMillis: Long): Boolean {
+        var asked = 0
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val state = (load() ?: return true).second ?: return true
+            val job = state.job ?: return true
+            val dir = folder(job)
+            dir.mkdirs()
+            cache.listFiles()?.filter { it.name != dir.name }?.forEach { it.deleteRecursively() }
+
+            // 1. Each stock's prices, cut at the session fixed when this learning began and kept as they were.
+            // Counted from the first try on this phone, not the job's start: a restored job has tried nothing here.
+            val began = File(dir, "began")
+            if (!began.exists()) save(began, clock().toString())
+            val old = clock() - (began.readText().toLongOrNull() ?: clock()) > GIVE_UP_MS
+            val missing = job.symbols.filterNot { bars(dir, it).exists() }.sortedBy { triedAt(dir, it) }
+            for (symbol in missing) {
+                currentCoroutineContext().ensureActive()
+                if (clock() >= untilMillis) return false
+                var read = sources.storedLong(symbol, job.through)
+                if (read == null) {
+                    if (!sources.hasHistory && asked >= STOCKS_A_RUN) break
+                    asked++
+                    val got = attempt { sources.longBars(symbol, job.through) }.orEmpty()
+                    // A history that stops short may be a failed download, so it is only taken after days of trying.
+                    read = sources.storedLong(symbol, job.through) ?: got.takeIf {
+                        old && (it.isNotEmpty() || job.symbols.any { other -> bars(dir, other).length() > 0 })
+                    }
+                }
+                if (read == null) {
+                    File(dir, "${name(symbol)}.tried").writeText(clock().toString())
+                    continue
+                }
+                val upTo = read.filter { ScanDigest.dayOf(it.openTimeMillis) <= job.through }
+                save(bars(dir, symbol), StrategyRepository.encode(upTo))
+                if (upTo.isNotEmpty()) attempt { sources.keep(symbol, upTo.takeLast(KEPT_BARS)) }
+                publish()
+            }
+            if (job.symbols.any { !bars(dir, it).exists() }) return false
+            val series = job.symbols.associateWith { AutoRun.restate(StrategyRepository.decode(bars(dir, it).readText()), state.factors[it].orEmpty()) }
+                .filterValues { it.isNotEmpty() }
+            if (series.size * 2 < job.symbols.size) {
+                job.symbols.filter { it !in series }.forEach { bars(dir, it).delete() }
+                return false
+            }
+
+            // 2. Each strategy, keeping the ones already tuned on exactly these prices and costs.
+            val market = Market(series)
+            val windows = AutoLearner.windows(market.sessions)
+            val exits = AutoLearner.exits(state.settings)
+            val (fit, left) = AutoRun.units({ s -> unit(dir, s).takeIf(File::exists)?.readText() }, market, windows, exits)
+            val tuned = fit.toMutableList()
+            for (strategy in left) {
+                currentCoroutineContext().ensureActive()
+                if (clock() >= untilMillis) return false
+                val unit = AutoLearner.tune(strategy, series, windows, exits)
+                save(unit(dir, strategy), unit.encode())
+                tuned += unit
+                publish()
+            }
+
+            // 3. Judging, as one last piece of work.
+            if (clock() >= untilMillis) return false
+            val index = attempt { sources.nifty() }.orEmpty().mapKeys { it.key.toEpochDay() }
+            val judged = AutoLearner.judge(tuned, market, windows, index, state.settings, runs = (state.report?.runs ?: 0) + 1)
+            // Missing Nifty prices come with a later run.
+            val report = (judged as? Judgement.Done)?.report ?: return false
+            synchronized(lock) {
+                val current = load()?.second ?: return true
+                // Reset, a new list or new money rules since: nothing of this goes in; look again.
+                if (current.job?.id != job.id || current.settings.copy(trial = true) != state.settings.copy(trial = true)) return@synchronized
+                val first = current.report == null
+                val through = if (first) maxOf(current.lastSession, AutoRun.lastFinished(clock())) else current.lastSession
+                val picks = AutoLearner.picks(report, current.settings.trial)
+                val said = if (picks.isEmpty()) "Learned: nothing passed, so it holds cash"
+                else "Learned: will trade ${picks.joinToString { it.rule.strategy.label }}" +
+                    if (picks.any { it.trial }) " (${AutoTrader.TRIAL_LABEL})" else ""
+                write(
+                    current.copy(
+                        report = report, picks = picks, symbols = job.symbols, job = null, lastSession = through,
+                        asked = null, log = current.log + (through to said),
+                    ),
+                )
+                dir.deleteRecursively()
+            }
+            postLog()
+        }
+    }
+
+    private suspend fun work(fetch: Boolean) {
+        // Again only when something else wrote in between.
+        repeat(3) {
+            val (raw, state) = load() ?: return publish()
+            if (state == null) return publish()
+            var next: AutoState = state
+            var due: Long? = null
+            if (state.report != null) {
+                val last = AutoRun.lastFinished(clock())
+                if (last > state.lastSession) next = advance(next, last, fetch)
+                next = withIndex(next, fetch)
+                if (fetch) next = relearnIfDue(next)
+                due = AutoRun.tradingDays(next.lastSession, last).firstOrNull()
+            }
+            val done = synchronized(lock) {
+                if (load()?.first != raw) false else {
+                    if (next != state) write(next)
+                    true
+                }
+            }
+            if (done) {
+                pageState.update { it.copy(pricesDue = due) }
+                publish()
+                postLog()
+                if (next.job != null) sources.startLearning()
+                return
+            }
+        }
+    }
+
+    /** [state] carried through every finished session up to [due] whose prices are in. */
+    private suspend fun advance(state: AutoState, due: Long, fetch: Boolean): AutoState {
+        val held = state.trades.filter { it.open }.map { it.symbol }.distinct()
+        val all = (state.symbols + held).distinct()
+        suspend fun read(factors: Map<String, List<Pair<Long, Double>>>): Market? = attempt { sources.bars(all) }?.let { raw ->
+            Market(raw.mapValues { (symbol, bars) ->
+                AutoRun.restate(bars.filter { ScanDigest.dayOf(it.openTimeMillis) <= due }, factors[symbol].orEmpty())
+            })
+        }
+        var market = read(state.factors) ?: return state
+        val days = AutoRun.tradingDays(state.lastSession, due)
+        fun lacking(m: Market) = all.filter { symbol -> days.any { m.bar(symbol, it) == null } }
+
+        var asked = state.asked?.takeIf { it.day == due } ?: Asked(due)
+        if (fetch && lacking(market).isNotEmpty()) {
+            state.settings.list.index?.let { index -> attempt { sources.indexSession(index, due) } }
+            market = read(state.factors) ?: return state
+            // Those never asked first, then those that did not answer.
+            val wanted = lacking(market).filter { it !in asked.symbols || it in asked.unanswered }.sortedBy { it in asked.symbols }
+            for (symbol in if (sources.hasHistory) wanted else wanted.take(STOCKS_A_SYNC)) {
+                val answered = attempt { sources.topUp(symbol) } == true
+                asked = asked.copy(symbols = asked.symbols + symbol, unanswered = if (answered) asked.unanswered - symbol else asked.unanswered + symbol)
+            }
+            market = read(state.factors) ?: return state
+        }
+        var ready = AutoRun.readyThrough(market, state.symbols, held, state.lastSession, due, asked.symbols, asked.unanswered)
+
+        // A bonus too small to show as a split: ask NSE before a held stock's big fall is taken as one.
+        var factors = state.factors
+        var changed = false
+        for (symbol in held) {
+            val day = AutoRun.tradingDays(state.lastSession, ready).firstOrNull { day ->
+                val bar = market.bar(symbol, day) ?: return@firstOrNull false
+                val before = market.lastBarDay(symbol, day - 1)?.let { market.bar(symbol, it) } ?: return@firstOrNull false
+                bar.open <= before.close * (1 - SMALL_BONUS_FALL) && factors[symbol].orEmpty().none { it.first == day }
+            } ?: continue
+            val told = if (fetch) attempt { sources.shareFactors(symbol, LocalDate.ofEpochDay(state.lastSession)) } else null
+            if (told == null) {
+                if (AutoRun.tradingDays(day, due).size < AutoRun.WAIT_SESSIONS) ready = minOf(ready, day - 1)
+                continue
+            }
+            val new = told.map { it.first.toEpochDay() to it.second }
+                .filter { (at, _) -> at > state.lastSession && factors[symbol].orEmpty().none { it.first == at } }
+            if (new.isEmpty()) continue
+            factors = factors + (symbol to (factors[symbol].orEmpty() + new).sortedBy { it.first })
+            changed = true
+        }
+        if (changed) market = read(factors) ?: return state
+
+        val kept = state.copy(asked = asked.takeIf { it.symbols.isNotEmpty() }, factors = factors)
+        return if (ready > state.lastSession) AutoTrader.catchUp(kept, market, ready) else kept
+    }
+
+    /** The Nifty's close for each day that has none yet; it often arrives after the stocks'. */
+    private suspend fun withIndex(state: AutoState, fetch: Boolean): AutoState {
+        if (!fetch || state.days.all { it.index != null }) return state
+        val index = attempt { sources.nifty() } ?: return state
+        return state.copy(days = state.days.map { d -> if (d.index != null) d else d.copy(index = index[LocalDate.ofEpochDay(d.day)]) })
+    }
+
+    private suspend fun relearnIfDue(state: AutoState): AutoState {
+        val report = state.report ?: return state
+        if (state.job != null) return state
+        // Weekdays first, which costs nothing; the bars then say how many were really sessions.
+        if (AutoRun.tradingDays(report.learnedThrough, state.lastSession).size < WalkForward.TEST) return state
+        val market = attempt { sources.bars(state.symbols) }?.let(::Market) ?: return state
+        if (market.sessionsSince(report.learnedThrough, state.lastSession) < WalkForward.TEST) return state
+        // A list that cannot be read, or is now empty, is tried again later; the old one trades on.
+        val symbols = attempt { sources.symbols(state.settings.list) }?.let(::capped)?.takeIf { it.isNotEmpty() } ?: return state
+        return state.copy(job = LearnJob(clock(), state.lastSession, symbols))
+    }
+
+    private fun capped(symbols: List<String>) = symbols.map { it.trim().uppercase() }.distinct().sorted().take(MOST_STOCKS)
+
+    private suspend fun symbolsFor(settings: AutoSettings): List<String>? {
+        val label = settings.list.label
+        val read = attempt { sources.symbols(settings.list) }
+        when {
+            read == null -> say("The $label list could not be read. Try again with a connection.")
+            read.isEmpty() -> say("The $label list is empty, so there is nothing to trade.")
+            else -> return capped(read)
+        }
+        return null
+    }
+
+    private suspend fun postLog() {
+        val state = load()?.second ?: return
+        // Posted again on later runs too: the Desk ignores a key it has, so a kill loses no line.
+        val notices = state.log.filter { it.first > state.lastSession - LOG_DAYS }.groupBy({ it.first }, { it.second })
+            .map { (day, lines) -> DeskNotice("auto#$day", "Auto trader", "Auto trader (paper)", lines.joinToString("\n")) }
+        if (notices.isNotEmpty()) attempt { sources.note(notices) }
+    }
+
+    /** Applies [change] to the state as it is now; [change] must be quick, as it runs under the lock. */
+    private fun edit(change: (AutoState) -> AutoState) {
+        synchronized(lock) {
+            val state = load()?.second ?: return
+            val next = change(state)
+            if (next != state) write(next)
+        }
+        publish()
+    }
+
+    private fun write(state: AutoState) {
+        val text = state.encode()
+        // Text that could not be read back would lose the trader, so it is never saved.
+        check(AutoState.decode(text) != null) { "The auto trader's state did not survive encoding" }
+        store.write(text)
+    }
+
+    /** The saved text and what it says; null when it could not even be read, and then nothing is written. */
+    private fun load(): Pair<String?, AutoState?>? = synchronized(lock) {
+        val raw = runCatching { store.read() }.getOrElse { return null }
+        val state = AutoState.decode(raw)
+        if (raw != null && state == null) runCatching { store.setAside(raw) }.getOrElse { return null }
+        raw to state
+    }
+
+    private fun say(problem: String?) = pageState.update { it.copy(problem = problem) }
+
+    private fun publish() {
+        synchronized(lock) {
+            val loaded = load()
+            val state = loaded?.second
+            val job = state?.job
+            val learning = job?.let {
+                val files = folder(it).list().orEmpty()
+                Learning(
+                    stocksRead = it.symbols.count { s -> "${name(s)}.csv" in files },
+                    stocks = it.symbols.size,
+                    strategiesTested = files.count { f -> f.endsWith(".unit") },
+                )
+            }
+            val unreadable = when {
+                loaded == null -> "The saved auto trader could not be read just now. Nothing has been changed."
+                loaded.first != null && state == null ->
+                    "The saved auto trader is damaged. A copy of it is kept on this phone; starting again makes a new one."
+                else -> null
+            }
+            pageState.update {
+                it.copy(state = state, learning = learning, problem = unreadable ?: it.problem, canUndo = state == null && undo != null)
+            }
+        }
+    }
+
+    private suspend fun <T> attempt(block: suspend () -> T): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun folder(job: LearnJob) = File(cache, job.through.toString())
+    private fun name(symbol: String) = symbol.filter { it.isLetterOrDigit() || it in "&-" }
+    private fun bars(dir: File, symbol: String) = File(dir, "${name(symbol)}.csv")
+    private fun unit(dir: File, strategy: Strategy) = File(dir, "${strategy.name}.unit")
+    private fun triedAt(dir: File, symbol: String) =
+        File(dir, "${name(symbol)}.tried").takeIf { it.exists() }?.readText()?.toLongOrNull() ?: 0L
+
+    /** Whole or not at all, so a kill never leaves half a file to be learned from. */
+    private fun save(file: File, text: String) {
+        val part = File(file.path + ".part")
+        part.writeText(text)
+        check(part.renameTo(file)) { "Could not save ${file.name}" }
+    }
+
+    private companion object {
+        const val MOST_STOCKS = 50
+        /** NSE takes twenty requests for one stock's history. */
+        const val STOCKS_A_RUN = 2
+        /** As [CandleRepository.warm] spends on a sync. */
+        const val STOCKS_A_SYNC = 4
+        const val GIVE_UP_MS = 3L * 24 * 60 * 60 * 1000
+        /** About two years. */
+        const val KEPT_BARS = 500
+        const val SMALL_BONUS_FALL = 0.08
+        const val LOG_DAYS = 7
+    }
+}

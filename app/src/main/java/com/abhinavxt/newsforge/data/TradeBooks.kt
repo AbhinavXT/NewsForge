@@ -9,7 +9,11 @@ class TradeBooks(
     private val portfolio: PortfolioRepository,
     private val holdings: HoldingsRepository,
     private val charts: ChartPreferences,
+    private val autoTrader: AutoTraderRepository,
 ) {
+    /** Whether restoring [books] would leave this phone's auto trader as it is although they carry one. */
+    fun keepsOwnTrader(books: Map<String, String>): Boolean = "autoTrader" in books && autoTrader.started
+
     fun export(): Map<String, String> = mapOf(
         "paper" to paper.export(),
         "scanPaper" to scanPaper.export(),
@@ -18,7 +22,7 @@ class TradeBooks(
         "portfolio" to portfolio.export(),
         "holdings" to holdings.export(),
         "chartLines" to charts.exportDrawings(),
-    )
+    ) + listOfNotNull(autoTrader.export()?.let { "autoTrader" to it })
 
     /** Merges, never replaces, like the feeds; returns how many rows were new. */
     fun restore(books: Map<String, String>): Int = books.entries.sumOf { (name, raw) ->
@@ -30,6 +34,7 @@ class TradeBooks(
             "portfolio" -> portfolio.restore(raw)
             "holdings" -> holdings.restore(raw)
             "chartLines" -> charts.restoreDrawings(raw)
+            "autoTrader" -> autoTrader.restore(raw)
             else -> 0
         }
     }

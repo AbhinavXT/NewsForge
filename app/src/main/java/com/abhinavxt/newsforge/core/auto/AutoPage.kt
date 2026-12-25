@@ -25,6 +25,10 @@ data class AutoPageState(
     val learning: Learning? = null,
     /** A finished session (epoch day) whose prices have not arrived. */
     val pricesDue: Long? = null,
+    /** Why something the reader asked could not be done, or the saved trader could not be read. */
+    val problem: String? = null,
+    /** Set after a reset, while it can still be taken back. */
+    val canUndo: Boolean = false,
 )
 
 /** The page's sentences and figures, kept here so they can be tested. */

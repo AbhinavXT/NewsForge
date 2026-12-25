@@ -28,6 +28,10 @@ import com.abhinavxt.newsforge.data.tag.InstrumentRepository
 import com.abhinavxt.newsforge.data.tag.SymbolLexiconProvider
 import com.abhinavxt.newsforge.core.tag.SymbolLexicon
 import com.abhinavxt.newsforge.notify.Notifier
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 /**
  * Manual dependency container.
@@ -223,6 +227,27 @@ class AppContainer(context: Context) {
         com.abhinavxt.newsforge.data.PaperRepository(appContext)
     }
 
+    /** Outlives any screen: for what the reader asked that must finish after they leave. */
+    val appScope: CoroutineScope by lazy {
+        // A failure here loses one action, not the app; the kind only, as a message could name a holding.
+        val failed = CoroutineExceptionHandler { _, e -> android.util.Log.w("AppScope", e.javaClass.simpleName) }
+        CoroutineScope(SupervisorJob() + Dispatchers.Default + failed)
+    }
+
+    /** The paper-only automatic trader. */
+    val autoTrader: com.abhinavxt.newsforge.data.AutoTraderRepository by lazy {
+        com.abhinavxt.newsforge.data.AutoTraderRepository(
+            com.abhinavxt.newsforge.data.PrefsAutoStore(appContext),
+            com.abhinavxt.newsforge.data.LiveAutoSources(
+                repository, holdingsRepository, marketDataRepository, candleRepository, strategyRepository,
+                factsRepository, marketExtrasRepository, deskRepository,
+                hasKiteHistory = { kiteRepository.hasHistory },
+                startLearning = { com.abhinavxt.newsforge.work.LearnScheduler.enqueue(appContext) },
+            ),
+            java.io.File(appContext.cacheDir, "auto_learning"),
+        )
+    }
+
     /** Trades imported from a broker's tradebook, for returns and tax. */
     /** What the scans would have earned: every close-of-day hit, traded on paper. */
     val scanPaperRepository: com.abhinavxt.newsforge.data.PaperRepository by lazy {
@@ -235,7 +260,7 @@ class AppContainer(context: Context) {
     }
 
     val tradeBooks: com.abhinavxt.newsforge.data.TradeBooks by lazy {
-        com.abhinavxt.newsforge.data.TradeBooks(paperRepository, scanPaperRepository, strategyPaperRepository, tradingPreferences, portfolioRepository, holdingsRepository, chartPreferences)
+        com.abhinavxt.newsforge.data.TradeBooks(paperRepository, scanPaperRepository, strategyPaperRepository, tradingPreferences, portfolioRepository, holdingsRepository, chartPreferences, autoTrader)
     }
 
     val holidayRepository: com.abhinavxt.newsforge.data.HolidayRepository by lazy {

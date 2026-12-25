@@ -55,8 +55,6 @@ import com.abhinavxt.newsforge.ui.components.NfChip
 import com.abhinavxt.newsforge.ui.components.ScreenGutter
 import com.abhinavxt.newsforge.ui.components.ScreenHeader
 import com.abhinavxt.newsforge.ui.components.SectionTitle
-import com.abhinavxt.newsforge.ui.components.UndoHost
-import com.abhinavxt.newsforge.ui.components.rememberUndo
 import com.abhinavxt.newsforge.ui.strategy.Curve
 import com.abhinavxt.newsforge.ui.theme.Chalk500
 import com.abhinavxt.newsforge.ui.theme.QuoteDown
@@ -69,14 +67,10 @@ class AutoActions(
     val change: suspend (AutoSettings) -> Unit,
     val setPaused: suspend (Boolean) -> Unit,
     val learnAgain: suspend () -> Unit,
-    /** Returns what [undoReset] needs to put everything back. */
-    val reset: suspend () -> String,
-    val undoReset: suspend (String) -> Unit,
-) {
-    companion object {
-        val NONE = AutoActions({}, {}, {}, {}, { "" }, {})
-    }
-}
+    val reset: suspend () -> Unit,
+    /** Takes the last reset back; offered while [AutoPageState.canUndo]. */
+    val undoReset: suspend () -> Unit,
+)
 
 /** The paper-only automatic trader: what it is doing, what it made and how far to trust that. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -84,7 +78,6 @@ class AutoActions(
 fun AutoTraderScreen(page: AutoPageState, actions: AutoActions, onOpenSymbol: (String) -> Unit, onBack: () -> Unit) {
     val state = page.state
     val scope = rememberCoroutineScope()
-    val undo = rememberUndo()
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
 
     // The form lives here so what was typed outlasts scrolling, and a reset keeps it.
@@ -104,10 +97,7 @@ fun AutoTraderScreen(page: AutoPageState, actions: AutoActions, onOpenSymbol: (S
     val reset = {
         state?.let { load(it.settings) }
         settingsOpen = false
-        scope.launch {
-            val before = actions.reset()
-            undo.offer("Auto trader reset") { scope.launch { actions.undoReset(before) } }
-        }
+        scope.launch { actions.reset() }
         Unit
     }
 
@@ -153,7 +143,6 @@ fun AutoTraderScreen(page: AutoPageState, actions: AutoActions, onOpenSymbol: (S
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
-        snackbarHost = { UndoHost(undo) },
         topBar = { ScreenHeader(title = "Auto trader", subtitle = "Paper only", onBack = onBack) },
     ) { padding ->
         LazyColumn(Modifier.padding(padding).fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -162,7 +151,14 @@ fun AutoTraderScreen(page: AutoPageState, actions: AutoActions, onOpenSymbol: (S
                     Text("Pretend money. NewsForge cannot place a real order.", style = MaterialTheme.typography.titleSmall)
                 }
             }
+            page.problem?.let { problem -> item(key = "problem") { Card { Text(problem, style = MaterialTheme.typography.bodySmall) } } }
             if (state == null) {
+                if (page.canUndo) item(key = "undo") {
+                    Card {
+                        Text("Auto trader reset.", style = MaterialTheme.typography.bodySmall)
+                        TextButton(onClick = { scope.launch { actions.undoReset() } }) { Text("Undo") }
+                    }
+                }
                 item(key = "setup") {
                     Column {
                         SectionTitle("Set it up")
@@ -170,7 +166,7 @@ fun AutoTraderScreen(page: AutoPageState, actions: AutoActions, onOpenSymbol: (S
                         fields()
                         val settings = form.settings(list, trial)
                         Button(
-                            onClick = { undo.dismiss(); settings?.let { scope.launch { actions.start(it) } } },
+                            onClick = { settings?.let { scope.launch { actions.start(it) } } },
                             enabled = settings != null,
                             modifier = Modifier.padding(horizontal = ScreenGutter, vertical = 8.dp),
                         ) { Text("Start") }

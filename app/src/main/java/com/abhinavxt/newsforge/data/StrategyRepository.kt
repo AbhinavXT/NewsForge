@@ -5,6 +5,7 @@ import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.quote.askedRecently
 import com.abhinavxt.newsforge.core.quote.replacesHistory
 import com.abhinavxt.newsforge.core.rank.MarketClock
+import com.abhinavxt.newsforge.core.scan.ScanDigest
 import com.abhinavxt.newsforge.core.strategy.Flip
 import com.abhinavxt.newsforge.core.strategy.Watched
 import kotlinx.coroutines.Dispatchers
@@ -30,10 +31,12 @@ class StrategyRepository(
     val watched: StateFlow<List<Watched>> = state.asStateFlow()
 
     /** Up to five years of finished sessions. Read once a day per stock: it takes twenty requests to NSE. */
-    suspend fun longBars(symbol: String): List<Candle> = withContext(Dispatchers.IO) {
-        val key = symbol.trim().uppercase().filter { it.isLetterOrDigit() || it in "&-" }
+    suspend fun longBars(symbol: String, upTo: Long? = null): List<Candle> = withContext(Dispatchers.IO) {
+        // A stored history that already reaches the session asked for is enough, however old the file.
+        if (upTo != null) stored(symbol, upTo)?.let { return@withContext it }
+        val key = key(symbol)
         val file = File(folder, "$key.csv")
-        val held = if (file.exists()) runCatching { decode(file.readText()) }.getOrDefault(emptyList()) else emptyList()
+        val held = held(file)
         if (held.isNotEmpty() && file.lastModified() >= MarketClock.lastCloseMillis(clock())) return@withContext finished(held)
         // An answer that was not kept leaves the file old, so without this every call would ask again.
         if (held.isNotEmpty() && askedRecently(askedAt[key] ?: 0L, clock(), ASK_GAP_MS)) return@withContext finished(held)
@@ -44,6 +47,14 @@ class StrategyRepository(
         runCatching { file.writeText(encode(fresh)) }
         finished(fresh)
     }
+
+    /** The stored history when it reaches the session [upTo] (epoch day); asks nothing of anyone. */
+    fun stored(symbol: String, upTo: Long): List<Candle>? =
+        finished(held(File(folder, "${key(symbol)}.csv"))).takeIf { bars -> bars.lastOrNull()?.let { ScanDigest.dayOf(it.openTimeMillis) >= upTo } == true }
+
+    private fun key(symbol: String) = symbol.trim().uppercase().filter { it.isLetterOrDigit() || it in "&-" }
+
+    private fun held(file: File) = if (file.exists()) runCatching { decode(file.readText()) }.getOrDefault(emptyList()) else emptyList()
 
     private val askedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
@@ -73,14 +84,14 @@ class StrategyRepository(
         return flips
     }
 
-    private fun encode(bars: List<Candle>) = bars.joinToString("\n") { "${it.openTimeMillis},${it.open},${it.high},${it.low},${it.close},${it.volume}" }
+    internal companion object {
+        fun encode(bars: List<Candle>) = bars.joinToString("\n") { "${it.openTimeMillis},${it.open},${it.high},${it.low},${it.close},${it.volume}" }
 
-    private fun decode(text: String) = text.lineSequence().mapNotNull { line ->
-        val f = line.split(',').mapNotNull(String::toDoubleOrNull)
-        if (f.size == 6) Candle(f[0].toLong(), f[1], f[2], f[3], f[4], f[5]) else null
-    }.toList()
+        fun decode(text: String) = text.lineSequence().mapNotNull { line ->
+            val f = line.split(',').mapNotNull(String::toDoubleOrNull)
+            if (f.size == 6) Candle(f[0].toLong(), f[1], f[2], f[3], f[4], f[5]) else null
+        }.toList()
 
-    private companion object {
         const val LONG_BARS = 1_250
         const val ASK_GAP_MS = 30L * 60 * 1000
         const val MAX_WATCHED = 5

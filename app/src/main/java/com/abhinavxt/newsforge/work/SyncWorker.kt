@@ -88,6 +88,8 @@ class SyncWorker(
             tolerate(TAG, "evening wrap") { postEveningWrap(container) }
             tolerate(TAG, "thesis checks") { checkTheses(container) }
             tolerate(TAG, "strategy flips") { checkStrategies(container) }
+            // Paper only: works through finished sessions and starts any learning that is due.
+            tolerate(TAG, "auto trader") { container.autoTrader.tick() }
             tolerate(TAG, "insider and delivery") { checkNotables(container) }
             tolerate(TAG, "option volatility") { recordIv(container) }
             postEventReminders(container)

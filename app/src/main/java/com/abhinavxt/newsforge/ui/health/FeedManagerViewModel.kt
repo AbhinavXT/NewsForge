@@ -199,8 +199,11 @@ class FeedManagerViewModel(
                     bytes.toString(Charsets.UTF_8)
                 }
                 val feeds = repository.importFeeds(text)
-                val rows = books.restore(com.abhinavxt.newsforge.data.net.BackupJson.books(text))
-                "Feeds: ${summarise(feeds)}" + if (rows > 0) ". $rows trades, holdings and chart lines added" else ""
+                val saved = com.abhinavxt.newsforge.data.net.BackupJson.books(text)
+                val kept = books.keepsOwnTrader(saved)
+                val rows = books.restore(saved)
+                "Feeds: ${summarise(feeds)}" + (if (rows > 0) ". $rows trades, holdings and chart lines added" else "") +
+                    if (kept) ". The auto trader already started here was left as it is" else ""
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
