@@ -1,6 +1,7 @@
 package com.abhinavxt.newsforge.core.desk
 
 import com.abhinavxt.newsforge.core.quote.PriceAlertKind
+import com.abhinavxt.newsforge.core.scan.Formula
 import com.abhinavxt.newsforge.core.scan.IndicatorAlerts
 import com.abhinavxt.newsforge.core.ta.Timeframe
 import java.util.Locale
@@ -30,6 +31,8 @@ object AlertLine {
     )
 
     private const val NUMBER = "₹?([\\d,]*\\.?\\d+)"
+    /** A number in brackets after a name; avwap's is a date. */
+    private val length = Regex("\\b(?!avwap\\b)[a-z][a-z0-9]*\\(\\s*(\\d+)\\s*\\)")
     private val level = Regex("(>=?|above|<=?|below) *$NUMBER")
     private val move = Regex("(open )?$NUMBER *%")
     private val volume = Regex("vol $NUMBER *[x×]")
@@ -46,7 +49,14 @@ object AlertLine {
         var repeat = false
         while (rest.isNotEmpty()) {
             val last = rest.last()
-            if (last == "repeat") repeat = true else frame = frames[last] ?: break
+            if (last == "repeat") {
+                if (repeat) return AlertAsk.Bad("`repeat` is written twice.")
+                repeat = true
+            } else {
+                val named = frames[last] ?: break
+                if (frame != null) return AlertAsk.Bad("Give one timeframe, not two.")
+                frame = named
+            }
             rest = rest.dropLast(1)
         }
         val text = rest.joinToString(" ")
@@ -60,6 +70,10 @@ object AlertLine {
             return if (frame == null && !repeat) price else AlertAsk.Bad("Price alerts ring once and have no timeframe.")
         }
         val formula = formula(text)
+        // Formula reads a length too big for an Int as no length at all, and uses the usual one.
+        if (length.findAll(formula).any { (it.groupValues[1].toLongOrNull() ?: Long.MAX_VALUE) > Formula.MAX_PERIOD }) {
+            return AlertAsk.Bad("An indicator length can be at most ${Formula.MAX_PERIOD}.")
+        }
         val label = IndicatorAlerts.PRESETS.firstOrNull { it.second == formula }?.first.orEmpty()
         val on = frame ?: Timeframe.DAY
         return AlertAsk.Indicator(formula, if (on == Timeframe.DAY) label else label.replace("-day ", "-bar "), on, repeat)
@@ -85,7 +99,7 @@ object AlertLine {
     }
 
     private fun priced(kind: PriceAlertKind, typed: String): AlertAsk {
-        val value = typed.replace(",", "").toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }
+        val value = deskNumber(typed)?.takeIf { it > 0 }
         return value?.let { AlertAsk.Price(kind, it) } ?: AlertAsk.Bad("The figure must be a number above 0.")
     }
 

@@ -5,7 +5,9 @@ import com.abhinavxt.newsforge.core.mute.MuteRule
 import com.abhinavxt.newsforge.core.notify.WatchTier
 import com.abhinavxt.newsforge.core.quote.PriceAlertKind
 import com.abhinavxt.newsforge.core.quote.PriceAlertRule
+import com.abhinavxt.newsforge.core.scan.Formula
 import com.abhinavxt.newsforge.core.scan.IndicatorAlert
+import com.abhinavxt.newsforge.core.scan.IndicatorAlerts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -41,7 +43,7 @@ class ListAnswersTest {
     fun `the wording says when the price could not be checked`() {
         val rule = PriceAlertRule(12, "BEL", PriceAlertKind.ABOVE, 410.0)
         assertEquals(
-            "Set: BEL rises above ₹410.00 (now ₹405.00). Rings once. Remove with `unalert p12`.",
+            "Set: BEL rises above ₹410 (now ₹405.00). Rings once. Remove with `unalert p12`.",
             ListAnswers.priceSet(rule, false, quote(405.0), 405.0, now, now),
         )
         val unchecked = ListAnswers.priceSet(rule, false, null, 405.0, now, now)
@@ -58,7 +60,7 @@ class ListAnswersTest {
             ListAnswers.indicatorStep(indicator, listOf(indicator)),
         )
         assertEquals(AlertStep.Rearm(indicator.id), ListAnswers.indicatorStep(indicator, listOf(indicator.copy(armed = false))))
-        assertTrue("It is true now" in ListAnswers.indicatorSet(indicator, indicator.id, "RSI", false))
+        assertTrue("It is true now" in ListAnswers.indicatorSet(indicator, indicator.id, "RSI", false, true))
     }
 
     private fun alert(id: String, symbol: String, armed: Boolean = true) =
@@ -100,13 +102,13 @@ class ListAnswersTest {
         assertTrue("holdings" in ListAnswers.follow("BEL", null, true).text)
         assertTrue(ListAnswers.follow("BEL", null, true).flip)
 
-        val byHand = ListAnswers.unfollow("BEL", tier, false, 2)
+        val byHand = ListAnswers.unfollow("BEL", tier, false, false, 2)
         assertTrue(byHand.flip && "(it was set to Leveraged)" in byHand.text && "Its 2 alerts still stand." in byHand.text)
-        assertTrue("stays watched" in ListAnswers.unfollow("BEL", tier, true, 0).text)
-        val heldOnly = ListAnswers.unfollow("BEL", null, true, 0)
+        assertTrue("stays watched" in ListAnswers.unfollow("BEL", tier, true, false, 0).text)
+        val heldOnly = ListAnswers.unfollow("BEL", null, true, false, 0)
         assertFalse(heldOnly.flip)
         assertTrue("because you hold it" in heldOnly.text)
-        assertEquals("You do not follow BEL. Nothing was changed.", ListAnswers.unfollow("BEL", null, false, 0).text)
+        assertEquals("You do not follow BEL. Nothing was changed.", ListAnswers.unfollow("BEL", null, false, false, 0).text)
     }
 
     @Test
@@ -117,7 +119,7 @@ class ListAnswersTest {
             mapOf("BEL" to quote(405.0, age = 86_400_000)),
             now,
         ).text
-        assertTrue(text, "BEL ₹405.00 (" in text && "TCS no price on hand" in text && "you hold them: INFY" in text)
+        assertTrue(text, "BEL ₹405.00 (" in text && "TCS no price on hand" in text && "Also held, not followed: INFY" in text)
         assertEquals("You follow no stocks. `follow BEL` adds one.", ListAnswers.watchlist(emptyMap(), emptySet(), emptyMap(), now).text)
     }
 
@@ -143,5 +145,73 @@ class ListAnswersTest {
         assertEquals("BEL", listed[1])
         assertEquals("and 4 more", listed.last())
         assertEquals("Mint", ListAnswers.nearestOutlets("mnt", listOf("Reuters", "Mint", "Moneycontrol", "Hindu")).first())
+    }
+
+    @Test
+    fun `no command takes words it does not read`() {
+        assertEquals(null, ListAnswers.unalertAsk(listOf("BEL", ">", "410")))
+        assertEquals(null, ListAnswers.unalertAsk(listOf("BEL", "yes")))
+        assertEquals(null, ListAnswers.unalertAsk(listOf("all", "yes", "please")))
+        assertEquals(null, ListAnswers.unalertAsk(listOf("all", "now")))
+        assertEquals(null, ListAnswers.unalertAsk(emptyList()))
+        assertEquals(UnalertAsk("BEL", false), ListAnswers.unalertAsk(listOf("BEL")))
+        assertEquals(UnalertAsk("all", true), ListAnswers.unalertAsk(listOf("all", "yes")))
+        assertEquals(null, ListAnswers.tooMany(listOf("BEL"), 1, "unfollow SYM"))
+        assertTrue("Nothing was changed" in ListAnswers.tooMany(listOf("BEL", "TCS"), 1, "unfollow SYM")!!)
+        assertTrue(ListAnswers.muteAsk("unmute", "BEL TCS") is MuteAsk.Bad)
+    }
+
+    /** The line, read the way the terminal reads it. */
+    private fun reread(line: String): AlertAsk {
+        val words = line.split(" ")
+        assertEquals(listOf("alert", "BEL"), words.take(2))
+        return AlertLine.parse(words.drop(2))
+    }
+
+    @Test
+    fun `a removed price alert can be typed again exactly`() {
+        for (kind in PriceAlertKind.entries) {
+            val at = if (kind.needsThreshold) 3500.55 else 0.0
+            val listed = ListAnswers.listedPrice(PriceAlertRule(1, "BEL", kind, at), true)
+            val expected = if (kind.needsThreshold) AlertAsk.Price(kind, at) else AlertAsk.Vwap(kind == PriceAlertKind.ABOVE_VWAP)
+            assertEquals(expected, reread(listed.retype!!))
+        }
+        val above = ListAnswers.listedPrice(PriceAlertRule(1, "BEL", PriceAlertKind.ABOVE, 3500.5), true)
+        assertEquals("rises above ₹3500.5", above.text)
+        assertEquals("Removed: BEL rises above ₹3500.5. To set it again:\nalert BEL > 3500.5", ListAnswers.removed(listOf(above), false).text)
+        // A level of nothing cannot be typed.
+        val zero = ListAnswers.listedPrice(PriceAlertRule(1, "BEL", PriceAlertKind.MOVE, 0.0), true)
+        assertTrue("cannot be typed" in ListAnswers.removed(listOf(zero), false).text)
+    }
+
+    @Test
+    fun `a removed indicator alert can be typed again with its frame and repeat`() {
+        for ((label, formula) in IndicatorAlerts.PRESETS) {
+            for (frame in IndicatorAlerts.FRAMES) {
+                for (repeat in listOf(true, false)) {
+                    val canonical = Formula.format((Formula.parse(formula) as Formula.Parsed.Ok).query)
+                    val alert = IndicatorAlert("ind-1", "BEL", label, canonical, repeat = repeat, frame = frame)
+                    val line = ListAnswers.listedIndicator(alert).retype!!
+                    val ask = reread(line) as AlertAsk.Indicator
+                    assertEquals(line, Triple(canonical, frame, repeat), Triple(ask.formula, ask.frame, ask.repeat))
+                }
+            }
+        }
+        assertTrue(ListAnswers.listedIndicator(indicator.copy(label = "My own")).named)
+    }
+
+    @Test
+    fun `too few bars is said`() {
+        val fresh = indicator.copy(lastHeld = false)
+        assertTrue("may ring as soon as they arrive" in ListAnswers.indicatorSet(fresh, fresh.id, "RSI", false, false))
+        val unknown = indicator.copy(lastHeld = null)
+        assertTrue("starts watching when they arrive" in ListAnswers.indicatorSet(unknown, unknown.id, "RSI", false, false))
+    }
+
+    @Test
+    fun `unfollowing a typed holding says what stops`() {
+        val text = ListAnswers.unfollow("BEL", WatchTier.LEVERAGED, false, true, 0).text
+        assertTrue(text, "no longer alerted" in text && "stays watched" !in text && "as Watching" in text)
+        assertEquals("You hold BEL but do not follow it. Nothing was changed.", ListAnswers.unfollow("BEL", null, false, true, 0).text)
     }
 }

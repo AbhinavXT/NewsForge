@@ -84,4 +84,17 @@ class AlertLineTest {
         assertTrue(parse("") is AlertAsk.Bad)
         assertTrue(parse("15m") is AlertAsk.Bad)
     }
+
+    @Test
+    fun `nothing is doubled, guessed or defaulted`() {
+        assertTrue(parse("rsi > 70 15m 1h") is AlertAsk.Bad)
+        assertTrue(parse("rsi > 70 repeat repeat") is AlertAsk.Bad)
+        assertTrue(parse("> 410,5") is AlertAsk.Bad)
+        price("> 1,23,456.5", PriceAlertKind.ABOVE, 123456.5)
+        price("> 1,234,567", PriceAlertKind.ABOVE, 1234567.0)
+        for (long in listOf("ema300", "ema99999999999", "ema20x500", "close > sma(99999999999)", "rsi(251) > 70")) {
+            assertEquals(long, AlertAsk.Bad("An indicator length can be at most 250."), parse(long))
+        }
+        formula("close crosses above avwap(20260115)", "close crosses above avwap(20260115)")
+    }
 }

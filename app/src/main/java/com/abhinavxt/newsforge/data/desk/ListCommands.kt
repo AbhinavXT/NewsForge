@@ -17,7 +17,6 @@ import com.abhinavxt.newsforge.core.desk.UnalertPick
 import com.abhinavxt.newsforge.core.mute.MuteKind
 import com.abhinavxt.newsforge.core.mute.MuteRule
 import com.abhinavxt.newsforge.core.mute.MuteRules
-import com.abhinavxt.newsforge.core.notify.WatchTier
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.quote.CandleInterval
 import com.abhinavxt.newsforge.core.quote.PriceAlertKind
@@ -26,6 +25,8 @@ import com.abhinavxt.newsforge.core.quote.PriceAlerts
 import com.abhinavxt.newsforge.core.scan.IndicatorAlerts
 import com.abhinavxt.newsforge.core.scan.SymbolSignalsBuilder
 import com.abhinavxt.newsforge.core.ta.Timeframe
+import com.abhinavxt.newsforge.data.indicatorHolds
+import com.abhinavxt.newsforge.data.model.WatchlistView
 import com.abhinavxt.newsforge.data.newIndicatorAlert
 import com.abhinavxt.newsforge.di.AppContainer
 import com.abhinavxt.newsforge.work.tolerate
@@ -68,7 +69,7 @@ class ListCommands(private val app: AppContainer) {
             )
             is AlertAsk.Price -> priceAlert(symbol, ask.kind, ask.threshold, priceOf(symbol))
             is AlertAsk.Level -> {
-                val bar = SymbolSignalsBuilder.completedSession(app.candleRepository.dailyBars(symbol), System.currentTimeMillis())
+                val bar = SymbolSignalsBuilder.completedSession(finishedDaily(symbol, 250), System.currentTimeMillis())
                     ?: return say("No finished session for $symbol on the phone yet. $NOT_SET")
                 val level = if (ask.high) bar.high else bar.low
                 priceAlert(
@@ -90,6 +91,12 @@ class ListCommands(private val app: AppContainer) {
             }
             is AlertAsk.Indicator -> indicatorAlert(symbol, ask)
         }
+    }
+
+    /** Finished sessions only: the stored bars may be days old, or hold a copy of a day still trading. */
+    private suspend fun finishedDaily(symbol: String, wanted: Int): List<Candle> {
+        tolerate("Desk", "alert bars") { app.candleRepository.request(symbol, CandleInterval.DAY) }
+        return app.candleRepository.dailyBars(symbol, wanted, upToLastClose = true)
     }
 
     /** Also asks for a live quote when the market is open. Null when there is no price at all. */
@@ -134,7 +141,7 @@ class ListCommands(private val app: AppContainer) {
         build(emptyList(), emptyList(), emptyList(), System.currentTimeMillis()).exceptionOrNull()?.let { return say("${it.message}. $NOT_SET") }
 
         val candles = app.candleRepository
-        val daily = candles.dailyBars(symbol, 300)
+        val daily = finishedDaily(symbol, 300)
         val intraday = ask.frame != Timeframe.DAY
         // So the bars start arriving now, not at the next check.
         if (intraday || IndicatorAlerts.needsAgreement(ask.formula)) {
@@ -162,7 +169,8 @@ class ListCommands(private val app: AppContainer) {
             }
             // A re-armed alert keeps its stored name, and judges afresh at the next check.
             val label = repo.alerts.value.firstOrNull { it.id == key }?.label ?: alert.label
-            DeskAnswer(ListAnswers.indicatorSet(alert, key, label, step is AlertStep.Rearm), listOf(symbol))
+            val checked = indicatorHolds(alert.formula, alert.frame, live, five, one, now) != null
+            DeskAnswer(ListAnswers.indicatorSet(alert, key, label, step is AlertStep.Rearm, checked), listOf(symbol))
         }
     }
 
@@ -171,16 +179,10 @@ class ListCommands(private val app: AppContainer) {
             val rung = item.triggeredAt?.let { at ->
                 "rang" + item.triggeredPrice?.let { " at ${PriceAlerts.rupees(it)}" }.orEmpty() + " on ${ListAnswers.time(at)}"
             }.orEmpty()
-            ListedAlert(
-                ListAnswers.priceId(item.rule.id), item.rule.id.toString(), true, item.rule.symbol,
-                ListAnswers.priceText(item.rule), item.triggeredAt == null, rung,
-            )
+            ListAnswers.listedPrice(item.rule, item.triggeredAt == null, rung)
         }
         val indicators = app.indicatorAlertRepository.alerts.value.map { a ->
-            ListedAlert(
-                ListAnswers.indicatorId(a.id), a.id, false, a.symbol, ListAnswers.indicatorText(a), a.armed,
-                a.lastFiredMillis?.let { "rang on ${ListAnswers.time(it)}" }.orEmpty(),
-            )
+            ListAnswers.listedIndicator(a, a.lastFiredMillis?.let { "rang on ${ListAnswers.time(it)}" }.orEmpty())
         }
         return prices + indicators
     }
@@ -190,14 +192,15 @@ class ListCommands(private val app: AppContainer) {
         if (all.any { it.symbol.equals(word, ignoreCase = true) }) word.uppercase() else symbol(line)
 
     private suspend fun alerts(line: DeskLine.Run): DeskReply {
+        ListAnswers.tooMany(line.args, 1, line.command.usage)?.let { return say(it) }
         val all = listed()
         val symbol = line.args.firstOrNull()?.let { alertSymbol(it, all, line) }
         return DeskReply.Say(ListAnswers.alerts(all, symbol))
     }
 
     private suspend fun unalert(line: DeskLine.Run): DeskReply {
-        val typed = line.args.firstOrNull() ?: return say("Which one? ${line.command.usage}. Nothing was changed.")
-        val yes = line.args.getOrNull(1).equals("yes", ignoreCase = true)
+        val (typed, yes) = ListAnswers.unalertAsk(line.args)
+            ?: return say("Nothing was removed. Send one id, one stock, or `all yes`: ${line.command.usage}.")
         val before = listed()
         val asTyped = typed.equals("all", ignoreCase = true) || typed.matches(Regex("[pPiI]\\d+"))
         val word = if (asTyped) typed else alertSymbol(typed, before, line)
@@ -219,31 +222,28 @@ class ListCommands(private val app: AppContainer) {
 
     private fun typedHoldings(): Set<String> = app.holdingsRepository.holdings.value.map { it.symbol.uppercase() }.toSet()
 
-    private suspend fun follow(line: DeskLine.Run): DeskReply = flip(line) { symbol, manual, held ->
-        ListAnswers.follow(symbol, manual, held)
+    private suspend fun follow(line: DeskLine.Run): DeskReply = flip(line) { symbol, view ->
+        ListAnswers.follow(symbol, view.manual[symbol], symbol in view.desk || symbol in typedHoldings())
     }
 
-    private suspend fun unfollow(line: DeskLine.Run): DeskReply = flip(line) { symbol, manual, held ->
+    private suspend fun unfollow(line: DeskLine.Run): DeskReply = flip(line) { symbol, view ->
         val alerts = listed().count { it.armed && it.symbol.equals(symbol, ignoreCase = true) }
-        ListAnswers.unfollow(symbol, manual, held, alerts)
+        ListAnswers.unfollow(symbol, view.manual[symbol], symbol in view.desk, symbol in typedHoldings(), alerts)
     }
 
-    private suspend fun flip(
-        line: DeskLine.Run,
-        step: suspend (String, WatchTier?, Boolean) -> FollowStep,
-    ): DeskReply {
-        if (line.args.size > 1) return say("One stock at a time: ${line.command.usage}. Nothing was changed.")
+    private suspend fun flip(line: DeskLine.Run, step: suspend (String, WatchlistView) -> FollowStep): DeskReply {
+        ListAnswers.tooMany(line.args, 1, line.command.usage)?.let { return say(it) }
         val symbol = symbol(line)
         return DeskReply.Change {
             // Read here because the toggle flips whatever it finds.
-            val view = app.repository.watchlistView().first()
-            val next = step(symbol, view.manual[symbol], symbol in view.desk || symbol in typedHoldings())
+            val next = step(symbol, app.repository.watchlistView().first())
             if (next.flip) app.repository.toggleWatchlist(symbol)
             DeskAnswer(next.text, listOf(symbol))
         }
     }
 
     private suspend fun watchlist(line: DeskLine.Run): DeskReply {
+        ListAnswers.tooMany(line.args, 0, line.command.usage)?.let { return say(it) }
         val view = app.repository.watchlistView().first()
         return DeskReply.Say(
             ListAnswers.watchlist(
@@ -293,7 +293,8 @@ class ListCommands(private val app: AppContainer) {
     /** An outlet as a stored story spells it. An already muted one passes as typed, to be reported as such. */
     private suspend fun outlet(rule: MuteRule): MuteRule {
         if (app.repository.muteRulesNow().any { it.key == rule.key }) return rule
-        val outlets = app.repository.stories().first().map { it.article.sourceName }.distinct()
+        // A story lists its lead outlet and, beside it, the others that carried it.
+        val outlets = app.repository.stories().first().flatMap { listOf(it.article.sourceName) + it.article.otherSources }.distinct()
         outlets.firstOrNull { it.trim().equals(rule.value, ignoreCase = true) }?.let { return rule.copy(value = it.trim()) }
         val near = ListAnswers.nearestOutlets(rule.value, outlets)
         val meant = if (near.isEmpty()) "There are no stories on the phone to match it against."
@@ -323,8 +324,10 @@ class ListCommands(private val app: AppContainer) {
         }
     }
 
-    private suspend fun mutes(line: DeskLine.Run): DeskReply =
-        DeskReply.Say(ListAnswers.mutes(app.repository.muteRulesNow()))
+    private suspend fun mutes(line: DeskLine.Run): DeskReply {
+        ListAnswers.tooMany(line.args, 0, line.command.usage)?.let { return say(it) }
+        return DeskReply.Say(ListAnswers.mutes(app.repository.muteRulesNow()))
+    }
 
     private companion object {
         const val NOT_SET = "Nothing was set."

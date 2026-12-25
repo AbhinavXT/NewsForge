@@ -9,6 +9,7 @@ import com.abhinavxt.newsforge.core.quote.PriceAlerts
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.scan.IndicatorAlert
 import com.abhinavxt.newsforge.core.ta.Timeframe
+import java.math.BigDecimal
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -27,7 +28,14 @@ data class ListedAlert(
     val armed: Boolean,
     /** When and where it rang. */
     val note: String = "",
+    /** The line that sets it again; null when it cannot be typed. */
+    val retype: String? = null,
+    /** It has a name of its own, which typing it again would not bring back. */
+    val named: Boolean = false,
 )
+
+/** [word] is an id, `all` or a symbol. */
+data class UnalertAsk(val word: String, val yes: Boolean)
 
 /** A stored price alert, as far as a duplicate check needs it. */
 data class HeldPriceAlert(val rule: PriceAlertRule, val armed: Boolean)
@@ -64,8 +72,53 @@ object ListAnswers {
 
     fun indicatorId(id: String): String = "i" + id.removePrefix("ind-").takeLast(5)
 
-    fun priceText(rule: PriceAlertRule): String =
-        PriceAlerts.describe(rule.kind, rule.threshold).replaceFirstChar { it.lowercase(Locale.ROOT) }
+    /** Every digit of a level: a listed or removed alert must not be rounded. */
+    private fun exact(value: Double): String = BigDecimal.valueOf(value).stripTrailingZeros().toPlainString()
+
+    fun priceText(rule: PriceAlertRule): String {
+        val at = exact(rule.threshold)
+        return when (rule.kind) {
+            PriceAlertKind.ABOVE -> "rises above ₹$at"
+            PriceAlertKind.BELOW -> "falls below ₹$at"
+            PriceAlertKind.MOVE -> "moves by $at% in a day"
+            PriceAlertKind.FROM_OPEN -> "moves from the open by $at%"
+            PriceAlertKind.VOLUME -> "volume reaches $at× normal"
+            PriceAlertKind.ABOVE_VWAP -> "goes above VWAP"
+            PriceAlertKind.BELOW_VWAP -> "goes below VWAP"
+        }
+    }
+
+    fun listedPrice(rule: PriceAlertRule, armed: Boolean, note: String = ""): ListedAlert {
+        val at = exact(rule.threshold)
+        val condition = when (rule.kind) {
+            PriceAlertKind.ABOVE -> "> $at"
+            PriceAlertKind.BELOW -> "< $at"
+            PriceAlertKind.MOVE -> "$at%"
+            PriceAlertKind.FROM_OPEN -> "open $at%"
+            PriceAlertKind.VOLUME -> "vol ${at}x"
+            PriceAlertKind.ABOVE_VWAP -> "vwap up"
+            PriceAlertKind.BELOW_VWAP -> "vwap down"
+        }
+        val read = AlertLine.parse(condition.split(' '))
+        val same = read == AlertAsk.Price(rule.kind, rule.threshold) ||
+            read == AlertAsk.Vwap(rule.kind == PriceAlertKind.ABOVE_VWAP) && !rule.kind.needsThreshold
+        return ListedAlert(
+            priceId(rule.id), rule.id.toString(), true, rule.symbol, priceText(rule), armed, note,
+            retype = "alert ${rule.symbol} $condition".takeIf { same },
+        )
+    }
+
+    fun listedIndicator(alert: IndicatorAlert, note: String = ""): ListedAlert {
+        val frame = if (alert.frame == Timeframe.DAY) "" else " ${alert.frame.label}"
+        val condition = alert.formula + frame + if (alert.repeat) " repeat" else ""
+        val read = AlertLine.parse(condition.split(' ')) as? AlertAsk.Indicator
+        val same = read != null && read.formula == alert.formula && read.frame == alert.frame && read.repeat == alert.repeat
+        return ListedAlert(
+            indicatorId(alert.id), alert.id, false, alert.symbol, indicatorText(alert), alert.armed, note,
+            retype = "alert ${alert.symbol} $condition".takeIf { same },
+            named = alert.label != read?.label.orEmpty().ifBlank { alert.formula }.take(60),
+        )
+    }
 
     fun indicatorText(alert: IndicatorAlert): String =
         alert.label + if (alert.frame == Timeframe.DAY) "" else " on ${alert.frame.label} bars"
@@ -137,11 +190,14 @@ object ListAnswers {
     }
 
     /** [alert] carries the first state; [key] is the stored alert's id. */
-    fun indicatorSet(alert: IndicatorAlert, key: String, label: String, rearmed: Boolean): String {
+    fun indicatorSet(alert: IndicatorAlert, key: String, label: String, rearmed: Boolean, checked: Boolean): String {
         val rings = if (alert.repeat) "Rings every time." else "Rings once, then waits to be re-armed."
         val now = when {
+            // An alert starting from "no" rings at its first true check; one starting from unknown only takes note.
+            !checked && alert.lastHeld == false && !rearmed ->
+                " It could not be checked, as there are not enough bars: it may ring as soon as they arrive."
+            !checked -> " It could not be checked, as there are not enough bars: it starts watching when they arrive."
             alert.lastHeld == true -> " It is true now, so it rings the next time it becomes true."
-            alert.lastHeld == null -> " There are not enough bars yet to judge it."
             else -> ""
         }
         val set = if (rearmed) "Set again" else "Set"
@@ -165,7 +221,18 @@ object ListAnswers {
         return DeskAnswer((listOf(head) + capped(lines)).joinToString("\n"), shown.map { it.symbol }.distinct())
     }
 
-    /** [word] is an id, `all` or a symbol; [yes] is the second word that `all` needs. */
+    /** Null unless the words are one id, one stock, or `all`, with `yes` after `all` alone. */
+    fun unalertAsk(args: List<String>): UnalertAsk? {
+        val word = args.firstOrNull() ?: return null
+        val yes = args.size == 2 && word.equals("all", ignoreCase = true) && args[1].equals("yes", ignoreCase = true)
+        return UnalertAsk(word, yes).takeIf { args.size == 1 || yes }
+    }
+
+    /** The refusal when more was typed than a command reads; null otherwise. */
+    fun tooMany(args: List<String>, most: Int, usage: String): String? =
+        if (args.size <= most) null else "That is more than `$usage` takes. Nothing was changed."
+
+    /** [yes] is the second word that `all` needs. */
     fun unalert(word: String, yes: Boolean, all: List<ListedAlert>): UnalertPick {
         if (word.equals("all", ignoreCase = true)) {
             return when {
@@ -193,12 +260,14 @@ object ListAnswers {
         )
     }
 
-    /** Every alert that went is listed, however many: there is no other record of them. */
+    /** Every alert that went is listed as the line that sets it again, however many: there is no other record of them. */
     fun removed(alerts: List<ListedAlert>, zerodha: Boolean): DeskAnswer {
-        val text = if (alerts.size == 1) "Removed: ${alerts[0].symbol} ${alerts[0].text}."
-        else "Removed ${count(alerts.size, "alert")}:\n" + alerts.joinToString("\n") { "${it.symbol} ${it.text}" }
-        val kept = if (zerodha) "\nAlerts kept at Zerodha are separate and were not changed." else ""
-        return DeskAnswer(text + kept, alerts.map { it.symbol }.distinct())
+        val head = if (alerts.size == 1) "Removed: ${alerts[0].symbol} ${alerts[0].text}. To set it again:"
+        else "Removed ${count(alerts.size, "alert")}. To set them again:"
+        val lines = alerts.map { it.retype ?: "${it.symbol} ${it.text}: cannot be typed, so set it on the stock's page." }
+        val name = if (alerts.any { it.named }) listOf("Typed again, an alert does not get back a name you gave it.") else emptyList()
+        val kept = if (zerodha) listOf("Alerts kept at Zerodha are separate and were not changed.") else emptyList()
+        return DeskAnswer((listOf(head) + lines + name + kept).joinToString("\n"), alerts.map { it.symbol }.distinct())
     }
 
     private fun count(n: Int, noun: String) = if (n == 1) "1 $noun" else "$n ${noun}s"
@@ -212,21 +281,34 @@ object ListAnswers {
         return FollowStep(true, "Following $symbol. Its news, results dates and scans are now watched.$also `unfollow $symbol` undoes it.")
     }
 
-    fun unfollow(symbol: String, manual: WatchTier?, held: Boolean, alerts: Int): FollowStep {
+    /**
+     * [atZerodha] holdings keep a row in the watchlist of their own; holdings [typed] in by
+     * hand do not, so unfollowing one stops what only followed stocks get.
+     */
+    fun unfollow(symbol: String, manual: WatchTier?, atZerodha: Boolean, typed: Boolean, alerts: Int): FollowStep {
         if (manual == null) {
             return FollowStep(
                 false,
-                if (held) "$symbol is here because you hold it, not because you follow it. Nothing was changed."
-                else "You do not follow $symbol. Nothing was changed.",
+                when {
+                    atZerodha -> "$symbol is here because you hold it, not because you follow it. Nothing was changed."
+                    typed -> "You hold $symbol but do not follow it. Nothing was changed."
+                    else -> "You do not follow $symbol. Nothing was changed."
+                },
             )
         }
-        val stays = if (held) " It stays watched while you hold it." else ""
+        val stays = when {
+            atZerodha -> " It stays watched while you hold it."
+            typed -> " Holding it by a typed entry does not keep it watched: its news is no longer alerted as yours and " +
+                "results reminders stop. Insider, delivery, linked-company and strategy notices continue."
+            else -> ""
+        }
         val stand = when (alerts) {
             0 -> ""
             1 -> " Its 1 alert still stands."
             else -> " Its $alerts alerts still stand."
         }
-        return FollowStep(true, "Unfollowed $symbol (it was set to ${manual.label}).$stays$stand `follow $symbol` adds it again.")
+        val level = if (manual == WatchTier.DEFAULT) "" else ", as ${WatchTier.DEFAULT.label}"
+        return FollowStep(true, "Unfollowed $symbol (it was set to ${manual.label}).$stays$stand `follow $symbol` adds it again$level.")
     }
 
     /** [held] are the stocks held, to list those watched only for that reason. */
@@ -234,7 +316,7 @@ object ListAnswers {
         val followed = manual.keys.sorted()
         val others = (held - manual.keys).sorted()
         val also = if (others.isEmpty()) null
-        else "Also watched because you hold them: ${capped(others).joinToString(", ")}"
+        else "Also held, not followed: ${capped(others).joinToString(", ")}"
         if (followed.isEmpty()) {
             return DeskAnswer(listOfNotNull("You follow no stocks. `follow BEL` adds one.", also).joinToString("\n"), others)
         }
