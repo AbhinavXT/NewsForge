@@ -129,7 +129,7 @@ class CandleRepository(
      * @param upToLastClose also fetch when the last finished session is missing, at most
      *   once an hour per symbol: for alerts, which compare today with the session before.
      */
-    suspend fun dailyBars(symbol: String, wanted: Int = 250, upToLastClose: Boolean = false): List<Candle> {
+    suspend fun dailyBars(symbol: String, wanted: Int = 250, upToLastClose: Boolean = false, quiet: Boolean = false): List<Candle> {
         val key = symbol.trim().uppercase()
         // Up to the last close means finished sessions only: alerts and strategies act on these.
         suspend fun read() = if (upToLastClose) dailySeries(listOf(key), DAILY_KEEP_MS, finalOnly = true).first()[key].orEmpty()
@@ -148,7 +148,7 @@ class CandleRepository(
             if (now - (dailyAskedAt[key] ?: 0L) < DAILY_ASK_GAP_MS) return held
             dailyAskedAt[key] = now
         }
-        request(key, CandleInterval.DAY)
+        request(key, CandleInterval.DAY, quiet = quiet)
         return read().ifEmpty { held }
     }
 
@@ -256,6 +256,8 @@ class CandleRepository(
         symbol: String,
         interval: CandleInterval,
         bars: Int = defaultBars(interval),
+        /** Keeps the stock's name out of the log: it may be one the reader holds. */
+        quiet: Boolean = false,
     ): Unit = withContext(ioDispatcher) {
         val wanted = symbol.trim().uppercase()
         val newest = newest(wanted, interval)
@@ -263,8 +265,8 @@ class CandleRepository(
         val fresh = newest != null &&
             clock() - newest < staleAfterMillis(interval) &&
             held >= bars / 2
-        if (fresh || fetchBroker(wanted, interval) != null) return@withContext
-        if (interval == CandleInterval.DAY) fetchFallback(wanted, bars) else fetchIntradayFallback(wanted, interval)
+        if (fresh || fetchBroker(wanted, interval, quiet) != null) return@withContext
+        if (interval == CandleInterval.DAY) fetchFallback(wanted, bars, quiet) else fetchIntradayFallback(wanted, interval)
     }
 
     /**
@@ -332,8 +334,8 @@ class CandleRepository(
     }
 
     /** Pulls a year of daily bars from [fallback] and stores them; quiet on failure. */
-    private suspend fun fetchFallback(symbol: String, bars: Int) {
-        if (fetchBroker(symbol, CandleInterval.DAY) != null) return
+    private suspend fun fetchFallback(symbol: String, bars: Int, quiet: Boolean = false) {
+        if (fetchBroker(symbol, CandleInterval.DAY, quiet) != null) return
         val source = fallback ?: return
         val fetched = try {
             source(symbol, bars)
@@ -343,7 +345,7 @@ class CandleRepository(
             Log.w(TAG, "fallback history failed: ${e.javaClass.simpleName}")
             null
         }
-        if (!fetched.isNullOrEmpty()) storeBars(listOf(CandleBatch(symbol, CandleInterval.DAY, fetched)))
+        if (!fetched.isNullOrEmpty()) storeBars(listOf(CandleBatch(symbol, CandleInterval.DAY, fetched)), quiet)
     }
 
     /**

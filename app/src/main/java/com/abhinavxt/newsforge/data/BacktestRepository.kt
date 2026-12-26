@@ -154,9 +154,9 @@ class BacktestRepository(
                     // What a chart left on the phone is too short to test on, so ask for it all, once.
                     // Stocks that have it are only topped up, which spares NSE.
                     if (guard { candles.series(s, CandleInterval.DAY).first().size }.let { it == null || it < NEARLY_TWO_YEARS }) {
-                        guard { candles.request(s, CandleInterval.DAY, FULL_HISTORY) }
+                        guard { candles.request(s, CandleInterval.DAY, FULL_HISTORY, quiet = true) }
                     }
-                    guard { candles.dailyBars(s, upToLastClose = true) }.orEmpty()
+                    guard { candles.dailyBars(s, upToLastClose = true, quiet = true) }.orEmpty()
                 }
                 progress(fetched.incrementAndGet(), symbols.size)
                 s to bars

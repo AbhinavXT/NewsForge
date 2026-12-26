@@ -94,7 +94,10 @@ enum class DeskCommand(
 }
 
 sealed interface DeskLine {
-    data class Run(val command: DeskCommand, val args: List<String>, val rest: String) : DeskLine
+    data class Run(val command: DeskCommand, val args: List<String>, val rest: String) : DeskLine {
+        /** The answer is not stored. A batch over the held stocks names the holdings. */
+        val private: Boolean get() = command.private || command == DeskCommand.BATCH && args.any { it.equals("held", ignoreCase = true) }
+    }
     data class Unknown(val typed: String, val nearest: DeskCommand?) : DeskLine
     /** Orders, and commands that belong elsewhere. */
     data class Refused(val message: String) : DeskLine
