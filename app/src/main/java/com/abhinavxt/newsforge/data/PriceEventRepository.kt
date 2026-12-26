@@ -6,6 +6,7 @@ import com.abhinavxt.newsforge.core.portfolio.PriceEvent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -57,6 +58,9 @@ class PriceEventRepository(
 ) {
     private val file = File(cacheDir, "price_events.txt")
     private val lock = Mutex()
+
+    /** Goes up as a newer list of ex-dates arrives. */
+    val written = kotlinx.coroutines.flow.MutableStateFlow(0)
     private val triesFile = File(cacheDir, "price_events_tries.txt")
     @Volatile
     private var held: PriceEvents? = null
@@ -96,11 +100,15 @@ class PriceEventRepository(
                     save(it)
                     tries = Tries(answeredOn = today)
                     saveTries()
+                    written.update { n -> n + 1 }
                 }
             }
             usable()
         }
     }
+
+    /** The list as last saved, without asking NSE. */
+    suspend fun held(): PriceEvents? = withContext(Dispatchers.IO) { usable(held ?: load()) }
 
     /** As [events], or the list already held when that takes longer than [limitMillis]; the request then goes on in [scope], for the next caller. */
     suspend fun eventsWithin(limitMillis: Long, scope: CoroutineScope): PriceEvents? {
@@ -109,8 +117,8 @@ class PriceEventRepository(
     }
 
     /** One dated ahead of the clock was read at an unknown time, so it covers no day up to now. */
-    private fun usable(): PriceEvents? =
-        held?.let { if (it.to > Instant.ofEpochMilli(clock()).atZone(IST).toLocalDate()) PriceEvents(it.from, it.from, it.all, it.rows) else it }
+    private fun usable(list: PriceEvents? = held): PriceEvents? =
+        list?.let { if (it.to > Instant.ofEpochMilli(clock()).atZone(IST).toLocalDate()) PriceEvents(it.from, it.from, it.all, it.rows) else it }
 
     /** Null when NSE will not answer or the answer is refused. */
     private suspend fun refresh(last: PriceEvents?, today: LocalDate): PriceEvents? {

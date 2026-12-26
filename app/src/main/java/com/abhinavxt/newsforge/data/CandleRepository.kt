@@ -108,6 +108,9 @@ class CandleRepository(
      */
     private val forming = MutableStateFlow<Map<String, Candle>>(emptyMap())
 
+    /** How many runs of [warm] are fetching. */
+    val warming = MutableStateFlow(0)
+
     private fun isFinal(bar: Candle) = MarketClock.isFinalDaily(bar.openTimeMillis, clock())
 
     private fun dayOf(millis: Long) = java.time.Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate()
@@ -566,6 +569,7 @@ class CandleRepository(
             val started = clock()
             var asked = 0
             val results = ArrayList<Fetch>()
+            warming.update { it + 1 }
             try {
                 for ((symbol, newest) in due) {
                     // Noted before the request: one that is cut off has had its turn.
@@ -580,6 +584,7 @@ class CandleRepository(
                     results += fetchFallback(symbol, if (first) defaultBars(interval) else TOP_UP_BARS, quiet = true)
                 }
             } finally {
+                warming.update { it - 1 }
                 saveWarmed()
                 log(
                     "warm-up: asked $asked, stored ${results.count { it == Fetch.STORED }}, " +

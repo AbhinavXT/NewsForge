@@ -515,7 +515,7 @@ private fun ProsConsCard(f: Fundamentals) {
     NfCard(Modifier.padding(horizontal = ScreenGutter)) {
         f.pros.forEach { BulletLine(it, QuoteUp, "▲") }
         f.cons.forEach { BulletLine(it, QuoteDown, "▼") }
-        Text("Screener's automatic checklist.", style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(top = 6.dp))
+        Text("Screener.in's automatic checklist.", style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(top = 6.dp))
     }
 }
 

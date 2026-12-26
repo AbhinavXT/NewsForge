@@ -1,5 +1,7 @@
 package com.abhinavxt.newsforge.core.desk
 
+import com.abhinavxt.newsforge.core.rank.MarketClock
+import com.abhinavxt.newsforge.core.rank.MarketPhase
 import kotlin.math.abs
 
 /**
@@ -80,6 +82,15 @@ data class DeskPayload(
     fun isStale(nowMillis: Long, maxAgeMillis: Long = defaultStaleMillis): Boolean {
         val at = timestampMillis ?: return true
         return nowMillis - at > maxAgeMillis
+    }
+
+    /**
+     * The market is shut and this quote is from the end of its last session: there is nothing newer
+     * to have, so it is not stale however old it is.
+     */
+    fun isLastClose(nowMillis: Long): Boolean {
+        val at = timestampMillis ?: return false
+        return MarketClock.phase(nowMillis) != MarketPhase.OPEN && at >= MarketClock.lastCloseMillis(nowMillis) - defaultStaleMillis
     }
 
     /**

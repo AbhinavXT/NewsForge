@@ -211,6 +211,7 @@ internal suspend fun addIndexSession(container: AppContainer) {
  * fifteen minutes would only send whatever crept in late.
  */
 internal suspend fun postScanDigests(container: AppContainer) {
+    container.finishScanEdits()
     val preferences = container.scanPreferences
     val settings = preferences.current()
     val now = System.currentTimeMillis()
@@ -850,6 +851,8 @@ internal suspend fun checkPreOpen(container: AppContainer) {
 internal suspend fun postLiveSetups(container: AppContainer) {
     val now = System.currentTimeMillis()
     if (com.abhinavxt.newsforge.core.rank.MarketClock.phase(now) != com.abhinavxt.newsforge.core.rank.MarketPhase.OPEN) return
+    // Before the announced keys are read: an edit cut short must not keep the new conditions quiet.
+    container.finishScanEdits()
     val trading = container.tradingPreferences
     val settings = trading.current()
     val followed = container.repository.watchlistSymbols().keys
@@ -907,7 +910,7 @@ internal suspend fun postLiveSetups(container: AppContainer) {
             val live = today.getValue(symbol)
             if (live === daily) continue
             val hits = com.abhinavxt.newsforge.core.scan.ScanEngine.run(symbol, live, rules, newerThanMillis = since, facts = facts[symbol].orEmpty(), gaps = gaps.getValue(symbol))
-                .filter { it.streak == 1 && !com.abhinavxt.newsforge.core.scan.Intraday.rangYesterday(symbol, live, it.rule, facts[symbol].orEmpty(), notified) }
+                .filter { container.scanPreferences.isCurrent(it.rule) && it.streak == 1 && !com.abhinavxt.newsforge.core.scan.Intraday.rangYesterday(symbol, live, it.rule, facts[symbol].orEmpty(), notified) }
             for (hit in hits) {
                 tracked += com.abhinavxt.newsforge.core.scan.SignalTracker.fromHit(hit, day)
                 val key = com.abhinavxt.newsforge.core.scan.Intraday.scanAlertKey(day, symbol, hit.rule.id)
@@ -917,25 +920,40 @@ internal suspend fun postLiveSetups(container: AppContainer) {
                 log(container, listOf(DeskNotice(key, "Set-up", "$symbol: ${hit.rule.name}", detail)))
                 if (!open || budget == 0 || key in notified || !LiveAlertGate.hears(symbol, "$symbol: ${hit.rule.name}", mutes, levels)) continue
                 if (container.notifier.postSetup(key, symbol, "$symbol: ${hit.rule.name}", detail)) {
-                    container.repository.markNotified(listOf(key))
+                    markAnnounced(
+                        mark = { container.repository.markNotified(listOf(key)) },
+                        stillCurrent = { container.scanPreferences.isCurrent(hit.rule) },
+                        forget = { container.repository.forgetScanAlerts(hit.rule.id) },
+                    )
                     budget--
                 }
             }
         }
-        trading.track(tracked)
+        val read = rules.associateBy { it.id }
+        trading.track(tracked) { container.scanPreferences.isCurrent(read.getValue(it.ruleId)) }
     }
+}
+
+/**
+ * Notes an alert as sent. An edit while it was being noted has already dropped the old notes,
+ * so this one would quiet the new conditions: asked after writing, and dropped again.
+ */
+internal suspend fun markAnnounced(mark: suspend () -> Unit, stillCurrent: () -> Boolean, forget: suspend () -> Unit) {
+    mark()
+    if (!stillCurrent()) forget()
 }
 
 /** Records the close's scan hits on the whole universe, for the live record. */
 internal fun trackDigestHits(container: AppContainer, hits: List<com.abhinavxt.newsforge.core.scan.ScanHit>, nowMillis: Long) {
     val day = java.time.Instant.ofEpochMilli(nowMillis).atZone(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE).toLocalDate()
+    val read = hits.associate { it.rule.id to it.rule }
     container.tradingPreferences.track(
         hits.filter { it.fresh }.map { hit ->
             val barDay = java.time.Instant.ofEpochMilli(hit.barMillis)
                 .atZone(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE).toLocalDate()
             com.abhinavxt.newsforge.core.scan.SignalTracker.fromHit(hit, if (barDay.isAfter(day)) day else barDay)
         }
-    )
+    ) { container.scanPreferences.isCurrent(read.getValue(it.ruleId)) }
 }
 
 internal const val MAX_LIVE_ALERTS = 3

@@ -4,6 +4,7 @@ import android.app.Application
 import com.abhinavxt.newsforge.di.AppContainer
 import com.abhinavxt.newsforge.work.MarketWatchWorker
 import com.abhinavxt.newsforge.work.SyncScheduler
+import kotlinx.coroutines.launch
 import kotlin.concurrent.thread
 import kotlinx.coroutines.runBlocking
 
@@ -21,6 +22,8 @@ class NewsForgeApp : Application() {
             for (old in listOf("chaquopy", "tickerforge")) filesDir.resolve(old).deleteRecursively()
             container.deskPreferences.forgetBridge()
         }
+        // An edit to a saved scan that the last run did not finish.
+        container.appScope.launch { container.finishScanEdits() }
         // Touched first: every clock check below and in the workers reads the list it loads.
         container.holidayRepository
         com.abhinavxt.newsforge.data.BacktestRepository.loadApplied(this)

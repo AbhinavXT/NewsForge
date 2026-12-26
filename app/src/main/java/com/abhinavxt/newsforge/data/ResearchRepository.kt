@@ -16,6 +16,7 @@ import com.abhinavxt.newsforge.data.model.ScoredArticle
 import com.abhinavxt.newsforge.data.net.FeedFetcher
 import com.abhinavxt.newsforge.data.net.FetchResult
 import com.abhinavxt.newsforge.data.tag.SymbolDirectory
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -55,6 +56,9 @@ class ResearchRepository(
     private val parsed = ConcurrentHashMap<String, Fundamentals>()
     private val news = ConcurrentHashMap<String, Pair<Long, List<WebStory>>>()
     private val screenerLock = Mutex()
+
+    /** Goes up as company pages are stored. */
+    val written = kotlinx.coroutines.flow.MutableStateFlow(0)
 
     @Volatile
     private var lastScreenerAt = 0L
@@ -105,6 +109,7 @@ class ResearchRepository(
             if (consolidated && result.quarters.all { it.netProfit == null }) continue
             runCatching { writePage(pageFile(key), html) }
             parsed[key] = result
+            written.update { it + 1 }
             return@withContext result
         }
         if (none == 2) runCatching { noneFile(key).apply { parentFile?.mkdirs(); writeText(""); setLastModified(clock()) } }

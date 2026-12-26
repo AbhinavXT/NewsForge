@@ -36,7 +36,7 @@ class CompanyAnswersTest {
     @Test
     fun missingFiguresAreLeftOutNotZero() {
         val text = CompanyAnswers.fundamentals(bare.copy(roe = 24.0))
-        assertEquals("BEL\nROE 24.0%\nScreener page read 1 Jan.", text)
+        assertEquals("BEL\nROE 24.0%\nScreener.in page read 1 Jan.", text)
         assertEquals("These accounts are not enough for a fair value.", CompanyAnswers.valuation("BEL", bare, Valuations.of(bare), null))
     }
 
@@ -60,7 +60,7 @@ class CompanyAnswersTest {
     @Test
     fun resultsSayWhenTheAccountsOrTheDateAreMissing() {
         assertEquals(
-            "Screener did not answer for BEL, and no earlier page is kept.\nNo results date is known for BEL.",
+            "Screener.in did not answer for BEL, and no earlier page is kept.\nNo results date is known for BEL.",
             CompanyAnswers.results("BEL", null, null),
         )
         val quarters = listOf(Quarter("Sep 2025", 100.0, 10.0), Quarter("Sep 2026", null, 20.0))
@@ -145,7 +145,7 @@ class CompanyAnswersTest {
     fun peSaysWhyThereIsNoRange() {
         val years = mapOf("Mar 2023" to 1.0, "Mar 2024" to 1.0, "Mar 2025" to 1.0)
         fun accounts(pe: Double?, eps: Map<String, Double>) = bare.copy(pe = pe, statements = mapOf("Net Profit" to eps, "EPS in Rs" to eps))
-        val losses = "No P/E history for BEL: it has made losses, or its earnings are not on Screener's page."
+        val losses = "No P/E history for BEL: it has made losses, or its earnings are not on Screener.in's page."
         assertEquals(losses, CompanyAnswers.pe("BEL", accounts(null, years), null, true))
         assertEquals(losses, CompanyAnswers.pe("BEL", accounts(10.0, years.mapValues { -1.0 }), null, true))
         assertTrue(CompanyAnswers.pe("BEL", accounts(10.0, years), null, false).startsWith("No past prices"))

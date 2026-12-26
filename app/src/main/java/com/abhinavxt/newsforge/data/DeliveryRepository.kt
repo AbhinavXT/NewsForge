@@ -4,6 +4,7 @@ import com.abhinavxt.newsforge.core.market.DeliveryDay
 import com.abhinavxt.newsforge.core.market.DeliveryHistory
 import com.abhinavxt.newsforge.core.market.DeliverySpike
 import com.abhinavxt.newsforge.core.rank.MarketClock
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -42,6 +43,9 @@ class DeliveryRepository(
     /** Days found not to be sessions, and when each is asked for again in case NSE was wrong. */
     @Volatile private var closed: Map<LocalDate, Wait> = emptyMap()
     @Volatile private var loaded = false
+
+    /** Goes up as days are read and when a load ends. */
+    val written = kotlinx.coroutines.flow.MutableStateFlow(0)
     private var job: Job? = null
 
     /** Days whose last answer was "no such file". */
@@ -64,6 +68,17 @@ class DeliveryRepository(
         return DeliveryFiles(days, closed.keys, loading)
     }
 
+    private val heldRows = ConcurrentHashMap<LocalDate, Map<String, DeliveryDay>>()
+
+    /** The days in memory or on disk, asking NSE for nothing and leaving what [sessions] gives as it is. */
+    suspend fun held(): DeliveryFiles = withContext(Dispatchers.IO) {
+        for (file in folder.listFiles().orEmpty()) {
+            val d = dayOf(file.name)?.takeIf { file.name.endsWith(".csv") && it !in days && !heldRows.containsKey(it) } ?: continue
+            runCatching { DeliveryHistory.parse(file.readText(), d) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { heldRows[d] = it }
+        }
+        DeliveryFiles((heldRows + days).toSortedMap(), closed.keys + remembered().keys, loading = false)
+    }
+
     /** One stock's days, oldest first. */
     suspend fun history(symbol: String): List<DeliveryDay> = sessions().days.values.mapNotNull { it[symbol.trim().uppercase()] }
 
@@ -79,7 +94,7 @@ class DeliveryRepository(
 
     private suspend fun load(waitMillis: Long, soon: Boolean) {
         val running = synchronized(this) {
-            job?.takeIf { it.isActive } ?: scope.launch(Dispatchers.IO) { try { withTimeoutOrNull(LOAD_MS) { fill(soon) } } finally { loaded = true } }.also { job = it }
+            job?.takeIf { it.isActive } ?: scope.launch(Dispatchers.IO) { try { withTimeoutOrNull(LOAD_MS) { fill(soon) } } finally { loaded = true; written.update { it + 1 } } }.also { job = it }
         }
         withTimeoutOrNull(waitMillis) { running.join() }
     }
@@ -212,6 +227,7 @@ class DeliveryRepository(
         File(folder, "$d$NONE").delete()
         waits -= d
         absent -= d
+        written.update { it + 1 }
     }
 
     private fun dayOf(name: String) = runCatching { LocalDate.parse(name.substringBefore('.')) }.getOrNull()

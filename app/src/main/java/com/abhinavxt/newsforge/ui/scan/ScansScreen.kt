@@ -2,7 +2,6 @@ package com.abhinavxt.newsforge.ui.scan
 
 import com.abhinavxt.newsforge.ui.components.AlertHealthLine
 import com.abhinavxt.newsforge.core.scan.Formula
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,10 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -29,7 +25,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -49,6 +44,14 @@ import com.abhinavxt.newsforge.core.scan.MarketMovers
 import com.abhinavxt.newsforge.core.scan.Mover
 import com.abhinavxt.newsforge.core.scan.NewsMover
 import com.abhinavxt.newsforge.core.scan.Scan
+import com.abhinavxt.newsforge.core.scan.ScanEdit
+import com.abhinavxt.newsforge.core.scan.scanAlertNote
+import com.abhinavxt.newsforge.core.scan.AlertUse
+import com.abhinavxt.newsforge.core.scan.NO_LIVE_ALERTS
+import com.abhinavxt.newsforge.data.ScanPreferences
+import com.abhinavxt.newsforge.ui.components.UndoHost
+import com.abhinavxt.newsforge.ui.components.rememberUndo
+import androidx.compose.foundation.lazy.rememberLazyListState
 import com.abhinavxt.newsforge.core.scan.EventGaps
 import com.abhinavxt.newsforge.core.scan.ScanHit
 import com.abhinavxt.newsforge.core.scan.ScanResults
@@ -63,6 +66,7 @@ import com.abhinavxt.newsforge.ui.components.KeyValue
 import com.abhinavxt.newsforge.ui.components.NfCard
 import com.abhinavxt.newsforge.ui.components.NfChip
 import com.abhinavxt.newsforge.ui.components.Pill
+import com.abhinavxt.newsforge.ui.components.PrimaryButton
 import com.abhinavxt.newsforge.ui.components.ScreenGutter
 import com.abhinavxt.newsforge.ui.components.ScreenHeader
 import com.abhinavxt.newsforge.ui.components.SectionTitle
@@ -83,9 +87,8 @@ import java.util.Locale
 /**
  * Screeners on the phone, the market's day, and the names moving on news.
  *
- * Ordered by how wide the question is: the whole index first (what moved), then the news
- * (why), then the scans over the names you follow (what is setting up), then the index
- * options (where the money is positioned).
+ * The scans come first, being what the page is opened for; then the whole index (what moved),
+ * the news (why) and the index options (where the money is positioned).
  */
 @Composable
 fun ScansScreen(
@@ -94,7 +97,16 @@ fun ScansScreen(
     onExplain: suspend (ScanRule, String) -> List<Formula.Reading>?,
     onSetUniverse: (ScanUniverse) -> Unit,
     onAddPipe: (String, List<Scan>, String, ScanSide) -> Unit,
+    onUpdatePipe: (String, String, List<Scan>, String, ScanSide) -> Unit,
+    onRenamePipe: (String, String) -> Unit,
+    onDuplicatePipe: (String) -> ScanRule?,
     onRemovePipe: (String) -> Unit,
+    onRestorePipe: (ScanRule, Int) -> Unit,
+    previewCount: PreviewCount,
+    /** Read only to say, in the builder, what a saved scan joins. */
+    liveScanAlerts: Boolean,
+    alertsEnabled: Boolean,
+    onPreview: (ScanRule?) -> Unit,
     onLoadOptions: (String) -> Unit,
     onSetMorningDigest: (Boolean) -> Unit,
     onSetCloseDigest: (Boolean) -> Unit,
@@ -103,16 +115,44 @@ fun ScansScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var building by rememberSaveable { mutableStateOf(false) }
-    // The ready-made scan the builder starts as a copy of.
-    var copyOf by rememberSaveable { mutableStateOf<String?>(null) }
+    var editing by rememberSaveable(stateSaver = ScanEditSaver) { mutableStateOf<ScanEdit?>(null) }
+    var renaming by rememberSaveable { mutableStateOf<String?>(null) }
+    var newName by rememberSaveable { mutableStateOf("") }
+    val undo = rememberUndo()
+    // Kept here so that coming back from the builder lands where it was opened.
+    val list = rememberLazyListState()
     var moverTab by rememberSaveable { mutableIntStateOf(0) }
     var toneFilter by rememberSaveable { mutableStateOf<Tone?>(null) }
     val results = state.results
+    val alertUse = state.settings.let { s ->
+        AlertUse(s.morningDigest, s.closeDigest, liveScanAlerts, s.paperTrade, alertsEnabled, s.universe.label.takeIf { s.universe.index != null })
+    }
+
+    editing?.let { edit ->
+        ScanBuilderScreen(
+            edit = edit,
+            onEdit = { editing = it },
+            count = previewCount,
+            onPreview = onPreview,
+            hadAlerts = state.liveRecords.any { it.ruleId == edit.id },
+            joins = { scanAlertNote(it, alertUse) },
+            onSave = { rule ->
+                val id = edit.id
+                if (id == null) onAddPipe(rule.name, rule.steps, edit.draft.text, rule.bias)
+                else onUpdatePipe(id, rule.name, rule.steps, edit.draft.text, rule.bias)
+                onPreview(null)
+                editing = null
+            },
+            onClose = { onPreview(null); editing = null },
+            modifier = modifier,
+        )
+        return
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { UndoHost(undo) },
         topBar = {
             ScreenHeader(
                 title = "Scans",
@@ -123,38 +163,9 @@ fun ScansScreen(
     ) { padding ->
         LazyColumn(
             Modifier.padding(padding).fillMaxSize(),
+            state = list,
             contentPadding = PaddingValues(bottom = 24.dp),
         ) {
-            state.movers?.let { movers ->
-                item(key = "market-title") { SectionTitle("${movers.index} today", count = movers.constituents) }
-                item(key = "market") {
-                    MarketCard(movers, moverTab, { moverTab = it }, onOpenSymbol)
-                }
-            }
-
-            item(key = "news-title") {
-                SectionTitle("Moving on news", count = state.newsMovers.size)
-            }
-            item(key = "news-filter") {
-                ChipStrip {
-                    NfChip("All", selected = toneFilter == null, onClick = { toneFilter = null })
-                    NfChip("Positive", selected = toneFilter == Tone.POSITIVE, onClick = { toneFilter = Tone.POSITIVE }, accent = QuoteUp)
-                    NfChip("Negative", selected = toneFilter == Tone.NEGATIVE, onClick = { toneFilter = Tone.NEGATIVE }, accent = QuoteDown)
-                }
-            }
-            val news = state.newsMovers.filter { toneFilter == null || it.tone == toneFilter }
-            if (news.isEmpty()) {
-                item(key = "news-empty") {
-                    Note(
-                        "No name in the news is trading at ${"%.1f".format(Locale.US, com.abhinavxt.newsforge.core.scan.NewsMovers.MIN_RATIO)}× " +
-                            "its normal volume right now. Volume baselines need a few sessions of the app running.",
-                    )
-                }
-            }
-            items(news, key = { "news:${it.symbol}" }) { mover ->
-                NewsMoverRow(mover, state.nowMillis) { onOpenSymbol(mover.symbol) }
-            }
-
             item(key = "scan-title") { SectionTitle("Scans") }
             item(key = "universe") {
                 ChipStrip {
@@ -163,9 +174,11 @@ fun ScansScreen(
                     }
                 }
             }
+            item(key = "build") {
+                PrimaryButton("Build a scan", { editing = ScanEdit.new() }, Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 6.dp))
+            }
             item(key = "rules") {
                 ChipStrip {
-                    NfChip("+ Build a scan", selected = false, onClick = { building = true }, accent = MaterialTheme.colorScheme.primary)
                     for (rule in state.rules.filter { it !in ScanRule.SCREENS && it !in ScanRule.MOVES }) {
                         val count = results.hits[rule.id]?.size ?: 0
                         NfChip(
@@ -211,8 +224,8 @@ fun ScansScreen(
                         if (rule.note.isNotEmpty()) Text(rule.note, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = 4.dp))
                         Text(rule.description, style = MaterialTheme.typography.bodySmall, color = Chalk500)
                         if (rule.id in results.ran) {
-                            results.sessionMillis?.let {
-                                Text("Results for the session of ${ScanResults.date(it)}.", style = MaterialTheme.typography.bodySmall, color = Chalk500)
+                            results.sessionNote(state.offline)?.let {
+                                Text(it, style = MaterialTheme.typography.bodySmall, color = Chalk500)
                             }
                             val note = results.checkedNote(rule)
                             if (note != null) {
@@ -222,28 +235,41 @@ fun ScansScreen(
                                 )
                             }
                         }
-                        if (rule.neverRings) {
-                            Text("No alerts during the session: company and delivery figures do not change in the day.", style = MaterialTheme.typography.bodySmall, color = Chalk500)
+                        if (state.loading.affects(rule)) {
+                            Text("Still loading, so these numbers can change.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                         }
-                        if (!rule.custom && rule.formula != null) {
-                            Text(
-                                "Change the limits (saves your own copy)",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier
-                                    .padding(top = 6.dp)
-                                    .clickable(role = Role.Button) { copyOf = rule.id; building = true },
-                            )
+                        // A ready-made scan is in the summaries only when picked for them, so only what never changes is said of it.
+                        val heard = when {
+                            rule.unreadable != null -> null
+                            rule.custom -> scanAlertNote(rule, alertUse)
+                            else -> NO_LIVE_ALERTS.takeIf { rule.neverRings }
                         }
-                        if (rule.custom) {
-                            Text(
-                                "Delete this scan",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = QuoteDown,
-                                modifier = Modifier
-                                    .padding(top = 6.dp)
-                                    .clickable(role = Role.Button) { onRemovePipe(rule.id) },
-                            )
+                        heard?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Chalk500) }
+                        FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (rule.custom) {
+                                TonalButton("Edit", { editing = ScanEdit.of(rule) })
+                                TonalButton("Rename", { renaming = rule.id; newName = rule.name })
+                                TonalButton("Duplicate", {
+                                    onDuplicatePipe(rule.id)?.let { copy ->
+                                        val note = if (copy.unreadable != null) "" else " " + scanAlertNote(copy, alertUse, where = false)
+                                        undo.offer("Copy saved.$note", stays = true) {
+                                            onRemovePipe(copy.id)
+                                            onSelectRule(rule.id)
+                                        }
+                                    }
+                                })
+                                TonalButton(
+                                    "Delete",
+                                    {
+                                        val position = state.settings.custom.indexOfFirst { it.id == rule.id }
+                                        onRemovePipe(rule.id)
+                                        undo.offer("Deleted ${rule.name}", stays = true) { onRestorePipe(rule, position) }
+                                    },
+                                    contentColor = QuoteDown,
+                                )
+                            } else {
+                                TonalButton("Change the limits", { editing = ScanEdit.copy(rule) })
+                            }
                         }
                     }
                 }
@@ -280,6 +306,36 @@ fun ScansScreen(
 
             state.selected?.let { rule -> item(key = "why") { WhyCard(rule, onExplain) } }
 
+            state.movers?.let { movers ->
+                item(key = "market-title") { SectionTitle("${movers.index} today", count = movers.constituents) }
+                item(key = "market") {
+                    MarketCard(movers, moverTab, { moverTab = it }, onOpenSymbol)
+                }
+            }
+
+            item(key = "news-title") {
+                SectionTitle("Moving on news", count = state.newsMovers.size)
+            }
+            item(key = "news-filter") {
+                ChipStrip {
+                    NfChip("All", selected = toneFilter == null, onClick = { toneFilter = null })
+                    NfChip("Positive", selected = toneFilter == Tone.POSITIVE, onClick = { toneFilter = Tone.POSITIVE }, accent = QuoteUp)
+                    NfChip("Negative", selected = toneFilter == Tone.NEGATIVE, onClick = { toneFilter = Tone.NEGATIVE }, accent = QuoteDown)
+                }
+            }
+            val news = state.newsMovers.filter { toneFilter == null || it.tone == toneFilter }
+            if (news.isEmpty()) {
+                item(key = "news-empty") {
+                    Note(
+                        "No name in the news is trading at ${"%.1f".format(Locale.US, com.abhinavxt.newsforge.core.scan.NewsMovers.MIN_RATIO)}× " +
+                            "its normal volume right now. Volume baselines need a few sessions of the app running.",
+                    )
+                }
+            }
+            items(news, key = { "news:${it.symbol}" }) { mover ->
+                NewsMoverRow(mover, state.nowMillis) { onOpenSymbol(mover.symbol) }
+            }
+
             item(key = "options-title") { SectionTitle("Index options") }
             item(key = "options") {
                 OptionsCard(
@@ -309,15 +365,17 @@ fun ScansScreen(
         }
     }
 
-    if (building) {
-        PipeBuilder(
-            start = state.rules.firstOrNull { it.id == copyOf },
-            onDismiss = { building = false; copyOf = null },
-            onSave = { name, steps, formula, bias ->
-                onAddPipe(name, steps, formula, bias)
-                building = false
-                copyOf = null
+    renaming?.let { id ->
+        AlertDialog(
+            onDismissRequest = { renaming = null },
+            title = { Text("Rename scan") },
+            text = {
+                OutlinedTextField(value = newName, onValueChange = { newName = it.take(ScanPreferences.MAX_NAME) }, label = { Text("Name") }, singleLine = true)
             },
+            confirmButton = {
+                TextButton(onClick = { onRenamePipe(id, newName); renaming = null }, enabled = newName.isNotBlank()) { Text("Rename") }
+            },
+            dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel") } },
         )
     }
 }
@@ -692,170 +750,4 @@ private fun OptionsCard(
             }
         }
     }
-}
-
-/**
- * Builds a pipe: pick scans in order, each one narrowing the last.
- *
- * The order of ticking is the order of the pipe, and is shown as a number beside each
- * step, since on one bar the steps commute but the name the reader gives it usually reads
- * in that order.
- */
-@Composable
-private fun PipeBuilder(start: ScanRule?, onDismiss: () -> Unit, onSave: (String, List<Scan>, String, ScanSide) -> Unit) {
-    var name by remember { mutableStateOf(start?.let { "My ${it.name}" }.orEmpty()) }
-    var mode by remember { mutableIntStateOf(1) }
-    var formula by remember { mutableStateOf(start?.formula?.let(Formula::format).orEmpty()) }
-    var bias by remember { mutableStateOf(start?.side ?: ScanSide.BULL) }
-    var showHelp by remember { mutableStateOf(false) }
-    val steps = remember { mutableStateListOf<Scan>() }
-    val parsed = remember(formula) { if (formula.isBlank()) null else Formula.parse(formula) }
-    // The agreement of the short timeframes is only worked out for alerts.
-    val alertOnly = Formula.Fact.AGREE in (parsed as? Formula.Parsed.Ok)?.query?.facts.orEmpty()
-    val formulaOk = parsed is Formula.Parsed.Ok && !alertOnly
-    val canSave = when (mode) {
-        0 -> steps.isNotEmpty()
-        else -> formulaOk
-    }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Build a scan") },
-        text = {
-            Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState())) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it.take(40) },
-                    label = { Text("Name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                SegmentedControl(
-                    options = listOf("Pick scans", "Write a formula"),
-                    selectedIndex = mode,
-                    onSelect = { mode = it },
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                )
-                if (mode == 1) {
-                    OutlinedTextField(
-                        value = formula,
-                        onValueChange = { formula = it.take(400) },
-                        label = { Text("Conditions") },
-                        placeholder = { Text("rsi(14) < 30 and close > sma(200)") },
-                        isError = parsed is Formula.Parsed.Error || alertOnly,
-                        supportingText = {
-                            if (alertOnly) Text("“agree” works in a stock's indicator alerts, not in scans") else when (parsed) {
-                                is Formula.Parsed.Error -> Text(parsed.message)
-                                is Formula.Parsed.Ok -> Text(
-                                    "Reads as: ${Formula.format(parsed.query)}" + when {
-                                        parsed.query.todayOnly -> ". Company figures, delivery, beta and cagr are today's, so there is no track record for it."
-                                        parsed.query.facts.isEmpty() -> ""
-                                        parsed.query.facts.all { it in ScanResults.STRENGTH_FACTS } -> ". There is no track record for comparisons with the Nifty."
-                                        else -> ". Company facts are today's, so there is no track record for it."
-                                    },
-                                )
-                                null -> Text("Join conditions with “and”, “or”, “not”")
-                            }
-                        },
-                        textStyle = NumStyle,
-                        minLines = 2,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Text("Start from", style = MaterialTheme.typography.labelMedium, color = Chalk500, modifier = Modifier.padding(top = 6.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 6.dp)) {
-                        for ((label, text) in Formula.EXAMPLES) {
-                            NfChip(label, selected = formula == text, onClick = {
-                                formula = text
-                                if (name.isBlank()) name = label
-                            })
-                        }
-                    }
-                    Text("Counts as right when the price then", style = MaterialTheme.typography.labelMedium, color = Chalk500)
-                    ChipStrip(Modifier.padding(vertical = 2.dp)) {
-                        NfChip("Rises", selected = bias == ScanSide.BULL, onClick = { bias = ScanSide.BULL }, accent = QuoteUp)
-                        NfChip("Falls", selected = bias == ScanSide.BEAR, onClick = { bias = ScanSide.BEAR }, accent = QuoteDown)
-                    }
-                    Text(
-                        if (showHelp) "Hide the values" else "Every value you can use",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(vertical = 6.dp).clickable(role = Role.Button) { showHelp = !showHelp },
-                    )
-                    if (showHelp) {
-                        val words = Formula.Series.entries.map { s -> s.word + (s.defaultPeriod?.let { "(n)" } ?: "") to s.help + (s.defaultPeriod?.let { "; n defaults to $it" } ?: "") } +
-                            (Formula.Fact.entries - Formula.Fact.AGREE).map { it.word to it.help }
-                        for ((word, help) in words) {
-                            Row(Modifier.padding(vertical = 2.dp)) {
-                                Text(
-                                    word,
-                                    style = NumStyle,
-                                    modifier = Modifier.width(96.dp),
-                                )
-                                Text(
-                                    help,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Chalk500,
-                                )
-                            }
-                        }
-                        for ((group, entries) in Formula.COMPANY_HELP) {
-                            Text(group, style = MaterialTheme.typography.labelMedium, color = Chalk500, modifier = Modifier.padding(top = 8.dp))
-                            for (entry in entries) {
-                                Column(Modifier.padding(vertical = 2.dp)) {
-                                    Text("${entry.word}   e.g. ${entry.example}", style = NumStyle)
-                                    Text(entry.help, style = MaterialTheme.typography.bodySmall, color = Chalk500)
-                                }
-                            }
-                        }
-                        Text(
-                            "Compare with > < >= <= or “crosses above” / “crosses below”. Scale with a number: close > 1.02 * ema(21). " +
-                                "Do maths with + - * / and brackets, like (dayhigh - daylow) / close * 100 > 3, and average a value over sessions with avg(close, 20). " +
-                                "Use bigger bars with weekly(…) or monthly(…). End with “sort by rs top 10” to rank the list. " +
-                                "Ranges work: 40 < rsi(14) < 60. Look back with within(5, condition), streak(condition), bars_since(condition) and ago(close, 20).",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Chalk500,
-                            modifier = Modifier.padding(top = 4.dp),
-                        )
-                    }
-                } else {
-                    Text(
-                        "Tick scans in order. A name must pass every one.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Chalk500,
-                        modifier = Modifier.padding(bottom = 8.dp),
-                    )
-                    for (scan in Scan.entries) {
-                        val position = steps.indexOf(scan)
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable(role = Role.Checkbox) {
-                                    if (position >= 0) steps.remove(scan) else steps.add(scan)
-                                },
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Checkbox(checked = position >= 0, onCheckedChange = null)
-                            Text(
-                                (if (position >= 0) "${position + 1}. " else "") + scan.label,
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.padding(start = 8.dp),
-                            )
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    if (mode == 0) {
-                        onSave(name.ifBlank { steps.joinToString(" + ") { it.label } }, steps.toList(), "", ScanSide.NEUTRAL)
-                    } else {
-                        onSave(name.ifBlank { "My scan" }, emptyList(), formula, bias)
-                    }
-                },
-                enabled = canSave,
-            ) { Text("Save and run") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
 }

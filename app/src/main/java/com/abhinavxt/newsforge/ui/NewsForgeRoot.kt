@@ -412,7 +412,9 @@ fun NewsForgeRoot(
                 .fillMaxSize(),
             // Keyed on where you are, not on the whole nav state: a change to some other
             // tab's stack must not replay an animation on the screen being looked at.
-            contentKey = { Triple(it.tab, it.detail, it.depth) },
+            // A string, because saved state is found again by this key's hash, and an enum's
+            // hash differs in the process that restores it.
+            contentKey = { screenKey(it.tab, it.depth, it.detail) },
             transitionSpec = { screenTransition(initialState, targetState) },
             label = "screen",
         ) { screen ->
@@ -738,16 +740,29 @@ fun NewsForgeRoot(
                                 tracked = tradingPreferences.tracked,
                                 facts = app.factsRepository,
                                 events = app::priceEventsNow,
+                                heldEvents = app.priceEventRepository::held,
+                                offline = app.offline,
+                                finishEdits = { app.appScope.launch { app.finishScanEdits() } },
+                                eventsArrived = app.priceEventRepository.written,
                             ),
                         )
                         val scans by scansViewModel.uiState.collectAsStateWithLifecycle()
+                        val preview by scansViewModel.previewCount.collectAsStateWithLifecycle()
                         com.abhinavxt.newsforge.ui.scan.ScansScreen(
                             state = scans,
                             onSelectRule = scansViewModel::select,
                             onExplain = scansViewModel::explain,
                             onSetUniverse = scansViewModel::setUniverse,
                             onAddPipe = scansViewModel::addPipe,
+                            onUpdatePipe = scansViewModel::updatePipe,
+                            onRenamePipe = scansViewModel::renamePipe,
+                            onDuplicatePipe = scansViewModel::duplicatePipe,
                             onRemovePipe = scansViewModel::removePipe,
+                            onRestorePipe = scansViewModel::restorePipe,
+                            previewCount = preview,
+                            liveScanAlerts = tradingPreferences.settings.collectAsStateWithLifecycle().value.liveScanAlerts,
+                            alertsEnabled = alertsEnabled,
+                            onPreview = scansViewModel::preview,
                             onLoadOptions = scansViewModel::loadOptions,
                             onSetMorningDigest = scansViewModel::setMorningDigest,
                             onSetCloseDigest = scansViewModel::setCloseDigest,
