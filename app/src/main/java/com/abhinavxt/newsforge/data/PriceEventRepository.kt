@@ -3,10 +3,13 @@ package com.abhinavxt.newsforge.data
 import com.abhinavxt.newsforge.core.portfolio.Dividends
 import com.abhinavxt.newsforge.core.portfolio.PriceAction
 import com.abhinavxt.newsforge.core.portfolio.PriceEvent
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
 import java.time.Instant
@@ -55,6 +58,7 @@ class PriceEventRepository(
     private val file = File(cacheDir, "price_events.txt")
     private val lock = Mutex()
     private val triesFile = File(cacheDir, "price_events_tries.txt")
+    @Volatile
     private var held: PriceEvents? = null
     private var tries = Tries()
     private var read = false
@@ -94,10 +98,19 @@ class PriceEventRepository(
                     saveTries()
                 }
             }
-            // Dated ahead of the clock: when it was read is unknown, so it covers no day up to now.
-            held?.let { if (it.to > today) PriceEvents(it.from, it.from, it.all, it.rows) else it }
+            usable()
         }
     }
+
+    /** As [events], or the list already held when that takes longer than [limitMillis]; the request then goes on in [scope], for the next caller. */
+    suspend fun eventsWithin(limitMillis: Long, scope: CoroutineScope): PriceEvents? {
+        val asked = scope.async { events() }
+        return withTimeoutOrNull(limitMillis) { asked.await() } ?: usable()
+    }
+
+    /** One dated ahead of the clock was read at an unknown time, so it covers no day up to now. */
+    private fun usable(): PriceEvents? =
+        held?.let { if (it.to > Instant.ofEpochMilli(clock()).atZone(IST).toLocalDate()) PriceEvents(it.from, it.from, it.all, it.rows) else it }
 
     /** Null when NSE will not answer or the answer is refused. */
     private suspend fun refresh(last: PriceEvents?, today: LocalDate): PriceEvents? {
@@ -171,8 +184,9 @@ class PriceEventRepository(
             LocalDate.parse(date) to n.toInt()
         }
         val events = lines.drop(1 + days.toInt()).map { line ->
-            val (date, action, symbol) = line.split(' ', limit = 3)
-            PriceEvent(symbol, LocalDate.parse(date), PriceAction.valueOf(action))
+            // A file from before the factors were kept has three parts: damaged, and so fetched again.
+            val (date, action, factor, symbol) = line.split(' ', limit = 4)
+            PriceEvent(symbol, LocalDate.parse(date), PriceAction.valueOf(action), if (factor == "-") null else factor.toDouble())
         }
         PriceEvents(LocalDate.parse(from), LocalDate.parse(to), events, rows).takeIf { events.size == count.toInt() }
     } catch (_: IOException) {
@@ -186,7 +200,7 @@ class PriceEventRepository(
         buildString {
             append("${events.from} ${events.to} ${events.all.size} ${events.rows.size}")
             events.rows.forEach { (date, n) -> append("\n$date $n") }
-            events.all.forEach { append("\n${it.exDate} ${it.action} ${it.symbol}") }
+            events.all.forEach { append("\n${it.exDate} ${it.action} ${it.factor ?: "-"} ${it.symbol}") }
         },
     )
 

@@ -79,12 +79,48 @@ class CandleRepository(
         val source = broker ?: return null
         val key = "$symbol/${interval.wireName}"
         val newest = dao.newestOpenTime(symbol, interval.wireName)
-        val days = if (!full && key in brokerFilled && newest != null) ((clock() - newest) / DAY_MS).toInt() + 1 else (keepMillis(interval) / DAY_MS).toInt()
-        val bars = source(symbol, interval, days)
+        val all = (keepMillis(interval) / DAY_MS).toInt()
+        val since = newest?.takeIf { !full && key in brokerFilled }
+        val bars = source(symbol, interval, if (since != null) ((clock() - since) / DAY_MS).toInt() + 1 else all)
         if (bars.isNullOrEmpty()) return null
-        storeBars(listOf(CandleBatch(symbol, interval, bars)), quiet)
+        val stored = if (since != null && interval == CandleInterval.DAY) unmixed(symbol, bars, since, quiet) { source(symbol, interval, all) } else bars
+        storeBars(listOf(CandleBatch(symbol, interval, stored)), quiet)
         brokerFilled += key
         return bars.maxOf { it.openTimeMillis }
+    }
+
+    /** Stocks whose whole history was asked for again because the broker had restated it, since the app started. */
+    private val restatedAsked = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * What to store of the top-up [fresh]. A finished session that now closes elsewhere means the
+     * broker has restated the past for a bonus or split, so [whole] is asked for, once a run. Without
+     * all of it only the sessions after [newest] are taken: restated bars beside older ones as traded
+     * would show the event days before its ex-date.
+     */
+    private suspend fun unmixed(symbol: String, fresh: List<Candle>, newest: Long, quiet: Boolean, whole: suspend () -> List<Candle>?): List<Candle> {
+        val held = dao.observeSeries(symbol, CandleInterval.DAY.wireName, clock() - DAILY_KEEP_MS, CANDLE_LIMIT).first()
+        val closes = held.associate { it.openTimeMillis to it.close }
+        val today = dayOf(clock())
+        val restated = fresh.any { bar ->
+            val before = closes[bar.openTimeMillis]
+            before != null && dayOf(bar.openTimeMillis) < today && kotlin.math.abs(bar.close - before) > maxOf(before * CLOSE_ROUNDING, CLOSE_TICK)
+        }
+        if (!restated) return fresh
+        val added = fresh.filter { it.openTimeMillis > newest }
+        if (!restatedAsked.add(symbol)) return added
+        // Stored first, so that a request cut off loses nothing.
+        storeBars(listOf(CandleBatch(symbol, CandleInterval.DAY, added)), quiet)
+        val again = try {
+            whole().orEmpty()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // The same as no answer.
+            emptyList()
+        }
+        val times = again.mapTo(HashSet()) { it.openTimeMillis }
+        return if (closes.keys.all { it in times } && fresh.all { it.openTimeMillis in times }) again else added
     }
 
     /** Per symbol and size, when the exchange's line was last fetched. */
@@ -529,6 +565,10 @@ class CandleRepository(
 
         /** Two years of sessions, less holidays. */
         const val DEEP_BARS = 480
+
+        /** Two sources can differ by this much, or by a tick, on one session's close. */
+        private const val CLOSE_ROUNDING = 0.005
+        private const val CLOSE_TICK = 0.051
 
         const val DAILY_STALE_MS = 12L * 60 * 60 * 1000
         const val INTRADAY_STALE_MS = 5L * 60 * 1000

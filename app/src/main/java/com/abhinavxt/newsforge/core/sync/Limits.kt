@@ -14,6 +14,8 @@ object TickBudget {
     const val ALERT_CONTEXT_MS = 10_000L
     /** Shared by every bar an indicator alert needs. */
     const val ALERT_BARS_MS = 60_000L
+    /** For the market's ex-dates; past it, the list already held is used. */
+    const val PRICE_EVENTS_MS = 5_000L
     const val BOARD_MS = 90_000L
     const val FOLLOWED_BARS_MS = 30_000L
 

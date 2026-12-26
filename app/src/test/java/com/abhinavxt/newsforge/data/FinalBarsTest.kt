@@ -152,6 +152,70 @@ class FinalBarsTest {
         assertEquals(listOf(100.0), splitHistory(split = 450, restated = 0).distinct())
     }
 
+    /** A broker with closes of 100, from 400 days before monday, and 80 from [ex] on; once [restated], 80 throughout. */
+    private inner class Broker(private val ex: LocalDate) {
+        val asked = ArrayList<Int>()
+        var restated = false
+        var whole: (List<Candle>) -> List<Candle>? = { it }
+        val candles = CandleRepository(dao, clock = { now }, broker = { _, _, back ->
+            asked += back
+            val today = java.time.Instant.ofEpochMilli(now).atZone(MarketClock.ZONE).toLocalDate()
+            val all = generateSequence(monday.minusDays(400)) { it.plusDays(1) }.takeWhile { it <= today }.toList().filter { it >= today.minusDays(back.toLong()) && (it < today || MarketClock.isFinalDaily(bar(it, 1.0).openTimeMillis, now)) }
+                .map { d -> (if (restated || d >= ex) 80.0 else 100.0).let { Candle(bar(d, it).openTimeMillis, it, it, it, it, 1000.0) } }
+            if (back > 700) whole(all) else all
+        })
+    }
+    private fun closes() = stored().let { all -> all.size to all.distinct() }
+
+    @Test
+    fun `a history the broker restated for a bonus is asked for whole, once`() = runBlocking {
+        val broker = Broker(tuesday)
+        now = at(monday, 18, 0)
+        broker.candles.topUp("AAA")
+        assertEquals(401 to listOf(100.0), closes())
+        now = at(tuesday, 18, 0)
+        broker.restated = true
+        broker.candles.topUp("AAA")
+        assertEquals(402 to listOf(80.0), closes())
+        assertEquals(listOf(730, 2, 730), broker.asked)
+        broker.candles.topUp("AAA")
+        assertEquals(4, broker.asked.size)
+    }
+
+    @Test
+    fun `without the whole restated history the step stays on the ex-date`() = runBlocking {
+        val answers = listOf<(List<Candle>) -> List<Candle>?>({ null }, { emptyList() }, { it.takeLast(100) }, { error("refused") })
+        for (answer in answers) {
+            dao.rows.value = emptyMap()
+            val broker = Broker(tuesday)
+            now = at(monday, 18, 0)
+            broker.candles.topUp("AAA")
+            broker.restated = true
+            broker.whole = answer
+            for (day in 1L..3L) {
+                now = at(monday.plusDays(day), 18, 0)
+                broker.candles.topUp("AAA")
+            }
+            assertEquals(List(401) { 100.0 } + List(3) { 80.0 }, stored())
+            assertEquals("asked whole once", 2, broker.asked.count { it == 730 })
+        }
+    }
+
+    @Test
+    fun `rounding and today's bar are no restatement`() = runBlocking {
+        var close = 100.0
+        val asked = ArrayList<Int>()
+        val tested = CandleRepository(dao, clock = { now }, broker = { _, _, back -> asked += back; listOf(bar(monday, close), bar(tuesday, close * 0.8)) })
+        now = at(tuesday, 18, 0)
+        tested.topUp("AAA")
+        // Today's bar moves after the close, and yesterday's is rounded another way.
+        close = 100.3
+        dao.upsertAll(dao.rows.value.values.map { if (it.openTimeMillis == bar(tuesday, 1.0).openTimeMillis) it.copy(close = 70.0) else it })
+        tested.topUp("AAA")
+        assertEquals(2, asked.size)
+        assertEquals(listOf(100.3, 100.3 * 0.8), stored())
+    }
+
     private val sources = object : AutoSources {
         override val hasHistory = false
         override suspend fun symbols(list: StockList) = listOf("AAA")

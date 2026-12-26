@@ -177,6 +177,8 @@ class SymbolViewModel(
         flowOf(emptyMap()),
     /** Broker targets found by searching the web, beyond the app's own feeds. */
     private val webTargets: suspend () -> List<BrokerTarget> = { emptyList() },
+    /** As [listEvents], but not waited for long: the scans need it so that a bonus is not read as a fall. */
+    private val events: suspend () -> PriceEvents? = { null },
     /** The market's bonus, split and similar ex-dates; null while not known. */
     private val listEvents: suspend () -> PriceEvents? = { null },
     private val clock: () -> Long = System::currentTimeMillis,
@@ -341,7 +343,12 @@ class SymbolViewModel(
         candleRepository.series(symbol, com.abhinavxt.newsforge.core.quote.CandleInterval.FIVE_MINUTE),
         repository.storiesForSymbol(symbol),
         quoteRepository.quotes().map { it[symbol]?.ltp },
-    ) { daily, intraday, stories, last ->
+        // The scans wait for the list of ex-dates, which can be slow; the rest is shown without it.
+        kotlinx.coroutines.flow.flow {
+            emit(false to null)
+            emit(true to runCatching { events() }.getOrNull())
+        },
+    ) { daily, intraday, stories, last, (asked, listed) ->
         val newest = stories.maxByOrNull { it.article.publishedAt }?.article
         com.abhinavxt.newsforge.core.scan.SymbolSignalsBuilder.build(
             symbol = symbol,
@@ -351,6 +358,7 @@ class SymbolViewModel(
             lastPrice = last,
             rules = com.abhinavxt.newsforge.core.scan.ScanRule.BUILT_IN,
             nowMillis = clock(),
+            gaps = if (asked) com.abhinavxt.newsforge.core.scan.EventGaps.of(symbol, daily, listed?.let { it::between }) else null,
         )
     }
         .flowOn(Dispatchers.Default)
@@ -677,6 +685,7 @@ class SymbolViewModel(
             snapshots: kotlinx.coroutines.flow.Flow<Map<String, com.abhinavxt.newsforge.core.quote.SymbolSnapshot>> =
                 flowOf(emptyMap()),
             webTargets: suspend () -> List<BrokerTarget> = { emptyList() },
+            events: suspend () -> PriceEvents? = { null },
             listEvents: suspend () -> PriceEvents? = { null },
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer<SymbolViewModel> {
@@ -692,6 +701,7 @@ class SymbolViewModel(
                     flags = flags,
                     snapshots = snapshots,
                     webTargets = webTargets,
+                    events = events,
                     listEvents = listEvents,
                 )
             }

@@ -36,6 +36,13 @@ class PriceEventsTest {
         )
     }
 
+    @Test fun `the ratio gives the price factor, where shares are given`() {
+        val found = Dividends.priceEvents(rows).associate { it.symbol to it.factor }
+        // SIYSIL's bonus was in preference shares.
+        assertEquals(listOf(0.5, 0.2, 0.2, 0.2, 10.0, null, null, null), listOf("RAMRAT", "NUVAMA", "KOTAKBANK", "KAPSTON", "VERTOZ", "SIYSIL", "DCMSRIND", "HILTON").map { found.getValue(it) })
+        assertEquals(0.8, Dividends.priceEvents(listOf(mapOf("symbol" to "A", "subject" to "Bonus 1:4", "exDate" to "05-Mar-2026"))).single().factor!!, 1e-12)
+    }
+
     @Test fun `dividends, interest, payouts and meetings are not price events`() {
         val quiet = rows.filter { r -> listOf("Dividend", "Interest", "Distribution", "Buy Back", "Redemption", "General Meeting").any { it in r["subject"]!! } }
         assertTrue(quiet.size >= 10)
@@ -46,7 +53,7 @@ class PriceEventsTest {
         fun row(subject: String, date: String) = mapOf("symbol" to " abc ", "subject" to subject, "exDate" to date)
         val day = LocalDate.of(2026, 3, 5)
         assertEquals(
-            listOf(PriceEvent("ABC", day, PriceAction.BONUS), PriceEvent("ABC", day, PriceAction.SPLIT)),
+            listOf(PriceEvent("ABC", day, PriceAction.BONUS, 0.5), PriceEvent("ABC", day, PriceAction.SPLIT, 0.5)),
             Dividends.priceEvents(listOf(row("Bonus 1:1/Face Value Sub-Division From Rs 10 To Rs 5", "05-Mar-2026"), row("Bonus 1:1", "-"))),
         )
     }
