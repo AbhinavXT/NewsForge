@@ -131,7 +131,15 @@ class StrategyLabViewModel(
             LabStocks.Held -> "Held" to held().sorted()
             is LabStocks.Typed -> "Typed" to stocks.text.split(',', ' ').map { it.trim().uppercase() }.filter { it.isNotEmpty() }.distinct()
         }
-        if (symbols.isEmpty()) throw IllegalStateException("There are no stocks there to test.")
+        if (symbols.isEmpty()) {
+            throw IllegalStateException(
+                when (stocks) {
+                    is LabStocks.Listed -> if (stocks.universe.index == null) "You follow no companies yet." else "NSE did not send the index's members."
+                    LabStocks.Held -> "You hold no stocks that the app knows of."
+                    is LabStocks.Typed -> "Type at least one stock."
+                },
+            )
+        }
         val tested = symbols.take(BacktestRepository.MAX_SYMBOLS)
         val series = backtests.dailyHistory(tested) { done, total -> state.update { it.copy(busy = "Reading prices: $done of $total") } }
         val batch = withContext(Dispatchers.Default) { Batch.run(series, limits, rule.positions, steps("Testing")) }

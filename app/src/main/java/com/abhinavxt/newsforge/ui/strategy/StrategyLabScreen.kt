@@ -98,7 +98,7 @@ fun StrategyLabScreen(vm: StrategyLabViewModel, strategies: StrategyRepository, 
     // Which of the many-stocks choices: an index or the followed, those held, or those typed.
     var source by rememberSaveable { mutableStateOf(0) }
     var typedStocks by rememberSaveable { mutableStateOf("") }
-    var sort by rememberSaveable { mutableStateOf(BatchSort.EXPECTANCY) }
+    var sort by rememberSaveable { mutableStateOf(BatchSort.AGAINST_HOLDING) }
     var strategy by rememberSaveable { mutableStateOf(Strategy.SMA_CROSS) }
     var params by rememberSaveable(strategy) { mutableStateOf(strategy.defaults.map(::plain)) }
     // Stop %, target %, trail in ATRs, most days held, cost each way in %, account risked on each trade in %.
@@ -393,7 +393,7 @@ private fun LazyListScope.batchItems(b: BatchResult, sort: BatchSort, onSort: (B
         Column(Modifier.padding(horizontal = ScreenGutter)) {
             StatStrip(
                 listOf(
-                    Stat("Middle trade", batch.medianExpectancy?.let { pc(it, 2) } ?: "–"),
+                    Stat("Middle stock, per trade", batch.medianExpectancy?.let { pc(it, 2) } ?: "–"),
                     Stat("Made money", "${batch.profitable} of ${batch.scoredCount}", caption = batch.profitablePercent?.let { "%.0f%%".format(Locale.US, it) }),
                     Stat("Beat holding", "${batch.beatHolding} of ${batch.scoredCount}"),
                 ),
