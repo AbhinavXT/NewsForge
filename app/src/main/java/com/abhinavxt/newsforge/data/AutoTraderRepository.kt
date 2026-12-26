@@ -367,10 +367,13 @@ class AutoTraderRepository(
             }
         }
 
-        // A bonus can look like a fall, or have moved the history already. The market's list says whether
-        // there was one; NSE is asked only for its size, or when the list does not cover the days.
+        // A bonus can look like a fall, or have moved the history already. NSE is asked about it; the
+        // market's list, which can miss or lag a row, is trusted only when NSE is silent.
         val listed = if (fetch) attempt { sources.priceEvents() } else null
-        fun events(symbol: String, from: Long, to: Long) = listed?.between(symbol, LocalDate.ofEpochDay(from), LocalDate.ofEpochDay(to))
+        // No share factor ever comes for rights or a demerger, so they are no reason to hold a stock back.
+        val sized = listed?.let { l -> PriceEvents(l.from, l.to, l.all.filter { it.action != PriceAction.RIGHTS && it.action != PriceAction.DEMERGER }) }
+        fun events(symbol: String, from: Long, to: Long) = sized?.between(symbol, LocalDate.ofEpochDay(from), LocalDate.ofEpochDay(to))
+        val unsized = ArrayList<String>()
         var factors = state.factors
         var traded = state.traded
         val withheld = HashMap<String, List<Candle>>()
@@ -383,15 +386,19 @@ class AutoTraderRepository(
             val last = seen.last().first
             val known = factors[symbol].orEmpty()
             val closes = traded[symbol].orEmpty()
-            val explained = { from: Long, to: Long -> known.any { it.first == to } || events(symbol, from, to)?.isEmpty() == true }
+            val applied = { _: Long, to: Long -> known.any { it.first == to } }
             // With a factor still to be worked through, restate judges the remembered close itself.
             val moved = if (known.none { it.first > last }) AutoRun.moved(own, seen) else null
             val event = events(symbol, last + 1, if (moved == null) due else due + AHEAD_DAYS)?.isNotEmpty() == true
-            val fall = AutoRun.fall(own, last, explained = explained)
             val unread = AutoRun.restate(own, known, closes, last).isEmpty()
-            val inDoubt = unread || fall != null || (moved != null && (event || events(symbol, last + 1, due) == null))
-            val told = if (inDoubt && mayAsk) attempt { sources.shareFactors(symbol, LocalDate.ofEpochDay(last)) } else null
-            val word = told?.let { settle(symbol, it, own, seen, known, closes, due, moved = moved != null) }
+            val restated = moved != null && (event || events(symbol, last + 1, due) == null)
+            val ask = unread || restated || AutoRun.fall(own, last, explained = applied) != null
+            val told = if (ask && mayAsk) attempt { sources.shareFactors(symbol, LocalDate.ofEpochDay(last)) } else null
+            val explained = if (told != null || !mayAsk) applied
+            else { from: Long, to: Long -> applied(from, to) || events(symbol, from, to)?.isEmpty() == true }
+            val fall = AutoRun.fall(own, last, explained = explained)
+            val inDoubt = unread || restated || fall != null
+            val word = told?.let { settle(symbol, it, own, seen, known, closes, due) }
             if (word != null) {
                 bars = bars + (symbol to word.bars)
                 if (word.factors != known) {
@@ -410,6 +417,9 @@ class AutoTraderRepository(
                     // Before a fall in question the bars are as they were traded; otherwise none can be trusted.
                     val before = own.filter { moved == null && fall != null && ScanDigest.dayOf(it.openTimeMillis) < fall }
                     withheld[symbol] = AutoRun.restate(before, known, closes, last).ifEmpty { AutoRun.rememberedOnly(seen) }
+                    sized?.between(symbol, LocalDate.ofEpochDay(last + 1), LocalDate.ofEpochDay(due))
+                        ?.firstOrNull { e -> mayAsk && e.action == PriceAction.BONUS && told?.none { it.first == e.exDate } != false }
+                        ?.let { unsized += "$symbol set aside: NSE gives no ratio yet for its bonus of ${it.exDate}" }
                     continue
                 }
             }
@@ -436,7 +446,9 @@ class AutoTraderRepository(
             listed?.all.orEmpty().filter { it.action != PriceAction.CONSOLIDATION }.groupBy({ it.symbol }, { it.exDate.toEpochDay() })
                 .mapValues { (symbol, dates) -> dates.filter { AutoRun.skewed(bars[symbol].orEmpty(), it, factors[symbol].orEmpty()) } },
         )
-        return AutoTrader.catchUp(kept, market, ready)
+        val next = AutoTrader.catchUp(kept, market, ready)
+        // Under a day only now worked through: the Desk ignores a day it already has.
+        return next.copy(log = next.log + unsized.filter { line -> next.log.none { it.second == line } }.map { ready to it })
     }
 
     /** A stock whose prices are explained: its bars as they now are, and every factor known of it. */
@@ -448,15 +460,12 @@ class AutoTraderRepository(
      */
     private suspend fun settle(
         symbol: String, told: List<Pair<LocalDate, Double>>, bars: List<Candle>, seen: List<Pair<Long, Double>>, known: List<Pair<Long, Double>>,
-        traded: Map<Long, Pair<Long, Double>>, due: Long, moved: Boolean,
+        traded: Map<Long, Pair<Long, Double>>, due: Long,
     ): Settled? {
         val last = seen.last().first
         val news = told.map { it.first.toEpochDay() to it.second }.filter { (at, _) -> at > last && known.none { it.first == at } }.sortedBy { it.first }
-        val happened = news.filter { it.first <= due }
-        // A broker adjusts its history on the morning of the day itself, before that session is finished.
-        val ahead = news.filter { it.first == news.first().first && it.first <= due + AHEAD_DAYS }.takeIf { moved && happened.isEmpty() }.orEmpty()
+        val new = news.filter { it.first <= due }
         val asItIs = AutoRun.restate(bars, known, traded, last).takeIf { it.isNotEmpty() }?.let { Settled(bars, known, traded) }
-        val new = happened.ifEmpty { ahead }
         if (new.isEmpty() && asItIs != null) return asItIs
 
         val got = attempt { sources.topUp(symbol, full = true) } ?: return null
@@ -473,7 +482,7 @@ class AutoTraderRepository(
             val closes = traded + new.associate { it.first to asTraded }
             if (AutoRun.restate(fresh, all, closes, last).isNotEmpty()) return Settled(fresh, all, closes)
         }
-        return asItIs.takeIf { happened.isEmpty() }
+        return asItIs.takeIf { new.isEmpty() }
     }
 
     /** The Nifty's close for each day that has none yet; it often arrives after the stocks'. */

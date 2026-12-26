@@ -668,6 +668,7 @@ class AutoTraderRepositoryTest {
             assertEquals(100, s.trades.single().quantity)
             assertEquals(days[if (session in EX..EX + 1) EX - 1 else session], s.lastSession)
         }
+        assertEquals(1, AutoState.decode(e.store.text)!!.log.count { "no ratio" in it.second })
         e.told = answer
         assertEquals(125, e.evening(EX + 43).trades.single().quantity)
     }
@@ -684,13 +685,39 @@ class AutoTraderRepositoryTest {
     }
 
     @Test
-    fun aFallTheListDoesNotExplainIsActedOnTheSameDayAskingNobody() {
-        val e = Event(1.0, -12.0, stop = 92.0).apply { told = null }
-        val t = e.shares(100)
-        assertEquals("Stop", t.exitReason)
-        assertEquals(87.96, t.exit!!, 0.01)
-        assertEquals(evening(days[EX]) / 86_400_000, t.closedAtMillis!! / 86_400_000)
-        assertTrue(e.askedFrom.isEmpty())
+    fun aFallTheListDoesNotExplainIsActedOnTheSameDayWhetherOrNotNseAnswers() {
+        for (answer in listOf(null, emptyList<Pair<LocalDate, Double>>())) {
+            val e = Event(1.0, -12.0, stop = 92.0).apply { told = answer }
+            val t = e.shares(100)
+            assertEquals("Stop", t.exitReason)
+            assertEquals(87.96, t.exit!!, 0.01)
+            assertEquals(evening(days[EX]) / 86_400_000, t.closedAtMillis!! / 86_400_000)
+            assertEquals(listOf(days[EX - 1]), e.askedFrom)
+        }
+    }
+
+    @Test
+    fun aBonusTheListHasNoRowForIsStillCountedWhenNseTellsOfIt() {
+        for (adjusted in listOf(false, true)) {
+            val e = Event(1.1, 0.0, stop = 92.0).apply { base.events = emptyList() }
+            e.evening(EX - 1)
+            if (adjusted) { e.stored = 1.1; e.download = 1.1 }
+            assertTrue(e.shares(110).open)
+        }
+    }
+
+    @Test
+    fun aListedRightsIssueOrDemergerDoesNotDelayTheStopWhileNseIsSilent() {
+        for (action in listOf(PriceAction.RIGHTS, PriceAction.DEMERGER)) {
+            val e = Event(1.0, -12.0, stop = 92.0).apply {
+                told = null
+                base.events = listOf(PriceEvent("S1", LocalDate.ofEpochDay(days[EX]), action))
+            }
+            val t = e.shares(100)
+            assertEquals("Stop", t.exitReason)
+            assertEquals(87.96, t.exit!!, 0.01)
+            assertEquals(evening(days[EX]) / 86_400_000, t.closedAtMillis!! / 86_400_000)
+        }
     }
 
     @Test
