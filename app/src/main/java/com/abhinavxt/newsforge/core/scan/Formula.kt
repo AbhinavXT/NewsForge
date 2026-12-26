@@ -32,7 +32,7 @@ import com.abhinavxt.newsforge.core.ta.Series as TaSeries
  *
  * Conditions join with `and`, `or`, `not` and brackets. The values are the [Series] and
  * company [Fact]s below, which `+ - * /` and brackets combine; `avg(value, n)` is a price
- * value's mean over n sessions. Parsing never throws: a bad formula comes back as a
+ * value's mean over n sessions. `sector(banks)` and `industry(…)` are conditions of their own. Parsing never throws: a bad formula comes back as a
  * [Parsed.Error] naming what went wrong and where.
  */
 object Formula {
@@ -115,6 +115,8 @@ object Formula {
         INTEREST_COVER("intcover", "Interest cover", ValueGroup.CASH, ScanUnit.TIMES, "Times profit before interest covers the interest bill"),
         PAYOUT("payout", "Dividend payout", ValueGroup.CASH, ScanUnit.PERCENT, "Share of profit paid as dividends last year, %"),
         AGREE("agree", "Timeframe agreement", ValueGroup.TREND, ScanUnit.POINTS, "How far the 5m, 15m, 1h and daily trends agree, −100 to 100; alerts only"),
+        RESULTS_IN("resultsin", "Days to results", ValueGroup.RESULTS_DATES, ScanUnit.DAYS, "Calendar days to the next announced results meeting, 0 on the day: resultsin <= 7"),
+        RESULTS_AGO("resultsago", "Days since the results meeting", ValueGroup.RESULTS_DATES, ScanUnit.DAYS, "Calendar days since the last results meeting, 0 on the day. Only meetings this phone has seen announced count, so a new installation knows few"),
         STRENGTH("rs", "Strength rank", ValueGroup.MARKET, ScanUnit.POINTS, "Rank by strength against the Nifty among the stocks scanned, 0–100"),
         LEAD("lead", "Lead over the Nifty", ValueGroup.MARKET, ScanUnit.POINTS, "Lead over the Nifty across 3, 6 and 12 months (those the history covers), % points"),
         ;
@@ -158,7 +160,20 @@ object Formula {
         data class Not(val part: Node) : Node
         /** Held on any of the last [bars] bars, today included. */
         data class Within(val bars: Int, val part: Node) : Node
+        /**
+         * The company page's sector (its broad industry, as [Fact.SECTOR_PE] has it) or industry is one of
+         * [names], each as [groupName] writes it.
+         */
+        data class Member(val industry: Boolean, val names: List<String>) : Node {
+            val word: String get() = if (industry) "industry" else "sector"
+        }
     }
+
+    /** A sector's or industry's name as compared and written: no upper case, no extra spaces. */
+    fun groupName(name: String): String = name.lowercase(Locale.ROOT).replace(SPACES, " ").trim()
+
+    // Not \s alone: pages have non-breaking spaces.
+    private val SPACES = Regex("[\\s\u00a0]+")
 
     /** A whole formula: what must hold, and how to order and cut the stocks that pass. */
     data class Query(val root: Node, val sort: Operand? = null, val ascending: Boolean = false, val top: Int? = null) {
@@ -168,13 +183,14 @@ object Formula {
         val operands: List<Operand> get() = (conditions.flatMap { listOf(it.left, it.right) } + listOfNotNull(sort)).flatMap(::inside)
         /** [operands] without what "sort by" reads. */
         val conditionOperands: List<Operand> get() = conditions.flatMap { listOf(it.left, it.right) }.flatMap(::inside)
+        val members: List<Node.Member> get() = members(root)
         val facts: Set<Fact> get() = operands.filterIsInstance<Operand.Known>().map { it.fact }.toSet()
 
         /** Whether it reads the accounts, delivery, beta or cagr: known for today only, with no past. */
-        val todayOnly: Boolean get() = operands.any(::todayOnly)
+        val todayOnly: Boolean get() = members.isNotEmpty() || operands.any(::todayOnly)
 
         /** Whether it reads figures off the company page, other than through a [Fact]. */
-        val readsPage: Boolean get() = uses(Series.CAGR) || operands.any { it is Operand.Line }
+        val readsPage: Boolean get() = members.isNotEmpty() || uses(Series.CAGR) || operands.any { it is Operand.Line }
 
         fun uses(series: Series): Boolean = operands.any { it is Operand.Of && it.series == series }
 
@@ -191,6 +207,16 @@ object Formula {
             is Node.Either -> n.parts.flatMap(::leaves)
             is Node.Not -> leaves(n.part)
             is Node.Within -> leaves(n.part)
+            is Node.Member -> emptyList()
+        }
+
+        private fun members(n: Node): List<Node.Member> = when (n) {
+            is Node.Test -> emptyList()
+            is Node.All -> n.parts.flatMap(::members)
+            is Node.Either -> n.parts.flatMap(::members)
+            is Node.Not -> members(n.part)
+            is Node.Within -> members(n.part)
+            is Node.Member -> listOf(n)
         }
     }
 
@@ -220,7 +246,11 @@ object Formula {
     /** Series with a figure for today and none for earlier bars. */
     internal val TODAY_ONLY = setOf(Series.DELIVERY, Series.BETA, Series.CAGR)
 
-    private fun todayOnly(o: Operand): Boolean = o is Operand.Line || o is Operand.Of && o.series in TODAY_ONLY
+    /** From the meetings announced, not the company page; they move by the day. */
+    val DATE_FACTS = setOf(Fact.RESULTS_IN, Fact.RESULTS_AGO)
+
+    private fun todayOnly(o: Operand): Boolean =
+        o is Operand.Line || o is Operand.Of && o.series in TODAY_ONLY || o is Operand.Known && o.fact in DATE_FACTS
 
     /** Brackets, nots and terms in a row; each is a level of recursion here and when the formula is read. */
     private const val MAX_DEPTH = 64
@@ -278,9 +308,10 @@ object Formula {
             val bars = inner.substringBefore(',').trim().toIntOrNull()?.takeIf { it in 1..MAX_PERIOD }
             if (bars == null || ',' !in inner) throw Bad("within() needs a number of bars from 1 to $MAX_PERIOD and a condition, like within(5, rsi(14) > 70)")
             val held = node(inner.substringAfter(',').trim(), seen, depth + 1)
-            if (Query(held).todayOnly) throw Bad("Company figures, delivery, beta and cagr are known for today only, so within() cannot look back at them")
+            if (Query(held).todayOnly) throw Bad("Company figures, results dates, delivery, beta and cagr are known for today only, so within() cannot look back at them")
             return Node.Within(bars, held)
         }
+        member(text)?.let { return it }
         val n = ++seen[0]
         val parts = conditions(text, depth)
         if (parts is String) throw Bad("Condition $n: $parts")
@@ -293,6 +324,18 @@ object Formula {
             1 -> tests.single()
             else -> Node.All(tests)
         }
+    }
+
+    /** `sector(…)` or `industry(…)` alone, or null. Several names are split by ";", which no name has: commas they do. */
+    private fun member(text: String): Node.Member? {
+        val open = text.indexOf('(')
+        val word = if (open < 0) "" else text.substring(0, open)
+        if (word != "sector" && word != "industry" || closing(text, open) != text.lastIndex) return null
+        val names = text.substring(open + 1, text.lastIndex).split(';').map(::groupName).filter { it.isNotEmpty() }.distinct()
+        if (names.isEmpty()) throw Bad("$word() needs a name, like ${if (word == "sector") "sector(banks)" else "industry(private sector bank)"}")
+        // "|" divides the fields a saved scan is stored in.
+        if (names.any { '|' in it }) throw Bad("Separate two names with “;”, like $word(a; b)")
+        return Node.Member(word == "industry", names)
     }
 
     /** Whether position [at] of [text] is outside every bracket. */
@@ -324,7 +367,7 @@ object Formula {
             if (constant(left) && constant(right)) return "one side needs a value such as price or rsi(14)"
             if ((op == Op.CROSS_ABOVE || op == Op.CROSS_BELOW)) {
                 if (!priced(left) && !priced(right)) return "only a price value can cross"
-                if ((inside(left) + inside(right)).any(::todayOnly)) return "company figures, delivery, beta and cagr are known for today only, so nothing can cross them"
+                if ((inside(left) + inside(right)).any(::todayOnly)) return "company figures, results dates, delivery, beta and cagr are known for today only, so nothing can cross them"
             }
             Condition(left, op, right)
         }
@@ -409,6 +452,7 @@ object Formula {
             if (inner !is Operand.Of || inner.frame != Timeframe.DAY || inner.back > 0 || inner.series == Series.AVWAP) return "$word() needs a price value inside, like $word(rsi(14))"
             return inner.copy(frame = frame)
         }
+        if (raw.startsWith("sector(") || raw.startsWith("industry(")) return "${raw.substringBefore('(')}() is a condition of its own, not a value to compare"
         company(raw)?.let { return it }
         if (raw.startsWith("ago(") && closing(raw, 3) == raw.lastIndex) {
             val inner = raw.substring(4, raw.lastIndex)
@@ -435,7 +479,7 @@ object Formula {
         }
         COUNTS.firstOrNull { raw.startsWith("$it(") && closing(raw, it.length) == raw.lastIndex }?.let { word ->
             val held = node(raw.substring(word.length + 1, raw.lastIndex).trim(), IntArray(1), depth + 1)
-            if (Query(held).todayOnly) return "company figures, delivery, beta and cagr are known for today only, so $word() cannot look back at them"
+            if (Query(held).todayOnly) return "company figures, results dates, delivery, beta and cagr are known for today only, so $word() cannot look back at them"
             return Operand.Count(held, streak = word == "streak")
         }
         Fact.of(raw)?.let { return Operand.Known(it) }
@@ -454,10 +498,10 @@ object Formula {
     }
 
     private const val QUARTERLY_NEEDS = "quarterly() takes the name of a company figure, like quarterly(profit) or growth(quarterly(sales), 4)"
-    private val LINE_FUNCTIONS = mapOf("growth" to LineFunction.GROWTH, "median" to LineFunction.MEDIAN, "avg" to LineFunction.AVERAGE, "ago" to LineFunction.AGO)
+    private val LINE_FUNCTIONS = mapOf("growth" to LineFunction.GROWTH, "median" to LineFunction.MEDIAN, "avg" to LineFunction.AVERAGE, "ago" to LineFunction.AGO, "change" to LineFunction.CHANGE)
 
     /**
-     * quarterly(x), or growth(), median(), avg() or ago() of a company figure: the operand, or a String saying
+     * quarterly(x), or growth(), change(), median(), avg() or ago() of a company figure: the operand, or a String saying
      * what is wrong. Null when [raw] is none of these, avg() and ago() of a price among them.
      */
     private fun company(raw: String): Any? {
@@ -470,13 +514,16 @@ object Formula {
         val name = inner.substringBeforeLast(',').trim()
         val quarterly = name.startsWith("quarterly(") && closing(name, 9) == name.lastIndex
         val line = CompanyLine.of(if (quarterly) name.substring(10, name.lastIndex).trim() else name)
+        // "change" alone is the day's change, so change(14) is refused as that.
+        if (function == LineFunction.CHANGE && ',' !in inner && inner.toIntOrNull() != null) return null
         if (line == null) {
             if (function == LineFunction.AVERAGE || function == LineFunction.AGO) {
                 return if (quarterly) QUARTERLY_NEEDS else null
             }
             Fact.of(name)?.let { return "only today's $name is known, so $word() has nothing to work on" }
-            return "$word() takes the name of a company figure, like $word(sales, 3)" +
-                if (function == LineFunction.GROWTH) "; for a price use ret(n)" else ""
+            val like = if (function == LineFunction.CHANGE) "$word(quarterly(fii), 4)" else "$word(sales, 3)"
+            return "$word() takes the name of a company figure, like $like" +
+                if (function == LineFunction.GROWTH || function == LineFunction.CHANGE) "; for a price use ret(n)" else ""
         }
         val step = if (quarterly) "quarters" else "years"
         val n = inner.substringAfterLast(',', "").trim().toIntOrNull()?.takeIf { it in 1..MAX_PERIOD }
@@ -497,6 +544,11 @@ object Formula {
                 val unit = if (line.unit == ScanUnit.PERCENT) "a percentage" else "a number of days"
                 "growth() is for amounts and $word is $unit; take the difference, like $of - ago($of, 1)"
             }
+            function == LineFunction.CHANGE && line.unit != ScanUnit.PERCENT -> {
+                val of = if (quarterly) "quarterly($word)" else word
+                if (line.isAmount) "change() is a difference in points and $word is an amount; use growth($of, $n)"
+                else "change() is for percentages and $word is a number of days; take the difference, like $of - ago($of, $n)"
+            }
             else -> "$word cannot be used that way"
         }
     }
@@ -513,7 +565,8 @@ object Formula {
         is Node.Test -> format(n.condition)
         is Node.All -> n.parts.joinToString(" and ") { if (it is Node.Either) "(${format(it)})" else format(it) }
         is Node.Either -> n.parts.joinToString(" or ") { format(it) }
-        is Node.Not -> if (n.part is Node.Test || n.part is Node.Within) "not ${format(n.part)}" else "not (${format(n.part)})"
+        is Node.Member -> "${n.word}(${n.names.joinToString("; ")})"
+        is Node.Not -> if (n.part is Node.Test || n.part is Node.Within || n.part is Node.Member) "not ${format(n.part)}" else "not (${format(n.part)})"
         is Node.Within -> "within(${n.bars}, ${format(n.part)})"
     }
 
@@ -558,6 +611,7 @@ object Formula {
         is Node.Either -> n.parts.minOf(::minBars)
         is Node.Not -> minBars(n.part)
         is Node.Within -> minBars(n.part)
+        is Node.Member -> 1
     }
 
     private fun need(o: Operand): Int = when (o) {
@@ -600,6 +654,8 @@ object Formula {
             val said = bars.map { holds(n.part, s, it) }
             if (true in said) true else if (said.isEmpty() || said.first() == null || bars.any { hidden(n.part, s, it) }) null else false
         }
+        // Today's page on every bar, as a company figure is.
+        is Node.Member -> s.group(n.industry)?.let { it in n.names }
     }
 
     /** Whether [n] is unknown on bar [i] only because a bonus or the like lies in its window. */
@@ -612,10 +668,11 @@ object Formula {
     /** Each part that must hold, with its values, so a reader can see which one kept a stock out. */
     fun explain(q: Query, s: ScanInput, i: Int): List<Reading> = ((q.root as? Node.All)?.parts ?: listOf(q.root)).map { part ->
         val values = Query(part).conditions.flatMap { listOf(it.left, it.right) }.filter { !constant(it) }.distinct()
-        Reading(format(part), if (i < minBars(part) - 1) null else holds(part, s, i), values.joinToString(", ") { o ->
+        val groups = Query(part).members.map { it.industry to it.word }.distinct().map { (industry, word) -> "$word is ${s.group(industry) ?: "not known"}" }
+        Reading(format(part), if (i < minBars(part) - 1) null else holds(part, s, i), (groups + values.map { o ->
             val value = value(o, s, i)
             "${format(o)} is ${value?.let { "%,.2f".format(Locale.US, it) } ?: "not known"}" + inside(o).mapNotNull { s.asOf(it) }.distinct().joinToString().let { if (it.isEmpty()) "" else " ($it)" }
-        })
+        }).joinToString(", "))
     }
 
     private fun holds(c: Condition, s: ScanInput, i: Int): Boolean? {
@@ -837,10 +894,16 @@ object Formula {
             Word("avg(x, n)", "Mean of n years; avg(roe, 3), 5 or 10 are the page's own", "avg(roce, 7) > 20"),
             Word("median(x, n)", "Middle of n years", "median(roce, 10) > 15"),
             Word("ago(x, n)", "The figure n years earlier", "debt < ago(debt, 3)"),
+            Word("change(x, n)", "Difference in points from n years earlier, for percentages", "change(roce, 3) > 5"),
         ),
         "By quarter" to listOf(
             Word("quarterly(x)", "The newest quarter; the functions above then count quarters", "growth(quarterly(sales), 4) > 15"),
             Word("quarterly(fii)", "Also promoter and dii: holding, %", "quarterly(fii) > ago(quarterly(fii), 1)"),
+            Word("change(quarterly(x), n)", "Difference in points from n quarters earlier; 4 is a year", "change(quarterly(promoter), 4) > 0"),
+        ),
+        "Sector and industry, as the company pages name them" to listOf(
+            Word("sector(name)", "The company is in this sector; several names, split by “;”, mean any of them", "sector(banks) and pb < 1.5 and roe > 12"),
+            Word("industry(name)", "The narrower group within a sector", "industry(private sector bank; public sector bank)"),
         ),
     )
 
@@ -859,7 +922,10 @@ object Formula {
         "Either kind of dip" to "close > sma(200) and (rsi(2) < 10 or close < bblower(20))",
         "Oversold this week, turning" to "within(5, rsi(14) < 30) and close > ago(close, 1)",
         "Four up days" to "streak(close > ago(close, 1)) >= 4 and rsi(14) < 70",
+        "Banks, not dear" to "sector(banks) and pb < 1.5 and roe > 12",
         "Cheaper than its sector" to "pe < 0.8 * sectorpe and roe > 15 and fcf > 0",
         "Bollinger squeeze break" to "close crosses above bbupper(20) and volratio(20) > 1.5",
+        "Results within a week" to "resultsin <= 7",
+        "FII holding up in a year" to "change(quarterly(fii), 4) > 1",
     )
 }

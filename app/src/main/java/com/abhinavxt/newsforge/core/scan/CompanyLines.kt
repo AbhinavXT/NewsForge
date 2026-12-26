@@ -52,6 +52,7 @@ enum class CompanyLine(val word: String, val label: String, val group: ValueGrou
             LineFunction.VALUE -> true
             LineFunction.AGO -> n >= 0
             LineFunction.GROWTH -> n >= 1 && isAmount
+            LineFunction.CHANGE -> n >= 1 && unit == ScanUnit.PERCENT
             LineFunction.AVERAGE, LineFunction.MEDIAN -> n >= 1
         }
     }
@@ -69,7 +70,7 @@ enum class CompanyLine(val word: String, val label: String, val group: ValueGrou
     }
 }
 
-enum class LineFunction { VALUE, AGO, GROWTH, AVERAGE, MEDIAN }
+enum class LineFunction { VALUE, AGO, GROWTH, AVERAGE, MEDIAN, CHANGE }
 
 /**
  * One line of one company, by full years or by quarters. Counts are in those steps, back from
@@ -89,6 +90,12 @@ class CompanyFigures internal constructor(
     fun value(): Double? = if (allows(LineFunction.VALUE)) back(0) else null
 
     fun ago(n: Int): Double? = if (allows(LineFunction.AGO, n)) back(n) else null
+
+    /** Points between the newest figure and the one n steps before. */
+    fun change(n: Int): Double? {
+        if (!allows(LineFunction.CHANGE, n)) return null
+        return back(0)?.let { now -> back(n)?.let { now - it } }
+    }
 
     /** Per cent: compounded yearly over years, the plain change over quarters. */
     fun growth(n: Int): Double? {

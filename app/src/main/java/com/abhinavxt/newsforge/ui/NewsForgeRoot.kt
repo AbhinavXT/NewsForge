@@ -788,6 +788,7 @@ fun NewsForgeRoot(
                             liveScanAlerts = tradingPreferences.settings.collectAsStateWithLifecycle().value.liveScanAlerts,
                             alertsEnabled = alertsEnabled,
                             onPreview = scansViewModel::preview,
+                            loadGroups = scansViewModel::heldGroups,
                             onLoadOptions = scansViewModel::loadOptions,
                             onSetMorningDigest = scansViewModel::setMorningDigest,
                             onSetCloseDigest = scansViewModel::setCloseDigest,

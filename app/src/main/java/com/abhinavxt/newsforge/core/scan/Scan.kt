@@ -78,6 +78,9 @@ class ScanInput(
 ) {
     private val data: StockData? get() = (facts as? DatedFacts)?.data
 
+    /** The sector or industry on the company page, as [Formula.groupName] writes it; null when not known. */
+    fun group(industry: Boolean): String? = data?.page?.let { if (industry) it.industry else it.broadIndustry }?.let(Formula::groupName)?.ifEmpty { null }
+
     private val unfinished: Boolean by lazy { candles.isNotEmpty() && !MarketClock.isFinalDaily(candles.last().openTimeMillis, nowMillis) }
 
     private val breakDates: Set<LocalDate> by lazy { breaks.mapTo(HashSet()) { day(candles[it].openTimeMillis) } }
@@ -124,6 +127,7 @@ class ScanInput(
             LineFunction.GROWTH -> figures.growth(o.n)
             LineFunction.AVERAGE -> figures.average(o.n)
             LineFunction.MEDIAN -> figures.median(o.n)
+            LineFunction.CHANGE -> figures.change(o.n)
         }
     }
 
@@ -140,6 +144,8 @@ class ScanInput(
         }
         o is Formula.Operand.Of && o.series == Formula.Series.DELIVERY ->
             delivery(o.period!!)?.let { "delivery to ${DAY.format(it.upTo)}" } ?: data?.deliveryGap(o.period, afterFiles)?.removeSuffix(".")
+        o is Formula.Operand.Known && o.fact in Formula.DATE_FACTS && o.fact !in facts ->
+            if (o.fact == Formula.Fact.RESULTS_IN) "no results date announced" else "no results meeting on record"
         else -> null
     }
 

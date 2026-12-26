@@ -2,6 +2,9 @@ package com.abhinavxt.newsforge.core.calendar
 
 import com.abhinavxt.newsforge.core.feed.FeedKind
 import com.abhinavxt.newsforge.core.feed.NseFilings
+import com.abhinavxt.newsforge.data.db.CalendarDao
+import com.abhinavxt.newsforge.data.db.CalendarEventEntity
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -25,6 +28,17 @@ class CalendarExtractionTest {
         )!!
         assertEquals("RELIANCE", e.symbol)
         assertEquals(EventType.RESULTS, e.type)
+    }
+
+    @Test
+    fun aCancellationWordedOnlyInTheDescriptionReachesTheTitle() {
+        fun title(desc: String) = event(
+            FeedKind.NSE_BOARD_MEETING,
+            mapOf("bm_symbol" to "ITC", "bm_purpose" to "Financial Results", "bm_desc" to desc, "bm_date" to "18-Sep-2026"),
+        )!!.title
+        assertEquals("Financial Results (meeting cancelled)", title("The meeting of the Board scheduled on 18.09.2026 stands cancelled."))
+        assertEquals("Financial Results", title("To consider results. The meeting will also consider cancellation of forfeited shares."))
+        assertEquals("Financial Results", title("The meeting of 12 Sep has been cancelled and will now be held on 18 Sep."))
     }
 
     @Test
@@ -202,5 +216,28 @@ class CalendarGroupingTest {
     @Test
     fun emptyInputProducesNoSections() {
         assertTrue(CalendarGrouping.group(emptyList(), now).isEmpty())
+    }
+}
+
+class CalendarStoreTest {
+
+    private class Dao : CalendarDao {
+        val rows = HashMap<String, CalendarEventEntity>()
+        override fun observeFrom(from: Long) = throw UnsupportedOperationException()
+        override fun observeForSymbol(symbol: String) = throw UnsupportedOperationException()
+        override fun observeResults() = throw UnsupportedOperationException()
+        override suspend fun upsertAll(events: List<CalendarEventEntity>) = events.forEach { rows[it.id] = it }
+        override suspend fun byIds(ids: List<String>) = ids.mapNotNull(rows::get)
+        override suspend fun pruneOlderThan(cutoff: Long) = 0
+    }
+
+    @Test
+    fun aNoticeKeepsWhenItWasFirstSeen() = runBlocking {
+        val dao = Dao()
+        fun entry(id: String, at: Long, title: String = "Financial Results") = CalendarEventEntity(id, "ITC", "RESULTS", title, 100L, "nse", at)
+        dao.store(listOf(entry("a", 1)))
+        dao.store(listOf(entry("a", 2, "Results"), entry("b", 2)))
+        assertEquals(mapOf("a" to 1L, "b" to 2L), dao.rows.mapValues { it.value.seenAt })
+        assertEquals("Results", dao.rows.getValue("a").title)
     }
 }
