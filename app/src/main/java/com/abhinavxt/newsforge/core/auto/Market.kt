@@ -12,7 +12,13 @@ import java.util.concurrent.ConcurrentHashMap
  * Bars by date, and what each rule said at each close, worked out once per rule and stock.
  * Safe to share between threads.
  */
-class Market(series: Map<String, List<Candle>>) {
+class Market(
+    series: Map<String, List<Candle>>,
+    /** Held stocks that trade, but whose latest bars cannot be read yet: they have not stopped trading. */
+    val withheld: Set<String> = emptySet(),
+    /** By stock, ex-dates that still show in its bars as a fall. */
+    private val skewed: Map<String, List<Long>> = emptyMap(),
+) {
     private class Stock(val bars: List<Candle>, val days: LongArray) {
         val signals = ConcurrentHashMap<String, BooleanArray>()
         fun at(day: Long): Int = days.binarySearch(day)
@@ -41,6 +47,9 @@ class Market(series: Map<String, List<Candle>>) {
     private fun upTo(day: Long): Int = sessions.binarySearch(day).let { if (it >= 0) it + 1 else -it - 1 }
 
     fun bar(symbol: String, day: Long): Candle? = stocks[symbol]?.let { s -> s.at(day).let { if (it >= 0) s.bars[it] else null } }
+
+    /** Whether an ex-date in the year up to [day] shows in the stock's bars as a fall that never was. */
+    fun skewed(symbol: String, day: Long): Boolean = skewed[symbol].orEmpty().any { it in day - 365..day }
 
     /** The session of the stock's latest bar up to and including [day]. */
     fun lastBarDay(symbol: String, day: Long): Long? {

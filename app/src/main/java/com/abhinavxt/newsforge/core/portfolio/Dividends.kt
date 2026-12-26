@@ -16,12 +16,44 @@ data class DividendLine(val payout: Payout, val shares: Double) {
     val rupees: Double get() = shares * payout.perShare
 }
 
+/** Why a price can change overnight with no trading behind it. */
+enum class PriceAction { BONUS, SPLIT, CONSOLIDATION, DEMERGER, RIGHTS }
+
+data class PriceEvent(val symbol: String, val exDate: LocalDate, val action: PriceAction)
+
 /** Reads NSE's corporate actions, whose subjects are prose: "Interim Dividend - Rs 6.50 Per Share". */
 object Dividends {
     private val AMOUNT = Regex("dividend\\D*?(?:rs|re|inr|₹)\\W*(\\d+(?:\\.\\d+)?)", RegexOption.IGNORE_CASE)
     private val BONUS = Regex("bonus\\D*(\\d+)\\s*:\\s*(\\d+)", RegexOption.IGNORE_CASE)
+    // One row can name several actions; "/-" after a price does not separate them.
+    private val ACTIONS = Regex("/(?!-)|&|\\+|\\band\\b", RegexOption.IGNORE_CASE)
+    // A bonus paid in these leaves the number of ordinary shares alone.
+    private val NOT_SHARES = Regex("ncrps|preference|debenture|\\bncds?\\b", RegexOption.IGNORE_CASE)
     private val SPLIT = Regex("(?:split|sub-?\\s?division)\\D*(\\d+(?:\\.\\d+)?)\\D+?to\\D*(\\d+(?:\\.\\d+)?)", RegexOption.IGNORE_CASE)
     private val IST = ZoneId.of("Asia/Kolkata")
+
+    // The action's name alone is enough here: no ratio is read, so none has to be worded a known way.
+    private val PRICE_ACTIONS = mapOf(
+        PriceAction.BONUS to Regex("\\bbonus\\b", RegexOption.IGNORE_CASE),
+        PriceAction.SPLIT to Regex("\\bsplit\\b|sub-?\\s?division", RegexOption.IGNORE_CASE),
+        PriceAction.CONSOLIDATION to Regex("\\bconsolidation\\b", RegexOption.IGNORE_CASE),
+        PriceAction.DEMERGER to Regex("\\bde-?\\s?merger\\b", RegexOption.IGNORE_CASE),
+        PriceAction.RIGHTS to Regex("\\brights\\b", RegexOption.IGNORE_CASE),
+    )
+
+    /** Every ex-date in [rows] on which the price changed for a reason other than trading; one row can name several. */
+    fun priceEvents(rows: List<Map<String, String?>>): List<PriceEvent> = rows.flatMap { row ->
+        val symbol = row["symbol"]?.trim()?.uppercase()?.takeIf { it.isNotEmpty() } ?: return@flatMap emptyList()
+        val subject = row["subject"] ?: row["purpose"] ?: return@flatMap emptyList()
+        val date = exDate(row) ?: return@flatMap emptyList()
+        PRICE_ACTIONS.filterValues { it.containsMatchIn(subject) }.keys.map { PriceEvent(symbol, date, it) }
+    }.distinct()
+
+    /** [row]'s ex-date; null when its date or symbol cannot be read. */
+    fun rowDate(row: Map<String, String?>): LocalDate? = if (row["symbol"].isNullOrBlank()) null else exDate(row)
+
+    private fun exDate(row: Map<String, String?>): LocalDate? = (row["exDate"] ?: row["exdate"])?.let { FeedDates.parse(it) }
+        ?.let { Instant.ofEpochMilli(it).atZone(IST).toLocalDate() }
 
     fun parse(rows: List<Map<String, String?>>): ShareEvents {
         val payouts = ArrayList<Payout>()
@@ -30,11 +62,10 @@ object Dividends {
         for (row in rows) {
             val symbol = row["symbol"]?.trim()?.uppercase()?.takeIf { it.isNotEmpty() } ?: continue
             val subject = row["subject"] ?: row["purpose"] ?: continue
-            val date = (row["exDate"] ?: row["exdate"])?.let { FeedDates.parse(it) }
-                ?.let { Instant.ofEpochMilli(it).atZone(IST).toLocalDate() } ?: continue
+            val date = exDate(row) ?: continue
             // One row can carry an interim and a special dividend.
             AMOUNT.findAll(subject).sumOf { it.groupValues[1].toDouble() }.takeIf { it > 0 }?.let { payouts += Payout(symbol, date, it) }
-            BONUS.find(subject)?.let { m ->
+            subject.split(ACTIONS).filterNot { NOT_SHARES.containsMatchIn(it) }.firstNotNullOfOrNull { BONUS.find(it) }?.let { m ->
                 val (extra, per) = m.groupValues.drop(1).map { it.toDouble() }
                 if (per > 0) factors += Triple(date, BONUS, (extra + per) / per)
             }
