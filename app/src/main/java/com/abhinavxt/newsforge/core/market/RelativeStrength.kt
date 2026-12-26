@@ -12,6 +12,10 @@ object RelativeStrength {
 
     /** The year leaves out its last month, which tends to reverse. */
     private const val SKIP = 21
+    private val WINDOWS = listOf(63, 126, 252)
+
+    /** Sessions back that the blend reaches from bar [last]: its longest window the history covers. */
+    fun reach(last: Int): Int = WINDOWS.lastOrNull { it <= last } ?: WINDOWS.first()
 
     fun closes(points: List<Pair<Long, Double>>): Map<LocalDate, Double> = points.associate { (at, v) -> day(at) to v }
 
@@ -32,7 +36,7 @@ object RelativeStrength {
 
     private fun at(ratio: List<Double>, end: Int): Strength? {
         fun lead(sessions: Int, skip: Int = 0): Double? = if (end < sessions) null else (ratio[end - skip] / ratio[end - sessions] - 1) * 100
-        val parts = listOf(0.4 to lead(63), 0.3 to lead(126), 0.3 to lead(252, SKIP))
+        val parts = listOf(0.4 to lead(WINDOWS[0]), 0.3 to lead(WINDOWS[1]), 0.3 to lead(WINDOWS[2], SKIP))
         val known = parts.filter { it.second != null }
         if (known.isEmpty()) return null
         return Strength(parts[0].second, parts[1].second, parts[2].second, known.sumOf { it.first * it.second!! } / known.sumOf { it.first })

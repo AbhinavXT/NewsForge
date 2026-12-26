@@ -144,6 +144,8 @@ data class ScanHit(
     val barMillis: Long,
     /** What the rule's "sort by" came to for this stock. */
     val sortValue: Double? = null,
+    /** A fall it rests on may have been a bonus: the list of those does not cover that day. */
+    val bonusUnchecked: Boolean = false,
 ) {
     val fresh: Boolean get() = streak == 1
 
@@ -200,16 +202,22 @@ object ScanEngine {
     const val MAX_STREAK = 99
 
     /** Whether every step of [rule] held on bar [i]. */
-    fun fires(rule: ScanRule, input: ScanInput, i: Int): Boolean {
+    fun fires(rule: ScanRule, input: ScanInput, i: Int): Boolean = judge(rule, input, i) == true
+
+    /** Null when a part that decides it is unknown. */
+    private fun judge(rule: ScanRule, input: ScanInput, i: Int): Boolean? {
         if (rule.isEmpty || i < 0 || i >= input.size) return false
         if (i < rule.minBars - 1) return false
-        return rule.steps.all { it.at(input, i) } && (rule.formula == null || Formula.holds(rule.formula, input, i))
+        var unknown = false
+        for (step in rule.steps) if (input.crosses(i - step.compares, i)) unknown = true else if (!step.at(input, i)) return false
+        val typed = if (rule.formula == null) true else Formula.judge(rule.formula, input, i)
+        return if (typed == false) false else if (unknown) null else typed
     }
 
     /** Each part of [rule] on the newest bar, so a reader can see what kept a stock off the list. */
     fun explain(rule: ScanRule, input: ScanInput): List<Formula.Reading> {
         val i = input.size - 1
-        return rule.steps.map { Formula.Reading(it.label, if (i < it.minBars - 1) null else it.at(input, i), it.blurb) } +
+        return rule.steps.map { Formula.Reading(it.label, if (i < it.minBars - 1 || input.crosses(i - it.compares, i)) null else it.at(input, i), it.blurb) } +
             rule.formula?.let { Formula.explain(it, input, i) }.orEmpty()
     }
 
@@ -237,12 +245,17 @@ object ScanEngine {
         rules: List<ScanRule>,
         newerThanMillis: Long = Long.MIN_VALUE,
         facts: Map<Formula.Fact, Double> = emptyMap(),
+        gaps: EventGaps = EventGaps.NONE,
     ): List<ScanHit> {
         if (candles.isEmpty() || candles.last().openTimeMillis < newerThanMillis) return emptyList()
-        val input = ScanInput(candles, facts)
+        val input = ScanInput(candles, facts, gaps.known.keys)
+        // What would still be known if every doubtful move were a bonus.
+        val sure = if (gaps.doubtful.isEmpty()) input else ScanInput(candles, facts, gaps.known.keys + gaps.doubtful)
         val last = input.size - 1
         return rules.mapNotNull { rule ->
             if (!fires(rule, input, last)) return@mapNotNull null
+            val sort = rule.formula?.sort
+            val sortValue = sort?.let { Formula.value(it, input, last) }
             ScanHit(
                 symbol = symbol,
                 rule = rule,
@@ -250,9 +263,27 @@ object ScanEngine {
                 close = input.close(last),
                 changePercent = input.changePercent(last),
                 barMillis = candles[last].openTimeMillis,
-                sortValue = rule.formula?.sort?.let { Formula.value(it, input, last) },
+                sortValue = sortValue,
+                bonusUnchecked = sure !== input &&
+                    (last in gaps.doubtful || !fires(rule, sure, last) || sortValue != null && Formula.value(sort, sure, last) == null),
             )
         }
+    }
+
+    /** The [rules], by id, that a bonus or the like keeps from being judged on the newest bar; the arguments are those of [run]. */
+    fun leftOut(
+        symbol: String,
+        candles: List<Candle>,
+        rules: List<ScanRule>,
+        newerThanMillis: Long,
+        facts: Map<Formula.Fact, Double>,
+        gaps: EventGaps,
+    ): Map<String, LeftOut> {
+        if (gaps.known.isEmpty() || candles.last().openTimeMillis < newerThanMillis) return emptyMap()
+        val input = ScanInput(candles, facts, gaps.known.keys)
+        val last = input.size - 1
+        val why = LeftOut(symbol, gaps.known.getValue(gaps.known.keys.max()))
+        return rules.filter { judge(it, input, last) == null && judge(it, input.unguarded, last) != null }.associate { it.id to why }
     }
 
     /** One rule's hits in its own order and cut to its "top"; freshest first when it names neither. */

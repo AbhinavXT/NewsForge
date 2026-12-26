@@ -50,6 +50,8 @@ data class IndicatorAlertHit(
     val context: String,
     /** When the intraday bar that fired it ended; null for daily alerts. */
     val barEndMillis: Long? = null,
+    /** That a bonus or the like falls today, or that nobody could check for one. */
+    val note: String? = null,
 )
 
 object IndicatorAlerts {
@@ -176,12 +178,12 @@ object IndicatorAlerts {
     }
 
     /** Whether [formula] holds on the newest bar; null when it cannot be read or judged. */
-    fun holds(formula: String, bars: List<Candle>, facts: Map<Formula.Fact, Double> = emptyMap()): Boolean? {
+    fun holds(formula: String, bars: List<Candle>, facts: Map<Formula.Fact, Double> = emptyMap(), breaks: Set<Int> = emptySet()): Boolean? {
         val query = (Formula.parse(formula) as? Formula.Parsed.Ok)?.query ?: return null
         if (bars.size < Formula.minBars(query.root)) return null
         // Not known yet is not false: an alert that took it so would ring when the bars arrive.
         if (Formula.Fact.AGREE in query.facts && Formula.Fact.AGREE !in facts) return null
-        val input = ScanInput(bars, facts)
+        val input = ScanInput(bars, facts, breaks)
         return Formula.holds(query, input, input.size - 1)
     }
 
@@ -197,12 +199,14 @@ object IndicatorAlerts {
         /** Five-minute bars by symbol, for alerts on intraday bars and on the timeframes' agreement. */
         fiveMinute: Map<String, List<Candle>> = emptyMap(),
         minute: Map<String, List<Candle>> = emptyMap(),
+        /** The market's ex-dates; null when there is no list. */
+        events: EventLookup? = null,
     ): Pair<List<IndicatorAlert>, List<IndicatorAlertHit>> {
         val hits = ArrayList<IndicatorAlertHit>()
         val next = alerts.map { alert ->
             if (!alert.armed) return@map alert
             if (alert.frame != Timeframe.DAY) {
-                val (after, hit) = checkIntraday(alert, finishedBars((if (alert.frame.source == CandleInterval.MINUTE) minute else fiveMinute)[alert.symbol].orEmpty(), alert.frame, nowMillis), quotes[alert.symbol], nowMillis)
+                val (after, hit) = checkIntraday(alert, finishedBars((if (alert.frame.source == CandleInterval.MINUTE) minute else fiveMinute)[alert.symbol].orEmpty(), alert.frame, nowMillis), quotes[alert.symbol], nowMillis, events)
                 hit?.let { hits += it }
                 return@map after
             }
@@ -213,17 +217,18 @@ object IndicatorAlerts {
             // false overnight and ring again in the morning for the same event.
             if (series.isEmpty() || istDay(series.last().openTimeMillis) < istDay(nowMillis)) return@map alert
             val facts = if (needsAgreement(alert.formula)) agreement(fiveMinute[alert.symbol].orEmpty(), series) else emptyMap()
-            val now = holds(alert.formula, series, facts) ?: return@map alert
+            val gaps = EventGaps.of(alert.symbol, series, events)
+            val now = holds(alert.formula, series, facts, gaps.known.keys) ?: return@map alert
             val rising = now && alert.lastHeld == false
             if (!rising) return@map alert.copy(lastHeld = now)
-            hits += hit(alert, ScanInput(series, facts), series.size - 1, quote)
+            hits += hit(alert, ScanInput(series, facts, gaps.known.keys), series.size - 1, quote, gaps, events)
             alert.copy(lastHeld = true, lastFiredMillis = nowMillis, armed = alert.repeat)
         }
         return next to hits
     }
 
     /** Every bar finished since the last check, in order, so a cross between two checks is not missed. */
-    private fun checkIntraday(alert: IndicatorAlert, bars: List<Candle>, quote: DeskPayload?, nowMillis: Long): Pair<IndicatorAlert, IndicatorAlertHit?> {
+    private fun checkIntraday(alert: IndicatorAlert, bars: List<Candle>, quote: DeskPayload?, nowMillis: Long, events: EventLookup?): Pair<IndicatorAlert, IndicatorAlertHit?> {
         val query = (Formula.parse(alert.formula) as? Formula.Parsed.Ok)?.query ?: return alert to null
         val since = alert.lastBarMillis
         val from = maxOf(
@@ -232,7 +237,8 @@ object IndicatorAlerts {
             Formula.minBars(query.root) - 1,
         )
         if (from !in bars.indices) return alert to null
-        val input = ScanInput(bars)
+        val gaps = EventGaps.of(alert.symbol, bars, events)
+        val input = ScanInput(bars, breaks = gaps.known.keys)
         var held = alert.lastHeld
         var fired: Int? = null
         for (i in from..bars.lastIndex) {
@@ -244,10 +250,10 @@ object IndicatorAlerts {
         }
         val after = alert.copy(lastHeld = held, lastBarMillis = bars.last().openTimeMillis)
         val i = fired ?: return after to null
-        return after.copy(lastFiredMillis = nowMillis, armed = alert.repeat) to hit(alert.copy(lastFiredMillis = nowMillis), input, i, quote)
+        return after.copy(lastFiredMillis = nowMillis, armed = alert.repeat) to hit(alert.copy(lastFiredMillis = nowMillis), input, i, quote, gaps, events)
     }
 
-    private fun hit(alert: IndicatorAlert, input: ScanInput, i: Int, quote: DeskPayload?): IndicatorAlertHit {
+    private fun hit(alert: IndicatorAlert, input: ScanInput, i: Int, quote: DeskPayload?, gaps: EventGaps, events: EventLookup?): IndicatorAlertHit {
         val daily = alert.frame == Timeframe.DAY
         val conditions = (Formula.parse(alert.formula) as? Formula.Parsed.Ok)?.conditions.orEmpty()
         val readings = conditions.map { c ->
@@ -259,6 +265,8 @@ object IndicatorAlerts {
                 rightValue = Formula.value(c.right, input, i),
             )
         }
+        val doubtful = gaps.doubtful.isNotEmpty() &&
+            (i in gaps.doubtful || holds(alert.formula, input.candles.subList(0, i + 1), input.facts, input.breaks + gaps.doubtful) != true)
         return IndicatorAlertHit(
             alert = alert,
             price = input.close(i),
@@ -266,6 +274,8 @@ object IndicatorAlerts {
             readings = readings,
             context = context(input.candles.subList(0, i + 1)),
             barEndMillis = if (daily) null else ChartBars.endMillis(input.candles[i], alert.frame),
+            note = EventGaps.exDateNote(alert.symbol, Instant.ofEpochMilli(input.candles[i].openTimeMillis).atZone(MarketClock.ZONE).toLocalDate(), events)
+                ?: "This move was ${EventGaps.UNCHECKED}.".takeIf { doubtful },
         )
     }
 
@@ -299,6 +309,7 @@ object IndicatorAlerts {
             append(" ").append(r.op).append(" ").append(r.right)
             if (r.rightValue != null && r.right.toDoubleOrNull() == null) append(" ").append(value(r.rightValue))
         }
+        hit.note?.let { append("\n").append(it) }
         if (hit.context.isNotEmpty()) append("\n").append(hit.context)
     }
 

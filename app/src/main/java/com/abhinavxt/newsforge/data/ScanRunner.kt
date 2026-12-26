@@ -1,6 +1,7 @@
 package com.abhinavxt.newsforge.data
 
 import com.abhinavxt.newsforge.core.quote.Candle
+import com.abhinavxt.newsforge.core.scan.EventGaps
 import com.abhinavxt.newsforge.core.scan.ScanResults
 import com.abhinavxt.newsforge.core.scan.ScanRule
 import kotlinx.coroutines.Dispatchers
@@ -16,6 +17,7 @@ class ScanRunner(
     private val market: MarketDataRepository,
     private val preferences: ScanPreferences,
     private val facts: FactsRepository?,
+    private val events: suspend () -> PriceEvents? = { null },
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     /** Every name the scans cover: the watchlist, plus the chosen index's constituents. */
@@ -29,10 +31,14 @@ class ScanRunner(
     suspend fun evaluate(symbols: Set<String>, bars: Map<String, List<Candle>>, rules: List<ScanRule>): ScanResults {
         val now = clock()
         val priced = if (rules.none { it.accountsOnly }) emptyMap() else facts?.pagePrices(symbols - bars.keys).orEmpty()
-        val known = facts?.of(rules, bars + priced).orEmpty()
+        val gaps = gaps(bars)
+        val known = facts?.of(rules, bars + priced, gaps).orEmpty()
         val context = coroutineContext
-        return ScanResults.of(symbols, bars, priced, rules, known, now) { context.ensureActive() }
+        return ScanResults.of(symbols, bars, priced, rules, known, now, gaps) { context.ensureActive() }
     }
+
+    /** Reads the list of ex-dates once for all of [bars]. */
+    suspend fun gaps(bars: Map<String, List<Candle>>): Map<String, EventGaps> = EventGaps.all(bars, events()?.let { it::between })
 
     suspend fun run(rules: List<ScanRule>): ScanResults = withContext(Dispatchers.Default) {
         val symbols = universe()

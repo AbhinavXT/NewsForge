@@ -45,7 +45,8 @@ object ScanDigest {
                     if (hit.fresh) "${hit.rule.name} (new)" else "${hit.rule.name} (day ${hit.streak})"
                 }
                 val extra = if (own.size > 2) " +${own.size - 2}" else ""
-                Triple(own.any { it.fresh }, own.size, "$symbol · $names$extra")
+                val doubt = if (own.any { it.bonusUnchecked }) " · ${EventGaps.UNCHECKED}" else ""
+                Triple(own.any { it.fresh }, own.size, "$symbol · $names$extra$doubt")
             }
             .sortedWith(compareBy({ !it.first }, { -it.second }))
             .take(max)

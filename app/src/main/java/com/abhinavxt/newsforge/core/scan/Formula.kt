@@ -381,7 +381,9 @@ object Formula {
             else -> o.period ?: 1
     }
 
-    fun holds(q: Query, s: ScanInput, i: Int): Boolean = holds(q.root, s, i) == true
+    fun holds(q: Query, s: ScanInput, i: Int): Boolean = judge(q, s, i) == true
+
+    fun judge(q: Query, s: ScanInput, i: Int): Boolean? = holds(q.root, s, i)
 
     /** Null when a value is unknown, so "not pe > 40" does not pass a company whose P/E is missing. */
     private fun holds(n: Node, s: ScanInput, i: Int): Boolean? = when (n) {
@@ -389,8 +391,15 @@ object Formula {
         is Node.Not -> holds(n.part, s, i)?.not()
         is Node.All -> n.parts.map { holds(it, s, i) }.let { if (false in it) false else if (null in it) null else true }
         is Node.Either -> n.parts.map { holds(it, s, i) }.let { if (true in it) true else if (null in it) null else false }
-        is Node.Within -> (i downTo maxOf(minBars(n.part) - 1, i - n.bars + 1)).map { holds(n.part, s, it) }.let { if (true in it) true else if (it.isEmpty() || it.first() == null) null else false }
+        is Node.Within -> (i downTo maxOf(minBars(n.part) - 1, i - n.bars + 1)).let { bars ->
+            val said = bars.map { holds(n.part, s, it) }
+            if (true in said) true else if (said.isEmpty() || said.first() == null || bars.any { hidden(n.part, s, it) }) null else false
+        }
     }
+
+    /** Whether [n] is unknown on bar [i] only because a bonus or the like lies in its window. */
+    private fun hidden(n: Node, s: ScanInput, i: Int): Boolean =
+        s.breaks.isNotEmpty() && holds(n, s, i) == null && holds(n, s.unguarded, i) != null
 
     /** One part of a formula as it stands on a bar: null when a value it needs is missing. */
     data class Reading(val text: String, val holds: Boolean?, val values: String)
@@ -420,9 +429,38 @@ object Formula {
 
     fun value(o: Operand, s: ScanInput, i: Int): Double? = when (o) {
         is Operand.Const -> o.value
-        is Operand.Of -> s.series(o.series, o.period, o.frame).getOrNull(i - o.back)?.let { it * o.factor }
+        is Operand.Of -> if (s.breaks.isNotEmpty() && crossed(o, s, i)) null else s.series(o.series, o.period, o.frame).getOrNull(i - o.back)?.let { it * o.factor }
         is Operand.Count -> count(o, s, i)?.let { it * o.factor }
         is Operand.Known -> s.fact(o.fact, i)?.let { it * o.factor }
+    }
+
+    /** Values that are a price, set beside bar i's whatever bar they are from. */
+    private val PRICES = setOf(Series.CLOSE, Series.OPEN, Series.HIGH_BAR, Series.LOW_BAR, Series.HIGHEST, Series.LOWEST)
+
+    /** Those that take only the close of the oldest bar they read, not its range. */
+    private val FROM_CLOSE = setOf(Series.CLOSE, Series.CHANGE, Series.GAP, Series.RETURN, Series.FROM_SMA, Series.UNUSUAL)
+
+    /** Whether [o] on bar [i] compares prices from both sides of a break. Averages and oscillators are left as they are. */
+    private fun crossed(o: Operand.Of, s: ScanInput, i: Int): Boolean {
+        val p = o.period ?: 1
+        val reach = when (o.series) {
+            Series.CLOSE, Series.OPEN, Series.HIGH_BAR, Series.LOW_BAR -> 0
+            Series.CHANGE, Series.GAP -> 1
+            Series.RETURN, Series.HIGHEST, Series.LOWEST -> p
+            Series.FROM_HIGH, Series.FROM_LOW -> YEAR - 1
+            Series.FROM_SMA -> p - 1
+            Series.UNUSUAL -> p + 1
+            else -> return false
+        }
+        val at = i - o.back
+        if (o.frame == Timeframe.DAY) return s.crosses(at - reach, if (o.series in PRICES) i else at)
+        // A weekly or monthly value is that of the last period to have ended, as in [compute].
+        val starts = s.starts(o.frame)
+        val period = starts.indexOfLast { it <= at } - 1
+        if (period < 0) return false
+        val oldest = maxOf(period - reach, 0)
+        val from = if (o.series in FROM_CLOSE) starts[oldest + 1] - 1 else starts[oldest]
+        return s.crosses(from, if (o.series in PRICES) i else starts[period + 1] - 1)
     }
 
     /** Null when the condition has not held in [MAX_PERIOD] bars, so "bars_since(x) < 5" does not pass a stock where it never did. */
@@ -430,9 +468,11 @@ object Formula {
         val oldest = maxOf(minBars(o.node) - 1, i - MAX_PERIOD)
         if (i < oldest) return null
         val now = holds(o.node, s, i)
-        if (!o.streak) return (i downTo oldest).firstOrNull { holds(o.node, s, it) == true }?.let { i - it }
+        if (!o.streak) return (i downTo oldest).firstOrNull { holds(o.node, s, it) == true || hidden(o.node, s, it) }?.takeIf { holds(o.node, s, it) == true }?.let { i - it }
         if (now == null) return null
-        return (i downTo oldest).takeWhile { holds(o.node, s, it) == true }.size
+        val held = (i downTo oldest).takeWhile { holds(o.node, s, it) == true }.size
+        // Ended by a bonus, how long it really ran is not known.
+        return held.takeUnless { i - held >= oldest && hidden(o.node, s, i - held) }
     }
 
     /** [series] on weekly or monthly bars, laid over the days: each day reads the last period that had already ended. */

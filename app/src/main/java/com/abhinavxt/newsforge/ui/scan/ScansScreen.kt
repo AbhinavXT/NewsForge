@@ -49,6 +49,8 @@ import com.abhinavxt.newsforge.core.scan.MarketMovers
 import com.abhinavxt.newsforge.core.scan.Mover
 import com.abhinavxt.newsforge.core.scan.NewsMover
 import com.abhinavxt.newsforge.core.scan.Scan
+import com.abhinavxt.newsforge.core.scan.EventGaps
+import com.abhinavxt.newsforge.core.scan.LeftOut
 import com.abhinavxt.newsforge.core.scan.ScanHit
 import com.abhinavxt.newsforge.core.scan.ScanResults
 import com.abhinavxt.newsforge.core.scan.ScanRule
@@ -205,13 +207,20 @@ fun ScansScreen(
                         if (rule.note.isNotEmpty()) Text(rule.note, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = 4.dp))
                         Text(rule.description, style = MaterialTheme.typography.bodySmall, color = Chalk500)
                         if (rule.id in results.ran) {
-                            results.latestMillis?.let {
+                            results.sessionMillis?.let {
                                 Text("Results for the session of ${ScanResults.date(it)}.", style = MaterialTheme.typography.bodySmall, color = Chalk500)
                             }
                             val judged = results.judged(listOf(rule))
-                            if (!rule.needsAccounts && state.selectedHits.isNotEmpty() && judged < results.universe) {
+                            // An empty list says this itself.
+                            val note = when {
+                                state.selectedHits.isEmpty() -> null
+                                rule.needsAccounts -> LeftOut.note(results.leftOut(listOf(rule)))
+                                judged < results.universe -> "Checked $judged of ${results.universe} stocks. ${results.unchecked(rule)}"
+                                else -> null
+                            }
+                            if (note != null) {
                                 Text(
-                                    "Checked $judged of ${results.universe} stocks. ${results.unchecked(rule)}",
+                                    note,
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp),
                                 )
                             }
@@ -271,6 +280,7 @@ fun ScansScreen(
             items(hits, key = { "hit:${it.symbol}" }) { hit ->
                 HitRow(
                     hit = hit,
+                    session = results.sessionMillis.takeIf { hit.symbol !in results.paged },
                     followed = hit.symbol in state.followed,
                     headline = state.headlines[hit.symbol]?.title,
                     onClick = { onOpenSymbol(hit.symbol) },
@@ -576,7 +586,7 @@ private fun BacktestCard(backtest: Backtest?) {
 }
 
 @Composable
-private fun HitRow(hit: ScanHit, followed: Boolean, headline: String?, onClick: () -> Unit) {
+private fun HitRow(hit: ScanHit, session: Long?, followed: Boolean, headline: String?, onClick: () -> Unit) {
     NfCard(
         modifier = Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp),
         onClick = onClick,
@@ -598,6 +608,11 @@ private fun HitRow(hit: ScanHit, followed: Boolean, headline: String?, onClick: 
             hit.changePercent?.let { Delta(it) }
         }
         hit.figure?.let { Text(it, style = NumStyle, modifier = Modifier.align(Alignment.End).padding(top = 2.dp)) }
+        // Stocks can be a session ahead of the list, or for the plain scans behind it.
+        val other = session?.let { ScanResults.date(hit.barMillis).takeIf { own -> own != ScanResults.date(session) } }
+        listOfNotNull(other?.let { "Prices of $it" }, EventGaps.UNCHECKED.replaceFirstChar(Char::uppercase).takeIf { hit.bonusUnchecked }).takeIf { it.isNotEmpty() }?.let {
+            Text(it.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 2.dp))
+        }
         headline?.let {
             Text(
                 it,

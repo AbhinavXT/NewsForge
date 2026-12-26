@@ -1,6 +1,8 @@
 package com.abhinavxt.newsforge.core.scan
 
+import com.abhinavxt.newsforge.core.market.RelativeStrength
 import com.abhinavxt.newsforge.core.quote.Candle
+import com.abhinavxt.newsforge.core.ta.ChartBars
 import com.abhinavxt.newsforge.core.ta.Indicators
 import com.abhinavxt.newsforge.core.ta.Studies
 import com.abhinavxt.newsforge.core.ta.Timeframe
@@ -18,12 +20,35 @@ class DatedFacts(today: Map<Formula.Fact, Double>, val leadByBar: Map<Long, Doub
  * rules selected; computing all of them for fifty names to answer "breakout" would be the
  * waste this avoids.
  */
-class ScanInput(val candles: List<Candle>, val facts: Map<Formula.Fact, Double> = emptyMap()) {
+class ScanInput(
+    val candles: List<Candle>,
+    val facts: Map<Formula.Fact, Double> = emptyMap(),
+    /** Bars whose overnight move was not trading, from [EventGaps]: a value comparing prices across one is unknown. */
+    val breaks: Set<Int> = emptySet(),
+) {
     val size: Int get() = candles.size
 
     /** [fact] on bar [i]. Only the lead has a past; every other fact is today's, whatever the bar. */
-    fun fact(fact: Formula.Fact, i: Int): Double? =
-        if (fact == Formula.Fact.LEAD && i < size - 1 && facts is DatedFacts) facts.leadByBar[candles[i].openTimeMillis] else facts[fact]
+    fun fact(fact: Formula.Fact, i: Int): Double? = when {
+        breaks.isNotEmpty() && fact in ScanResults.STRENGTH_FACTS && crosses(i - RelativeStrength.reach(i), i) -> null
+        fact == Formula.Fact.LEAD && i < size - 1 && facts is DatedFacts -> facts.leadByBar[candles[i].openTimeMillis]
+        else -> facts[fact]
+    }
+
+    /** The same bars taken as they stand. */
+    val unguarded: ScanInput by lazy { if (breaks.isEmpty()) this else ScanInput(candles, facts) }
+
+    /** Whether a price on bar [from] and one on bar [to] have one of [breaks] between them. */
+    fun crosses(from: Int, to: Int): Boolean = breaks.any { it in from + 1..to }
+
+    private val starts = HashMap<Timeframe, List<Int>>()
+
+    /** The first bar of each week or month. */
+    fun starts(frame: Timeframe): List<Int> = starts.getOrPut(frame) {
+        val opens = ChartBars.resample(candles, frame).mapTo(HashSet()) { it.openTimeMillis }
+        candles.indices.filter { candles[it].openTimeMillis in opens }
+    }
+
     val closes: List<Double> = candles.map { it.close }
     val volumes: List<Double> = candles.map { it.volume }
 
@@ -65,9 +90,9 @@ class ScanInput(val candles: List<Candle>, val facts: Map<Formula.Fact, Double> 
 
     fun barRange(i: Int): Double = candles[i].high - candles[i].low
 
-    /** Change from the previous close, per cent; null on the first bar or a zero close. */
+    /** Change from the previous close, per cent; null on the first bar, a zero close or one of [breaks]. */
     fun changePercent(i: Int): Double? {
-        if (i < 1) return null
+        if (i < 1 || i in breaks) return null
         val prev = candles[i - 1].close
         if (prev <= 0.0) return null
         return (candles[i].close - prev) / prev * 100.0
@@ -91,18 +116,20 @@ enum class Scan(
     val side: ScanSide,
     /** Bars needed before bar i can be judged at all, i itself included. */
     val minBars: Int,
+    /** Bars back to the oldest price it compares with bar i's; 0 when it compares none. */
+    val compares: Int = 0,
 ) {
-    BREAKOUT("Breakout", "Closed above the 20-day high on 1.5× its average volume", ScanSide.BULL, 21) {
+    BREAKOUT("Breakout", "Closed above the 20-day high on 1.5× its average volume", ScanSide.BULL, 21, 20) {
         override fun at(s: ScanInput, i: Int): Boolean =
             s.close(i) > s.highest(i - 20, i - 1) &&
                 s.volumes[i] >= VOLUME_CONFIRM * s.averageVolume(i - 20, i - 1)
     },
-    BREAKDOWN("Breakdown", "Closed below the 20-day low on 1.5× its average volume", ScanSide.BEAR, 21) {
+    BREAKDOWN("Breakdown", "Closed below the 20-day low on 1.5× its average volume", ScanSide.BEAR, 21, 20) {
         override fun at(s: ScanInput, i: Int): Boolean =
             s.close(i) < s.lowest(i - 20, i - 1) &&
                 s.volumes[i] >= VOLUME_CONFIRM * s.averageVolume(i - 20, i - 1)
     },
-    NEAR_BREAKOUT("Probable breakout", "Tight 20-day base, closing within 2 % of its top", ScanSide.BULL, 21) {
+    NEAR_BREAKOUT("Probable breakout", "Tight 20-day base, closing within 2 % of its top", ScanSide.BULL, 21, 20) {
         override fun at(s: ScanInput, i: Int): Boolean {
             val top = s.highest(i - 20, i - 1)
             val bottom = s.lowest(i - 20, i - 1)
@@ -112,7 +139,7 @@ enum class Scan(
                 close <= top && close >= top * (1 - NEAR_PERCENT / 100.0)
         }
     },
-    CONSOLIDATING("Consolidating", "The last 20 sessions traded inside a 10 % range", ScanSide.NEUTRAL, 20) {
+    CONSOLIDATING("Consolidating", "The last 20 sessions traded inside a 10 % range", ScanSide.NEUTRAL, 20, 19) {
         override fun at(s: ScanInput, i: Int): Boolean {
             val bottom = s.lowest(i - 19, i)
             if (bottom <= 0.0) return false
@@ -125,20 +152,20 @@ enum class Scan(
     NR7("NR7", "Narrowest daily range of the last seven sessions", ScanSide.NEUTRAL, 7) {
         override fun at(s: ScanInput, i: Int): Boolean = narrowest(s, i, 7)
     },
-    INSIDE_BAR("Inside bar", "Today's range sat inside yesterday's", ScanSide.NEUTRAL, 2) {
+    INSIDE_BAR("Inside bar", "Today's range sat inside yesterday's", ScanSide.NEUTRAL, 2, 1) {
         override fun at(s: ScanInput, i: Int): Boolean {
             val today = s.candles[i]
             val before = s.candles[i - 1]
             return today.high < before.high && today.low > before.low
         }
     },
-    YEAR_HIGH("52-week high", "Traded above every high of the past year", ScanSide.BULL, 150) {
+    YEAR_HIGH("52-week high", "Traded above every high of the past year", ScanSide.BULL, 150, 252) {
         override fun at(s: ScanInput, i: Int): Boolean {
             val from = yearStart(s, i) ?: return false
             return s.candles[i].high > s.highest(from, i - 1)
         }
     },
-    YEAR_LOW("52-week low", "Traded below every low of the past year", ScanSide.BEAR, 150) {
+    YEAR_LOW("52-week low", "Traded below every low of the past year", ScanSide.BEAR, 150, 252) {
         override fun at(s: ScanInput, i: Int): Boolean {
             val from = yearStart(s, i) ?: return false
             return s.candles[i].low < s.lowest(from, i - 1)
@@ -169,11 +196,11 @@ enum class Scan(
             return (i - 3 until i).any { j -> (s.rsi[j] ?: 100.0) < 30.0 }
         }
     },
-    THREE_UP("Three up days", "Closed at least 2 % higher three sessions running", ScanSide.BULL, 4) {
+    THREE_UP("Three up days", "Closed at least 2 % higher three sessions running", ScanSide.BULL, 4, 3) {
         override fun at(s: ScanInput, i: Int): Boolean =
             (i - 2..i).all { j -> (s.changePercent(j) ?: 0.0) >= 2.0 }
     },
-    HIGHER_HIGHS("Higher highs & lows", "Three sessions of higher highs and higher lows", ScanSide.BULL, 4) {
+    HIGHER_HIGHS("Higher highs & lows", "Three sessions of higher highs and higher lows", ScanSide.BULL, 4, 3) {
         override fun at(s: ScanInput, i: Int): Boolean = (i - 2..i).all { j ->
             s.candles[j].high > s.candles[j - 1].high && s.candles[j].low > s.candles[j - 1].low
         }
@@ -200,7 +227,7 @@ enum class Scan(
             return s.squeeze[i - 1] == true && s.squeeze[i] == false && s.close(i) > average
         }
     },
-    VCP("Volatility contraction", "Three shrinking pullbacks on drying volume, above the 50-day", ScanSide.BULL, 60) {
+    VCP("Volatility contraction", "Three shrinking pullbacks on drying volume, above the 50-day", ScanSide.BULL, 60, 59) {
         override fun at(s: ScanInput, i: Int): Boolean {
             val average = s.sma50[i] ?: return false
             if (s.close(i) <= average) return false
@@ -216,11 +243,11 @@ enum class Scan(
                 depths[2] <= VCP_FINAL_PERCENT && volumeLate < volumeEarly
         }
     },
-    GAP_UP("Gap up", "Opened at least 1 % above yesterday's high", ScanSide.BULL, 2) {
+    GAP_UP("Gap up", "Opened at least 1 % above yesterday's high", ScanSide.BULL, 2, 1) {
         override fun at(s: ScanInput, i: Int): Boolean =
             s.candles[i].open >= s.candles[i - 1].high * (1 + GAP_PERCENT / 100.0)
     },
-    GAP_DOWN("Gap down", "Opened at least 1 % below yesterday's low", ScanSide.BEAR, 2) {
+    GAP_DOWN("Gap down", "Opened at least 1 % below yesterday's low", ScanSide.BEAR, 2, 1) {
         override fun at(s: ScanInput, i: Int): Boolean =
             s.candles[i].open <= s.candles[i - 1].low * (1 - GAP_PERCENT / 100.0)
     },

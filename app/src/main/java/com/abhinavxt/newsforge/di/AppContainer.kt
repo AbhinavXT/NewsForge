@@ -170,6 +170,10 @@ class AppContainer(context: Context) {
         com.abhinavxt.newsforge.data.PriceEventRepository(marketExtrasRepository::corporateActions, appContext.cacheDir)
     }
 
+    /** The market's ex-dates for a scan or an alert, which must not wait for a slow NSE. */
+    suspend fun priceEventsNow(): com.abhinavxt.newsforge.data.PriceEvents? =
+        priceEventRepository.eventsWithin(com.abhinavxt.newsforge.core.sync.TickBudget.PRICE_EVENTS_MS, appScope)
+
     /** Who owns more than 1% of each company. Not backed up: it can be read again. */
     val shareholderRepository: com.abhinavxt.newsforge.data.ShareholderRepository by lazy {
         com.abhinavxt.newsforge.data.ShareholderRepository(nseFilings, java.io.File(appContext.noBackupFilesDir, "holders"))

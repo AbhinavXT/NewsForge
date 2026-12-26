@@ -22,15 +22,21 @@ data class ScanResults(
     val paged: Set<String> = emptySet(),
     /** The rules these results cover; a rule just chosen is not among them yet. */
     val ran: Set<String> = emptySet(),
+    /** Names a bonus, split or the like kept from being judged, by rule id. */
+    val leftOut: Map<String, List<LeftOut>> = emptyMap(),
 ) {
-    /** The newest session any name's history reaches, which the results are for. */
-    val latestMillis: Long? get() = fresh.filterKeys { it !in paged }.values.maxOfOrNull { it.lastMillis }
+    /**
+     * The session the results are for: the latest that at least half the names have reached. One that
+     * synced first, or has today's unfinished bar, does not turn all the others into stocks not loaded.
+     */
+    val sessionMillis: Long? get() = session(fresh, paged)
 
     /** Names that had what every one of [rules] needs, so that leaving them out means something. */
     fun judged(rules: List<ScanRule>): Int {
-        val latest = latestMillis?.let(::day)
+        val latest = sessionMillis?.let(::day)
+        val out = leftOut(rules).mapTo(HashSet()) { it.symbol }
         return fresh.count { (symbol, fresh) ->
-            rules.all { rule ->
+            symbol !in out && rules.all { rule ->
                 fresh.bars >= rule.minBars &&
                     (symbol !in paged || rule.accountsOnly) &&
                     (!rule.needsAccounts || fresh.accounts) &&
@@ -49,14 +55,26 @@ data class ScanResults(
         }
         val judged = judged(listOf(rule))
         if (judged < universe) return "No match among the $judged of $universe stocks checked. ${unchecked(rule)}"
-        return latestMillis?.let { "Nothing matches on ${date(it)}." } ?: "Nothing matches."
+        return sessionMillis?.let { "Nothing matches on ${date(it)}." } ?: "Nothing matches."
     }
 
     /** Why some stocks were not looked at. */
-    fun unchecked(rule: ScanRule): String = "The rest are not known: their " + when {
-        rule.needsAccounts -> "accounts or prices have not arrived yet."
-        rule.minBars > 1 -> "latest prices are not loaded yet, or they have fewer than ${rule.minBars} sessions of history."
-        else -> "latest prices are not loaded yet."
+    fun unchecked(rule: ScanRule): String {
+        val out = leftOut(listOf(rule))
+        val rest = "The rest are not known: their " + when {
+            rule.needsAccounts -> "accounts or prices have not arrived yet."
+            rule.minBars > 1 -> "latest prices are not loaded yet, or they have fewer than ${rule.minBars} sessions of history."
+            else -> "latest prices are not loaded yet."
+        }
+        return listOfNotNull(LeftOut.note(out), rest.takeIf { judged(listOf(rule)) + out.size < universe }).joinToString(" ")
+    }
+
+    /** Names that a bonus or the like, and no failed rule, keeps off the list of those passing every one of [rules]. */
+    fun leftOut(rules: List<ScanRule>): List<LeftOut> {
+        val out = rules.map { leftOut[it.id].orEmpty() }
+        if (out.all { it.isEmpty() }) return emptyList()
+        val open = rules.mapIndexed { i, rule -> (out[i].map { it.symbol } + hits[rule.id].orEmpty().map { it.symbol }).toSet() }
+        return out.flatten().distinctBy { it.symbol }.filter { one -> open.all { one.symbol in it } }.sortedBy { it.symbol }
     }
 
     /** [accounts] and [strength] say whether those were known for the name. */
@@ -78,6 +96,9 @@ data class ScanResults(
 
         private fun day(millis: Long) = Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate()
 
+        private fun session(fresh: Map<String, Fresh>, paged: Set<String>): Long? =
+            fresh.filterKeys { it !in paged }.values.map { it.lastMillis }.sortedDescending().let { it.getOrNull((it.size - 1) / 2) }
+
         val STRENGTH_FACTS = setOf(Formula.Fact.STRENGTH, Formula.Fact.LEAD)
 
         /**
@@ -91,14 +112,28 @@ data class ScanResults(
             rules: List<ScanRule>,
             known: Map<String, Map<Formula.Fact, Double>>,
             nowMillis: Long,
+            /** By symbol, from [EventGaps.all]. */
+            gaps: Map<String, EventGaps> = emptyMap(),
             checkpoint: () -> Unit = {},
         ): ScanResults {
             val onAccounts = rules.filter { it.accountsOnly }
-            val latest = bars.values.mapNotNull { it.lastOrNull()?.openTimeMillis }.maxOrNull()?.let(::day)
+            val since = nowMillis - FRESH_BAR_MS
+            val fresh = (bars + priced).filterValues { own -> own.isNotEmpty() && own.last().openTimeMillis >= since }
+                .mapValues { (symbol, own) ->
+                    val facts = known[symbol].orEmpty().keys
+                    Fresh(own.size, own.last().openTimeMillis, facts.any { it !in STRENGTH_FACTS }, Formula.Fact.LEAD in facts)
+                }
+            val latest = session(fresh, priced.keys)?.let(::day)
+            val leftOut = HashMap<String, MutableList<LeftOut>>()
             val hits = (bars + priced).flatMap { (symbol, own) ->
                 checkpoint()
-                ScanEngine.run(symbol, own, if (symbol in priced) onAccounts else rules, newerThanMillis = nowMillis - FRESH_BAR_MS, facts = known[symbol].orEmpty())
-                    .filter { symbol in priced || !it.rule.wantsLatest || latest == null || day(it.barMillis) >= latest }
+                val last = fresh[symbol] ?: return@flatMap emptyList()
+                val behind = symbol !in priced && latest != null && day(last.lastMillis) < latest
+                val asked = (if (symbol in priced) onAccounts else rules).filterNot { behind && it.wantsLatest }
+                val facts = known[symbol].orEmpty()
+                val moved = gaps[symbol] ?: EventGaps.NONE
+                ScanEngine.leftOut(symbol, own, asked, since, facts, moved).forEach { (id, why) -> leftOut.getOrPut(id) { ArrayList() } += why }
+                ScanEngine.run(symbol, own, asked, newerThanMillis = since, facts = facts, gaps = moved)
             }.groupBy { it.rule.id }
                 .mapValues { (_, list) -> ScanEngine.ranked(list) }
             return ScanResults(
@@ -107,13 +142,10 @@ data class ScanResults(
                 hits = hits,
                 loaded = true,
                 withAccounts = known.count { Formula.Fact.MARKET_CAP in it.value },
-                fresh = (bars + priced).filterValues { own -> own.isNotEmpty() && own.last().openTimeMillis >= nowMillis - FRESH_BAR_MS }
-                    .mapValues { (symbol, own) ->
-                        val facts = known[symbol].orEmpty().keys
-                        Fresh(own.size, own.last().openTimeMillis, facts.any { it !in STRENGTH_FACTS }, Formula.Fact.LEAD in facts)
-                    },
+                fresh = fresh,
                 paged = priced.keys,
                 ran = rules.map { it.id }.toSet(),
+                leftOut = leftOut,
             )
         }
     }

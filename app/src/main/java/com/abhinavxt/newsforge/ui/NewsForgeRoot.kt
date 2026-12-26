@@ -732,6 +732,7 @@ fun NewsForgeRoot(
                                 preferences = scanPreferences,
                                 tracked = tradingPreferences.tracked,
                                 facts = app.factsRepository,
+                                events = app::priceEventsNow,
                             ),
                         )
                         val scans by scansViewModel.uiState.collectAsStateWithLifecycle()

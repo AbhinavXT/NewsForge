@@ -224,10 +224,11 @@ internal suspend fun postScanDigests(container: AppContainer) {
 
         val rules = digestRules(settings)
         val series = container.candleRepository.dailySeries(scanUniverse(container)).first()
-        val facts = container.factsRepository.of(rules, series)
+        val gaps = com.abhinavxt.newsforge.core.scan.EventGaps.all(series, container.priceEventsNow()?.let { it::between })
+        val facts = container.factsRepository.of(rules, series, gaps)
         val hits = series.flatMap { (symbol, candles) ->
             com.abhinavxt.newsforge.core.scan.ScanEngine.run(
-                symbol, candles, rules, newerThanMillis = now - FRESH_BAR_MS, facts = facts[symbol].orEmpty(),
+                symbol, candles, rules, newerThanMillis = now - FRESH_BAR_MS, facts = facts[symbol].orEmpty(), gaps = gaps.getValue(symbol),
             )
         }.groupBy { it.rule.id }.values.flatMap(com.abhinavxt.newsforge.core.scan.ScanEngine::ranked)
         if (!morning) trackDigestHits(container, hits, now)
@@ -241,7 +242,11 @@ internal suspend fun postScanDigests(container: AppContainer) {
         tolerate(TAG_DESK, "screens") {
             container.repository.applyScreens(listOf(ScreenResult(kind.title, hits.map { it.symbol }.distinct(), now)))
         }
-        val lines = com.abhinavxt.newsforge.core.scan.ScanDigest.lines(hits)
+        val leftOut = series.mapNotNull { (symbol, candles) ->
+            com.abhinavxt.newsforge.core.scan.ScanEngine.leftOut(symbol, candles, rules, now - FRESH_BAR_MS, facts[symbol].orEmpty(), gaps.getValue(symbol)).values.firstOrNull()
+        }
+        val found = com.abhinavxt.newsforge.core.scan.ScanDigest.lines(hits)
+        val lines = if (found.isEmpty()) found else found + listOfNotNull(com.abhinavxt.newsforge.core.scan.LeftOut.note(leftOut))
         val day = com.abhinavxt.newsforge.core.scan.ScanDigest.dayOf(now)
         if (lines.isNotEmpty()) log(container, listOf(DeskNotice("scan#${kind.name}#$day", "Scan", kind.title, lines.joinToString("\n"))))
         if (
@@ -542,6 +547,7 @@ internal suspend fun checkIndicatorAlerts(container: AppContainer) {
     val (next, hits) = alerting.check(
         ready, bars(com.abhinavxt.newsforge.core.quote.CandleInterval.DAY), quotes, System.currentTimeMillis(),
         bars(com.abhinavxt.newsforge.core.quote.CandleInterval.FIVE_MINUTE), bars(com.abhinavxt.newsforge.core.quote.CandleInterval.MINUTE),
+        if (ready.isEmpty()) null else container.priceEventsNow()?.let { it::between },
     )
     // Asked again: the switch can go off while the bars are fetched.
     if (!container.alertPreferences.enabled) return
@@ -617,16 +623,20 @@ internal suspend fun checkPriceAlerts(container: AppContainer) {
     if (rules.isEmpty()) return
     val quotes = container.quoteRepository.quotes().value
     val now = System.currentTimeMillis()
+    val fired = PriceAlerts.check(rules, quotes, now)
+    if (fired.isEmpty()) return
+    val events = container.priceEventsNow()
     // Each is marked as it rings, after the slow part, so a job stopped meanwhile leaves it armed.
     ringEach(
-        PriceAlerts.check(rules, quotes, now),
+        fired,
         // Asked again: the switch can go off while the context is fetched.
         on = { container.alertPreferences.enabled },
         describe = { hit ->
             // RSI, MACD and the averages beside the price, so the buzz says what kind of move it is.
             val bars = tolerate(TAG_QUOTES, "alert context") { container.candleRepository.dailyBars(hit.rule.symbol, 300) }.orEmpty()
             val live = com.abhinavxt.newsforge.core.scan.IndicatorAlerts.withLive(bars, quotes[hit.rule.symbol], now)
-            hit.copy(context = com.abhinavxt.newsforge.core.scan.IndicatorAlerts.context(live).ifEmpty { null })
+            val exDate = com.abhinavxt.newsforge.core.scan.EventGaps.exDateNote(hit.rule.symbol, java.time.Instant.ofEpochMilli(now).atZone(MarketClock.ZONE).toLocalDate(), events?.let { it::between })
+            hit.copy(context = listOfNotNull(com.abhinavxt.newsforge.core.scan.IndicatorAlerts.context(live).ifEmpty { null }, exDate).joinToString("\n").ifEmpty { null })
         },
     ) { hit ->
         if (alerts.markTriggered(hit.rule.id, hit.price)) {
@@ -885,17 +895,21 @@ internal suspend fun postLiveSetups(container: AppContainer) {
         withTimeoutOrNull(TickBudget.FOLLOWED_BARS_MS) { tolerate(TAG_TICK, "followed bars") { container.candleRepository.warm(followed.toList()) } }
         val series = container.candleRepository.dailySeries(followed).first()
         val tracked = ArrayList<com.abhinavxt.newsforge.core.scan.TrackedSignal>()
-        val facts = container.factsRepository.of(rules, series)
+        // Read with today's bar in place, as the scans are.
+        val today = series.mapValues { (symbol, daily) -> com.abhinavxt.newsforge.core.scan.Intraday.withLiveBar(daily, quotes[symbol], now) }
+        val gaps = com.abhinavxt.newsforge.core.scan.EventGaps.all(today, container.priceEventsNow()?.let { it::between })
+        val facts = container.factsRepository.of(rules, series, gaps)
         for ((symbol, daily) in series) {
-            val live = com.abhinavxt.newsforge.core.scan.Intraday.withLiveBar(daily, quotes[symbol], now)
+            val live = today.getValue(symbol)
             if (live === daily) continue
-            val hits = com.abhinavxt.newsforge.core.scan.ScanEngine.run(symbol, live, rules, newerThanMillis = since, facts = facts[symbol].orEmpty())
+            val hits = com.abhinavxt.newsforge.core.scan.ScanEngine.run(symbol, live, rules, newerThanMillis = since, facts = facts[symbol].orEmpty(), gaps = gaps.getValue(symbol))
                 .filter { it.streak == 1 }
             for (hit in hits) {
                 tracked += com.abhinavxt.newsforge.core.scan.SignalTracker.fromHit(hit, day)
                 val key = com.abhinavxt.newsforge.core.scan.Intraday.scanAlertKey(day, symbol, hit.rule.id)
                 val detail = "${hit.rule.description} — at ₹${String.format(java.util.Locale.US, "%,.2f", hit.close)}" +
-                    (hit.changePercent?.let { String.format(java.util.Locale.US, ", %+.1f%% today", it) }.orEmpty())
+                    (hit.changePercent?.let { String.format(java.util.Locale.US, ", %+.1f%% today", it) }.orEmpty()) +
+                    if (hit.bonusUnchecked) ", ${com.abhinavxt.newsforge.core.scan.EventGaps.UNCHECKED}" else ""
                 log(container, listOf(DeskNotice(key, "Set-up", "$symbol: ${hit.rule.name}", detail)))
                 if (!open || budget == 0 || key in notified || !LiveAlertGate.hears(symbol, "$symbol: ${hit.rule.name}", mutes, levels)) continue
                 if (container.notifier.postSetup(key, symbol, "$symbol: ${hit.rule.name}", detail)) {

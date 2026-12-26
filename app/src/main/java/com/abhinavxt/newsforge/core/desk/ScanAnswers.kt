@@ -6,6 +6,8 @@ import com.abhinavxt.newsforge.core.plan.TradeRecord
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.quote.PriceAlerts
 import com.abhinavxt.newsforge.core.rank.MarketClock
+import com.abhinavxt.newsforge.core.scan.EventGaps
+import com.abhinavxt.newsforge.core.scan.LeftOut
 import com.abhinavxt.newsforge.core.scan.ScanHit
 import com.abhinavxt.newsforge.core.scan.ScanResults
 import com.abhinavxt.newsforge.core.scan.ScanRule
@@ -90,7 +92,7 @@ object ScanAnswers {
         val others = lists.drop(1).map { list -> list.associateBy { it.symbol } }
         return lists.first().mapNotNull { hit ->
             val also = others.map { it[hit.symbol] ?: return@mapNotNull null }
-            hit.copy(streak = (also.map { it.streak } + hit.streak).min())
+            hit.copy(streak = (also.map { it.streak } + hit.streak).min(), bonusUnchecked = (also + hit).any { it.bonusUnchecked })
         }
     }
 
@@ -112,13 +114,14 @@ object ScanAnswers {
         if (results.fresh.isEmpty()) {
             return DeskAnswer("No recent price history on the phone for the ${counted(results.universe, "stock")} to scan, so nothing could be scanned. It fills in with syncs.$known")
         }
-        val newest = results.latestMillis
+        val newest = results.sessionMillis
+        val leftOut = LeftOut.note(results.leftOut(rules))
         val hits = passing(rules, results)
         // An "or" can pass a stock that could not be judged on every part.
         val judged = maxOf(results.judged(rules), hits.size)
         if (judged == 0) {
             val why = if (strengthUnread) unread else "They lack the recent history or company accounts it needs."
-            return DeskAnswer("None of the ${counted(results.universe, "stock")} could be judged on $label. $why$known")
+            return DeskAnswer("None of the ${counted(results.universe, "stock")} could be judged on $label. ${leftOut?.let { "$it " }.orEmpty()}$why$known")
         }
         val shown = hits.take(SHOWN)
         val rows = shown.map { hit ->
@@ -128,7 +131,7 @@ object ScanAnswers {
                 else -> ", ${hit.streak} ${if (hit.streak == 1) "day" else "days"}" +
                     if (newest != null && date(hit.barMillis) != date(newest)) " (to ${date(hit.barMillis)})" else ""
             }
-            "${hit.symbol} ${PriceAlerts.rupees(hit.close)}$change$age"
+            "${hit.symbol} ${PriceAlerts.rupees(hit.close)}$change$age${if (hit.bonusUnchecked) ", ${EventGaps.UNCHECKED}" else ""}"
         }
         val head = when (hits.size) {
             0 -> "No stock passes $label."
@@ -141,6 +144,7 @@ object ScanAnswers {
             newest?.let { "Bars to ${date(it)}." },
             partial,
             "$judged of ${counted(results.universe, "stock")} could be judged.",
+            leftOut,
             unread.takeIf { strengthUnread },
         ).joinToString(" ") + known
         return DeskAnswer((listOf(head) + rows + listOfNotNull(more, foot)).joinToString("\n"), shown.map { it.symbol })
