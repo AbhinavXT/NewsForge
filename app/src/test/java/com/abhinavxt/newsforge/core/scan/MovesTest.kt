@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.core.scan
 
+import com.abhinavxt.newsforge.core.market.RelativeStrength
 import com.abhinavxt.newsforge.core.quote.Candle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -76,11 +77,14 @@ class MovesTest {
 
     @Test
     fun farOffTheHigh() {
-        assertTrue(passes("off-high", moves(-35.0)))
-        assertTrue(!passes("off-high", moves(-25.0)))
-        assertTrue(!passes("off-high", moves(-35.0, quiet = 40)))
-        assertTrue(!passes("off-high", moves(50.0)))
-        assertEquals(listOf("B", "A"), order("off-high", mapOf("A" to moves(-35.0), "B" to moves(-50.0))))
+        fun year(move: Double) = moves(move, quiet = 260)
+        assertTrue(passes("off-high", year(-35.0)))
+        assertTrue(!passes("off-high", year(-25.0)))
+        // Sixty-five sessions are not a year.
+        assertTrue(!passes("off-high", moves(-35.0, quiet = 64)))
+        assertTrue(!passes("off-high", moves(-35.0, quiet = 200)))
+        assertTrue(!passes("off-high", year(50.0)))
+        assertEquals(listOf("B", "A"), order("off-high", mapOf("A" to year(-35.0), "B" to year(-50.0))))
     }
 
     @Test
@@ -125,5 +129,46 @@ class MovesTest {
             assertTrue(r.note.isNotEmpty() && r.side != ScanSide.NEUTRAL && !r.needsAccounts)
         }
         assertTrue(ScanRule.BUILT_IN.none { it in ScanRule.MOVES })
+    }
+
+    @Test
+    fun aNiftyScanThatStartedTodayIsOneDayOld() {
+        // Level with a flat Nifty for a hundred sessions, then 30% ahead on the last.
+        val series = bars(List(100) { 100.0 } + 130.0)
+        val nifty = RelativeStrength.closes(series.map { it.openTimeMillis to 100.0 })
+        val today = mapOf(Formula.Fact.LEAD to RelativeStrength.of(series, nifty)!!.blend)
+        val facts = DatedFacts(today, RelativeStrength.history(series, nifty, Formula.MAX_PERIOD))
+        assertEquals(1, ScanEngine.run("X", series, listOf(rule("beat-nifty")), facts = facts).single().streak)
+    }
+
+    private fun results(rules: List<ScanRule>, universe: Int, series: Map<String, List<Candle>>, known: Map<String, Map<Formula.Fact, Double>> = emptyMap()) =
+        ScanResults.of((1..universe).map { "S$it" }.toSet(), series, emptyMap(), rules, known, series.values.maxOf { it.last().openTimeMillis })
+
+    @Test
+    fun aShortCheckIsNotCalledNothingMatching() {
+        val quiet = moves()
+        val day = rule("fell-1d")
+        assertTrue(results(listOf(day), 50, mapOf("S1" to quiet)).emptyNote(day).startsWith("No match among the 1 of 50 stocks checked."))
+        assertEquals("Nothing matches on ${ScanResults.date(quiet.last().openTimeMillis)}.", results(listOf(day), 1, mapOf("S1" to quiet)).emptyNote(day))
+        val nifty = rule("beat-nifty")
+        assertTrue(results(listOf(nifty), 1, mapOf("S1" to quiet)).emptyNote(nifty).startsWith("The Nifty's prices could not be read"))
+        assertEquals("Reading the bars on the phone…", results(listOf(day), 1, mapOf("S1" to quiet)).emptyNote(nifty))
+    }
+
+    @Test
+    fun anOlderLastBarIsNotAMoveToday() {
+        val day = rule("fell-1d")
+        val found = results(listOf(day), 2, mapOf("S1" to moves(-9.0), "S2" to moves(0.0, -1.0)))
+        assertNull(found.hits[day.id])
+        assertEquals(1, found.judged(listOf(day)))
+    }
+
+    @Test
+    fun theFigureSaysWhatTheListIsOrderedBy() {
+        fun figure(id: String, series: List<Candle>) = ScanEngine.run("X", series, listOf(rule(id))).single().figure
+        assertEquals("+13.1% in 5 sessions", figure("rose-1w", moves(*run(5, 2.5))))
+        assertEquals("4 sessions running", figure("up-days", moves(-2.0, *run(4, 2.0))))
+        // The row already shows today's change.
+        assertNull(figure("rose-1d", moves(6.0)))
     }
 }

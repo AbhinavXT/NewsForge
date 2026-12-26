@@ -1,6 +1,10 @@
 package com.abhinavxt.newsforge.core.scan
 
 import com.abhinavxt.newsforge.core.quote.Candle
+import com.abhinavxt.newsforge.core.rank.MarketClock
+import java.time.Instant
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /** What the scans found across the universe, and how much of it could be scanned. */
 data class ScanResults(
@@ -16,7 +20,45 @@ data class ScanResults(
     val fresh: Map<String, Fresh> = emptyMap(),
     /** Names judged on the price of their company page, having no history. */
     val paged: Set<String> = emptySet(),
+    /** The rules these results cover; a rule just chosen is not among them yet. */
+    val ran: Set<String> = emptySet(),
 ) {
+    /** The newest session any name's history reaches, which the results are for. */
+    val latestMillis: Long? get() = fresh.filterKeys { it !in paged }.values.maxOfOrNull { it.lastMillis }
+
+    /** Names that had what every one of [rules] needs, so that leaving them out means something. */
+    fun judged(rules: List<ScanRule>): Int {
+        val latest = latestMillis?.let(::day)
+        return fresh.count { (symbol, fresh) ->
+            rules.all { rule ->
+                fresh.bars >= rule.minBars &&
+                    (symbol !in paged || rule.accountsOnly) &&
+                    (!rule.needsAccounts || fresh.accounts) &&
+                    (fresh.strength || rule.formula?.facts.orEmpty().none { it in STRENGTH_FACTS }) &&
+                    (!rule.wantsLatest || latest == null || day(fresh.lastMillis) >= latest)
+            }
+        }
+    }
+
+    /** What an empty list for [rule] means: nothing passed, or not enough could be looked at. */
+    fun emptyNote(rule: ScanRule): String {
+        if (rule.id !in ran) return "Reading the bars on the phone…"
+        val strength = rule.formula?.facts.orEmpty().any { it in STRENGTH_FACTS }
+        if (strength && fresh.values.none { it.strength } && fresh.values.any { it.bars > STRENGTH_BARS }) {
+            return "The Nifty's prices could not be read, so no stock could be compared with it."
+        }
+        val judged = judged(listOf(rule))
+        if (judged < universe) return "No match among the $judged of $universe stocks checked. ${unchecked(rule)}"
+        return latestMillis?.let { "Nothing matches on ${date(it)}." } ?: "Nothing matches."
+    }
+
+    /** Why some stocks were not looked at. */
+    fun unchecked(rule: ScanRule): String = "The rest are not known: their " + when {
+        rule.needsAccounts -> "accounts or prices have not arrived yet."
+        rule.minBars > 1 -> "latest prices are not loaded yet, or they have fewer than ${rule.minBars} sessions of history."
+        else -> "latest prices are not loaded yet."
+    }
+
     /** [accounts] and [strength] say whether those were known for the name. */
     data class Fresh(val bars: Int, val lastMillis: Long, val accounts: Boolean, val strength: Boolean)
 
@@ -26,6 +68,15 @@ data class ScanResults(
 
         /** Same cut-off the digests use, for the same reason. */
         const val FRESH_BAR_MS = 5L * 24 * 60 * 60 * 1000
+
+        /** The shortest window the lead over the Nifty is measured across. */
+        private const val STRENGTH_BARS = 63
+
+        private val DATE = DateTimeFormatter.ofPattern("d MMM", Locale.US).withZone(MarketClock.ZONE)
+
+        fun date(millis: Long): String = DATE.format(Instant.ofEpochMilli(millis))
+
+        private fun day(millis: Long) = Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate()
 
         val STRENGTH_FACTS = setOf(Formula.Fact.STRENGTH, Formula.Fact.LEAD)
 
@@ -43,9 +94,11 @@ data class ScanResults(
             checkpoint: () -> Unit = {},
         ): ScanResults {
             val onAccounts = rules.filter { it.accountsOnly }
+            val latest = bars.values.mapNotNull { it.lastOrNull()?.openTimeMillis }.maxOrNull()?.let(::day)
             val hits = (bars + priced).flatMap { (symbol, own) ->
                 checkpoint()
                 ScanEngine.run(symbol, own, if (symbol in priced) onAccounts else rules, newerThanMillis = nowMillis - FRESH_BAR_MS, facts = known[symbol].orEmpty())
+                    .filter { symbol in priced || !it.rule.wantsLatest || latest == null || day(it.barMillis) >= latest }
             }.groupBy { it.rule.id }
                 .mapValues { (_, list) -> ScanEngine.ranked(list) }
             return ScanResults(
@@ -60,6 +113,7 @@ data class ScanResults(
                         Fresh(own.size, own.last().openTimeMillis, facts.any { it !in STRENGTH_FACTS }, Formula.Fact.LEAD in facts)
                     },
                 paged = priced.keys,
+                ran = rules.map { it.id }.toSet(),
             )
         }
     }

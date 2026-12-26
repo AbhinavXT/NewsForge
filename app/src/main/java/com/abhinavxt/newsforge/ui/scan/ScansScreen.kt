@@ -50,6 +50,7 @@ import com.abhinavxt.newsforge.core.scan.Mover
 import com.abhinavxt.newsforge.core.scan.NewsMover
 import com.abhinavxt.newsforge.core.scan.Scan
 import com.abhinavxt.newsforge.core.scan.ScanHit
+import com.abhinavxt.newsforge.core.scan.ScanResults
 import com.abhinavxt.newsforge.core.scan.ScanRule
 import com.abhinavxt.newsforge.core.scan.ScanSide
 import com.abhinavxt.newsforge.core.tag.Tone
@@ -203,6 +204,18 @@ fun ScansScreen(
                     Column(Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 6.dp)) {
                         if (rule.note.isNotEmpty()) Text(rule.note, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = 4.dp))
                         Text(rule.description, style = MaterialTheme.typography.bodySmall, color = Chalk500)
+                        if (rule.id in results.ran) {
+                            results.latestMillis?.let {
+                                Text("Results for the session of ${ScanResults.date(it)}.", style = MaterialTheme.typography.bodySmall, color = Chalk500)
+                            }
+                            val judged = results.judged(listOf(rule))
+                            if (!rule.needsAccounts && state.selectedHits.isNotEmpty() && judged < results.universe) {
+                                Text(
+                                    "Checked $judged of ${results.universe} stocks. ${results.unchecked(rule)}",
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp),
+                                )
+                            }
+                        }
                         val checked = if (rule.accountsOnly) results.withAccounts else minOf(results.withAccounts, results.withHistory)
                         if (rule.needsAccounts && results.loaded && checked < results.universe) {
                             Text(
@@ -240,6 +253,7 @@ fun ScansScreen(
                 }
             }
             val hits = state.selectedHits
+            state.selected?.let { rule -> item(key = "hits-title") { SectionTitle(rule.name, count = hits.size.takeIf { rule.id in results.ran }) } }
             if (!results.loaded) {
                 item(key = "hits-loading") { Note("Reading the bars on the phone…") }
             } else if (hits.isEmpty()) {
@@ -249,7 +263,7 @@ fun ScansScreen(
                             "No daily history on the phone yet. Bars are fetched from Zerodha when you are " +
                                 "signed in, otherwise from NSE, a few names per sync."
                         } else {
-                            "Nothing matches on the latest session."
+                            state.selected?.let(results::emptyNote) ?: "Nothing matches."
                         },
                     )
                 }
@@ -576,13 +590,14 @@ private fun HitRow(hit: ScanHit, followed: Boolean, headline: String?, onClick: 
                 color = if (followed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
             )
             if (!hit.rule.onlyToday) Pill(
-                if (hit.fresh) "New today" else "Day ${hit.streak}" + if (hit.streak >= 99) "+" else "",
+                if (hit.fresh) "New ${ScanResults.date(hit.barMillis)}" else "Day ${hit.streak}" + if (hit.streak >= 99) "+" else "",
                 if (hit.fresh) MaterialTheme.colorScheme.primary else Chalk500,
             )
             Box(Modifier.weight(1f))
             Text("%,.2f".format(Locale.US, hit.close), style = NumStyle)
             hit.changePercent?.let { Delta(it) }
         }
+        hit.figure?.let { Text(it, style = NumStyle, modifier = Modifier.align(Alignment.End).padding(top = 2.dp)) }
         headline?.let {
             Text(
                 it,

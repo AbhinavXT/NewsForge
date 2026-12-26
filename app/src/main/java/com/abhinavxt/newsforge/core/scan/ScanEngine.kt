@@ -1,6 +1,8 @@
 package com.abhinavxt.newsforge.core.scan
 
 import com.abhinavxt.newsforge.core.quote.Candle
+import com.abhinavxt.newsforge.core.ta.Timeframe
+import java.util.Locale
 
 /**
  * Something to screen for: one [Scan], or several chained so each narrows the last.
@@ -34,6 +36,9 @@ data class ScanRule(
 
     /** Asks about the company as it is today, so past days cannot be judged by it. */
     val onlyToday: Boolean get() = formula?.facts.orEmpty().isNotEmpty()
+
+    /** A typed condition on prices speaks of the latest session, so an older last bar is not judged by it. */
+    val wantsLatest: Boolean get() = formula != null && !needsAccounts
 
     val isPipe: Boolean get() = steps.size > 1
 
@@ -108,7 +113,7 @@ data class ScanRule(
             rose("rose-1m", "Rose in 1 month", "ret(21) > 20 sort by ret(21)", "Up more than 20% over 21 sessions."),
             rose("rose-3m", "Rose in 3 months", "ret(63) > 30 sort by ret(63)", "Up more than 30% over 63 sessions."),
             rose("rose-unusual", "Unusual rise today", "unusual(20) > 3 sort by unusual(20)", "Rose more than 3 times as much as it usually moves in a day."),
-            rose("beat-nifty", "Beating the Nifty", "lead > 15 sort by lead", "More than 15 points ahead of the Nifty, blended over 3, 6 and 12 months."),
+            rose("beat-nifty", "Beating the Nifty", "lead > 15 sort by lead", "More than 15 points ahead of the Nifty, blended over 3, 6 and 12 months, or those of them a young stock has."),
             rose("above-50d", "Far above 50-day average", "fromsma(50) > 15 sort by fromsma(50)", "More than 15% above its 50-day average."),
             rose("up-days", "Up days in a row", "streak(change > 0) >= 4 sort by streak(change > 0)", "Closed higher 4 or more sessions running."),
             fell("fell-1d", "Fell in 1 day", "change < -5 sort by change asc", "Down more than 5% on the latest session."),
@@ -116,11 +121,11 @@ data class ScanRule(
             fell("fell-1m", "Fell in 1 month", "ret(21) < -20 sort by ret(21) asc", "Down more than 20% over 21 sessions."),
             fell("fell-3m", "Fell in 3 months", "ret(63) < -30 sort by ret(63) asc", "Down more than 30% over 63 sessions."),
             fell("fell-unusual", "Unusual fall today", "unusual(20) < -3 sort by unusual(20) asc", "Fell more than 3 times as much as it usually moves in a day."),
-            fell("lag-nifty", "Lagging the Nifty", "lead < -15 sort by lead asc", "More than 15 points behind the Nifty, blended over 3, 6 and 12 months."),
+            fell("lag-nifty", "Lagging the Nifty", "lead < -15 sort by lead asc", "More than 15 points behind the Nifty, blended over 3, 6 and 12 months, or those of them a young stock has."),
             fell("below-50d", "Far below 50-day average", "fromsma(50) < -15 sort by fromsma(50) asc", "More than 15% below its 50-day average."),
             fell("down-days", "Down days in a row", "streak(change < 0) >= 4 sort by streak(change < 0)", "Closed lower 4 or more sessions running."),
-            // The ago() only asks for three months of history: a "year's high" over a few days says nothing.
-            fell("off-high", "Far off 52-week high", "from52h < -30 and ago(close, 63) > 0 sort by from52h asc", "More than 30% below its highest price of the past year."),
+            // The ago() only asks for about a year of history (240 sessions): a "year's high" over less says nothing.
+            fell("off-high", "Far off 52-week high", "from52h < -30 and ago(close, 240) > 0 sort by from52h asc", "More than 30% below its highest price of the past year. A stock with under a year of history is not judged."),
         )
 
         /** Pipes first — they are the sharper question — then every single scan. */
@@ -141,6 +146,28 @@ data class ScanHit(
     val sortValue: Double? = null,
 ) {
     val fresh: Boolean get() = streak == 1
+
+    /** The figure the list is ordered by, in words; null when there is none or the row already shows it. */
+    val figure: String?
+        get() {
+            val by = rule.formula?.sort ?: return null
+            val v = sortValue ?: return null
+            fun say(format: String, vararg args: Any) = String.format(Locale.US, format, *args)
+            val plain = by is Formula.Operand.Of && by.factor == 1.0 && by.back == 0 && by.frame == Timeframe.DAY
+            return when {
+                by is Formula.Operand.Count && by.streak && by.factor == 1.0 -> say("%.0f sessions running", v)
+                by == Formula.Operand.Known(Formula.Fact.LEAD) -> say("%+.1f points against the Nifty", v)
+                !plain -> say("%s: %,.2f", Formula.format(by), v)
+                else -> when ((by as Formula.Operand.Of).series) {
+                    Formula.Series.CHANGE -> null
+                    Formula.Series.RETURN -> say("%+.1f%% in %d sessions", v, by.period!!)
+                    Formula.Series.UNUSUAL -> say("%+.1f× its usual daily move", v)
+                    Formula.Series.FROM_SMA -> say("%+.1f%% from its %d-day average", v, by.period!!)
+                    Formula.Series.FROM_HIGH -> say("%+.1f%% from its 52-week high", v)
+                    else -> say("%s: %,.2f", Formula.format(by), v)
+                }
+            }
+        }
 }
 
 /** How a rule's past signals went, at one horizon. */

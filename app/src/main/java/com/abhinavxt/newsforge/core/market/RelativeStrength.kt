@@ -16,9 +16,22 @@ object RelativeStrength {
     fun closes(points: List<Pair<Long, Double>>): Map<LocalDate, Double> = points.associate { (at, v) -> day(at) to v }
 
     fun of(bars: List<Candle>, nifty: Map<LocalDate, Double>): Strength? {
-        val ratio = bars.mapNotNull { b -> nifty[day(b.openTimeMillis)]?.takeIf { it > 0 }?.let { b.close / it } }
-        fun lead(sessions: Int, skip: Int = 0): Double? =
-            if (ratio.size <= sessions) null else (ratio[ratio.lastIndex - skip] / ratio[ratio.lastIndex - sessions] - 1) * 100
+        val ratio = ratios(bars, nifty).map { it.second }
+        return at(ratio, ratio.lastIndex)
+    }
+
+    /** The blend as it stood on each of the last [last] bars, by the bar's opening time. */
+    fun history(bars: List<Candle>, nifty: Map<LocalDate, Double>, last: Int): Map<Long, Double> {
+        val pairs = ratios(bars, nifty)
+        val ratio = pairs.map { it.second }
+        return (maxOf(0, pairs.size - last) until pairs.size).mapNotNull { i -> at(ratio, i)?.let { pairs[i].first to it.blend } }.toMap()
+    }
+
+    private fun ratios(bars: List<Candle>, nifty: Map<LocalDate, Double>) =
+        bars.mapNotNull { b -> nifty[day(b.openTimeMillis)]?.takeIf { it > 0 }?.let { b.openTimeMillis to b.close / it } }
+
+    private fun at(ratio: List<Double>, end: Int): Strength? {
+        fun lead(sessions: Int, skip: Int = 0): Double? = if (end < sessions) null else (ratio[end - skip] / ratio[end - sessions] - 1) * 100
         val parts = listOf(0.4 to lead(63), 0.3 to lead(126), 0.3 to lead(252, SKIP))
         val known = parts.filter { it.second != null }
         if (known.isEmpty()) return null

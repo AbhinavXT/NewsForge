@@ -35,16 +35,6 @@ object ScanAnswers {
 
     private fun day(millis: Long) = Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate()
 
-    private fun judged(rules: List<ScanRule>, results: ScanResults) = results.fresh.count { (symbol, fresh) ->
-        rules.all { rule ->
-            val facts = rule.formula?.facts.orEmpty()
-            fresh.bars >= rule.minBars &&
-                (symbol !in results.paged || rule.accountsOnly) &&
-                (!rule.needsAccounts || fresh.accounts) &&
-                (fresh.strength || facts.none { it in ScanResults.STRENGTH_FACTS })
-        }
-    }
-
     // Scans
 
     fun scanNames(rules: List<ScanRule>): DeskAnswer {
@@ -122,10 +112,10 @@ object ScanAnswers {
         if (results.fresh.isEmpty()) {
             return DeskAnswer("No recent price history on the phone for the ${counted(results.universe, "stock")} to scan, so nothing could be scanned. It fills in with syncs.$known")
         }
-        val newest = results.fresh.filterKeys { it !in results.paged }.values.maxOfOrNull { it.lastMillis }
+        val newest = results.latestMillis
         val hits = passing(rules, results)
         // An "or" can pass a stock that could not be judged on every part.
-        val judged = maxOf(judged(rules, results), hits.size)
+        val judged = maxOf(results.judged(rules), hits.size)
         if (judged == 0) {
             val why = if (strengthUnread) unread else "They lack the recent history or company accounts it needs."
             return DeskAnswer("None of the ${counted(results.universe, "stock")} could be judged on $label. $why$known")

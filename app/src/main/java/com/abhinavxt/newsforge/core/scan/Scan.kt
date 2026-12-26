@@ -8,6 +8,9 @@ import com.abhinavxt.newsforge.core.ta.Timeframe
 /** Which way a scan leans, so a backtest knows what "right" means for it. */
 enum class ScanSide { BULL, BEAR, NEUTRAL }
 
+/** A company's facts today, with the lead over the Nifty as it stood on earlier bars. */
+class DatedFacts(today: Map<Formula.Fact, Double>, val leadByBar: Map<Long, Double>) : Map<Formula.Fact, Double> by today
+
 /**
  * One symbol's daily bars with the studies the scans read, each computed once.
  *
@@ -17,6 +20,10 @@ enum class ScanSide { BULL, BEAR, NEUTRAL }
  */
 class ScanInput(val candles: List<Candle>, val facts: Map<Formula.Fact, Double> = emptyMap()) {
     val size: Int get() = candles.size
+
+    /** [fact] on bar [i]. Only the lead has a past; every other fact is today's, whatever the bar. */
+    fun fact(fact: Formula.Fact, i: Int): Double? =
+        if (fact == Formula.Fact.LEAD && i < size - 1 && facts is DatedFacts) facts.leadByBar[candles[i].openTimeMillis] else facts[fact]
     val closes: List<Double> = candles.map { it.close }
     val volumes: List<Double> = candles.map { it.volume }
 

@@ -109,7 +109,7 @@ object Formula {
         PAYOUT("payout", "Share of profit paid as dividends last year, %"),
         AGREE("agree", "How far the 5m, 15m, 1h and daily trends agree, −100 to 100; alerts only"),
         STRENGTH("rs", "Rank by strength against the Nifty among the stocks scanned, 0–100"),
-        LEAD("lead", "Lead over the Nifty across 3, 6 and 12 months, % points"),
+        LEAD("lead", "Lead over the Nifty across 3, 6 and 12 months (those the history covers), % points"),
         ;
 
         companion object {
@@ -422,7 +422,7 @@ object Formula {
         is Operand.Const -> o.value
         is Operand.Of -> s.series(o.series, o.period, o.frame).getOrNull(i - o.back)?.let { it * o.factor }
         is Operand.Count -> count(o, s, i)?.let { it * o.factor }
-        is Operand.Known -> s.facts[o.fact]?.let { it * o.factor }
+        is Operand.Known -> s.fact(o.fact, i)?.let { it * o.factor }
     }
 
     /** Null when the condition has not held in [MAX_PERIOD] bars, so "bars_since(x) < 5" does not pass a stock where it never did. */

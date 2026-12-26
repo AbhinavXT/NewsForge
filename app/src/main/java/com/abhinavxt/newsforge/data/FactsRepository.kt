@@ -4,6 +4,7 @@ import com.abhinavxt.newsforge.core.market.RelativeStrength
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.research.Fundamentals
 import com.abhinavxt.newsforge.core.research.Valuations
+import com.abhinavxt.newsforge.core.scan.DatedFacts
 import com.abhinavxt.newsforge.core.scan.Formula
 import com.abhinavxt.newsforge.core.scan.ScanRule
 import kotlinx.coroutines.Dispatchers
@@ -36,12 +37,14 @@ class FactsRepository(
         if (wanted.isEmpty()) return emptyMap()
         val leads = if (wanted.none { it in STRENGTH }) emptyMap() else nifty().let { index -> bars.mapNotNull { (s, b) -> RelativeStrength.of(b, index)?.let { s to it.blend } }.toMap() }
         val ranks = RelativeStrength.rank(leads)
+        // For how many sessions a rule has held: judged by each day's own lead, not today's.
+        val past = if (Formula.Fact.LEAD !in wanted) emptyMap() else nifty().let { index -> bars.mapValues { RelativeStrength.history(it.value, index, Formula.MAX_PERIOD) } }
         return withContext(Dispatchers.IO) {
             val pages = if (wanted.all { it in STRENGTH }) emptyMap() else bars.keys.mapNotNull { s -> research.cachedFundamentals(s)?.let { s to it } }.toMap()
             val sectors = middlePe(pages.values) { it.broadIndustry }
             val industries = middlePe(pages.values) { it.industry }
             bars.keys.associateWith { s ->
-                buildMap {
+                val today = buildMap {
                     pages[s]?.let { page ->
                         putAll(company(page))
                         sectors[page.broadIndustry]?.let { put(Formula.Fact.SECTOR_PE, it) }
@@ -50,6 +53,7 @@ class FactsRepository(
                     leads[s]?.let { put(Formula.Fact.LEAD, it) }
                     ranks[s]?.let { put(Formula.Fact.STRENGTH, it) }
                 }
+                past[s]?.let { DatedFacts(today, it) } ?: today
             }
         }
     }
