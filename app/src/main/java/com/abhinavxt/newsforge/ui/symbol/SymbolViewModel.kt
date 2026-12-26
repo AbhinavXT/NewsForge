@@ -267,7 +267,9 @@ class SymbolViewModel(
         combine(
             quoteRepository.quotes().map { it[symbol] },
             candleRepository.dailySeries(listOf(symbol), windowMillis = CLOSE_LOOKBACK_MS, finalOnly = true),
-        ) { quote, daily -> atClose(quote, daily[symbol.trim().uppercase()].orEmpty()) },
+        ) { quote, daily -> atClose(quote, daily[symbol.trim().uppercase()].orEmpty()) }
+            // A candle written for any stock emits here again.
+            .distinctUntilChanged(),
         quoteRepository.breadth(),
     ) { stories, events, watchlist, quote, breadth ->
         val now = clock()

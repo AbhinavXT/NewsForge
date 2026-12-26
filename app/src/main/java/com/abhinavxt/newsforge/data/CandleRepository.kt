@@ -24,6 +24,8 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
 
 /** A history as it came; [complete] is false when a part of what was asked for did not answer. */
 data class FetchedHistory(val bars: List<Candle>, val complete: Boolean)
@@ -48,12 +50,52 @@ class CandleRepository(
     /** [fallback] for a long history, saying whether every part of it answered; without it, what comes is taken as all there is. */
     private val whole: (suspend (symbol: String, bars: Int) -> FetchedHistory)? = null,
     private val log: (String) -> Unit = { Log.i(TAG, it) },
+    /** Where [warmed] is kept between processes, which often end between two syncs; null keeps it in memory only. */
+    private val warmFile: File? = null,
 ) {
-    /** When a warm-up last asked for each stock, so that one that gives nothing does not stay at the head of the queue. */
-    private val warmTriedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    /**
+     * Per stock, 0 for never: when a warm-up last asked for it, so that one that gives nothing
+     * does not stay at the head of the queue; when its first load last answered in full, however
+     * little there was of it; and when it last did not.
+     */
+    private data class Warm(val tried: Long = 0, val whole: Long = 0, val cut: Long = 0)
 
-    /** Stocks whose first load answered in full, however little there was of them. */
-    private val loadedWhole = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    /** First touched on [ioDispatcher]. */
+    private val warmed by lazy { java.util.concurrent.ConcurrentHashMap(loadWarmed()) }
+
+    private fun note(symbol: String, change: (Warm) -> Warm) {
+        warmed.compute(symbol) { _, held -> change(held ?: Warm()) }
+    }
+
+    /** A time ahead of the clock, which has since been set back, counts as never. */
+    private fun past(millis: Long) = millis in 1..clock()
+
+    /** A missing or damaged file is an empty one. */
+    private fun loadWarmed(): Map<String, Warm> = try {
+        warmFile?.readLines().orEmpty().associate { line ->
+            val (tried, whole, cut, symbol) = line.split(' ', limit = 4)
+            symbol to Warm(tried.toLong(), whole.toLong(), cut.toLong())
+        }
+    } catch (_: IOException) {
+        emptyMap()
+    } catch (_: RuntimeException) {
+        emptyMap()
+    }
+
+    /** Written whole and renamed into place; stocks not asked for in [WARM_KEEP_MS] are dropped. */
+    @Synchronized
+    private fun saveWarmed() {
+        val from = clock() - WARM_KEEP_MS
+        warmed.values.removeIf { w -> listOf(w.tried, w.whole, w.cut).none { past(it) && it >= from } }
+        val file = warmFile ?: return
+        try {
+            val part = File(file.path + ".part")
+            part.writeText(warmed.entries.joinToString("\n") { (symbol, w) -> "${w.tried} ${w.whole} ${w.cut} $symbol" })
+            if (!part.renameTo(file)) part.delete()
+        } catch (_: IOException) {
+            // Held in memory all the same.
+        }
+    }
 
     private enum class Fetch { STORED, EMPTY, REFUSED }
 
@@ -452,7 +494,9 @@ class CandleRepository(
         }
         if (fetched.bars.isNotEmpty()) {
             storeBars(listOf(CandleBatch(symbol, CandleInterval.DAY, fetched.bars)), quiet)
-            if (fetched.complete && bars >= defaultBars(CandleInterval.DAY)) loadedWhole += symbol
+            if (bars >= defaultBars(CandleInterval.DAY)) {
+                note(symbol) { if (fetched.complete) it.copy(whole = clock(), cut = 0) else it.copy(cut = clock()) }
+            }
         }
         return when {
             !fetched.complete -> Fetch.REFUSED
@@ -515,10 +559,7 @@ class CandleRepository(
                 }
                 // Untried first, so that stocks that never answer cannot hold the queue; then
                 // never-fetched and stalest, so that new names fill in before day-old ones.
-                // Ties in any order: tries are forgotten when the process ends, often between two syncs,
-                // and the same silent stocks must not come first every time.
-                .shuffled()
-                .sortedWith(compareBy({ warmTriedAt[it.first] ?: Long.MIN_VALUE }, { it.second ?: Long.MIN_VALUE }))
+                .sortedWith(compareBy({ warmed[it.first]?.tried?.takeIf(::past) ?: Long.MIN_VALUE }, { it.second ?: Long.MIN_VALUE }))
                 .take(max)
             if (due.isEmpty()) return@withContext 0
 
@@ -528,14 +569,18 @@ class CandleRepository(
             try {
                 for ((symbol, newest) in due) {
                     // Noted before the request: one that is cut off has had its turn.
-                    warmTriedAt[symbol] = clock()
+                    note(symbol) { it.copy(tried = clock()) }
                     asked++
-                    // A first load that was cut short is asked for again, not topped up.
-                    val first = newest == null ||
-                        (symbol !in loadedWhole && dao.count(symbol, interval.wireName) < FIRST_LOAD_BARS)
+                    // A first load that was cut short is asked for again, not topped up, but once a
+                    // day: a new listing may never be answered in full. With no bars stored, always.
+                    val held = dao.count(symbol, interval.wireName)
+                    val first = held == 0 || (held < FIRST_LOAD_BARS && warmed.getValue(symbol).let {
+                        !past(it.whole) && !(past(it.cut) && clock() - it.cut < DAY_MS)
+                    })
                     results += fetchFallback(symbol, if (first) defaultBars(interval) else TOP_UP_BARS, quiet = true)
                 }
             } finally {
+                saveWarmed()
                 log(
                     "warm-up: asked $asked, stored ${results.count { it == Fetch.STORED }}, " +
                         "empty ${results.count { it == Fetch.EMPTY }}, refused ${results.count { it == Fetch.REFUSED }}, " +
@@ -633,6 +678,9 @@ class CandleRepository(
          * Only the last few sessions can have changed; ten covers a long weekend plus a missed sync.
          */
         const val TOP_UP_BARS = 10
+
+        /** What a warm-up knows of a stock is forgotten after this long without asking for it. */
+        private const val WARM_KEEP_MS = 30L * DAY_MS
 
         /** Fewer daily bars than this and the first load may not have finished: a whole one brings about a year. */
         const val FIRST_LOAD_BARS = 200

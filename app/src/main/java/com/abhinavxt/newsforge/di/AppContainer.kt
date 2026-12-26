@@ -102,6 +102,7 @@ class AppContainer(context: Context) {
             // And today's bars from the exchange's price line.
             intradayFallback = { symbol, minutes -> marketDataRepository.intraday(symbol, minutes) },
             broker = { symbol, interval, days -> kiteRepository.history(symbol, interval, days) },
+            warmFile = java.io.File(appContext.noBackupFilesDir, "warm_up.txt"),
         )
     }
 

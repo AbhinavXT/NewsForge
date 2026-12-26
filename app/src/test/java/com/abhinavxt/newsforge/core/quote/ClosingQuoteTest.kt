@@ -31,6 +31,13 @@ class ClosingQuoteTest {
     }
 
     @Test
+    fun `bars restated for a split since the quote leave it`() {
+        for (factor in listOf(2.0, 1.25, 0.1)) {
+            assertEquals(quote, atClose(quote, listOf(bar(monday.minusDays(3), 225.75 / factor), bar(monday, 216.10 / factor))))
+        }
+    }
+
+    @Test
     fun `an older day's bar or none leaves the quote`() {
         assertEquals(quote, atClose(quote, listOf(bar(monday.minusDays(3), 225.75))))
         assertEquals(quote, atClose(quote, emptyList()))
