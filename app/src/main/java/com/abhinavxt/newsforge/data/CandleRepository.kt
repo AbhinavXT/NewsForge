@@ -25,6 +25,9 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
+/** A history as it came; [complete] is false when a part of what was asked for did not answer. */
+data class FetchedHistory(val bars: List<Candle>, val complete: Boolean)
+
 /**
  * Price history for one company at a time: the reader's broker when signed in, the
  * exchange otherwise. Bars are kept, so a company opened a second time draws at once.
@@ -42,6 +45,8 @@ class CandleRepository(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     /** Bars from the reader's own broker for this many days back; null when it has none to give. Asked before everyone else. */
     private val broker: (suspend (symbol: String, interval: CandleInterval, days: Int) -> List<Candle>?)? = null,
+    /** [fallback] for a long history, saying whether every part of it answered; without it, what comes is taken as all there is. */
+    private val whole: (suspend (symbol: String, bars: Int) -> FetchedHistory)? = null,
 ) {
     /** What the broker has sent in full since the app started; after that only the newest days are asked for. */
     private val brokerFilled = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
@@ -181,9 +186,8 @@ class CandleRepository(
         val held = read()
         val now = clock()
         if (held.size < DEEP_BARS * 9 / 10 && now - (fullAskedAt[key] ?: 0L) >= DAY_MS) {
-            fetchFallback(key, DEEP_BARS, quiet = true)
-            // An ask that brought nothing is tried again sooner than one that brought all there is.
-            fullAskedAt[key] = if (read().size > held.size) now else now - DAY_MS + DAILY_ASK_GAP_MS
+            // A read that was cut off, or brought nothing, is tried again sooner than one that brought all there is.
+            fullAskedAt[key] = if (fetchWhole(key)) now else now - DAY_MS + DAILY_ASK_GAP_MS
         } else if ((held.lastOrNull()?.openTimeMillis ?: 0L) < MarketClock.lastCloseMillis(now) - DAY_MS &&
             now - (dailyAskedAt[key] ?: 0L) >= DAILY_ASK_GAP_MS
         ) {
@@ -192,6 +196,22 @@ class CandleRepository(
         }
         // A top-up restates only the newest months after a split or bonus; this restates the rest.
         CorporateActions.adjust(read())
+    }
+
+    /** Stores the two years a test wants, unlogged; true when nothing of them was left unasked or unanswered. */
+    private suspend fun fetchWhole(symbol: String): Boolean {
+        if (fetchBroker(symbol, CandleInterval.DAY, quiet = true, full = true) != null) return true
+        val fetched = try {
+            whole?.invoke(symbol, DEEP_BARS) ?: FetchedHistory(fallback?.invoke(symbol, DEEP_BARS).orEmpty(), complete = true)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "fallback history failed: ${e.javaClass.simpleName}")
+            return false
+        }
+        if (fetched.bars.isEmpty()) return false
+        storeBars(listOf(CandleBatch(symbol, CandleInterval.DAY, fetched.bars)), quiet = true)
+        return fetched.complete
     }
 
     /**
@@ -360,8 +380,8 @@ class CandleRepository(
     }
 
     /** Pulls a year of daily bars from [fallback] and stores them; quiet on failure. */
-    private suspend fun fetchFallback(symbol: String, bars: Int, quiet: Boolean = false) {
-        if (fetchBroker(symbol, CandleInterval.DAY, quiet) != null) return
+    private suspend fun fetchFallback(symbol: String, bars: Int) {
+        if (fetchBroker(symbol, CandleInterval.DAY) != null) return
         val source = fallback ?: return
         val fetched = try {
             source(symbol, bars)
@@ -371,7 +391,7 @@ class CandleRepository(
             Log.w(TAG, "fallback history failed: ${e.javaClass.simpleName}")
             null
         }
-        if (!fetched.isNullOrEmpty()) storeBars(listOf(CandleBatch(symbol, CandleInterval.DAY, fetched)), quiet)
+        if (!fetched.isNullOrEmpty()) storeBars(listOf(CandleBatch(symbol, CandleInterval.DAY, fetched)))
     }
 
     /**

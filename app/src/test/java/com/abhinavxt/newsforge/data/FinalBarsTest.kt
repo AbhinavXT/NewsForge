@@ -95,6 +95,34 @@ class FinalBarsTest {
         assertEquals(CandleRepository.DEEP_BARS, asked[2])
     }
 
+    @Test
+    fun `a history cut off is asked for again after an hour, a short whole one after a day`() = runBlocking {
+        fun repository(complete: Boolean, asked: MutableList<String>) = CandleRepository(
+            Dao(), clock = { now },
+            fallback = { _, _ -> null },
+            whole = { s, _ -> asked += s; FetchedHistory(listOf(bar(monday, 182.0)), complete) },
+        )
+        for ((complete, again) in listOf(false to 2, true to 1)) {
+            now = at(tuesday, 9, 0)
+            val asked = ArrayList<String>()
+            val tested = repository(complete, asked)
+            tested.testBars("AAA")
+            now += 30 * 60 * 1000
+            tested.testBars("AAA")
+            assertEquals(1, asked.size)
+            now += 60 * 60 * 1000
+            tested.testBars("AAA")
+            assertEquals(again, asked.size)
+            // A day on, both are asked, the whole one having brought nothing new.
+            now += 24 * 60 * 60 * 1000
+            tested.testBars("AAA")
+            assertEquals(again + 1, asked.size)
+            now += 2 * 60 * 60 * 1000
+            tested.testBars("AAA")
+            assertEquals(if (complete) again + 1 else again + 2, asked.size)
+        }
+    }
+
     /** Daily bars up to tuesday: 100 a share after [split] bars at 200, the newest [restated] of which already say 100. */
     private suspend fun splitHistory(split: Int, restated: Int): List<Double> {
         val count = CandleRepository.DEEP_BARS

@@ -69,11 +69,16 @@ class MarketDataRepository(
      * @param bars how many the caller wants. A top-up of a few sessions is one window; a
      *   backfill is a year, four windows.
      */
-    suspend fun history(symbol: String, bars: Int = 300): List<Candle>? =
-        rawHistory(symbol, bars)?.let { com.abhinavxt.newsforge.core.quote.CorporateActions.adjust(it) }?.takeIf { it.isNotEmpty() }
+    suspend fun history(symbol: String, bars: Int = 300, cut: () -> Unit = {}): List<Candle>? =
+        rawHistory(symbol, bars, cut)?.let { com.abhinavxt.newsforge.core.quote.CorporateActions.adjust(it) }?.takeIf { it.isNotEmpty() }
 
     /** NSE's daily bars as traded, before splits and bonuses are adjusted out. */
-    suspend fun rawHistory(symbol: String, bars: Int = 300): List<Candle>? = withContext(Dispatchers.IO) {
+    suspend fun rawHistory(
+        symbol: String,
+        bars: Int = 300,
+        /** Called when part of what was asked for did not answer, so that what returns is short of it. */
+        cut: () -> Unit = {},
+    ): List<Candle>? = withContext(Dispatchers.IO) {
         val today = Instant.ofEpochMilli(clock()).atZone(MarketClock.ZONE).toLocalDate()
         // Windows on the current route, newest first; one that fails ends the walk, since
         // the next one back would fail the same way. The old route is the last resort.
@@ -85,8 +90,11 @@ class MarketDataRepository(
             else -> (bars / 60 + 1).coerceAtMost(NseHistory.MAX_WINDOWS)
         }
         for (end in NseHistory.windowEnds(today, windows)) {
-            val bytes = get(NseHistory.nextApiUrlFor(symbol, end)) ?: break
-            val page = runCatching { NseJson.rows(bytes) }.getOrNull() ?: break
+            val page = get(NseHistory.nextApiUrlFor(symbol, end))?.let { runCatching { NseJson.rows(it) }.getOrNull() }
+            if (page == null) {
+                cut()
+                break
+            }
             if (page.isEmpty()) break
             rows += page
         }
