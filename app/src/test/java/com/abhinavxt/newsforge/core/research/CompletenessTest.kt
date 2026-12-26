@@ -27,6 +27,13 @@ class CompletenessTest {
     }
 
     @Test
+    fun aSymbolNseHasNoQuoteForIsNotWaitingForOne() {
+        val inputs = StrengthInputs("A", now, insidersRead = true, fundamentals = accounts(2))
+        assertFalse(BuyStrengthScorer.score(inputs).complete)
+        assertTrue(BuyStrengthScorer.score(inputs.copy(noQuote = true)).complete)
+    }
+
+    @Test
     fun anEmptyRatioListMeansNoAccountsAndAnyOtherPageDoesNot() {
         val etf = """<ul id="top-ratios"><li><span class="name">Market Cap</span><span class="number"></span></li></ul>"""
         assertTrue(ScreenerParser.hasNoAccounts(etf))

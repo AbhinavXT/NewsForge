@@ -182,6 +182,8 @@ data class StrengthInputs(
     val bars: List<Candle> = emptyList(),
     val technicals: Technicals? = null,
     val snapshot: SymbolSnapshot? = null,
+    /** NSE answered that it has no quote for this symbol, so none is missing. */
+    val noQuote: Boolean = false,
     val quote: DeskPayload? = null,
     val fundamentals: Fundamentals? = null,
     /** The source answered that there are no accounts, as for an ETF, so none are missing. */
@@ -299,7 +301,7 @@ object BuyStrengthScorer {
             alignment = alignment,
             coverage = coverage,
             pricedAtMillis = i.snapshot?.fetchedAtMillis ?: i.quote?.timestampMillis ?: 0L,
-            complete = i.insidersRead && i.snapshot != null &&
+            complete = i.insidersRead && (i.snapshot != null || i.noQuote) &&
                 (i.noAccounts || i.fundamentals?.let { i.nowMillis - it.fetchedAtMillis <= DAY_MS } == true),
         )
     }

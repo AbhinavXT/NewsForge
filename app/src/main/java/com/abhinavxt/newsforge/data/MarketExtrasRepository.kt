@@ -196,8 +196,10 @@ class MarketExtrasRepository(
             val details = opened.map { filing ->
                 async {
                     gate.withPermit {
-                        val xml = get(filing.xmlUrl!!, nse = false)?.decodeToString()?.takeIf(Insiders::isXbrl)
-                        if (xml == null) unfetched.set(true)
+                        // One the archive says it does not have will not come on a second try either.
+                        var gone = false
+                        val xml = get(filing.xmlUrl!!, nse = false, notFound = { gone = true })?.decodeToString()?.takeIf(Insiders::isXbrl)
+                        if (xml == null && !gone) unfetched.set(true)
                         filing to xml?.let { runCatching { Insiders.disclosure(it, filing) }.getOrNull() }
                     }
                 }
@@ -288,7 +290,7 @@ class MarketExtrasRepository(
 
     private val primer = NsePrimer { fetcher.primeNse() }
 
-    private suspend fun get(url: String, nse: Boolean, accept: String = JSON): ByteArray? {
+    private suspend fun get(url: String, nse: Boolean, accept: String = JSON, notFound: () -> Unit = {}): ByteArray? {
         val result = try {
             if (!nse) fetcher.fetch(url = url, validators = null, accept = accept)
             // Primed once and again only after a refusal: priming before each request trebles the load.
@@ -307,6 +309,7 @@ class MarketExtrasRepository(
             return null
         }
         if (result !is FetchResult.Success) {
+            if ((result as? FetchResult.Failure)?.status == 404) notFound()
             warn("${url.substringBefore('?')}: ${(result as? FetchResult.Failure)?.status ?: result.javaClass.simpleName}")
             return null
         }

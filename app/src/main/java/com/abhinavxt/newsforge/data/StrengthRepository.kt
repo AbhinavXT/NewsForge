@@ -154,6 +154,7 @@ class StrengthRepository(
             bars = bars,
             technicals = technicals,
             snapshot = snapshot,
+            noQuote = snapshot == null && market.hasNoQuote(key),
             quote = quote,
             fundamentals = fundamentals,
             noAccounts = fundamentals == null && research?.hasNoAccounts(key) == true,

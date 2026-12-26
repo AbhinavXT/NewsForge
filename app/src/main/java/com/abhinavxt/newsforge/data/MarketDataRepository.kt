@@ -189,9 +189,18 @@ class MarketDataRepository(
     fun snapshots(): kotlinx.coroutines.flow.StateFlow<Map<String, com.abhinavxt.newsforge.core.quote.SymbolSnapshot>> =
         snapshotState
 
+    /** The day NSE last said it has no quote for a symbol, so it is not asked again until the next. */
+    private val noQuote = java.util.concurrent.ConcurrentHashMap<String, java.time.LocalDate>()
+
+    private fun today() = Instant.ofEpochMilli(clock()).atZone(MarketClock.ZONE).toLocalDate()
+
+    fun hasNoQuote(symbol: String): Boolean = noQuote[symbol.trim().uppercase()] == today()
+
     /** One stock's live quote from NSE's quote page, kept in [snapshots]. */
     suspend fun symbolQuote(symbol: String): com.abhinavxt.newsforge.core.quote.SymbolSnapshot? = withContext(Dispatchers.IO) {
-        val bytes = get(com.abhinavxt.newsforge.core.quote.NseSymbolQuotes.url(symbol)) ?: return@withContext null
+        if (hasNoQuote(symbol)) return@withContext null
+        val bytes = get(com.abhinavxt.newsforge.core.quote.NseSymbolQuotes.url(symbol), notFound = { noQuote[symbol.trim().uppercase()] = today() })
+            ?: return@withContext null
         val snapshot = com.abhinavxt.newsforge.core.quote.NseSymbolQuotes.parse(NseJson.flattenFirst(bytes, "equityResponse"))
             ?.copy(fetchedAtMillis = clock()) ?: return@withContext null
         snapshotState.value = snapshotState.value + (snapshot.symbol to snapshot)
@@ -449,7 +458,7 @@ class MarketDataRepository(
 
     private val primer = NsePrimer { fetcher.primeNse() }
 
-    private suspend fun get(url: String): ByteArray? {
+    private suspend fun get(url: String, notFound: () -> Unit = {}): ByteArray? {
         val result = try {
             primer.fetch {
                 val answer = fetcher.fetch(url = url, validators = null, referer = FeedFetcher.NSE_HOME)
@@ -467,6 +476,7 @@ class MarketDataRepository(
             return null
         }
         if (result !is FetchResult.Success) {
+            if ((result as? FetchResult.Failure)?.status == 404) notFound()
             Log.w(TAG, "${url.substringBefore('?')}: ${(result as? FetchResult.Failure)?.status ?: result.javaClass.simpleName}")
             return null
         }

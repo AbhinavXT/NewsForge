@@ -46,16 +46,20 @@ class InsiderBookTest {
 
     @Test fun aPageInPlaceOfADisclosureLeavesTheReadIncomplete() = runBlocking {
         val filings = """[{"symbol":"HAL","broadcastDateTime":"23-Dec-2026 19:42:57","xmlFileName":"https://x.test/d.xml"}]"""
-        fun read(disclosure: String) = runBlocking {
+        fun read(disclosure: String, status: Int = 200) = runBlocking {
             val client = OkHttpClient.Builder().addInterceptor { chain ->
                 val url = chain.request().url.toString()
                 val body = if ("pit-gg" in url) filings else if (url.endsWith("d.xml")) disclosure else "[]"
-                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).message("OK")
+                    .code(if (url.endsWith("d.xml")) status else 200)
                     .body(body.toResponseBody("application/json".toMediaType())).build()
             }.build()
-            MarketExtrasRepository(FeedFetcher(client)) { 1_798_100_000_000L }.insiderBook(listOf("HAL"))
+            MarketExtrasRepository(FeedFetcher(client), warn = {}) { 1_798_100_000_000L }.insiderBook(listOf("HAL"))
         }
         assertFalse(read("<html>try later</html>").complete)
         assertTrue(read("<xbrli:xbrl></xbrli:xbrl>").complete)
+        // Not found is an answer; a server error is not.
+        assertTrue(read("", status = 404).complete)
+        assertFalse(read("", status = 503).complete)
     }
 }
