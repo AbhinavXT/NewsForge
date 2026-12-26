@@ -907,7 +907,7 @@ internal suspend fun postLiveSetups(container: AppContainer) {
             val live = today.getValue(symbol)
             if (live === daily) continue
             val hits = com.abhinavxt.newsforge.core.scan.ScanEngine.run(symbol, live, rules, newerThanMillis = since, facts = facts[symbol].orEmpty(), gaps = gaps.getValue(symbol))
-                .filter { it.streak == 1 && !com.abhinavxt.newsforge.core.scan.Intraday.rangYesterday(symbol, live, it.rule, facts[symbol].orEmpty(), notified) }
+                .filter { container.scanPreferences.isCurrent(it.rule) && it.streak == 1 && !com.abhinavxt.newsforge.core.scan.Intraday.rangYesterday(symbol, live, it.rule, facts[symbol].orEmpty(), notified) }
             for (hit in hits) {
                 tracked += com.abhinavxt.newsforge.core.scan.SignalTracker.fromHit(hit, day)
                 val key = com.abhinavxt.newsforge.core.scan.Intraday.scanAlertKey(day, symbol, hit.rule.id)
@@ -930,7 +930,7 @@ internal suspend fun postLiveSetups(container: AppContainer) {
 internal fun trackDigestHits(container: AppContainer, hits: List<com.abhinavxt.newsforge.core.scan.ScanHit>, nowMillis: Long) {
     val day = java.time.Instant.ofEpochMilli(nowMillis).atZone(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE).toLocalDate()
     container.tradingPreferences.track(
-        hits.filter { it.fresh }.map { hit ->
+        hits.filter { it.fresh && container.scanPreferences.isCurrent(it.rule) }.map { hit ->
             val barDay = java.time.Instant.ofEpochMilli(hit.barMillis)
                 .atZone(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE).toLocalDate()
             com.abhinavxt.newsforge.core.scan.SignalTracker.fromHit(hit, if (barDay.isAfter(day)) day else barDay)

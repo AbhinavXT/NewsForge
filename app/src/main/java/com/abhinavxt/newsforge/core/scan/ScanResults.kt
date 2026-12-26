@@ -52,7 +52,7 @@ data class ScanResults(
     fun judged(rules: List<ScanRule>): Int {
         val latest = sessionMillis?.let(::day)
         val out = leftOut(rules).mapTo(HashSet()) { it.symbol }
-        if (missingNote(rules) != null) return 0
+        if (missingNote(rules) != null || rules.any { it.unreadable != null }) return 0
         return fresh.count { (symbol, fresh) ->
             symbol !in out && rules.all { rule ->
                 fresh.bars >= rule.minBars &&
@@ -64,9 +64,17 @@ data class ScanResults(
         }
     }
 
-    /** What the screen says above the list about how much was checked, in one note; null for an empty list, which says it itself by [emptyNote]. */
+    /** The line naming the session the results are for; offline, it says they come from what the phone holds. */
+    fun sessionNote(offline: Boolean): String? = sessionMillis?.let {
+        if (offline) "Offline. Results from the data on this phone, for the session of ${date(it)}."
+        else "Results for the session of ${date(it)}."
+    }
+
+    /** What the screen says above the list about how much was checked, in one note. An empty list says what it lacked itself, by [emptyNote]. */
     fun checkedNote(rule: ScanRule): String? {
-        if (rule.id !in ran || hits[rule.id].isNullOrEmpty()) return null
+        if (rule.id !in ran) return null
+        if (universe > 0 && judged(listOf(rule)) >= universe) return if (universe == 1) "Checked the 1 stock." else "Checked all $universe stocks."
+        if (hits[rule.id].isNullOrEmpty()) return null
         // With a file missing some still match on the rest of the rule, so no count would be true.
         missingNote(listOf(rule))?.let { return listOfNotNull(LeftOut.note(leftOut(listOf(rule))), it).joinToString(" ") }
         val checked = judged(listOf(rule))
@@ -81,6 +89,7 @@ data class ScanResults(
     /** What an empty list for [rule] means: nothing passed, or not enough could be looked at. */
     fun emptyNote(rule: ScanRule): String {
         if (rule.id !in ran) return "Reading the bars on the phone…"
+        if (rule.unreadable != null) return UNREADABLE
         val strength = rule.formula?.facts.orEmpty().any { it in STRENGTH_FACTS }
         if (strength && fresh.values.none { it.strength } && fresh.values.any { it.bars > STRENGTH_BARS }) {
             return "The Nifty's prices could not be read, so no stock could be compared with it."
@@ -120,6 +129,8 @@ data class ScanResults(
     companion object {
         /** Bars needed before most scans can judge a name; below this it is "filling in". */
         const val MIN_HISTORY = 60
+
+        const val UNREADABLE = "This scan can't be read, so it matches nothing and never alerts."
 
         /** Same cut-off the digests use, for the same reason. */
         const val FRESH_BAR_MS = 5L * 24 * 60 * 60 * 1000

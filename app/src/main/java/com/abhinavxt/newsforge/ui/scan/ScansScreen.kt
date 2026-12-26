@@ -211,8 +211,8 @@ fun ScansScreen(
                         if (rule.note.isNotEmpty()) Text(rule.note, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = 4.dp))
                         Text(rule.description, style = MaterialTheme.typography.bodySmall, color = Chalk500)
                         if (rule.id in results.ran) {
-                            results.sessionMillis?.let {
-                                Text("Results for the session of ${ScanResults.date(it)}.", style = MaterialTheme.typography.bodySmall, color = Chalk500)
+                            results.sessionNote(state.offline)?.let {
+                                Text(it, style = MaterialTheme.typography.bodySmall, color = Chalk500)
                             }
                             val note = results.checkedNote(rule)
                             if (note != null) {

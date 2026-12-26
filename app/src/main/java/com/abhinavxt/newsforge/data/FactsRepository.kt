@@ -26,7 +26,7 @@ class FactsRepository(
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val lock = Mutex()
-    private var nifty: Pair<Long, Map<LocalDate, Double>> = 0L to emptyMap()
+    @Volatile private var nifty: Pair<Long, Map<LocalDate, Double>> = 0L to emptyMap()
 
     /** The Nifty's daily closes, fetched at most every six hours; the last good ones when NSE does not answer. */
     suspend fun nifty(): Map<LocalDate, Double> = lock.withLock {
@@ -42,18 +42,20 @@ class FactsRepository(
      * [live] is for bars that end in today's forming one: the Nifty's last price is then read too, when it is on the phone.
      * Without [awaitFiles] only delivery files already read are used, and [fill] loads them; with it they are
      * waited for at most [filesMillis]. [soon] as in [DeliveryRepository.sessions].
+     * [heldOnly] asks no server: the Nifty and delivery files are only what is already here.
      */
-    suspend fun of(rules: List<ScanRule>, bars: Map<String, List<Candle>>, gaps: Map<String, EventGaps> = emptyMap(), live: Boolean = false, awaitFiles: Boolean = true, filesMillis: Long = DeliveryRepository.WAIT_MS, soon: Boolean = false): Map<String, Map<Formula.Fact, Double>> {
+    suspend fun of(rules: List<ScanRule>, bars: Map<String, List<Candle>>, gaps: Map<String, EventGaps> = emptyMap(), live: Boolean = false, awaitFiles: Boolean = true, filesMillis: Long = DeliveryRepository.WAIT_MS, soon: Boolean = false, heldOnly: Boolean = false): Map<String, Map<Formula.Fact, Double>> {
         val wanted = wanted(rules)
         val accounts = rules.any { it.needsAccounts }
         val asksDelivery = asks(rules, Formula.Series.DELIVERY)
         val asksBeta = asks(rules, Formula.Series.BETA)
         if (wanted.isEmpty() && !accounts && !asksDelivery && !asksBeta) return emptyMap()
         val ranked = wanted.any { it in STRENGTH }
-        val closes = if (ranked || asksBeta) nifty() else emptyMap()
+        // Not under the lock when only held: a fetch in flight would be waited for.
+        val closes = if (!ranked && !asksBeta) emptyMap() else if (heldOnly) nifty.second else nifty()
         // A close read before its day was final is not that day's close.
         val final = if (asksBeta) closes.filterKeys { MarketClock.isFinalDaily(MarketClock.closeMillis(it), this.nifty.first) } else emptyMap()
-        val files = if (asksDelivery) files(awaitFiles, filesMillis, soon) else NO_FILES
+        val files = if (!asksDelivery) NO_FILES else if (heldOnly) delivery?.held() ?: NO_FILES else files(awaitFiles, filesMillis, soon)
         val sessions = files.days
         val index = if (!ranked) emptyMap() else closes + (if (live) niftyLive() else emptyMap())
         val leads = if (index.isEmpty()) emptyMap() else bars.mapNotNull { (s, b) -> RelativeStrength.of(b, index)?.let { s to it.blend } }.toMap()

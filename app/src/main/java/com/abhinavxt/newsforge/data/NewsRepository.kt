@@ -758,6 +758,9 @@ class NewsRepository(
     suspend fun alreadyNotified(since: Long): Set<String> =
         withContext(ioDispatcher) { notifiedDao.recent(since).toSet() }
 
+    /** Forgets what rang for the scan [ruleId], so that its new conditions are heard. The key is `Intraday.scanAlertKey`'s. */
+    suspend fun forgetScanAlerts(ruleId: String) = withContext(ioDispatcher) { notifiedDao.forget("scanlive:%:$ruleId") }
+
     /** Not cancellable: it records what was just posted, and unrecorded it would ring again. */
     suspend fun markNotified(clusterIds: List<String>) = withContext(NonCancellable + ioDispatcher) {
         val at = clock()

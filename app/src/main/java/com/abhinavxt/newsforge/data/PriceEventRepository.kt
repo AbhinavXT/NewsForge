@@ -102,6 +102,9 @@ class PriceEventRepository(
         }
     }
 
+    /** The list as last saved, without asking NSE. */
+    suspend fun held(): PriceEvents? = withContext(Dispatchers.IO) { usable(held ?: load()) }
+
     /** As [events], or the list already held when that takes longer than [limitMillis]; the request then goes on in [scope], for the next caller. */
     suspend fun eventsWithin(limitMillis: Long, scope: CoroutineScope): PriceEvents? {
         val asked = scope.async { events() }
@@ -109,8 +112,8 @@ class PriceEventRepository(
     }
 
     /** One dated ahead of the clock was read at an unknown time, so it covers no day up to now. */
-    private fun usable(): PriceEvents? =
-        held?.let { if (it.to > Instant.ofEpochMilli(clock()).atZone(IST).toLocalDate()) PriceEvents(it.from, it.from, it.all, it.rows) else it }
+    private fun usable(list: PriceEvents? = held): PriceEvents? =
+        list?.let { if (it.to > Instant.ofEpochMilli(clock()).atZone(IST).toLocalDate()) PriceEvents(it.from, it.from, it.all, it.rows) else it }
 
     /** Null when NSE will not answer or the answer is refused. */
     private suspend fun refresh(last: PriceEvents?, today: LocalDate): PriceEvents? {

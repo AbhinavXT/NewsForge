@@ -117,6 +117,7 @@ object ScanAnswers {
         val newest = results.sessionMillis
         val leftOut = LeftOut.note(results.leftOut(rules))
         val hits = passing(rules, results)
+        if (rules.any { it.unreadable != null }) return DeskAnswer("$label: ${ScanResults.UNREADABLE}")
         // An "or" can pass a stock that could not be judged on every part.
         val judged = maxOf(results.judged(rules), hits.size)
         if (judged == 0) {

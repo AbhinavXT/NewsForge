@@ -175,6 +175,9 @@ class AppContainer(context: Context) {
     suspend fun priceEventsNow(): com.abhinavxt.newsforge.data.PriceEvents? =
         priceEventRepository.eventsWithin(com.abhinavxt.newsforge.core.sync.TickBudget.PRICE_EVENTS_MS, appScope)
 
+    /** Whether the phone has no network at all. */
+    val offline: kotlinx.coroutines.flow.Flow<Boolean> by lazy { com.abhinavxt.newsforge.data.offline(appContext) }
+
     /** Who owns more than 1% of each company. Not backed up: it can be read again. */
     val shareholderRepository: com.abhinavxt.newsforge.data.ShareholderRepository by lazy {
         com.abhinavxt.newsforge.data.ShareholderRepository(nseFilings, java.io.File(appContext.noBackupFilesDir, "holders"))

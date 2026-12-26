@@ -28,14 +28,8 @@ class ScanRunner(
     }
 
     /** Accounts come from pages already on the phone; none is fetched here. Delivery files are only with [awaitFiles]. */
-    suspend fun evaluate(symbols: Set<String>, bars: Map<String, List<Candle>>, rules: List<ScanRule>, awaitFiles: Boolean = false): ScanResults {
-        val now = clock()
-        val priced = if (rules.none { it.accountsOnly }) emptyMap() else facts?.pagePrices(symbols - bars.keys).orEmpty()
-        val gaps = gaps(bars)
-        val known = facts?.of(rules, bars + priced, gaps, awaitFiles = awaitFiles, soon = awaitFiles).orEmpty()
-        val context = coroutineContext
-        return ScanResults.of(symbols, bars, priced, rules, known, now, gaps) { context.ensureActive() }
-    }
+    suspend fun evaluate(symbols: Set<String>, bars: Map<String, List<Candle>>, rules: List<ScanRule>, awaitFiles: Boolean = false): ScanResults =
+        evaluateScans(symbols, bars, rules, facts, events, clock(), awaitFiles)
 
     /** Reads the list of ex-dates once for all of [bars]. */
     suspend fun gaps(bars: Map<String, List<Candle>>): Map<String, EventGaps> = EventGaps.all(bars, events()?.let { it::between })
@@ -44,4 +38,22 @@ class ScanRunner(
         val symbols = universe()
         evaluate(symbols, candles.dailySeries(symbols).first(), rules, awaitFiles = true)
     }
+}
+
+/** [ScanRunner.evaluate] without its stores. With [heldOnly] no server is asked, and [events] must ask none either. */
+suspend fun evaluateScans(
+    symbols: Set<String>,
+    bars: Map<String, List<Candle>>,
+    rules: List<ScanRule>,
+    facts: FactsRepository?,
+    events: suspend () -> PriceEvents?,
+    now: Long,
+    awaitFiles: Boolean = false,
+    heldOnly: Boolean = false,
+): ScanResults {
+    val priced = if (rules.none { it.accountsOnly }) emptyMap() else facts?.pagePrices(symbols - bars.keys).orEmpty()
+    val gaps = EventGaps.all(bars, events()?.let { it::between })
+    val known = facts?.of(rules, bars + priced, gaps, awaitFiles = awaitFiles, soon = awaitFiles, heldOnly = heldOnly).orEmpty()
+    val context = coroutineContext
+    return ScanResults.of(symbols, bars, priced, rules, known, now, gaps) { context.ensureActive() }
 }

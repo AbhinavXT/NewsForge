@@ -24,7 +24,13 @@ data class ScanRule(
     val bias: ScanSide = ScanSide.NEUTRAL,
     /** A ready-made screen in plain words. */
     val note: String = "",
+    /** A saved formula this build cannot parse, kept so the scan is not lost; such a scan matches nothing. */
+    val unreadable: String? = null,
 ) {
+    /** Whether [other] matches what this does: name, "sort by" and "top" aside. */
+    fun sameConditions(other: ScanRule): Boolean = steps.toSet() == other.steps.toSet() && side == other.side &&
+        formula?.root == other.formula?.root && unreadable == other.unreadable
+
     /** Needs the company's accounts, which the phone fetches one at a time. */
     val needsAccounts: Boolean get() = formula?.facts.orEmpty().any(::fromAccounts) || formula?.readsPage == true
 
@@ -60,13 +66,12 @@ data class ScanRule(
 
     val minBars: Int get() = maxOf(steps.maxOfOrNull { it.minBars } ?: 1, formula?.let { Formula.minBars(it.root) } ?: 1)
 
-    val isEmpty: Boolean get() = steps.isEmpty() && formula == null
+    val isEmpty: Boolean get() = steps.isEmpty() && formula == null && unreadable == null
 
     val description: String
         get() {
             val pipe = if (isPipe) steps.joinToString(" → ") { it.label } else steps.firstOrNull()?.blurb.orEmpty()
-            if (formula == null) return pipe
-            val typed = Formula.format(formula)
+            val typed = unreadable?.let { "Can't be read: $it" } ?: formula?.let(Formula::format) ?: return pipe
             return if (steps.isEmpty()) typed else "$pipe → $typed"
         }
 
@@ -230,7 +235,7 @@ object ScanEngine {
 
     /** Null when a part that decides it is unknown. */
     private fun judge(rule: ScanRule, input: ScanInput, i: Int): Boolean? {
-        if (rule.isEmpty || i < 0 || i >= input.size) return false
+        if (rule.isEmpty || rule.unreadable != null || i < 0 || i >= input.size) return false
         if (i < rule.minBars - 1) return false
         var unknown = false
         for (step in rule.steps) if (input.crosses(i - step.compares, i)) unknown = true else if (!step.at(input, i)) return false
@@ -240,6 +245,7 @@ object ScanEngine {
 
     /** Each part of [rule] on the newest bar, so a reader can see what kept a stock off the list. */
     fun explain(rule: ScanRule, input: ScanInput): List<Formula.Reading> {
+        if (rule.unreadable != null) return emptyList()
         val i = input.size - 1
         return rule.steps.map { Formula.Reading(it.label, if (i < it.minBars - 1 || input.crosses(i - it.compares, i)) null else it.at(input, i), it.blurb) } +
             rule.formula?.let { Formula.explain(it, input, i) }.orEmpty()
@@ -402,16 +408,16 @@ object ScanEngine {
             val id = parts[0].trim().takeIf { it.startsWith(ScanRule.CUSTOM_PREFIX) } ?: return@mapNotNull null
             val name = parts[1].trim().takeIf { it.isNotEmpty() } ?: return@mapNotNull null
             val steps = parts[2].split(',').mapNotNull { Scan.parse(it.trim()) }.distinct()
-            val formula = parts.getOrNull(3)?.takeIf { it.isNotBlank() }
-                ?.let { (Formula.parse(it) as? Formula.Parsed.Ok)?.query }
+            val text = parts.getOrNull(3)?.takeIf { it.isNotBlank() }
+            val formula = text?.let { (Formula.parse(it) as? Formula.Parsed.Ok)?.query }
             val bias = ScanSide.entries.firstOrNull { it.name == parts.getOrNull(4)?.trim() } ?: ScanSide.NEUTRAL
-            val rule = ScanRule(id, name, steps, custom = true, formula = formula, bias = bias)
+            val rule = ScanRule(id, name, steps, custom = true, formula = formula, bias = bias, unreadable = text.takeIf { formula == null })
             if (rule.isEmpty) null else rule
         }.toList()
 
     fun encodeCustom(rules: List<ScanRule>): String =
         rules.filter { it.custom }.joinToString("\n") { rule ->
             "${rule.id}|${rule.name.replace('|', '/').replace('\n', ' ').trim()}|${rule.steps.joinToString(",") { it.name }}" +
-                "|${rule.formula?.let(Formula::format).orEmpty()}|${rule.bias.name}"
+                "|${rule.unreadable ?: rule.formula?.let(Formula::format).orEmpty()}|${rule.bias.name}"
         }
 }

@@ -1,0 +1,126 @@
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+
+package com.abhinavxt.newsforge.ui.scan
+
+import com.abhinavxt.newsforge.core.quote.Candle
+import com.abhinavxt.newsforge.core.scan.LeftOut
+import com.abhinavxt.newsforge.core.scan.ScanResults
+import com.abhinavxt.newsforge.core.scan.ScanRule
+import com.abhinavxt.newsforge.data.FactsRepository
+import com.abhinavxt.newsforge.data.PriceEvents
+import com.abhinavxt.newsforge.data.evaluateScans
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.transformLatest
+
+/** The stocks scanned and the daily bars the phone has for them. */
+data class HeldStocks(val symbols: Set<String>, val bars: Map<String, List<Candle>>)
+
+/** How many stocks an unsaved rule would match now. */
+sealed interface PreviewCount {
+    /** What to show; empty when nothing is being edited. */
+    val line: String
+
+    data object None : PreviewCount {
+        override val line = ""
+    }
+
+    data object Counting : PreviewCount {
+        override val line = "Counting…"
+    }
+
+    data class Counted(val matches: Int, val checked: Int, val stocks: Int, val missing: String?) : PreviewCount {
+        override val line get() = listOfNotNull("$matches match", "$checked of $stocks checked", missing).joinToString(" · ")
+    }
+
+    /** Nothing could be counted, which is not the same as no match. */
+    data class NotAvailable(val why: String? = null) : PreviewCount {
+        override val line get() = listOfNotNull("Count not available", why).joinToString(" · ")
+    }
+}
+
+/**
+ * Counts the matches of the latest rule given to [ask], over what the phone holds: no server is asked.
+ * [heldEvents] and [stocks] must ask none either.
+ */
+class ScanPreview(
+    scope: CoroutineScope,
+    private val facts: FactsRepository?,
+    private val heldEvents: suspend () -> PriceEvents?,
+    private val stocks: suspend () -> HeldStocks,
+    private val clock: () -> Long = System::currentTimeMillis,
+    dispatcher: CoroutineDispatcher = Dispatchers.Default,
+) {
+    private val asked = MutableStateFlow<ScanRule?>(null)
+
+    val count: StateFlow<PreviewCount> = asked
+        .transformLatest { rule ->
+            if (rule == null) return@transformLatest emit(PreviewCount.None)
+            emit(PreviewCount.Counting)
+            delay(QUIET_MS)
+            emit(
+                try {
+                    count(rule)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    PreviewCount.NotAvailable()
+                },
+            )
+        }
+        .flowOn(dispatcher)
+        .stateIn(scope, SharingStarted.Eagerly, PreviewCount.None)
+
+    fun ask(rule: ScanRule?) {
+        asked.value = rule
+    }
+
+    private suspend fun count(rule: ScanRule): PreviewCount {
+        if (rule.unreadable != null || rule.isEmpty) return PreviewCount.NotAvailable()
+        val held = stocks()
+        if (held.symbols.isEmpty()) return PreviewCount.NotAvailable("no stocks to check")
+        // "sort by" and "top" order and cut the list; they do not say what matches.
+        val whole = rule.copy(formula = rule.formula?.copy(sort = null, top = null))
+        val results = evaluateScans(held.symbols, held.bars, listOf(whole), facts, heldEvents, clock(), heldOnly = true)
+        val matches = results.hits[whole.id].orEmpty().size
+        // An "or" can pass a stock that could not be judged on every part.
+        val checked = maxOf(results.judged(listOf(whole)), matches)
+        val missing = missing(whole, results, checked)
+        return if (checked == 0) PreviewCount.NotAvailable(missing) else PreviewCount.Counted(matches, checked, results.universe, missing)
+    }
+
+    private fun missing(rule: ScanRule, results: ScanResults, checked: Int): String? {
+        val notes = ArrayList<String>()
+        LeftOut.note(results.leftOut(listOf(rule)))?.let(notes::add)
+        results.missingNote(listOf(rule))?.let(notes::add)
+        if (checked >= results.universe) return notes.joinToString(" ").ifEmpty { null }
+        val fresh = results.fresh.values
+        if (rule.formula?.facts.orEmpty().any { it in ScanResults.STRENGTH_FACTS } && fresh.none { it.strength }) {
+            notes += "The Nifty's prices are not on the phone."
+        }
+        val noAccounts = when {
+            !rule.needsAccounts -> 0
+            rule.accountsOnly -> results.universe - fresh.count { it.accounts }
+            else -> fresh.count { !it.accounts }
+        }
+        if (noAccounts > 0) notes += "Accounts for $noAccounts not on the phone."
+        val noPrices = results.universe - fresh.size
+        if (!rule.accountsOnly && noPrices > 0) notes += "Recent prices for $noPrices not on the phone."
+        val short = fresh.count { it.bars < rule.minBars }
+        if (short > 0) notes += "Too little history for $short."
+        return notes.joinToString(" ").ifEmpty { null }
+    }
+
+    private companion object {
+        /** How long the rule must stay as it is before it is counted. */
+        const val QUIET_MS = 400L
+    }
+}

@@ -1,6 +1,7 @@
 package com.abhinavxt.newsforge.data
 
 import android.content.Context
+import android.content.SharedPreferences
 import com.abhinavxt.newsforge.core.scan.ScanEngine
 import com.abhinavxt.newsforge.core.scan.ScanRule
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,9 +42,9 @@ data class ScanSettings(
 )
 
 /** Scan settings, on SharedPreferences, behind a [StateFlow] for the screen and the worker. */
-class ScanPreferences(context: Context) {
+class ScanPreferences(private val prefs: SharedPreferences) {
 
-    private val prefs = context.applicationContext.getSharedPreferences("scans", Context.MODE_PRIVATE)
+    constructor(context: Context) : this(context.applicationContext.getSharedPreferences("scans", Context.MODE_PRIVATE))
 
     private val state = MutableStateFlow(read())
 
@@ -63,8 +64,44 @@ class ScanPreferences(context: Context) {
 
     fun removeCustom(id: String) = update { it.copy(custom = it.custom.filterNot { r -> r.id == id }) }
 
-    /** A fresh id for a reader's pipe. */
-    fun nextCustomId(): String = "${ScanRule.CUSTOM_PREFIX}${System.currentTimeMillis()}"
+    /**
+     * Puts [rule] where the saved scan with its id is.
+     *
+     * @return whether what it matches changed; null when there is no such scan.
+     */
+    @Synchronized
+    fun replaceCustom(rule: ScanRule): Boolean? {
+        val old = state.value.custom.firstOrNull { it.id == rule.id } ?: return null
+        update { it.copy(custom = it.custom.map { r -> if (r.id == rule.id) rule else r }) }
+        return !old.sameConditions(rule)
+    }
+
+    /** A blank name is ignored. */
+    fun renameCustom(id: String, name: String) {
+        val clean = name.trim().take(MAX_NAME)
+        if (clean.isNotEmpty()) update { it.copy(custom = it.custom.map { r -> if (r.id == id) r.copy(name = clean) else r }) }
+    }
+
+    /** Adds a copy of the saved scan [id] under a new id; null when there is no such scan. */
+    @Synchronized
+    fun duplicateCustom(id: String): ScanRule? {
+        val source = state.value.custom.firstOrNull { it.id == id } ?: return null
+        val copy = source.copy(id = nextCustomId(), name = "Copy of ${source.name}".take(MAX_NAME))
+        addCustom(copy)
+        return copy
+    }
+
+    /** Whether [rule] still matches what it did when it was read: a run can outlast an edit. */
+    fun isCurrent(rule: ScanRule): Boolean = !rule.custom || state.value.custom.any { it.id == rule.id && it.sameConditions(rule) }
+
+    private var lastId = 0L
+
+    /** A fresh id for a reader's pipe, also when two are asked for in one millisecond. */
+    @Synchronized
+    fun nextCustomId(): String {
+        lastId = maxOf(System.currentTimeMillis(), lastId + 1)
+        return "${ScanRule.CUSTOM_PREFIX}$lastId"
+    }
 
     var lastMorningDay: Long
         get() = prefs.getLong(KEY_MORNING_DAY, -1L)
@@ -93,6 +130,8 @@ class ScanPreferences(context: Context) {
             .apply()
     }
 
+    /** One at a time, so that of two writes neither is lost. */
+    @Synchronized
     private fun update(change: (ScanSettings) -> ScanSettings) {
         val next = change(state.value)
         state.value = next
@@ -116,17 +155,19 @@ class ScanPreferences(context: Context) {
         digestRules = prefs.getStringSet(KEY_DIGEST_RULES, emptySet()).orEmpty(),
     )
 
-    private companion object {
-        const val KEY_UNIVERSE = "universe"
-        const val KEY_CUSTOM = "custom"
-        const val KEY_MORNING = "morning_digest"
-        const val KEY_CLOSE = "close_digest"
-        const val KEY_PAPER = "paper_trade"
-        const val KEY_DIGEST_RULES = "digest_rules"
-        const val KEY_MORNING_DAY = "last_morning_day"
-        const val KEY_BARS_DAY = "last_bars_day"
-        const val KEY_CLOSE_DAY = "last_close_day"
-        const val KEY_MEMBERS = "members:"
-        const val KEY_MEMBERS_AT = "members_at:"
+    companion object {
+        const val MAX_NAME = 40
+
+        private const val KEY_UNIVERSE = "universe"
+        private const val KEY_CUSTOM = "custom"
+        private const val KEY_MORNING = "morning_digest"
+        private const val KEY_CLOSE = "close_digest"
+        private const val KEY_PAPER = "paper_trade"
+        private const val KEY_DIGEST_RULES = "digest_rules"
+        private const val KEY_MORNING_DAY = "last_morning_day"
+        private const val KEY_BARS_DAY = "last_bars_day"
+        private const val KEY_CLOSE_DAY = "last_close_day"
+        private const val KEY_MEMBERS = "members:"
+        private const val KEY_MEMBERS_AT = "members_at:"
     }
 }
