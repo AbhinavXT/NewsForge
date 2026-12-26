@@ -43,6 +43,13 @@ data class ScanRule(
     /** Reads company lines, delivery, beta or cagr, so no count of sessions running can be claimed. */
     val noStreak: Boolean get() = formula?.todayOnly == true
 
+    /** Every condition reads only figures that are the same on every bar, so it never newly holds during a session. */
+    val neverRings: Boolean get() = steps.isEmpty() && formula?.conditions.orEmpty().isNotEmpty() &&
+        formula!!.conditionOperands.all {
+            it is Formula.Operand.Const || it is Formula.Operand.Line || it is Formula.Operand.Known && fromAccounts(it.fact) ||
+                it is Formula.Operand.Of && it.series in Formula.TODAY_ONLY
+        }
+
     /** A typed condition on prices speaks of the latest session, so an older last bar is not judged by it. */
     val wantsLatest: Boolean get() = formula != null && !needsAccounts
 

@@ -225,6 +225,9 @@ fun ScansScreen(
                                 )
                             }
                         }
+                        if (rule.neverRings) {
+                            Text("No alerts during the session: company and delivery figures do not change in the day.", style = MaterialTheme.typography.bodySmall, color = Chalk500)
+                        }
                         val checked = if (rule.accountsOnly) results.withAccounts else minOf(results.withAccounts, results.withHistory)
                         if (rule.needsAccounts && results.loaded && checked < results.universe) {
                             Text(

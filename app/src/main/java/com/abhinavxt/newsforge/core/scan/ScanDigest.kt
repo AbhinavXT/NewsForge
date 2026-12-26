@@ -42,7 +42,11 @@ object ScanDigest {
             .map { (symbol, own) ->
                 val ordered = own.sortedWith(compareBy<ScanHit>({ !it.fresh }, { !it.rule.isPipe }, { it.rule.name }))
                 val names = ordered.take(2).joinToString(", ") { hit ->
-                    if (hit.fresh) "${hit.rule.name} (new)" else "${hit.rule.name} (day ${hit.streak})"
+                    when {
+                        hit.rule.noStreak -> hit.rule.name
+                        hit.fresh -> "${hit.rule.name} (new)"
+                        else -> "${hit.rule.name} (day ${hit.streak})"
+                    }
                 }
                 val extra = if (own.size > 2) " +${own.size - 2}" else ""
                 val doubt = if (own.any { it.bonusUnchecked }) " · ${EventGaps.UNCHECKED}" else ""

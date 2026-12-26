@@ -24,7 +24,18 @@ class StockData(
     val published: Set<LocalDate> = emptySet(),
     /** Index closes by date. */
     val nifty: Map<LocalDate, Double> = emptyMap(),
-)
+    /** Days without a delivery file that were not sessions. */
+    val closed: Set<LocalDate> = emptySet(),
+    /** The delivery files have not finished loading a first time. */
+    val loading: Boolean = true,
+) {
+    /** Why delivery over [n] sessions is unknown for every stock, or null. */
+    fun deliveryGap(n: Int): String? = when {
+        PriceMeasures.complete(published, n, closed) -> null
+        loading -> "Delivery figures are still loading."
+        else -> "NSE's delivery files are incomplete or could not be read."
+    }
+}
 
 /** A company's facts today, with the lead over the Nifty as it stood on earlier bars, and by bar the first and last one that lead compares. */
 class DatedFacts(
@@ -57,10 +68,12 @@ class ScanInput(
 
     private fun day(millis: Long): LocalDate = Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate()
 
+    private val days: List<LocalDate> by lazy { RelativeStrength.days(candles.map { it.openTimeMillis }) }
+
     /** Volatility as it stood on bar [i]; today's unfinished bar reads the one before. */
     fun volatility(i: Int, n: Int): Double? {
         val end = if (i == size - 1 && unfinished) i - 1 else i
-        return if (end < n) null else PriceMeasures.volatility(candles.subList(maxOf(0, end - 2 * n), end + 1), n, breakDates)
+        return PriceMeasures.volatility(candles, days, end, n, breakDates)
     }
 
     fun beta(n: Int): Double? {
@@ -68,7 +81,7 @@ class ScanInput(
         return PriceMeasures.beta(if (unfinished) candles.dropLast(1) else candles, nifty, n, breakDates)
     }
 
-    fun delivery(n: Int): Delivery? = data?.let { PriceMeasures.delivery(it.delivery, it.published, candles, n) }
+    fun delivery(n: Int): Delivery? = data?.let { PriceMeasures.delivery(it.delivery, it.published, candles, n, it.closed) }
 
     fun cagr(years: Int): Double? = data?.page?.priceCagr?.get(if (years == 1) "1 Year" else "$years Years")
 
@@ -98,10 +111,16 @@ class ScanInput(
     /** The period a figure is of, for a reader asking why; null for values that are the bar's own. */
     fun asOf(o: Formula.Operand): String? = when {
         o is Formula.Operand.Line -> figures(o.line, o.quarterly)?.let { f ->
-            f.newest?.let { (if (stale(f)) "too old, accounts end " else "accounts to ") + PERIOD.format(it) }
+            f.newest?.let {
+                when {
+                    stale(f) -> "too old, accounts end " + PERIOD.format(it)
+                    o.function == LineFunction.AGO -> "accounts for " + PERIOD.format(it.minusMonths(o.n * if (o.quarterly) 3L else 12L))
+                    else -> "accounts to " + PERIOD.format(it)
+                }
+            }
         }
         o is Formula.Operand.Of && o.series == Formula.Series.DELIVERY ->
-            if (data?.published.isNullOrEmpty()) "delivery figures are still loading" else delivery(o.period!!)?.let { "delivery to ${DAY.format(it.upTo)}" }
+            delivery(o.period!!)?.let { "delivery to ${DAY.format(it.upTo)}" } ?: data?.deliveryGap(o.period)?.removeSuffix(".")
         else -> null
     }
 

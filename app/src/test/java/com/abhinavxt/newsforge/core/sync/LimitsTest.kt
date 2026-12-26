@@ -10,7 +10,7 @@ class LimitsTest {
 
     @Test
     fun theLimitsInsideATickFitInIt() = with(TickBudget) {
-        assertTrue(LIVE_QUOTES_MS + ALERT_CONTEXT_MS + ALERT_BARS_MS + BOARD_MS + FOLLOWED_BARS_MS < TICK_MS)
+        assertTrue(LIVE_QUOTES_MS + ALERT_CONTEXT_MS + ALERT_BARS_MS + BOARD_MS + FOLLOWED_BARS_MS + DELIVERY_MS < TICK_MS)
     }
 
     @Test

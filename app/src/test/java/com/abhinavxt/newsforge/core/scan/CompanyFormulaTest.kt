@@ -196,4 +196,66 @@ class CompanyFormulaTest {
         val accounts = ScanRule("a", "A", emptyList(), formula = query("sales > 1 and cagr(3) > 0"))
         assertTrue(accounts.needsAccounts && accounts.accountsOnly)
     }
+
+    @Test
+    fun `one missing delivery file leaves stocks unchecked, not unmatched`() {
+        val rule = ScanRule("q", "Q", emptyList(), formula = query("delivery(5) > 50"))
+        val published = dates.takeLast(22).toSet() - dates[dates.lastIndex - 2]
+        val facts = DatedFacts(emptyMap(), emptyMap(), data = StockData(delivery = published.map { DeliveryDay(it, 1.0, 40.0, 1.0, 1.0) }, published = published))
+        val results = ScanResults.of(setOf("X"), mapOf("X" to bars), emptyMap(), listOf(rule), mapOf("X" to facts), later)
+        assertEquals(0, results.judged(listOf(rule)))
+        assertTrue(results.emptyNote(rule), results.emptyNote(rule).startsWith("No match among the 0 of 1 stocks checked."))
+        // A gap further back than the rule looks does not matter to it.
+        val short = ScanRule("s", "S", emptyList(), formula = query("delivery(2) > 50"))
+        assertEquals(1, results.judged(listOf(short)))
+    }
+
+    @Test
+    fun `a digest claims no age for a rule that has none`() {
+        val rule = ScanRule("g", "Growers", emptyList(), formula = query("growth(sales, 10) > 5"))
+        val hit = ScanEngine.run("TCS", bars, listOf(rule), facts = facts()).single()
+        assertEquals(listOf("TCS · Growers"), ScanDigest.lines(listOf(hit)))
+        assertEquals(listOf("TCS · Growers"), ScanDigest.lines(listOf(hit.copy(streak = 1))))
+    }
+
+    @Test
+    fun `why shows the year the figure is of`() {
+        fun period(text: String) = Formula.explain(query("$text > 0"), input(), bars.lastIndex).single().values
+        assertTrue(period("ago(roce, 3)"), period("ago(roce, 3)").contains("accounts for Mar 2023"))
+        assertTrue(period("ago(quarterly(profit), 2)"), period("ago(quarterly(profit), 2)").contains("accounts for Mar 2026"))
+        assertTrue(period("sales"), period("sales").contains("accounts to Mar 2026"))
+    }
+
+    @Test
+    fun `volatility over a universe is quick`() {
+        val rule = ScanRule("v", "V", emptyList(), formula = query("volatility(160) > 0"))
+        val years = generateSequence(LocalDate.of(2026, 12, 24)) { it.minusDays(1) }
+            .filter(MarketClock::isTradingDay).take(750).toList().reversed().mapIndexed { i, d -> close(d, 100.0 + i % 7) }
+        val start = System.nanoTime()
+        repeat(240) { ScanEngine.run("S$it", years, listOf(rule)) }
+        val millis = (System.nanoTime() - start) / 1_000_000
+        println("volatility(160), 240 stocks: $millis ms")
+        assertTrue("$millis ms", millis < 500)
+    }
+
+    @Test
+    fun `scans of company and delivery values alone never ring`() {
+        fun rings(text: String) = !ScanRule("r", "R", emptyList(), formula = query(text)).neverRings
+        for (text in listOf("growth(sales, 10) > 5", "roe > 15 and delivery(5) > 50 sort by rs", "cagr(3) > 0 and beta(240) < 1")) assertFalse(text, rings(text))
+        for (text in listOf("delivery(5) > 50 and close > sma(200)", "rs > 75", "volatility(20) < 30", "streak(change > 0) > 2")) assertTrue(text, rings(text))
+    }
+
+    @Test
+    fun `an incomplete file is named once loading has ended`() {
+        val rule = ScanRule("q", "Q", emptyList(), formula = query("delivery(5) > 50"))
+        fun over(loading: Boolean, closed: Set<LocalDate> = emptySet()): ScanResults {
+            val published = dates.takeLast(22).toSet() - dates[dates.lastIndex - 2]
+            val data = StockData(delivery = published.map { DeliveryDay(it, 1.0, 60.0, 1.0, 1.0) }, published = published, closed = closed, loading = loading)
+            return ScanResults.of(setOf("X"), mapOf("X" to bars), emptyMap(), listOf(rule), mapOf("X" to DatedFacts(emptyMap(), emptyMap(), data = data)), later)
+        }
+        assertEquals("Delivery figures are still loading.", over(true).missingNote(listOf(rule)))
+        assertEquals("NSE's delivery files are incomplete or could not be read.", over(false).missingNote(listOf(rule)))
+        // A day found to be a holiday is not a gap.
+        assertEquals(1, over(false, setOf(dates[dates.lastIndex - 2])).judged(listOf(rule)))
+    }
 }

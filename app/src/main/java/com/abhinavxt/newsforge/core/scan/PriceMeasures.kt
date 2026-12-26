@@ -28,11 +28,12 @@ object PriceMeasures {
      *
      * @param days this stock's rows from the published files.
      * @param published the dates a file was read for.
+     * @param closed days with no file that turned out not to be sessions, a holiday the app's list lacks.
      */
-    fun delivery(days: List<DeliveryDay>, published: Set<LocalDate>, bars: List<Candle>, n: Int): Delivery? {
+    fun delivery(days: List<DeliveryDay>, published: Set<LocalDate>, bars: List<Candle>, n: Int, closed: Set<LocalDate> = emptySet()): Delivery? {
         val upTo = published.maxOrNull() ?: return null
         if (n < 1 || n > published.size) return null
-        val window = generateSequence(upTo) { it.minusDays(1) }.filter(MarketClock::isTradingDay).take(n).toList()
+        val window = window(upTo, n, closed)
         val rows = days.associateBy { it.day }
         val volumes = RelativeStrength.closes(bars.map { it.openTimeMillis to it.volume })
         val first = volumes.keys.minOrNull()
@@ -51,6 +52,13 @@ object PriceMeasures {
         return if (percents.size * 2 < n) null else Delivery(percents.average(), window.first())
     }
 
+    /** Whether there is a file for each of the [n] sessions ending at the newest of [published]. */
+    fun complete(published: Set<LocalDate>, n: Int, closed: Set<LocalDate> = emptySet()): Boolean =
+        published.maxOrNull()?.let { upTo -> n <= published.size && window(upTo, n, closed).all(published::contains) } == true
+
+    private fun window(upTo: LocalDate, n: Int, closed: Set<LocalDate>) =
+        generateSequence(upTo) { it.minusDays(1) }.filter { MarketClock.isTradingDay(it) && it !in closed }.take(n).toList()
+
     /** One day's traded value in crore rupees: (high + low + close) / 3 × volume / 10^7. No volume or a price not above zero is unknown. */
     fun turnover(bar: Candle): Double? = (bar.typicalPrice * bar.volume / 1e7)
         .takeIf { minOf(bar.high, bar.low, bar.close) > 0 && it.isFinite() && it > 0 }
@@ -62,12 +70,26 @@ object PriceMeasures {
      *
      * @param breaks ex-dates still showing in the bars; one inside the window makes it unknown.
      */
-    fun volatility(bars: List<Candle>, n: Int, breaks: Set<LocalDate> = emptySet()): Double? {
-        if (n < 2 || bars.size <= n) return null
-        val closes = closes(bars).entries.sortedBy { it.key }.takeLast(n + 1)
+    fun volatility(bars: List<Candle>, n: Int, breaks: Set<LocalDate> = emptySet()): Double? =
+        volatility(bars, RelativeStrength.days(bars.map { it.openTimeMillis }), bars.lastIndex, n, breaks)
+
+    /** [volatility] as it stood on bar [end], with each bar's date already worked out. */
+    fun volatility(bars: List<Candle>, days: List<LocalDate>, end: Int, n: Int, breaks: Set<LocalDate> = emptySet()): Double? {
+        if (n < 2 || end < n) return null
+        // Newest first; a date's last bar is its close.
+        val closes = ArrayList<Double>(n + 1)
+        var i = end
+        var first = end
+        while (i >= 0 && closes.size <= n) {
+            if (i == end || days[i] != days[i + 1]) {
+                closes += bars[i].close
+                first = i
+            }
+            i--
+        }
         if (closes.size <= n) return null
-        val moves = changes(closes.map { it.value }) ?: return null
-        if (broken(breaks, closes.first().key, closes.last().key)) return null
+        val moves = changes(closes.asReversed()) ?: return null
+        if (broken(breaks, days[first], days[end])) return null
         return (StrengthBacktest.stdev(moves) * sqrt(YEAR) * 100).takeIf { it.isFinite() }
     }
 

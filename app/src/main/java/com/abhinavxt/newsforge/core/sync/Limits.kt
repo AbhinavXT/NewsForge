@@ -18,6 +18,8 @@ object TickBudget {
     const val PRICE_EVENTS_MS = 5_000L
     const val BOARD_MS = 90_000L
     const val FOLLOWED_BARS_MS = 30_000L
+    /** For delivery files still arriving; they go on loading after it. */
+    const val DELIVERY_MS = 20_000L
 
     /** After the tick, outside its lock. */
     const val WARM_UP_MS = 60_000L

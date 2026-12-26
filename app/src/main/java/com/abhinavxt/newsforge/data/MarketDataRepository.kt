@@ -33,6 +33,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.Instant
 
+/** What asking for one day's file gave. */
+sealed interface DayFile {
+    class Csv(val text: String) : DayFile
+    /** The server says there is no such file. */
+    data object Absent : DayFile
+    /** A refusal, a timeout or any other error, which says nothing about the day. */
+    data object Failed : DayFile
+}
+
 /**
  * The exchange's other public data: index membership, daily history and option chains.
  *
@@ -304,9 +313,15 @@ class MarketDataRepository(
         )
     }
 
-    /** NSE's file of every share's prices, volume and delivery on [day]; null when there is none. */
-    suspend fun dailyPrices(day: java.time.LocalDate): String? =
-        getArchive("$ARCHIVES/products/content/sec_bhavdata_full_${day.format(java.time.format.DateTimeFormatter.ofPattern("ddMMyyyy"))}.csv")
+    /** NSE's file of every share's prices, volume and delivery on [day]; null when it did not come. */
+    suspend fun dailyPrices(day: java.time.LocalDate): String? = (dailyFile(day) as? DayFile.Csv)?.text
+
+    /** [dailyPrices], telling a file that does not exist from one that could not be had. */
+    suspend fun dailyFile(day: java.time.LocalDate): DayFile {
+        var absent = false
+        val text = getArchive("$ARCHIVES/products/content/sec_bhavdata_full_${day.format(DDMMYYYY)}.csv") { absent = true }
+        return text?.let { DayFile.Csv(it) } ?: if (absent) DayFile.Absent else DayFile.Failed
+    }
 
     /** The newest full bhavcopy, walking back from today over at most a week of days. */
     private suspend fun latestDelivery(): Pair<Map<String, Double>, String>? {
@@ -444,14 +459,14 @@ class MarketDataRepository(
     }
 
     /** A plain file from NSE's archive host, which needs no session. */
-    private suspend fun getArchive(url: String): String? {
-        val bytes = getArchiveBytes(url) ?: return null
+    private suspend fun getArchive(url: String, notFound: () -> Unit = {}): String? {
+        val bytes = getArchiveBytes(url, notFound) ?: return null
         val text = bytes.decodeToString()
         // A missing file comes back as an HTML page with a 200 often enough to check.
         return text.takeUnless { it.trimStart().startsWith("<") }
     }
 
-    private suspend fun getArchiveBytes(url: String): ByteArray? {
+    private suspend fun getArchiveBytes(url: String, notFound: () -> Unit = {}): ByteArray? {
         val result = try {
             fetcher.fetch(url = url, validators = null)
         } catch (e: CancellationException) {
@@ -460,7 +475,10 @@ class MarketDataRepository(
             Log.w(TAG, "archive fetch failed: $url", e)
             return null
         }
-        if (result !is FetchResult.Success) return null
+        if (result !is FetchResult.Success) {
+            if ((result as? FetchResult.Failure)?.status == 404) notFound()
+            return null
+        }
         return result.bytes
     }
 

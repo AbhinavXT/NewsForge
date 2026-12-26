@@ -166,6 +166,8 @@ object Formula {
 
         /** Every value the formula reads, those inside maths, avg(), bars_since() and streak() included. */
         val operands: List<Operand> get() = (conditions.flatMap { listOf(it.left, it.right) } + listOfNotNull(sort)).flatMap(::inside)
+        /** [operands] without what "sort by" reads. */
+        val conditionOperands: List<Operand> get() = conditions.flatMap { listOf(it.left, it.right) }.flatMap(::inside)
         val facts: Set<Fact> get() = operands.filterIsInstance<Operand.Known>().map { it.fact }.toSet()
 
         /** Whether it reads the accounts, delivery, beta or cagr: known for today only, with no past. */
@@ -206,7 +208,7 @@ object Formula {
     private val CAGR_YEARS = setOf(1, 3, 5, 10)
 
     /** Series with a figure for today and none for earlier bars. */
-    private val TODAY_ONLY = setOf(Series.DELIVERY, Series.BETA, Series.CAGR)
+    internal val TODAY_ONLY = setOf(Series.DELIVERY, Series.BETA, Series.CAGR)
 
     private fun todayOnly(o: Operand): Boolean = o is Operand.Line || o is Operand.Of && o.series in TODAY_ONLY
 
@@ -702,6 +704,13 @@ object Formula {
         }
     }
 
+    /** A series worked out only on the bars asked about: a scan reads the newest and a streak's worth, not years. */
+    private fun asAsked(n: Int, f: (Int) -> Double?): List<Double?> = object : AbstractList<Double?>() {
+        private val known = HashMap<Int, Double?>()
+        override val size = n
+        override fun get(index: Int) = known.getOrPut(index) { f(index) }
+    }
+
     /** Computes one series over the whole history; [ScanInput] caches it. */
     internal fun compute(series: Series, period: Int?, s: ScanInput): List<Double?> {
         val c = s.candles
@@ -774,7 +783,7 @@ object Formula {
             }
             Series.FROM_SMA -> Studies.sma(s.closes, p).mapIndexed { i, a -> if (a == null || a <= 0) null else (c[i].close - a) / a * 100 }
             Series.TURNOVER -> c.map(PriceMeasures::turnover)
-            Series.VOLATILITY -> each { i -> s.volatility(i, p) }
+            Series.VOLATILITY -> asAsked(n) { s.volatility(it, p) }
             // Today's figure on every bar, as a company fact is.
             Series.DELIVERY -> s.delivery(p)?.percent.let { v -> each { v } }
             Series.BETA -> s.beta(p).let { v -> each { v } }

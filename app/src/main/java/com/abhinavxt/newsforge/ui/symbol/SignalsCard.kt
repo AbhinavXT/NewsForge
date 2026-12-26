@@ -52,11 +52,9 @@ fun SignalsCard(signals: SymbolSignals, modifier: Modifier = Modifier) {
                             ScanSide.NEUTRAL -> ""
                         }
                         Pill(arrow + hit.rule.name, color)
-                        Text(
-                            (if (hit.fresh) "new" else "day ${hit.streak}") + if (hit.bonusUnchecked) " · ${EventGaps.UNCHECKED}" else "",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Chalk500,
-                        )
+                        val age = if (hit.rule.noStreak) null else if (hit.fresh) "new" else "day ${hit.streak}"
+                        val note = listOfNotNull(age, EventGaps.UNCHECKED.takeIf { hit.bonusUnchecked }).joinToString(" · ")
+                        if (note.isNotEmpty()) Text(note, style = MaterialTheme.typography.labelSmall, color = Chalk500)
                         signals.records[hit.rule.id]?.let { record ->
                             Text(
                                 "· here before: ${record.signals}×, " +

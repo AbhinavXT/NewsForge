@@ -24,13 +24,21 @@ data class ScanResults(
     val ran: Set<String> = emptySet(),
     /** Names a bonus, split or the like kept from being judged, by rule id. */
     val leftOut: Map<String, List<LeftOut>> = emptyMap(),
-    /** Values no stock can have yet: delivery while its files load, beta without the Nifty. */
-    val missing: Set<Formula.Series> = emptySet(),
+    /** What the delivery and beta figures were worked out from; null when no rule asked for company data. */
+    val data: StockData? = null,
 ) {
     /** Why [rules] cannot be judged in full, or null. */
-    fun missingNote(rules: List<ScanRule>): String? = missing.filter { series -> rules.any { it.formula?.uses(series) == true } }
-        .joinToString(" ") { if (it == Formula.Series.DELIVERY) "Delivery figures are still loading." else "The Nifty's prices could not be read, so no beta is known." }
-        .ifEmpty { null }
+    fun missingNote(rules: List<ScanRule>): String? {
+        val data = data ?: return null
+        val queries = rules.mapNotNull { it.formula }
+        // A longer window holds every shorter one, so the longest asked for decides.
+        val sessions = queries.flatMap { it.operands }.filterIsInstance<Formula.Operand.Of>()
+            .filter { it.series == Formula.Series.DELIVERY }.maxOfOrNull { it.period ?: 1 }
+        return listOfNotNull(
+            sessions?.let(data::deliveryGap),
+            "The Nifty's prices could not be read, so no beta is known.".takeIf { data.nifty.isEmpty() && queries.any { it.uses(Formula.Series.BETA) } },
+        ).joinToString(" ").ifEmpty { null }
+    }
 
     /**
      * The session the results are for: the latest that at least half the names have reached. One that
@@ -42,9 +50,9 @@ data class ScanResults(
     fun judged(rules: List<ScanRule>): Int {
         val latest = sessionMillis?.let(::day)
         val out = leftOut(rules).mapTo(HashSet()) { it.symbol }
+        if (missingNote(rules) != null) return 0
         return fresh.count { (symbol, fresh) ->
             symbol !in out && rules.all { rule ->
-                missingNote(listOf(rule)) == null &&
                 fresh.bars >= rule.minBars &&
                     (symbol !in paged || rule.accountsOnly) &&
                     (!rule.needsAccounts || fresh.accounts) &&
@@ -103,13 +111,7 @@ data class ScanResults(
 
         fun date(millis: Long): String = DATE.format(Instant.ofEpochMilli(millis))
 
-        fun missing(known: Map<String, Map<Formula.Fact, Double>>): Set<Formula.Series> {
-            val data = known.values.firstNotNullOfOrNull { (it as? DatedFacts)?.data } ?: return emptySet()
-            return setOfNotNull(
-                Formula.Series.DELIVERY.takeIf { data.published.isEmpty() },
-                Formula.Series.BETA.takeIf { data.nifty.isEmpty() },
-            )
-        }
+        fun data(known: Map<String, Map<Formula.Fact, Double>>): StockData? = known.values.firstNotNullOfOrNull { (it as? DatedFacts)?.data }
 
         private fun day(millis: Long) = Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate()
 
@@ -163,7 +165,7 @@ data class ScanResults(
                 paged = priced.keys,
                 ran = rules.map { it.id }.toSet(),
                 leftOut = leftOut,
-                missing = missing(known),
+                data = data(known),
             )
         }
     }

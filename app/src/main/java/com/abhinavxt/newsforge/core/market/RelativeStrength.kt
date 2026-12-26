@@ -66,5 +66,7 @@ object RelativeStrength {
         if (leads.size == 1) 50.0 else (leads.values.count { it < v } + (leads.values.count { it == v } - 1) / 2.0) / (leads.size - 1) * 100
     }
 
+    fun days(millis: List<Long>): List<LocalDate> = millis.map(::day)
+
     private fun day(millis: Long) = Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate()
 }

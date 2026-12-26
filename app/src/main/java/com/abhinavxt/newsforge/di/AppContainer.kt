@@ -127,7 +127,7 @@ class AppContainer(context: Context) {
         com.abhinavxt.newsforge.data.StrategyRepository(appContext, marketDataRepository, candleRepository, broker = { symbol, days -> kiteRepository.history(symbol, com.abhinavxt.newsforge.core.quote.CandleInterval.DAY, days) })
     }
     val deliveryRepository: com.abhinavxt.newsforge.data.DeliveryRepository by lazy {
-        com.abhinavxt.newsforge.data.DeliveryRepository(marketDataRepository, appContext.cacheDir)
+        com.abhinavxt.newsforge.data.DeliveryRepository(marketDataRepository::dailyFile, appContext.cacheDir, appScope)
     }
     val fundHoldingsRepository: com.abhinavxt.newsforge.data.FundHoldingsRepository by lazy { com.abhinavxt.newsforge.data.FundHoldingsRepository(appContext) }
 

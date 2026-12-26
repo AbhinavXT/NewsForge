@@ -1,6 +1,8 @@
 package com.abhinavxt.newsforge.core.assist
 
 import com.abhinavxt.newsforge.core.quote.Candle
+import com.abhinavxt.newsforge.core.rank.MarketClock
+import com.abhinavxt.newsforge.core.research.Technicals
 import com.abhinavxt.newsforge.core.scan.EventGaps
 import com.abhinavxt.newsforge.core.scan.Formula
 import com.abhinavxt.newsforge.core.scan.LeftOut
@@ -63,8 +65,29 @@ object AskContext {
             } }
         }
         val out = ran.mapNotNull { (symbol, own) -> gaps[symbol]?.let { ScanEngine.leftOut(symbol, own, rules, newerThanMillis, facts[symbol].orEmpty(), it).values.firstOrNull() } }
-        return lines + listOfNotNull(LeftOut.note(out), ScanResults(missing = ScanResults.missing(facts)).missingNote(rules))
+        return lines + listOfNotNull(LeftOut.note(out), ScanResults(data = ScanResults.data(facts)).missingNote(rules))
     }
+
+    /**
+     * [t] without the returns and the 52-week high that a bonus or the like moved the price inside, as the
+     * scans leave them out, and a line naming the event. [gaps] are those of [bars] with the live price in.
+     */
+    fun guarded(t: Technicals, bars: List<Candle>, gaps: EventGaps): Pair<Technicals, String?> {
+        // A return over n sessions starts n bars back; the year's high is read off the last 250.
+        fun spans(index: Set<Int>, back: Int) = index.filter { it >= bars.size - back }
+        val hidden = Technicals.PERIODS.filter { (label, n) -> label in t.returns && spans(gaps.known.keys, n).isNotEmpty() }.map { it.first }
+        val high = t.yearHigh != null && spans(gaps.known.keys, YEAR_BARS - 1).isNotEmpty()
+        val names = hidden.map { "$it return" } + listOfNotNull("52-week high".takeIf { high })
+        val events = spans(gaps.known.keys, YEAR_BARS - 1).sorted().map { gaps.known.getValue(it) }.distinct()
+        val note = listOfNotNull(
+            "Left out: ${names.joinToString()}, because of the ${events.joinToString(" and the ") { "${EventGaps.word(it)} on ${ScanResults.date(it.exDate.atStartOfDay(MarketClock.ZONE).toInstant().toEpochMilli())}" }}."
+                .takeIf { names.isNotEmpty() },
+            "A fall in the past year was ${EventGaps.UNCHECKED}.".takeIf { spans(gaps.doubtful, YEAR_BARS - 1).isNotEmpty() },
+        ).joinToString(" ").ifEmpty { null }
+        return t.copy(returns = t.returns - hidden.toSet(), yearHigh = t.yearHigh.takeUnless { high }) to note
+    }
+
+    private const val YEAR_BARS = 250
 
     fun render(s: Snapshot): String = buildString {
         append("# NewsForge snapshot, ").append(STAMP.format(Instant.ofEpochMilli(s.nowMillis).atZone(IST))).append(" IST\n")
