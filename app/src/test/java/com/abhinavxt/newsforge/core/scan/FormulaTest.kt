@@ -511,10 +511,10 @@ class FormulaTest {
     @Test
     fun mathsThatCannotBeReadSaysWhy() {
         for ((text, message) in listOf(
-            "close + > 5" to "“close +” needs a value on both sides of +",
-            "close > 5 -" to "“5 -” needs a value on both sides of -",
-            "close > * 5" to "“* 5” needs a value on both sides of *",
-            "close / > 5" to "“close /” needs a value on both sides of /",
+            "close + > 5" to "something is missing after + in “close +”",
+            "close > 5 -" to "something is missing after - in “5 -”",
+            "close > * 5" to "something is missing before * in “* 5”",
+            "close / > 5" to "something is missing after / in “close /”",
             "close + + 2 > 5" to "“+ 2” needs a value on both sides of +",
             "close > -" to "“-” needs a value after it",
             "(close + 1 > 5" to "A bracket is missing its pair",
@@ -529,7 +529,8 @@ class FormulaTest {
             "weekly(high - low) > 0" to "weekly() can't hold maths or avg()",
             "monthly(avg(close, 2)) > 0" to "monthly() can't hold maths or avg()",
             "avg(high - low, 5) > 0" to "avg() takes one price value",
-            "avg(pe, 5) > 0" to "avg() needs a daily price value",
+            "avg(pe, 5) > 0" to "pe is known for today only, so avg() cannot average it; average a price value, like avg(close, 20), or a yearly figure from the accounts, like avg(roce, 5)",
+            "close +" to "something is missing after + in “close +”",
             "avg(weekly(close), 5) > 0" to "avg() needs a daily price value",
             "avg(close) > 0" to "avg() needs a daily price value",
             "avg(close, 251) > 0" to "avg() needs a daily price value",

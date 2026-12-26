@@ -8,39 +8,40 @@ import kotlin.math.pow
  * A line of a company's accounts that a scan can name. [rows] are the page's labels for it,
  * the first one present being read; a bank's page says "Revenue" and "Borrowing".
  */
-enum class CompanyLine(val word: String, val unit: Unit, vararg val rows: String) {
-    SALES("sales", Unit.AMOUNT, "Sales", "Revenue"),
+enum class CompanyLine(val word: String, val label: String, val group: ValueGroup, val unit: ScanUnit, val help: String, vararg val rows: String) {
+    SALES("sales", "Sales", ValueGroup.ACCOUNTS, ScanUnit.CRORE, "Sales, or a bank's revenue", "Sales", "Revenue"),
     // A lender's "Financing Profit" is after interest, so it is not passed off as operating profit.
-    OPERATING_PROFIT("opprofit", Unit.AMOUNT, "Operating Profit"),
-    OTHER_INCOME("otherincome", Unit.AMOUNT, "Other Income"),
-    INTEREST("interest", Unit.AMOUNT, "Interest"),
-    DEPRECIATION("depreciation", Unit.AMOUNT, "Depreciation"),
-    PBT("pbt", Unit.AMOUNT, "Profit before tax"),
-    PROFIT("profit", Unit.AMOUNT, "Net Profit"),
-    EPS("eps", Unit.AMOUNT, "EPS in Rs"),
-    DEBT("debt", Unit.AMOUNT, "Borrowings", "Borrowing"),
+    OPERATING_PROFIT("opprofit", "Operating profit", ValueGroup.ACCOUNTS, ScanUnit.CRORE, "Operating profit; none for banks", "Operating Profit"),
+    OTHER_INCOME("otherincome", "Other income", ValueGroup.ACCOUNTS, ScanUnit.CRORE, "Other income", "Other Income"),
+    INTEREST("interest", "Interest paid", ValueGroup.ACCOUNTS, ScanUnit.CRORE, "Interest paid", "Interest"),
+    DEPRECIATION("depreciation", "Depreciation", ValueGroup.ACCOUNTS, ScanUnit.CRORE, "Depreciation", "Depreciation"),
+    PBT("pbt", "Profit before tax", ValueGroup.ACCOUNTS, ScanUnit.CRORE, "Profit before tax", "Profit before tax"),
+    PROFIT("profit", "Net profit", ValueGroup.ACCOUNTS, ScanUnit.CRORE, "Net profit", "Net Profit"),
+    EPS("eps", "Earnings per share", ValueGroup.ACCOUNTS, ScanUnit.RUPEES, "Earnings a share, ₹", "EPS in Rs"),
+    DEBT("debt", "Debt", ValueGroup.CASH, ScanUnit.CRORE, "Borrowings", "Borrowings", "Borrowing"),
     /** Two rows added together. */
-    NET_WORTH("networth", Unit.AMOUNT, "Equity Capital", "Reserves"),
-    ASSETS("assets", Unit.AMOUNT, "Total Assets"),
-    FIXED_ASSETS("fixedassets", Unit.AMOUNT, "Fixed Assets"),
-    CWIP("cwip", Unit.AMOUNT, "CWIP"),
-    INVESTMENTS("investments", Unit.AMOUNT, "Investments"),
-    WORKING_DAYS("workingdays", Unit.DAYS, "Working Capital Days"),
-    ROCE("roce", Unit.PERCENT, "ROCE %"),
+    NET_WORTH("networth", "Net worth", ValueGroup.ACCOUNTS, ScanUnit.CRORE, "Share capital and reserves", "Equity Capital", "Reserves"),
+    ASSETS("assets", "Total assets", ValueGroup.ACCOUNTS, ScanUnit.CRORE, "Total assets", "Total Assets"),
+    FIXED_ASSETS("fixedassets", "Fixed assets", ValueGroup.ACCOUNTS, ScanUnit.CRORE, "Fixed assets", "Fixed Assets"),
+    CWIP("cwip", "Capital work in progress", ValueGroup.ACCOUNTS, ScanUnit.CRORE, "Capital work in progress", "CWIP"),
+    INVESTMENTS("investments", "Investments", ValueGroup.ACCOUNTS, ScanUnit.CRORE, "Investments", "Investments"),
+    WORKING_DAYS("workingdays", "Working capital days", ValueGroup.CASH, ScanUnit.DAYS, "Working capital days", "Working Capital Days"),
+    ROCE("roce", "ROCE", ValueGroup.GROWTH, ScanUnit.PERCENT, "Return on capital employed, %", "ROCE %"),
     /** Only as the page's own 3, 5 and 10 year averages. */
-    ROE("roe", Unit.PERCENT),
-    OPM("opm", Unit.PERCENT, "OPM %"),
-    OCF("ocf", Unit.AMOUNT, "Cash from Operating Activity"),
-    FCF("fcf", Unit.AMOUNT, "Free Cash Flow"),
-    PAYOUT("payout", Unit.PERCENT, "Dividend Payout %"),
-    DEBTOR_DAYS("debtordays", Unit.DAYS, "Debtor Days"),
-    CASH_CYCLE("cashcycle", Unit.DAYS, "Cash Conversion Cycle"),
-    PROMOTER("promoter", Unit.PERCENT, "Promoters"),
-    FII("fii", Unit.PERCENT, "FIIs"),
-    DII("dii", Unit.PERCENT, "DIIs"),
+    ROE("roe", "ROE", ValueGroup.GROWTH, ScanUnit.PERCENT, "Return on equity, %"),
+    OPM("opm", "Operating margin", ValueGroup.GROWTH, ScanUnit.PERCENT, "Operating margin, %", "OPM %"),
+    OCF("ocf", "Cash from operations", ValueGroup.CASH, ScanUnit.CRORE, "Cash from operations, ₹ crore", "Cash from Operating Activity"),
+    FCF("fcf", "Free cash flow", ValueGroup.CASH, ScanUnit.CRORE, "Free cash flow, ₹ crore", "Free Cash Flow"),
+    PAYOUT("payout", "Dividend payout", ValueGroup.CASH, ScanUnit.PERCENT, "Share of profit paid as dividends, %", "Dividend Payout %"),
+    DEBTOR_DAYS("debtordays", "Debtor days", ValueGroup.CASH, ScanUnit.DAYS, "Days customers take to pay", "Debtor Days"),
+    CASH_CYCLE("cashcycle", "Cash cycle", ValueGroup.CASH, ScanUnit.DAYS, "Days from paying suppliers to being paid", "Cash Conversion Cycle"),
+    PROMOTER("promoter", "Promoter holding", ValueGroup.HOLDING, ScanUnit.PERCENT, "Promoters' holding, %", "Promoters"),
+    FII("fii", "FII holding", ValueGroup.HOLDING, ScanUnit.PERCENT, "Foreign institutions' holding, %", "FIIs"),
+    DII("dii", "DII holding", ValueGroup.HOLDING, ScanUnit.PERCENT, "Indian institutions' holding, %", "DIIs"),
     ;
 
-    enum class Unit { AMOUNT, PERCENT, DAYS }
+    /** Money, which alone can be said to grow. */
+    val isAmount: Boolean get() = unit == ScanUnit.CRORE || unit == ScanUnit.RUPEES
 
     /** False for a use that makes no sense, whatever the page holds. */
     fun allows(quarterly: Boolean, function: LineFunction, n: Int = 0): Boolean = when {
@@ -50,7 +51,7 @@ enum class CompanyLine(val word: String, val unit: Unit, vararg val rows: String
         else -> when (function) {
             LineFunction.VALUE -> true
             LineFunction.AGO -> n >= 0
-            LineFunction.GROWTH -> n >= 1 && unit == Unit.AMOUNT
+            LineFunction.GROWTH -> n >= 1 && isAmount
             LineFunction.AVERAGE, LineFunction.MEDIAN -> n >= 1
         }
     }
