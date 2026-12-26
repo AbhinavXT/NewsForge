@@ -80,7 +80,7 @@ object Formula {
         DELIVERY("delivery", "Delivery share", ValueGroup.PRICE, ScanUnit.PERCENT, "Mean share of traded shares taken home over n sessions, %: delivery(5) > 50", 20),
         VOLATILITY("volatility", "Volatility", ValueGroup.MARKET, ScanUnit.PERCENT, "Yearly volatility from n daily changes, %: volatility(240) < 30", 240),
         BETA("beta", "Beta", ValueGroup.MARKET, ScanUnit.TIMES, "Moves against the Nifty's over n sessions: beta(240) < 1", 240),
-        CAGR("cagr", "Price growth a year", ValueGroup.GROWTH, ScanUnit.PERCENT, "Price growth a year over 1, 3, 5 or 10 years, %, Screener's rounded figure: cagr(5) > 15", 3),
+        CAGR("cagr", "Price growth a year", ValueGroup.GROWTH, ScanUnit.PERCENT, "Price growth a year over 1, 3, 5 or 10 years, %, Screener.in's rounded figure: cagr(5) > 15", 3),
         ;
 
         companion object {
@@ -833,7 +833,7 @@ object Formula {
             word(CompanyLine.WORKING_DAYS, "workingdays < 60"),
         ),
         "Over full years; also roce, opm, ocf, fcf, payout, debtordays, cashcycle" to listOf(
-            Word("growth(x, n)", "Compounded growth a year, %, of an amount. Worked out from reported yearly figures, so growth(profit, 3) can differ from Screener's profitgrowth", "growth(sales, 10) > 10"),
+            Word("growth(x, n)", "Compounded growth a year, %, of an amount. Worked out from reported yearly figures, so growth(profit, 3) can differ from Screener.in's profitgrowth", "growth(sales, 10) > 10"),
             Word("avg(x, n)", "Mean of n years; avg(roe, 3), 5 or 10 are the page's own", "avg(roce, 7) > 20"),
             Word("median(x, n)", "Middle of n years", "median(roce, 10) > 15"),
             Word("ago(x, n)", "The figure n years earlier", "debt < ago(debt, 3)"),

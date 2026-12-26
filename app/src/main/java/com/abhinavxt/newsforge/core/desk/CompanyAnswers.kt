@@ -36,14 +36,14 @@ object CompanyAnswers {
     fun day(millis: Long): String = day(Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate())
 
     private fun lender(f: Fundamentals) = "Financing Profit" in f.statements
-    private fun read(f: Fundamentals) = "Screener page read ${day(f.fetchedAtMillis)}."
+    private fun read(f: Fundamentals) = "Screener.in page read ${day(f.fetchedAtMillis)}."
     private fun num(v: Double) = String.format(Locale.US, "%.1f", v)
     private fun crore(v: Double) = (if (v < 0) "−₹" else "₹") + String.format(Locale.US, "%,.0f cr", kotlin.math.abs(v))
     private fun change(v: Double?) = v?.let { " (${String.format(Locale.US, "%+.1f%%", it)} on a year ago)" }.orEmpty()
     private fun more(lines: List<String>, limit: Int = LIST) =
         if (lines.size <= limit) lines else lines.take(limit) + "and ${lines.size - limit} more"
 
-    fun screenerSilent(symbol: String) = "Screener did not answer for $symbol, and no earlier page is kept."
+    fun screenerSilent(symbol: String) = "Screener.in did not answer for $symbol, and no earlier page is kept."
 
     fun valuation(symbol: String, f: Fundamentals, v: Valuation?, q: BusinessQuality?): String {
         if (v == null) return "These accounts are not enough for a fair value."
@@ -102,7 +102,7 @@ object CompanyAnswers {
         val date = next?.let { "Next results: ${day(it)}." } ?: "No results date is known for $symbol."
         if (f == null) return "${screenerSilent(symbol)}\n$date"
         val now = ResultReadings.lines(f.quarters).lastOrNull()?.takeIf { it.quarter.sales != null || it.quarter.netProfit != null }
-            ?: return "No quarterly figures for $symbol on Screener.\n$date"
+            ?: return "No quarterly figures for $symbol on Screener.in.\n$date"
         return listOfNotNull(
             "$symbol, quarter to ${now.quarter.period}: ${ResultReadings.of(f.quarters)?.text ?: "no year-ago comparison"}.",
             now.quarter.sales?.let { "${if (lender(f)) "Revenue" else "Sales"} ${crore(it)}${change(now.salesYoY)}" },
@@ -151,7 +151,7 @@ object CompanyAnswers {
             return when {
                 // Three years with a profit are what a range needs.
                 (f.pe ?: 0.0) <= 0 || years.isEmpty() || years.size >= 3 && years.count { it > 0 } < 3 ->
-                    "No P/E history for $symbol: it has made losses, or its earnings are not on Screener's page."
+                    "No P/E history for $symbol: it has made losses, or its earnings are not on Screener.in's page."
                 !priced -> "No past prices for $symbol came back from Zerodha or NSE, and none are kept on the phone."
                 else -> "Not enough history to compare $symbol's P/E with its past."
             }

@@ -66,4 +66,16 @@ class DeskPayloadTest {
         assertFalse(payload.isStale(now + 60_000))
         assertTrue(payload.isStale(now + 20 * 60_000))
     }
+
+    @Test
+    fun theLastSessionsQuoteIsNotStaleWhileTheMarketIsClosed() {
+        fun at(text: String) = java.time.ZonedDateTime.parse("$text+05:30[Asia/Kolkata]").toInstant().toEpochMilli()
+        val friday = DeskPayload("BEL", DeskPayload.KIND_QUOTE, at("2026-09-11T15:29:00"), ltp = 1.0)
+        assertTrue(friday.isLastClose(at("2026-09-13T12:00:00")))
+        assertTrue(friday.isLastClose(at("2026-09-14T08:00:00")))
+        assertFalse(friday.isLastClose(at("2026-09-14T11:00:00")))
+        assertFalse(friday.isLastClose(at("2026-09-15T08:00:00")))
+        // Left over from mid-session: there was more trading after it.
+        assertFalse(friday.copy(timestampMillis = at("2026-09-11T11:00:00")).isLastClose(at("2026-09-13T12:00:00")))
+    }
 }
