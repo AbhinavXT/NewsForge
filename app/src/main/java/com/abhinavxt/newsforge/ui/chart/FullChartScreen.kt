@@ -93,6 +93,7 @@ fun FullChartScreen(symbol: String, model: SymbolViewModel, settings: ChartPrefe
     val studies by settings.studies.collectAsStateWithLifecycle()
     val alerts by model.priceAlerts.collectAsStateWithLifecycle()
     val favourites by settings.favourites.collectAsStateWithLifecycle()
+    val listed by model.priceEvents.collectAsStateWithLifecycle()
     val intraday = frame.source.isIntraday
     val bars = remember(stored, frame, quote) {
         val last = quote?.ltp
@@ -195,6 +196,7 @@ fun FullChartScreen(symbol: String, model: SymbolViewModel, settings: ChartPrefe
                     yearHigh = chart.yearRange?.high,
                     yearLow = chart.yearRange?.low,
                     events = events,
+                    notes = priceNotes(listed, symbol, bars, frame),
                     full = FullChart(
                         type, drawings, selected, pending, marks,
                         onMove = { moved ->
