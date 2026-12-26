@@ -102,6 +102,17 @@ class DeliveryRepositoryTest {
         assertEquals(22, files.days.size)
     }
 
+    @Test fun `one bad load beside an unlisted holiday does not hold up the next`() = runBlocking {
+        answer = { if (it == holiday || it < LocalDate.of(2025, 12, 11)) DayFile.Absent else file() }
+        val repository = repository()
+        // Every absent day has its turn, the ones further back too.
+        repeat(6) { repository.sessions(); now += 3_600_000 }
+        answer = { if (it == holiday) DayFile.Absent else file() }
+        val files = repository.sessions()
+        assertEquals(setOf(holiday), files.closed)
+        assertEquals(22, files.days.size)
+    }
+
     @Test fun `callers share one load, and one giving up does not stop it`(): Unit = runBlocking {
         val gate = CompletableDeferred<Unit>()
         val slow = LocalDate.of(2026, 1, 6)

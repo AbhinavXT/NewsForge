@@ -67,12 +67,14 @@ data class ScanResults(
     /** What the screen says above the list about how much was checked, in one note; null for an empty list, which says it itself by [emptyNote]. */
     fun checkedNote(rule: ScanRule): String? {
         if (rule.id !in ran || hits[rule.id].isNullOrEmpty()) return null
-        if (!rule.needsAccounts) return judged(listOf(rule)).takeIf { it < universe }?.let { "Checked $it of $universe stocks. ${unchecked(rule)}" }
-        val checked = if (rule.accountsOnly) withAccounts else minOf(withAccounts, withHistory)
+        // With a file missing some still match on the rest of the rule, so no count would be true.
+        missingNote(listOf(rule))?.let { return listOfNotNull(LeftOut.note(leftOut(listOf(rule))), it).joinToString(" ") }
+        val checked = judged(listOf(rule))
+        if (!rule.needsAccounts) return checked.takeIf { it < universe }?.let { "Checked $it of $universe stocks. ${unchecked(rule)}" }
         val soFar = "Checked $checked of $universe companies so far. " +
             if (rule.accountsOnly) "Accounts arrive one every couple of seconds while this page is open."
             else "This one also needs price history, which arrives for a few names at a time."
-        return listOfNotNull(LeftOut.note(leftOut(listOf(rule))), missingNote(listOf(rule)) ?: soFar.takeIf { checked < universe })
+        return listOfNotNull(LeftOut.note(leftOut(listOf(rule))), soFar.takeIf { checked + leftOut(listOf(rule)).size < universe })
             .joinToString(" ").ifEmpty { null }
     }
 

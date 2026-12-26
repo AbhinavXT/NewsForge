@@ -310,6 +310,13 @@ class CompanyFormulaTest {
             val empty = notes(none, if (company) names else nine, if (company) nine else names, delivery = true, index = true)
             assertTrue(empty, empty.startsWith("No match among the 9 of 10 stocks checked."))
         }
+        // Accounts for seven and history for another seven leave four with both.
+        val both = notes("roe > 15 and close > 0", names.take(7), names.drop(3), delivery = true, index = true)
+        assertTrue(both, both.startsWith("Checked 4 of 10 companies"))
+        assertEquals(
+            "NSE's delivery files are incomplete or could not be read.",
+            notes("close > 0 or delivery(5) > 50", names, names, delivery = false, index = true),
+        )
         val file = "No match among the 0 of 10 stocks checked. NSE's delivery files are incomplete or could not be read."
         assertEquals(file, notes("delivery(5) > 50", names, names, delivery = false, index = true))
         assertEquals(file, notes("roe > 15 and delivery(5) > 50", names, nine, delivery = false, index = true))

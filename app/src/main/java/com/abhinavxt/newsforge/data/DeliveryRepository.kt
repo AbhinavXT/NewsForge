@@ -91,7 +91,8 @@ class DeliveryRepository(
         fun wanted() = weekdays.filter { it !in closed }.take(DeliveryHistory.SESSIONS + 2)
         val remembered = remembered()
         synchronized(this) { closed = remembered + closed }
-        absent.retainAll(weekdays.toSet())
+        // Not of days an earlier load reached back to in vain: they would count against NSE for ever.
+        absent.retainAll(wanted().toSet())
         waits.keys.retainAll(weekdays.toSet())
         val asked = HashSet<LocalDate>()
         val left = AtomicInteger(MAX_REQUESTS)
