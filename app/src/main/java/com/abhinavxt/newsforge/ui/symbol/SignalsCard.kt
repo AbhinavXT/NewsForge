@@ -13,6 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.abhinavxt.newsforge.core.scan.EventGaps
 import com.abhinavxt.newsforge.core.scan.ScanSide
 import com.abhinavxt.newsforge.core.scan.SymbolSignals
 import com.abhinavxt.newsforge.core.rank.MarketClock
@@ -52,7 +53,7 @@ fun SignalsCard(signals: SymbolSignals, modifier: Modifier = Modifier) {
                         }
                         Pill(arrow + hit.rule.name, color)
                         Text(
-                            if (hit.fresh) "new" else "day ${hit.streak}",
+                            (if (hit.fresh) "new" else "day ${hit.streak}") + if (hit.bonusUnchecked) " · ${EventGaps.UNCHECKED}" else "",
                             style = MaterialTheme.typography.labelSmall,
                             color = Chalk500,
                         )

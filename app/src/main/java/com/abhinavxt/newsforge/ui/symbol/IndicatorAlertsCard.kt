@@ -47,6 +47,8 @@ import com.abhinavxt.newsforge.core.scan.IndicatorAlerts
 import com.abhinavxt.newsforge.core.ta.Timeframe
 import com.abhinavxt.newsforge.data.CandleRepository
 import com.abhinavxt.newsforge.data.IndicatorAlertRepository
+import com.abhinavxt.newsforge.core.scan.EventLookup
+import com.abhinavxt.newsforge.data.PriceEvents
 import com.abhinavxt.newsforge.data.indicatorHolds
 import com.abhinavxt.newsforge.data.newIndicatorAlert
 import com.abhinavxt.newsforge.ui.components.GroupDivider
@@ -58,11 +60,14 @@ import com.abhinavxt.newsforge.ui.theme.Chalk500
 import com.abhinavxt.newsforge.ui.theme.EyebrowStyle
 import com.abhinavxt.newsforge.ui.theme.NumStyle
 import com.abhinavxt.newsforge.ui.util.RelativeTime
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -83,8 +88,11 @@ class IndicatorAlertsViewModel(
     private val candles: CandleRepository,
     private val symbol: String,
     quote: Flow<DeskPayload?> = flowOf(null),
+    events: suspend () -> PriceEvents? = { null },
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
+    /** The market's ex-dates, so that a bonus does not pass for a fall that already holds. */
+    private val listed: Deferred<EventLookup?> = viewModelScope.async { runCatching { events() }.getOrNull()?.let { it::between } }
     private val bars = MutableStateFlow<List<Candle>>(emptyList())
 
     private val fiveMinute: StateFlow<List<Candle>> =
@@ -101,9 +109,13 @@ class IndicatorAlertsViewModel(
     private val minute: StateFlow<List<Candle>> = candles.series(symbol, CandleInterval.MINUTE)
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    val state: StateFlow<IndicatorAlertsState> = combine(repo.alertsFor(symbol), live, fiveMinute, minute, bars) { alerts, series, five, one, daily ->
+    val state: StateFlow<IndicatorAlertsState> = combine(
+        repo.alertsFor(symbol), live, fiveMinute, minute,
+        // The list of ex-dates can be slow, and the rest is shown without it.
+        combine(bars, flow { emit(null); emit(listed.await()) }, ::Pair),
+    ) { alerts, series, five, one, (daily, known) ->
         IndicatorAlertsState(
-            rows = alerts.map { IndicatorAlertRow(it, indicatorHolds(it.formula, it.frame, series, five, one, clock())) },
+            rows = alerts.map { IndicatorAlertRow(it, indicatorHolds(symbol, it.formula, it.frame, series, five, one, clock(), known)) },
             context = IndicatorAlerts.context(series),
             anchored = IndicatorAlerts.anchored(daily),
         )
@@ -111,14 +123,15 @@ class IndicatorAlertsViewModel(
 
     /** Adds an alert; its first state is today's, so it rings on the next change, not now. */
     fun add(label: String, formula: String, repeat: Boolean, frame: Timeframe) {
-        val alert = newIndicatorAlert(symbol, label, formula, repeat, frame, live.value, fiveMinute.value, minute.value, clock())
-            .getOrNull() ?: return
-        val intraday = frame != Timeframe.DAY
-        // So the bars start arriving now, not at the next check.
-        if (intraday || IndicatorAlerts.needsAgreement(alert.formula)) {
-            viewModelScope.launch { runCatching { candles.request(symbol, if (intraday) frame.source else CandleInterval.FIVE_MINUTE) } }
+        // Runs to the end at once when the list of ex-dates has been read, as it nearly always has.
+        viewModelScope.launch {
+            val alert = newIndicatorAlert(symbol, label, formula, repeat, frame, live.value, fiveMinute.value, minute.value, clock(), listed.await())
+                .getOrNull() ?: return@launch
+            repo.add(alert)
+            val intraday = frame != Timeframe.DAY
+            // So the bars start arriving now, not at the next check.
+            if (intraday || IndicatorAlerts.needsAgreement(alert.formula)) runCatching { candles.request(symbol, if (intraday) frame.source else CandleInterval.FIVE_MINUTE) }
         }
-        repo.add(alert)
     }
 
     fun remove(id: String) = repo.remove(id)
@@ -131,8 +144,9 @@ class IndicatorAlertsViewModel(
             candles: CandleRepository,
             symbol: String,
             quote: Flow<DeskPayload?>,
+            events: suspend () -> PriceEvents?,
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { IndicatorAlertsViewModel(repo, candles, symbol, quote) }
+            initializer { IndicatorAlertsViewModel(repo, candles, symbol, quote, events) }
         }
     }
 }
@@ -188,7 +202,7 @@ fun IndicatorAlertsCard(
                         when (row.holdsNow) {
                             true -> append(" · true now")
                             false -> append(" · false now")
-                            null -> append(" · not enough history yet")
+                            null -> append(" · not known yet")
                         }
                     }
                     Text(

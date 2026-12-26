@@ -3,6 +3,7 @@ package com.abhinavxt.newsforge.core.scan
 import com.abhinavxt.newsforge.core.market.RelativeStrength
 import com.abhinavxt.newsforge.core.quote.Candle
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -139,6 +140,46 @@ class MovesTest {
         val today = mapOf(Formula.Fact.LEAD to RelativeStrength.of(series, nifty)!!.blend)
         val facts = DatedFacts(today, RelativeStrength.history(series, nifty, Formula.MAX_PERIOD))
         assertEquals(1, ScanEngine.run("X", series, listOf(rule("beat-nifty")), facts = facts).single().streak)
+    }
+
+    /** Streak of the Nifty scan on [series], for a check while its last bar forms and only [known] of the bars have a Nifty day. */
+    private fun liveStreak(series: List<Candle>, known: (Int) -> Boolean): Int? {
+        val nifty = RelativeStrength.closes(series.filterIndexed { i, _ -> known(i) }.map { it.openTimeMillis to 100.0 })
+        val facts = DatedFacts(
+            mapOf(Formula.Fact.LEAD to RelativeStrength.of(series, nifty)!!.blend),
+            RelativeStrength.history(series, nifty, Formula.MAX_PERIOD, asSeenLive = true),
+            RelativeStrength.spans(series, nifty, Formula.MAX_PERIOD, asSeenLive = true),
+        )
+        return ScanEngine.run("X", series, listOf(rule("beat-nifty")), facts = facts).singleOrNull()?.streak
+    }
+
+    @Test
+    fun aNiftyScanIsNewOnTheFirstLiveCheckThatCanSeeIt() {
+        val series = bars(List(100) { 100.0 } + List(4) { 130.0 })
+        // Ahead since bar 100. With today's Nifty it is seen that day, without it the day after, once.
+        assertEquals(1, liveStreak(series.take(101)) { true })
+        assertNull(liveStreak(series.take(101)) { it < 100 })
+        assertEquals(1, liveStreak(series.take(102)) { it < 101 })
+        assertEquals(2, liveStreak(series.take(103)) { it < 102 })
+        // The Nifty's history has stopped: still the same match.
+        assertEquals(2, liveStreak(series.take(103)) { it < 101 })
+        // One day missing in the middle does not make it new again.
+        assertEquals(4, liveStreak(series) { it != 102 })
+    }
+
+    @Test
+    fun aNiftyScanThatRangOnTodaysNiftyDoesNotRingAgainOnYesterdays() {
+        val series = bars(List(100) { 100.0 } + List(2) { 130.0 })
+        fun facts(known: Int) = RelativeStrength.closes(series.take(known).map { it.openTimeMillis to 100.0 }).let { nifty ->
+            DatedFacts(emptyMap(), emptyMap(), RelativeStrength.spans(series, nifty, Formula.MAX_PERIOD, asSeenLive = true))
+        }
+        val nifty = rule("beat-nifty")
+        val day = java.time.Instant.ofEpochMilli(series[100].openTimeMillis).atZone(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE).toLocalDate()
+        val rang = setOf(Intraday.scanAlertKey(day, "X", nifty.id))
+        assertTrue(Intraday.rangYesterday("X", series, nifty, facts(101), rang))
+        assertFalse(Intraday.rangYesterday("X", series, nifty, facts(101), emptySet()))
+        assertFalse(Intraday.rangYesterday("X", series, nifty, facts(102), rang))
+        assertFalse(Intraday.rangYesterday("X", series, rule("fell-1d"), facts(101), rang))
     }
 
     private fun results(rules: List<ScanRule>, universe: Int, series: Map<String, List<Candle>>, known: Map<String, Map<Formula.Fact, Double>> = emptyMap()) =

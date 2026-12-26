@@ -853,7 +853,8 @@ internal suspend fun postLiveSetups(container: AppContainer) {
     if (followed.isEmpty()) return
     val day = java.time.Instant.ofEpochMilli(now).atZone(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE).toLocalDate()
     val since = day.atStartOfDay(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE).toInstant().toEpochMilli()
-    val notified = container.repository.alreadyNotified(since)
+    // The keys carry their day; the week is for what rang in the session before.
+    val notified = container.repository.alreadyNotified(since - LINK_DEDUPE_MS)
     val open = LiveAlertGate.open(container.alertPreferences.settings(), now)
     val mutes = container.repository.muteRulesNow()
     val levels = container.repository.alertLevelsNow()
@@ -898,12 +899,12 @@ internal suspend fun postLiveSetups(container: AppContainer) {
         // Read with today's bar in place, as the scans are.
         val today = series.mapValues { (symbol, daily) -> com.abhinavxt.newsforge.core.scan.Intraday.withLiveBar(daily, quotes[symbol], now) }
         val gaps = com.abhinavxt.newsforge.core.scan.EventGaps.all(today, container.priceEventsNow()?.let { it::between })
-        val facts = container.factsRepository.of(rules, series, gaps)
+        val facts = container.factsRepository.of(rules, today, gaps, live = true)
         for ((symbol, daily) in series) {
             val live = today.getValue(symbol)
             if (live === daily) continue
             val hits = com.abhinavxt.newsforge.core.scan.ScanEngine.run(symbol, live, rules, newerThanMillis = since, facts = facts[symbol].orEmpty(), gaps = gaps.getValue(symbol))
-                .filter { it.streak == 1 }
+                .filter { it.streak == 1 && !com.abhinavxt.newsforge.core.scan.Intraday.rangYesterday(symbol, live, it.rule, facts[symbol].orEmpty(), notified) }
             for (hit in hits) {
                 tracked += com.abhinavxt.newsforge.core.scan.SignalTracker.fromHit(hit, day)
                 val key = com.abhinavxt.newsforge.core.scan.Intraday.scanAlertKey(day, symbol, hit.rule.id)

@@ -265,6 +265,7 @@ fun NewsForgeRoot(
                 flags = marketDataRepository.tradeFlags(),
                 snapshots = marketDataRepository.snapshots(),
                 webTargets = { researchRepository.brokerTargets(symbol, symbolDirectory.search(symbol, 1).firstOrNull { it.symbol == symbol }?.name) { app.lexicon().match(it) } },
+                events = app::priceEventsNow,
             ),
         )
     }
@@ -456,6 +457,7 @@ fun NewsForgeRoot(
                             factory = com.abhinavxt.newsforge.ui.symbol.IndicatorAlertsViewModel.factory(
                                 app.indicatorAlertRepository, candleRepository, detail.symbol,
                                 remember(detail.symbol) { quoteRepository.quotes().map { it[detail.symbol] } },
+                                app::priceEventsNow,
                             ),
                         )
                         val indicatorState by indicatorViewModel.state.collectAsStateWithLifecycle()

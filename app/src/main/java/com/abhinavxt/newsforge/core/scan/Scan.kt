@@ -10,8 +10,12 @@ import com.abhinavxt.newsforge.core.ta.Timeframe
 /** Which way a scan leans, so a backtest knows what "right" means for it. */
 enum class ScanSide { BULL, BEAR, NEUTRAL }
 
-/** A company's facts today, with the lead over the Nifty as it stood on earlier bars. */
-class DatedFacts(today: Map<Formula.Fact, Double>, val leadByBar: Map<Long, Double>) : Map<Formula.Fact, Double> by today
+/** A company's facts today, with the lead over the Nifty as it stood on earlier bars, and by bar the first and last one that lead compares. */
+class DatedFacts(
+    today: Map<Formula.Fact, Double>,
+    val leadByBar: Map<Long, Double>,
+    val leadSpans: Map<Long, LongRange> = emptyMap(),
+) : Map<Formula.Fact, Double> by today
 
 /**
  * One symbol's daily bars with the studies the scans read, each computed once.
@@ -30,9 +34,15 @@ class ScanInput(
 
     /** [fact] on bar [i]. Only the lead has a past; every other fact is today's, whatever the bar. */
     fun fact(fact: Formula.Fact, i: Int): Double? = when {
-        breaks.isNotEmpty() && fact in ScanResults.STRENGTH_FACTS && crosses(i - RelativeStrength.reach(i), i) -> null
+        breaks.isNotEmpty() && fact in ScanResults.STRENGTH_FACTS && leadCrosses(i) -> null
         fact == Formula.Fact.LEAD && i < size - 1 && facts is DatedFacts -> facts.leadByBar[candles[i].openTimeMillis]
         else -> facts[fact]
+    }
+
+    /** By the days the lead really compares, since those without a Nifty close are left out of it. */
+    private fun leadCrosses(i: Int): Boolean {
+        val span = (facts as? DatedFacts)?.leadSpans?.get(candles[i].openTimeMillis) ?: return crosses(i - RelativeStrength.reach(i), i)
+        return breaks.any { candles[it].openTimeMillis in span.first + 1..span.last }
     }
 
     /** The same bars taken as they stand. */

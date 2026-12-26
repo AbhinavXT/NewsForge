@@ -24,11 +24,30 @@ object RelativeStrength {
         return at(ratio, ratio.lastIndex)
     }
 
-    /** The blend as it stood on each of the last [last] bars, by the bar's opening time. */
-    fun history(bars: List<Candle>, nifty: Map<LocalDate, Double>, last: Int): Map<Long, Double> {
+    /**
+     * The blend as it stood on each of the last [last] bars, by the bar's opening time. A bar whose
+     * Nifty day is missing keeps the one before. With [asSeenLive], and no Nifty yet for the newest
+     * bar, every bar has the day before's, which is what a check during that session could see.
+     */
+    fun history(bars: List<Candle>, nifty: Map<LocalDate, Double>, last: Int, asSeenLive: Boolean = false): Map<Long, Double> {
         val pairs = ratios(bars, nifty)
         val ratio = pairs.map { it.second }
-        return (maxOf(0, pairs.size - last) until pairs.size).mapNotNull { i -> at(ratio, i)?.let { pairs[i].first to it.blend } }.toMap()
+        return places(bars, pairs, last, asSeenLive).mapNotNull { (bar, i) -> at(ratio, i)?.let { bar to it.blend } }.toMap()
+    }
+
+    /** The opening times of the oldest and newest bar that each blend of [history] compares. */
+    fun spans(bars: List<Candle>, nifty: Map<LocalDate, Double>, last: Int, asSeenLive: Boolean = false): Map<Long, LongRange> {
+        val pairs = ratios(bars, nifty)
+        return places(bars, pairs, last, asSeenLive).filter { (_, i) -> i >= WINDOWS.first() }
+            .associate { (bar, i) -> bar to pairs[i - reach(i)].first..pairs[i].first }
+    }
+
+    /** Each of the last [last] bars with its place in [pairs]; -1 before the first of those. */
+    private fun places(bars: List<Candle>, pairs: List<Pair<Long, Double>>, last: Int, asSeenLive: Boolean): List<Pair<Long, Int>> {
+        val behind = if (asSeenLive && bars.lastOrNull()?.openTimeMillis != pairs.lastOrNull()?.first) 1 else 0
+        var at = -1
+        val newest = bars.map { b -> if (pairs.getOrNull(at + 1)?.first == b.openTimeMillis) ++at else at }
+        return (maxOf(0, bars.size - last) until bars.size).map { bars[it].openTimeMillis to (newest.getOrNull(it - behind) ?: -1) }
     }
 
     private fun ratios(bars: List<Candle>, nifty: Map<LocalDate, Double>) =

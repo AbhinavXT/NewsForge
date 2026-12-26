@@ -44,8 +44,10 @@ object SymbolSignalsBuilder {
         lastPrice: Double?,
         rules: List<ScanRule>,
         nowMillis: Long,
+        /** From [EventGaps.of]; null while the list of ex-dates is still being read, and then no scan is reported. */
+        gaps: EventGaps?,
     ): SymbolSignals {
-        val hits = ScanEngine.run(symbol, daily, rules, newerThanMillis = nowMillis - FRESH_BAR_MS)
+        val hits = (if (gaps == null) emptyList() else ScanEngine.run(symbol, daily, rules, newerThanMillis = nowMillis - FRESH_BAR_MS, gaps = gaps))
             .sortedWith(compareBy({ !it.fresh }, { !it.rule.isPipe }, { it.rule.name }))
         val records = hits.mapNotNull { hit ->
             ScanEngine.backtest(hit.rule, mapOf(symbol to daily), listOf(SymbolSignals.HORIZON))

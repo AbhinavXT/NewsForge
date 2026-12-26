@@ -177,15 +177,19 @@ object IndicatorAlerts {
         }
     }
 
-    /** Whether [formula] holds on the newest bar; null when it cannot be read or judged. */
+    /** Whether [formula] holds on the newest bar; null when it cannot be read or judged, or only [breaks] keep it from being known. */
     fun holds(formula: String, bars: List<Candle>, facts: Map<Formula.Fact, Double> = emptyMap(), breaks: Set<Int> = emptySet()): Boolean? {
         val query = (Formula.parse(formula) as? Formula.Parsed.Ok)?.query ?: return null
         if (bars.size < Formula.minBars(query.root)) return null
         // Not known yet is not false: an alert that took it so would ring when the bars arrive.
         if (Formula.Fact.AGREE in query.facts && Formula.Fact.AGREE !in facts) return null
         val input = ScanInput(bars, facts, breaks)
-        return Formula.holds(query, input, input.size - 1)
+        return told(query, input, input.size - 1)
     }
+
+    /** Null when only a bonus or the like keeps [query] from being known: that is no "no", from which the next "yes" would ring. */
+    private fun told(query: Formula.Query, input: ScanInput, i: Int): Boolean? =
+        Formula.judge(query, input, i) ?: if (input.breaks.isNotEmpty() && Formula.judge(query, input.unguarded, i) != null) null else false
 
     /**
      * The check: each armed alert against its bars. Returns the alerts as they should be
@@ -218,7 +222,9 @@ object IndicatorAlerts {
             if (series.isEmpty() || istDay(series.last().openTimeMillis) < istDay(nowMillis)) return@map alert
             val facts = if (needsAgreement(alert.formula)) agreement(fiveMinute[alert.symbol].orEmpty(), series) else emptyMap()
             val gaps = EventGaps.of(alert.symbol, series, events)
-            val now = holds(alert.formula, series, facts, gaps.known.keys) ?: return@map alert
+            val now = holds(alert.formula, series, facts, gaps.known.keys)
+                // Hidden by a bonus: where it stood is kept, and one never judged starts from "no".
+                ?: return@map if (alert.lastHeld == null && holds(alert.formula, series, facts) != null) alert.copy(lastHeld = false) else alert
             val rising = now && alert.lastHeld == false
             if (!rising) return@map alert.copy(lastHeld = now)
             hits += hit(alert, ScanInput(series, facts, gaps.known.keys), series.size - 1, quote, gaps, events)
@@ -242,7 +248,7 @@ object IndicatorAlerts {
         var held = alert.lastHeld
         var fired: Int? = null
         for (i in from..bars.lastIndex) {
-            val now = Formula.holds(query, input, i)
+            val now = told(query, input, i) ?: held ?: false
             // Yesterday's news is not worth ringing for today.
             if (now && held == false && istDay(bars[i].openTimeMillis) == istDay(nowMillis)) fired = i
             held = now

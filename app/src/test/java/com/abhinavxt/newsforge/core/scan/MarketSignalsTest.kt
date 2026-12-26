@@ -103,7 +103,7 @@ class MarketSignalsTest {
         assertEquals(today - day, SymbolSignalsBuilder.completedSession(bars, midSession)?.openTimeMillis)
         val evening = today + 18L * 60 * 60 * 1000
         assertEquals(today, SymbolSignalsBuilder.completedSession(bars, evening)?.openTimeMillis)
-        val signals = SymbolSignalsBuilder.build("ABC", bars, emptyList(), null, null, emptyList(), midSession)
+        val signals = SymbolSignalsBuilder.build("ABC", bars, emptyList(), null, null, emptyList(), midSession, EventGaps.NONE)
         assertEquals(100.0, signals.pivots!!.pivot, 1e-9)
         assertEquals(110.0, signals.pivots!!.r1, 1e-9)
     }

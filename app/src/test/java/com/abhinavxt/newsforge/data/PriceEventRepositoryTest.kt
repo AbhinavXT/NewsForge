@@ -135,6 +135,19 @@ class PriceEventRepositoryTest {
         }
     }
 
+    @Test fun `the price factor survives a restart, and a file from before it was kept is fetched again`() = runBlocking {
+        market = market + row("RIGHT", LocalDate.of(2026, 3, 2), "Rights 1:9 @ Premium 91")
+        repository().events()
+        fun factors(e: PriceEvents?) = listOf("ABC", "RIGHT").map { s -> e!!.all.single { it.symbol == s }.factor }
+        asked.clear()
+        assertEquals(listOf(0.8, null), factors(repository().events()))
+        assertEquals(0, asked.size)
+        val file = File(folder.root, "price_events.txt")
+        file.writeText(file.readText().replace(Regex("(BONUS|RIGHTS) \\S+ "), "$1 "))
+        assertEquals(listOf(0.8, null), factors(repository().events()))
+        assertEquals(2, asked.size)
+    }
+
     @Test fun `callers arriving together share one refresh`() = runBlocking {
         val gate = CompletableDeferred<Unit>()
         var calls = 0

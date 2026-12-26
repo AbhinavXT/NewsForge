@@ -184,8 +184,9 @@ class PriceEventRepository(
             LocalDate.parse(date) to n.toInt()
         }
         val events = lines.drop(1 + days.toInt()).map { line ->
-            val (date, action, symbol) = line.split(' ', limit = 3)
-            PriceEvent(symbol, LocalDate.parse(date), PriceAction.valueOf(action))
+            // A file from before the factors were kept has three parts: damaged, and so fetched again.
+            val (date, action, factor, symbol) = line.split(' ', limit = 4)
+            PriceEvent(symbol, LocalDate.parse(date), PriceAction.valueOf(action), if (factor == "-") null else factor.toDouble())
         }
         PriceEvents(LocalDate.parse(from), LocalDate.parse(to), events, rows).takeIf { events.size == count.toInt() }
     } catch (_: IOException) {
@@ -199,7 +200,7 @@ class PriceEventRepository(
         buildString {
             append("${events.from} ${events.to} ${events.all.size} ${events.rows.size}")
             events.rows.forEach { (date, n) -> append("\n$date $n") }
-            events.all.forEach { append("\n${it.exDate} ${it.action} ${it.symbol}") }
+            events.all.forEach { append("\n${it.exDate} ${it.action} ${it.factor ?: "-"} ${it.symbol}") }
         },
     )
 
