@@ -154,11 +154,16 @@ object Insiders {
             changePercent = num(if (acquisition) row["totAcqShare"] else row["totSaleShare"]),
             mode = row["acquisitionMode"].orEmpty().trim(),
             // NSE's flag has been wrong (MARUTI, Dec 2026: "Y" where the filing says no); SEBI does not count a mutual fund as a promoter.
-            promoter = row["promoterType"]?.trim().equals("Y", ignoreCase = true) && !acquirer.contains("mutual fund", ignoreCase = true),
+            promoter = row["promoterType"]?.trim().equals("Y", ignoreCase = true) && !isMutualFund(acquirer),
             filedAtMillis = time(row["timestamp"] ?: row["sysTime"]),
             link = row["attachement"]?.trim()?.takeIf { it.startsWith("http") },
         )
     }.sortedByDescending { it.filedAtMillis ?: 0L }
+
+    /** A trustee's name can carry the fund's and still be a promoter's, so those keep NSE's flag. */
+    private fun isMutualFund(name: String): Boolean = FUND.containsMatchIn(name) && !name.contains("trustee", ignoreCase = true)
+
+    private val FUND = Regex("""\b(mutual\s+fund|mf)\b""", RegexOption.IGNORE_CASE)
 
     /** `api/corporate-pledgedata` rows; the newest shareholding pattern first. */
     fun pledge(rows: List<Map<String, String?>>): PledgeReading? = rows.firstOrNull()?.let { row ->

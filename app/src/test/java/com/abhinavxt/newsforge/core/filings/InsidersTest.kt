@@ -12,7 +12,9 @@ class InsidersTest {
         assertEquals("Y", rows.first()["promoterType"])
         val deals = Insiders.sast(rows)
         assertEquals(listOf("ICICI Prudential Mutual Fund" to false, "Life Insurance Corporation of India" to false), deals.map { it.acquirer to it.promoter })
+        fun flagged(name: String) = Insiders.sast(listOf(rows.first() + ("acquirerName" to name))).single().promoter
+        assertEquals(false, flagged("SBI MF"))
         // Anyone else keeps NSE's flag.
-        assertEquals(true, Insiders.sast(listOf(rows.first() + ("acquirerName" to "Suzuki Motor Corporation"))).single().promoter)
+        listOf("Suzuki Motor Corporation", "Comfort Holdings", "ABC Mutual Fund Trustee Ltd").forEach { assertEquals(it, true, flagged(it)) }
     }
 }
