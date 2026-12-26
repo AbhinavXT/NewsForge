@@ -9,6 +9,8 @@ import com.abhinavxt.newsforge.core.quote.SectorBreadth
 import com.abhinavxt.newsforge.core.quote.SectorBreadths
 import com.abhinavxt.newsforge.core.scan.MarketMovers
 import com.abhinavxt.newsforge.core.scan.MarketMoversBuilder
+import com.abhinavxt.newsforge.core.scan.ScanAlerts
+import com.abhinavxt.newsforge.core.scan.TodayRows
 import com.abhinavxt.newsforge.core.tag.Sector
 import com.abhinavxt.newsforge.core.tag.SeedSymbols
 import com.abhinavxt.newsforge.data.net.FeedFetcher
@@ -64,7 +66,15 @@ class QuoteRepository(
      * readers without a broker login. Null in tests and wherever only the index list is wanted.
      */
     private val symbolSource: (suspend (String) -> DeskPayload?)? = null,
+    /** While true, every row of the index is also held in memory for [today]. */
+    private val keepRows: () -> Boolean = { false },
 ) {
+
+    /** Every row of the last index response, for the scan alerts alone: never recorded anywhere. */
+    @Volatile private var indexRows: Map<String, DeskPayload> = emptyMap()
+
+    /** Today's bars so far, of the index rows held and the quotes; a stock not in it is not known today. */
+    fun today(): TodayRows = ScanAlerts.today(indexRows + state.value, lastFetchedAt, clock())
 
     /** Quote-page quotes, overlaid on the index list's thinner ones; see [refreshLive]. */
     private val live = java.util.concurrent.ConcurrentHashMap<String, DeskPayload>()
@@ -190,7 +200,7 @@ class QuoteRepository(
     /** Serialises fetches, so three callers arriving together make one request. */
     private val lock = Mutex()
 
-    private var lastFetchedAt = 0L
+    @Volatile private var lastFetchedAt = 0L
 
     /**
      * @param wanted symbols the feed has tagged. Empty means "keep nothing" rather than
@@ -201,9 +211,11 @@ class QuoteRepository(
      *   exchange twice for a response neither of them could have used differently.
      */
     suspend fun refresh(wanted: Set<String>, minGapMillis: Long = MIN_GAP_MS) {
+        val keep = keepRows()
+        if (!keep) indexRows = emptyMap()
         if (wanted.isEmpty()) {
             state.value = emptyMap()
-            return
+            if (!keep) return
         }
         lock.withLock {
             if (clock() - lastFetchedAt < minGapMillis) return
@@ -237,7 +249,9 @@ class QuoteRepository(
                     Log.w(TAG, "quote parse failed", e)
                     return@withContext
                 }
-                val quotes = ExchangeQuotes.fromRows(rows, wanted, clock())
+                // An empty set would keep every row.
+                val quotes = if (wanted.isEmpty()) emptyList() else ExchangeQuotes.fromRows(rows, wanted, clock())
+                if (keep) indexRows = ExchangeQuotes.fromRows(rows, emptySet(), clock()).associateBy { it.symbol }
                 // Taken from every row, before the narrowing. The four hundred and eighty
                 // constituents nobody has tagged are what makes the twenty that were
                 // tagged mean anything.

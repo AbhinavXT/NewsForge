@@ -203,12 +203,41 @@ internal suspend fun scanUniverse(container: AppContainer): Set<String> = scanSy
 internal suspend fun loadDailyFiles(container: AppContainer, sessions: Int = PriceLoad.ALL) {
     // Asked before each file: the phone may leave Wi-Fi, or the reader choose another list.
     fun limit(): Int {
-        val universe = container.scanPreferences.current().universe
-        val wanted = PriceLoad.wanted(universe != ScanUniverse.FOLLOWED, universe == ScanUniverse.ALL, container.kiteRepository.hasHistory, container.unmetered(), restAsked = false)
+        val wanted = filesWanted(container.scanPreferences.current(), container.kiteRepository.hasHistory, container.unmetered())
         return if (wanted == PriceLoad.ALL) sessions else 0
     }
     if (limit() > 0) container.sessionFileRepository.load(sessions, ::limit)
 }
+
+/** What the files must hold for the chosen list and for each list with an alert. */
+internal fun filesWanted(settings: com.abhinavxt.newsforge.data.ScanSettings, zerodha: Boolean, unmetered: Boolean): Int =
+    (settings.activeAlerts().map { it.second.list } + settings.universe).maxOf { list ->
+        // Zerodha's history is warmed for the chosen list alone, and Nifty 500 holds the smaller ones.
+        val served = zerodha && (list == settings.universe || settings.universe == ScanUniverse.NIFTY_500)
+        PriceLoad.wanted(list != ScanUniverse.FOLLOWED, list == ScanUniverse.ALL, served, unmetered, restAsked = false)
+    }
+
+/**
+ * Company pages of followed stocks that a company scan with an alert lacks: asked for once a day, one at
+ * a time at the usual pace, for at most [ALERT_PAGES_MS].
+ */
+internal suspend fun loadAlertPages(
+    preferences: com.abhinavxt.newsforge.data.ScanPreferences,
+    followed: suspend () -> Set<String>,
+    fill: suspend (List<com.abhinavxt.newsforge.core.scan.ScanRule>, Set<String>) -> Unit,
+    now: Long = System.currentTimeMillis(),
+) {
+    val rules = preferences.current().activeAlerts()
+        .filter { (rule, alert) -> alert.list == ScanUniverse.FOLLOWED && rule.needsAccounts }.map { it.first }
+    val today = com.abhinavxt.newsforge.core.scan.ScanDigest.dayOf(now)
+    if (rules.isEmpty() || preferences.lastAlertPagesDay == today) return
+    val symbols = followed()
+    if (symbols.isEmpty()) return
+    preferences.lastAlertPagesDay = today
+    withTimeoutOrNull(ALERT_PAGES_MS) { fill(rules, symbols) }
+}
+
+private const val ALERT_PAGES_MS = 90_000L
 
 /**
  * Off Wi-Fi, the few newest files (about 130 KB each) that the whole market's closing digest waits for,
@@ -218,12 +247,17 @@ internal suspend fun loadDigestFiles(container: AppContainer) {
     val preferences = container.scanPreferences
     val settings = preferences.current()
     val now = System.currentTimeMillis()
-    if (settings.universe != ScanUniverse.ALL || !settings.closeDigest && !settings.paperTrade || container.unmetered()) return
-    if (!com.abhinavxt.newsforge.core.scan.ScanDigest.isDue(com.abhinavxt.newsforge.core.scan.ScanDigest.Kind.CLOSE, now, preferences.lastCloseDay)) return
+    if (container.unmetered() || !digestFilesWanted(settings, now, preferences.lastCloseDay)) return
     if (now - digestFilesAskedAt in 0 until HOUR_MS) return
     digestFilesAskedAt = now
     container.sessionFileRepository.load(MOBILE_SESSIONS)
 }
+
+/** For the whole market's closing digest while it is due, and for an alert on the whole market. */
+internal fun digestFilesWanted(settings: com.abhinavxt.newsforge.data.ScanSettings, now: Long, lastCloseDay: Long): Boolean =
+    settings.activeAlerts().any { it.second.list == ScanUniverse.ALL } ||
+        settings.universe == ScanUniverse.ALL && (settings.closeDigest || settings.paperTrade) &&
+        com.abhinavxt.newsforge.core.scan.ScanDigest.isDue(com.abhinavxt.newsforge.core.scan.ScanDigest.Kind.CLOSE, now, lastCloseDay)
 
 @Volatile private var digestFilesAskedAt = 0L
 private const val MOBILE_SESSIONS = 5

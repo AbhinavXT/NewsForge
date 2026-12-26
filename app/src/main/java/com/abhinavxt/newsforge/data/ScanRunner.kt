@@ -1,6 +1,11 @@
 package com.abhinavxt.newsforge.data
 
 import com.abhinavxt.newsforge.core.quote.Candle
+import com.abhinavxt.newsforge.core.rank.MarketClock
+import com.abhinavxt.newsforge.core.scan.Intraday
+import com.abhinavxt.newsforge.core.scan.ScanAlerts
+import com.abhinavxt.newsforge.core.scan.TodayRows
+import com.abhinavxt.newsforge.core.sync.TickBudget
 import com.abhinavxt.newsforge.core.scan.EventGaps
 import com.abhinavxt.newsforge.core.scan.EventLookup
 import com.abhinavxt.newsforge.core.scan.ScanBars
@@ -12,6 +17,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.withContext
+import java.time.Instant
+import java.time.LocalDate
 import kotlin.coroutines.coroutineContext
 
 /** Runs scans over daily bars, for the Scans screen and the Desk tab. */
@@ -72,5 +79,42 @@ suspend fun evaluateScans(
         }
         val known = sources?.let { facts.of(rules, ScanBars.joined(bars, priced), gaps, it) }.orEmpty()
         ScanResults.of(symbols, bars, priced, rules, known, now, gaps) { context.ensureActive() }
+    }
+}
+
+/**
+ * One alert's [ScanAlerts.answers] for [session], from the history [stored] holds (final bars only),
+ * NSE's daily files by the usual rule, and [today]'s bar where [session] is today. A check of a
+ * [finished] session takes only final bars. A stock with a session missing before today's bar is unknown.
+ * @throws NotEnoughMemory when it could not be finished.
+ */
+suspend fun alertAnswers(
+    rule: ScanRule,
+    symbols: Set<String>,
+    session: LocalDate,
+    finished: Boolean,
+    stored: Map<String, List<Candle>>,
+    files: ScanFiles?,
+    events: PriceEvents?,
+    facts: FactsRepository?,
+    now: Long,
+    today: TodayRows? = null,
+): Map<String, Boolean?> = withContext(Dispatchers.Default) {
+    fun day(millis: Long) = Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate()
+    val rows = today?.takeIf { session == day(now) && (!finished || it.finished) }?.quotes.orEmpty().filterKeys { it in symbols }
+    val withToday = if (rows.isEmpty()) stored else stored + rows.mapValues { (symbol, quote) -> Intraday.withLiveBar(stored[symbol].orEmpty(), quote, now) }
+    val merged = files?.read(symbols)?.over(symbols, withToday, events, now) ?: withToday
+    val before = generateSequence(session.minusDays(1)) { it.minusDays(1) }.first(MarketClock::isTradingDay)
+    // A hole would read as one day's move.
+    val bars = if (rows.isEmpty()) merged else ScanBars.made(merged.keys) { symbol ->
+        val own = merged.getValue(symbol)
+        if (symbol in rows && own.size > 1 && day(own[own.size - 2].openTimeMillis) < before) own.dropLast(1) else own
+    }
+    val sources = facts?.sources(listOf(rule), filesMillis = TickBudget.DELIVERY_MS)
+    scanAlone {
+        val context = coroutineContext
+        val gaps = EventGaps.all(bars, events?.let { it::between })
+        val known = sources?.let { facts.of(listOf(rule), bars, gaps, it, live = !finished) }.orEmpty()
+        ScanAlerts.answers(rule, symbols, bars, session, known, gaps) { context.ensureActive() }
     }
 }

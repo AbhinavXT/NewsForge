@@ -1,8 +1,10 @@
 package com.abhinavxt.newsforge.core.scan
 
+import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.ta.Timeframe
+import java.time.Instant
 import java.time.LocalDate
 
 /** The kind of list an alert watches. */
@@ -30,7 +32,9 @@ data class AlertState(val fingerprint: String, val session: LocalDate, val out: 
 
         /** Null for anything that does not read in full, which counts as no state. */
         fun decode(text: String?): AlertState? = runCatching {
-            val lines = text!!.removeSuffix("\n").split('\n')
+            // A file cut short can end on a shorter number that still reads.
+            require(text!!.endsWith("\n"))
+            val lines = text.removeSuffix("\n").split('\n')
             require(lines[0] == HEADER && lines.size == 4 + lines[3].toInt())
             val out = lines.drop(4).associate { line ->
                 val at = line.lastIndexOf('=')
@@ -53,6 +57,9 @@ data class AlertStep(
     val keys: List<String> = emptyList(),
     val since: LocalDate? = null,
 )
+
+/** The quotes that can stand as today's bar, and whether they are its final one. */
+class TodayRows(val quotes: Map<String, DeskPayload>, val finished: Boolean)
 
 /**
  * The rules of a scan alert: it rings when a stock matches now and was checked and did not match at the
@@ -151,6 +158,29 @@ object ScanAlerts {
         null -> if (rule.isEmpty || rule.unreadable != null) ScanResults.UNREADABLE else "Scans on company figures can alert for followed stocks only."
     }
 
+    /**
+     * Those of [quotes] that describe today's session: stamped by the exchange today, after the open, and
+     * not left behind by a feed that stopped. [fetchedAtMillis] is when the exchange was last read: only a
+     * reading after the close has settled gives final bars.
+     */
+    fun today(quotes: Map<String, DeskPayload>, fetchedAtMillis: Long, nowMillis: Long): TodayRows {
+        val day = Instant.ofEpochMilli(nowMillis).atZone(MarketClock.ZONE).toLocalDate()
+        if (!MarketClock.isTradingDay(day)) return TodayRows(emptyMap(), false)
+        val open = day.atTime(MarketClock.OPEN_TIME).atZone(MarketClock.ZONE).toInstant().toEpochMilli()
+        val close = MarketClock.closeMillis(day)
+        val finished = fetchedAtMillis >= close + MarketClock.SETTLE_MS
+        val from = if (finished) close else maxOf(open, minOf(nowMillis, close) - STALE_MS)
+        val to = day.plusDays(1).atStartOfDay(MarketClock.ZONE).toInstant().toEpochMilli()
+        return TodayRows(
+            quotes.filterValues { q ->
+                // Without a volume a volume condition would answer "no", which later reads as newly entered.
+                q.timeKnown && q.timestampMillis?.let { it >= from && it < to } == true &&
+                    q.volume != null && (q.ltp ?: 0.0) > 0 && (q.dayOpen ?: 0.0) > 0
+            },
+            finished,
+        )
+    }
+
     /** Title and text of the notification. */
     fun notice(scan: String, list: String, ring: List<String>, since: LocalDate?, live: Boolean): Pair<String, String> {
         val title = "$scan: ${ring.size} new in $list" + since?.let { " since ${ScanResults.date(MarketClock.closeMillis(it))}" }.orEmpty()
@@ -159,6 +189,7 @@ object ScanAlerts {
     }
 
     private const val NAMED = 6
+    private const val STALE_MS = 15L * 60 * 1000
 
     /** Chart shapes that the rest of the day can undo. */
     private val SETTLE_AT_CLOSE = setOf(Scan.NR4, Scan.NR7, Scan.INSIDE_BAR, Scan.CONSOLIDATING, Scan.NEAR_BREAKOUT, Scan.SQUEEZE, Scan.VCP)
