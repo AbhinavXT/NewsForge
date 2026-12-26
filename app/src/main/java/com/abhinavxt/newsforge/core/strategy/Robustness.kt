@@ -25,7 +25,12 @@ data class MonteCarlo(
     val lowReturn: Double = 0.0,
     val medianReturn: Double = 0.0,
     val highReturn: Double = 0.0,
+    /** [badDrawdown] for the redrawn histories rather than the reshuffled ones. */
+    val redrawnBadDrawdown: Double = 0.0,
 ) {
+    /** The deeper of the two falls that one history in twenty passed. */
+    val worstDrawdown: Double get() = minOf(badDrawdown, redrawnBadDrawdown)
+
     companion object {
         const val MIN_TRADES = 5
 
@@ -35,7 +40,8 @@ data class MonteCarlo(
             fun path(nets: List<Double>) = nets.runningFold(1.0) { worth, p -> worth * (1 + p / 100) }
             val actual = Backtester.drawdown(path(netPercents)).first
             val drawdowns = List(runs) { Backtester.drawdown(path(netPercents.shuffled(random))).first }.sorted()
-            val redrawn = List(runs) { (path(List(netPercents.size) { netPercents.random(random) }).last() - 1) * 100 }.sorted()
+            val paths = List(runs) { path(List(netPercents.size) { netPercents.random(random) }) }
+            val redrawn = paths.map { (it.last() - 1) * 100 }.sorted()
             val losses = redrawn.count { it < 0 }
             val shallower = drawdowns.count { it > actual } * 100.0 / runs
             return MonteCarlo(
@@ -47,6 +53,7 @@ data class MonteCarlo(
                 lowReturn = redrawn[runs / 20],
                 medianReturn = redrawn[runs / 2],
                 highReturn = redrawn[runs - 1 - runs / 20],
+                redrawnBadDrawdown = paths.map { Backtester.drawdown(it).first }.sorted()[runs / 20],
                 verdict = when {
                     shallower <= 25 -> "The order of trades was kind. Plan for the deeper fall."
                     shallower >= 75 -> "The order of trades was unkind. The rule itself falls less than this most of the time."

@@ -278,12 +278,15 @@ private fun LazyListScope.resultItems(r: LabResult, onHeat: (List<Double>, List<
     r.shuffled?.let { m ->
         item("r-shuffle") {
             NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp)) {
-                Text("The same trades in 2,000 other orders", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text("The same trades, reshuffled and redrawn", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Text(m.verdict, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 4.dp))
                 KeyValue("Usual worst fall", "%.0f%%".format(Locale.US, m.medianDrawdown))
-                KeyValue("Bad luck (1 in 20)", "%.0f%%".format(Locale.US, m.badDrawdown))
+                KeyValue("Bad luck (1 in 20)", "%.0f%%".format(Locale.US, m.worstDrawdown))
+                KeyValue("Same trades, new order", "%.0f%%".format(Locale.US, m.badDrawdown))
+                KeyValue("Trades drawn again at random", "%.0f%%".format(Locale.US, m.redrawnBadDrawdown))
                 KeyValue("Chance of losing money", "%.0f%%".format(Locale.US, m.lossChancePercent))
-                KeyValue("Redrawn result, 1 in 20 below", pc(m.lowReturn))
+                Text("End results of the random draws. Falls are measured at trade closes, so dips during a trade are not counted.", style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(top = 4.dp))
+                KeyValue("1 in 20 below", pc(m.lowReturn))
                 KeyValue("Middle", pc(m.medianReturn))
                 KeyValue("1 in 20 above", pc(m.highReturn))
             }

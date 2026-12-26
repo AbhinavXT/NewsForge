@@ -162,5 +162,8 @@ class TickerForgeReferenceTest {
         assertEquals(19.04, m.medianReturn, 3.0)
         assertEquals(67.84, m.highReturn, 5.0)
         assertEquals(22.0, m.lossChancePercent, 2.0)
+        // Drawing again can repeat the losers, so its bad case is the deeper one.
+        assertTrue(m.redrawnBadDrawdown < m.badDrawdown)
+        assertEquals(m.redrawnBadDrawdown, m.worstDrawdown, 0.0)
     }
 }

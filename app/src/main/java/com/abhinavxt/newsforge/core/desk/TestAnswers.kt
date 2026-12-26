@@ -213,12 +213,14 @@ object TestAnswers {
         }
         val lines = listOf(
             head,
-            "Bad case, 1 in 20: a fall of ${whole(-m.badDrawdown)} from a high.",
-            "Usual fall ${whole(-m.medianDrawdown)}; what happened ${whole(-m.actualDrawdown)}.",
-            "Redrawn $closed trades: 1 in 20 ends below ${pct(m.lowReturn)}, the middle ${pct(m.medianReturn)}, 1 in 20 above ${pct(m.highReturn)}.",
+            "Bad case, 1 in 20: a fall of ${whole(-m.worstDrawdown)} from a high.",
+            "Same trades in a new order: usual fall ${whole(-m.medianDrawdown)}, 1 in 20 past ${whole(-m.badDrawdown)}; what happened ${whole(-m.actualDrawdown)}.",
+            "Trades drawn again at random: 1 in 20 falls past ${whole(-m.redrawnBadDrawdown)}.",
+            "Their end results: 1 in 20 below ${pct(m.lowReturn)}, the middle ${pct(m.medianReturn)}, 1 in 20 above ${pct(m.highReturn)}.",
             "Chance of ending with a loss: ${whole(m.lossChancePercent)}.",
             m.verdict,
-            "2,000 reshuffles. $COSTS",
+            "Falls are measured at trade closes, so dips during a trade are not counted.",
+            "$closed trades, 2,000 runs each way. $COSTS",
         )
         return DeskAnswer(lines.joinToString("\n"), listOf(symbol))
     }
