@@ -10,7 +10,14 @@ class LimitsTest {
 
     @Test
     fun theLimitsInsideATickFitInIt() = with(TickBudget) {
-        assertTrue(LIVE_QUOTES_MS + BOARD_MS + FOLLOWED_BARS_MS < TICK_MS)
+        assertTrue(LIVE_QUOTES_MS + ALERT_CONTEXT_MS + BOARD_MS + FOLLOWED_BARS_MS < TICK_MS)
+    }
+
+    @Test
+    fun aHungHistorySourceStillLetsEachHitRingOnce() = runBlocking {
+        val rung = ArrayList<String>()
+        ringEach(listOf("a", "b", "c"), describeMillis = 20, describe = { if (it == "b") awaitCancellation() else "$it+" }) { rung += it }
+        assertEquals(listOf("a+", "b", "c"), rung)
     }
 
     @Test

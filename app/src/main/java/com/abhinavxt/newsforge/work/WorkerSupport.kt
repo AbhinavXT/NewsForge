@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.work
 
+import com.abhinavxt.newsforge.core.sync.ringEach
 import com.abhinavxt.newsforge.core.sync.quotePass
 import com.abhinavxt.newsforge.core.sync.QuoteSteps
 import com.abhinavxt.newsforge.core.sync.TickBudget
@@ -30,8 +31,6 @@ import com.abhinavxt.newsforge.core.sync.TickLimits
 import com.abhinavxt.newsforge.core.sync.TickSteps
 import com.abhinavxt.newsforge.core.sync.tick
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.withContext
 import com.abhinavxt.newsforge.data.model.SyncReport
 
 /**
@@ -589,19 +588,20 @@ internal suspend fun checkPriceAlerts(container: AppContainer) {
     if (rules.isEmpty()) return
     val quotes = container.quoteRepository.quotes().value
     val now = System.currentTimeMillis()
-    val crossed = PriceAlerts.check(rules, quotes, now)
-        .map { hit ->
+    // Each is marked as it rings, after the slow part, so a job stopped meanwhile leaves it armed.
+    ringEach(
+        PriceAlerts.check(rules, quotes, now),
+        describe = { hit ->
             // RSI, MACD and the averages beside the price, so the buzz says what kind of move it is.
             val bars = tolerate(TAG_QUOTES, "alert context") { container.candleRepository.dailyBars(hit.rule.symbol, 300) }.orEmpty()
             val live = com.abhinavxt.newsforge.core.scan.IndicatorAlerts.withLive(bars, quotes[hit.rule.symbol], now)
             hit.copy(context = com.abhinavxt.newsforge.core.scan.IndicatorAlerts.context(live).ifEmpty { null })
+        },
+    ) { hit ->
+        if (alerts.markTriggered(hit.rule.id, hit.price)) {
+            container.notifier.postPriceAlerts(listOf(hit))
+            log(container, listOf(DeskNotice("price#${hit.rule.id}#$now", "Price", PriceAlerts.headline(hit), PriceAlerts.detail(hit))))
         }
-    // Marked last: the bars above can take seconds, and a job stopped meanwhile would
-    // leave the alert spent without ever having rung. Not stoppable from here on.
-    withContext(NonCancellable) {
-        val hits = crossed.filter { alerts.markTriggered(it.rule.id, it.price) }
-        container.notifier.postPriceAlerts(hits)
-        log(container, hits.map { DeskNotice("price#${it.rule.id}#$now", "Price", PriceAlerts.headline(it), PriceAlerts.detail(it)) })
     }
 }
 

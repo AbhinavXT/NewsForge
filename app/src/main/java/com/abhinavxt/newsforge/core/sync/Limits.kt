@@ -1,5 +1,7 @@
 package com.abhinavxt.newsforge.core.sync
 
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -9,6 +11,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 object TickBudget {
     const val TICK_MS = 5L * 60 * 1000
     const val LIVE_QUOTES_MS = 60_000L
+    const val ALERT_CONTEXT_MS = 10_000L
     const val BOARD_MS = 90_000L
     const val FOLLOWED_BARS_MS = 30_000L
 
@@ -32,4 +35,20 @@ suspend fun quotePass(steps: QuoteSteps, liveMillis: Long = TickBudget.LIVE_QUOT
     steps.priceAlerts()
     steps.indicatorAlerts()
     steps.paper()
+}
+
+/**
+ * Rings every hit, however slow the extra detail is: [describe] shares one limit across the hits,
+ * and whatever it has not reached rings without. Each [ring] cannot be cancelled halfway, so a hit
+ * is never recorded as sent and left unrung.
+ */
+suspend fun <T> ringEach(
+    hits: List<T>,
+    describeMillis: Long = TickBudget.ALERT_CONTEXT_MS,
+    describe: suspend (T) -> T,
+    ring: suspend (T) -> Unit,
+) {
+    val ready = hits.toMutableList()
+    withTimeoutOrNull(describeMillis) { for (i in hits.indices) ready[i] = describe(hits[i]) }
+    for (hit in ready) withContext(NonCancellable) { ring(hit) }
 }
