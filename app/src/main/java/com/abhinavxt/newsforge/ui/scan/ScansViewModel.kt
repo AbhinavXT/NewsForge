@@ -241,6 +241,7 @@ class ScansViewModel(
             }
         }
         .flowOn(Dispatchers.Default)
+        .fromLast(ScanResults())
 
     /** The selected rule's track record over everything held — recomputed only when either changes. */
     private val backtest = series
@@ -252,6 +253,7 @@ class ScansViewModel(
             }
         }
         .flowOn(Dispatchers.Default)
+        .fromLast(null)
 
     private val newsMovers = combine(
         news.stories(),

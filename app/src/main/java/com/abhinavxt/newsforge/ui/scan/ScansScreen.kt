@@ -276,7 +276,7 @@ fun ScansScreen(
                         }
                     }
                 }
-                if (!rule.onlyToday) item(key = "backtest") { BacktestCard(state.backtest) }
+                if (!rule.onlyToday) item(key = "backtest") { BacktestCard(state.backtest?.takeIf { it.rule == rule }) }
                 state.liveRecords.firstOrNull { it.ruleId == state.selectedId }?.let { live ->
                     item(key = "live-record") { LiveRecordCard(live) }
                 }
@@ -605,7 +605,7 @@ private fun BacktestCard(backtest: Backtest?) {
         Eyebrow("Track record on the bars held")
         if (backtest == null || backtest.signals == 0) {
             Text(
-                "No past signals in the history on the phone yet.",
+                if (backtest == null) "Working out its past signals…" else "No past signals in the history on the phone yet.",
                 style = MaterialTheme.typography.bodySmall,
                 color = Chalk500,
                 modifier = Modifier.padding(top = 6.dp),

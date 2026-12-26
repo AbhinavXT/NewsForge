@@ -24,8 +24,10 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.update
+import java.util.concurrent.atomic.AtomicReference
 
 /** The bars the Scans page draws from, kept only while it is watched. */
 class PageBars(
@@ -77,3 +79,12 @@ fun <A, T> Flow<HeldStocks>.scanned(with: Flow<A>, pages: Flow<Int>, run: suspen
     combine(with, map { it.symbols }.distinctUntilChanged()) { a, names -> a to names }.flatMapLatest { (a, names) ->
         combine(filter { it.symbols == names }, pages) { stocks, _ -> stocks }.conflate().map { run(it, a) }
     }
+
+/**
+ * Begins with what it last gave, or with [first]: the page shows the chosen list and the state of its
+ * prices while the first scan, some seconds for the whole market, is still running.
+ */
+fun <T> Flow<T>.fromLast(first: T): Flow<T> {
+    val last = AtomicReference(first)
+    return onEach(last::set).onStart { emit(last.get()) }
+}

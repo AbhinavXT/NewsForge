@@ -95,4 +95,13 @@ class PageBarsTest {
         }
         watching.cancelAndJoin()
     }
+
+    @Test fun `the page is drawn before its first scan ends, and later with the last one meanwhile`() = runBlocking {
+        val scan = CompletableDeferred<Int>()
+        val results = kotlinx.coroutines.flow.flow { emit(scan.await()) }.fromLast(0)
+        assertEquals(0, withTimeout(10_000) { results.first() })
+        scan.complete(7)
+        withTimeout(10_000) { results.first { it == 7 } }
+        assertEquals(7, results.first())
+    }
 }

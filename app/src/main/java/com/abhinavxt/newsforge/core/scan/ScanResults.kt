@@ -116,6 +116,8 @@ data class ScanResults(
         val need = if (strength) maxOf(rule.minBars, STRENGTH_BARS + 1) else rule.minBars
         val rest = if (rule.needsAccounts && wholeMarket) NOT_FETCHED else "The rest could not be checked: " + if (rule.needsAccounts) {
             "their accounts or price history have not loaded yet. Check again later."
+        } else if (wholeMarket && loadedSessions != null && need <= loadedSessions) {
+            "they have not traded in the last few days, or they have fewer than the $need sessions this scan needs."
         } else {
             "their latest price history has not loaded yet" +
                 (if (need > 1) ", or they have fewer than the $need sessions this scan needs" else "") +
