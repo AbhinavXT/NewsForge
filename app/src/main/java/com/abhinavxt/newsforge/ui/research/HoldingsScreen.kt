@@ -44,7 +44,6 @@ import com.abhinavxt.newsforge.R
 import com.abhinavxt.newsforge.core.desk.Notables
 import com.abhinavxt.newsforge.core.research.ReadBudget
 import com.abhinavxt.newsforge.core.notify.WatchTier
-import com.abhinavxt.newsforge.core.quote.NseSymbolQuotes
 import com.abhinavxt.newsforge.core.quote.SnapshotFreshness
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.rank.MarketPhase
@@ -55,10 +54,8 @@ import com.abhinavxt.newsforge.core.research.HoldingView
 import com.abhinavxt.newsforge.core.research.Holdings
 import com.abhinavxt.newsforge.core.research.Horizon
 import com.abhinavxt.newsforge.core.research.PortfolioHealth
-import com.abhinavxt.newsforge.core.research.Technicals
+import com.abhinavxt.newsforge.core.research.PriceView
 import com.abhinavxt.newsforge.core.research.Verdict
-import com.abhinavxt.newsforge.core.scan.ScanEngine
-import com.abhinavxt.newsforge.core.scan.ScanRule
 import com.abhinavxt.newsforge.data.AlertPreferences
 import com.abhinavxt.newsforge.data.CandleRepository
 import com.abhinavxt.newsforge.data.HoldingsRepository
@@ -223,17 +220,13 @@ class HoldingsViewModel(
         // One read for this refresh stays good while the slow reading goes on.
         val snapshot = kept?.takeIf { it.fetchedAtMillis >= started || SnapshotFreshness.usable(it.fetchedAtMillis, clock()) }
             ?: if (read || quick && (kept != null || open || held == null)) guard { market.symbolQuote(symbol) } else null
-        // The same order as the stock's page, or the two score it differently.
-        val quote = snapshot?.let { NseSymbolQuotes.toPayload(it, guard { candles.averageDailyVolume(symbol) }, clock()) } ?: held
-        val live = snapshot?.ltp ?: quote?.ltp
-        val technicals = Technicals.from(bars, live)
-        val hits = if (bars.isEmpty()) emptyList() else ScanEngine.run(symbol, bars, ScanRule.BUILT_IN, newerThanMillis = clock() - FRESH_BAR_MS)
+        val (quote, technicals, hits) = PriceView.of(symbol, bars, snapshot, held, snapshot?.let { guard { candles.averageDailyVolume(symbol) } }, clock())
         val fundamentals = if (read) guard { research.fundamentals(symbol) } else research.cachedFundamentals(symbol)
         val deep = read && !strengths.hasInsiders(symbol)
         val strength: BuyStrength? = guard { strengths.inputs(symbol, bars, technicals, snapshot, quote, fundamentals, hits, deep) }
             ?.let { BuyStrengthScorer.score(it, horizon) }
         if (read) strengths.markRead(symbol)
-        return HoldingView(h, live ?: technicals?.last, quote?.changePercent, strength, fromDesk)
+        return HoldingView(h, snapshot?.ltp ?: quote?.ltp ?: technicals?.last, quote?.changePercent, strength, fromDesk)
     }
 
     private suspend fun <T> guard(block: suspend () -> T?): T? = try {
@@ -247,7 +240,6 @@ class HoldingsViewModel(
     companion object {
         private const val PARALLEL = 3
         private const val READ_GAP_MS = 1_000L
-        private const val FRESH_BAR_MS = 5L * 24 * 60 * 60 * 1000
 
         fun factory(
             holdings: HoldingsRepository,
