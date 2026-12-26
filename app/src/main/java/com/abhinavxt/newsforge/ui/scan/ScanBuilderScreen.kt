@@ -32,6 +32,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -56,7 +57,9 @@ import androidx.compose.ui.unit.dp
 import com.abhinavxt.newsforge.R
 import com.abhinavxt.newsforge.core.scan.ConditionEdit
 import com.abhinavxt.newsforge.core.scan.Formula
+import com.abhinavxt.newsforge.core.scan.GroupNames
 import com.abhinavxt.newsforge.core.scan.LineFunction
+import com.abhinavxt.newsforge.core.scan.MemberEdit
 import com.abhinavxt.newsforge.core.scan.Scan
 import com.abhinavxt.newsforge.core.scan.ScanDraft
 import com.abhinavxt.newsforge.core.scan.ScanEdit
@@ -96,13 +99,19 @@ private val ConditionSaver = Saver<ConditionEdit?, ArrayList<String>>(
     restore = { ConditionEdit.restore(it) },
 )
 
+private val MemberSaver = Saver<MemberEdit?, ArrayList<String>>(
+    save = { m -> m?.let { ArrayList(it.save()) } },
+    restore = { MemberEdit.restore(it) },
+)
+
 private const val LEFT = "left"
 private const val RIGHT = "right"
 private const val SORT = "sort"
 
 /**
  * A scan built or changed by tapping: the scan itself, one condition, and the list of values, each a
- * full screen. All the rules are in [ScanDraft], [ConditionEdit] and [ScanValues].
+ * full screen, as are the names of a sector or industry. All the rules are in [ScanDraft], [ConditionEdit],
+ * [MemberEdit] and [ScanValues].
  */
 @Composable
 internal fun ScanBuilderScreen(
@@ -110,6 +119,7 @@ internal fun ScanBuilderScreen(
     onEdit: (ScanEdit) -> Unit,
     count: PreviewCount,
     onPreview: (ScanRule?) -> Unit,
+    loadGroups: suspend () -> GroupNames,
     /** Whether the saved scan has announced anything, so that starting its record again is worth saying. */
     hadAlerts: Boolean,
     /** When the scan would be heard of once saved. */
@@ -120,6 +130,9 @@ internal fun ScanBuilderScreen(
 ) {
     var condition by rememberSaveable(stateSaver = ConditionSaver) { mutableStateOf<ConditionEdit?>(null) }
     var picking by rememberSaveable { mutableStateOf<String?>(null) }
+    var member by rememberSaveable(stateSaver = MemberSaver) { mutableStateOf<MemberEdit?>(null) }
+    // Read again each time the names are opened: pages arrive meanwhile.
+    val groups by produceState<GroupNames?>(null, member != null) { value = loadGroups() }
     // A formula that can only be typed opens where it can be.
     var tab by rememberSaveable { mutableStateOf(if (edit.draft.rows == null) 1 else 0) }
     var discard by rememberSaveable { mutableStateOf(false) }
@@ -155,12 +168,14 @@ internal fun ScanBuilderScreen(
         when {
             picking != null -> picking = null
             condition != null -> condition = null
+            member != null -> member = null
             else -> leave()
         }
     }
 
     val target = picking
     val open = condition
+    val names = member
     when {
         target != null -> ValuePicker(
             onBack = { picking = null },
@@ -172,6 +187,29 @@ internal fun ScanBuilderScreen(
                     else -> condition = open?.copy(right = open.right.with(operand, named))
                 }
                 picking = null
+            },
+            // A sector or industry is a whole condition, so only where one is being started.
+            onGroup = if (target != LEFT || open == null) null else { industry ->
+                member = MemberEdit(industry, open.row, open.group, open.newGroup)
+                condition = null
+                picking = null
+            },
+            modifier = modifier,
+        )
+        names != null -> MemberEditor(
+            edit = names,
+            held = groups,
+            onChange = { member = it },
+            onBack = { member = null },
+            apply = {
+                when (val result = names.apply(edit.draft)) {
+                    is ScanDraft.Edit.Done -> {
+                        onEdit(edit.copy(draft = result.draft))
+                        member = null
+                        null
+                    }
+                    is ScanDraft.Edit.Refused -> result.reason
+                }
             },
             modifier = modifier,
         )
@@ -202,7 +240,7 @@ internal fun ScanBuilderScreen(
             snackbar = { UndoHost(undo) },
         ) {
             Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(bottom = 32.dp)) {
-                Overview(edit, onEdit, count, tab, { tab = it }, { condition = it }, { picking = SORT }, ::example)
+                Overview(edit, onEdit, count, tab, { tab = it }, { condition = it }, groups ?: GroupNames(), { member = it }, { picking = SORT }, ::example)
                 edit.rule?.let { Hint(joins(it)) }
             }
         }
@@ -300,6 +338,8 @@ private fun Overview(
     tab: Int,
     onTab: (Int) -> Unit,
     onCondition: (ConditionEdit) -> Unit,
+    groups: GroupNames,
+    onMember: (MemberEdit) -> Unit,
     onPickSort: () -> Unit,
     onExample: (String, String) -> Unit,
 ) {
@@ -341,6 +381,7 @@ private fun Overview(
         for (row in rows) {
             when (row) {
                 is ScanDraft.Test -> ConditionCard(draft, row, Modifier.padding(horizontal = ScreenGutter), { onCondition(ConditionEdit.of(row)) }) { change(draft.remove(row.id)) }
+                is ScanDraft.Member -> MemberCard(draft, row, groups, Modifier.padding(horizontal = ScreenGutter), { onMember(MemberEdit.of(row)) }) { change(draft.remove(row.id)) }
                 is ScanDraft.Locked -> LockedCard(draft, row, Modifier.padding(horizontal = ScreenGutter), { onTab(1) }) { change(draft.remove(row.id)) }
                 is ScanDraft.Group -> NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp), contentPadding = PaddingValues(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -351,6 +392,8 @@ private fun Overview(
                     for (inner in row.rows) {
                         if (inner is ScanDraft.Test) {
                             ConditionCard(draft, inner, Modifier, { onCondition(ConditionEdit.of(inner)) }) { change(draft.remove(inner.id)) }
+                        } else if (inner is ScanDraft.Member) {
+                            MemberCard(draft, inner, groups, Modifier, { onMember(MemberEdit.of(inner)) }) { change(draft.remove(inner.id)) }
                         } else if (inner is ScanDraft.Locked) {
                             LockedCard(draft, inner, Modifier, { onTab(1) }) { change(draft.remove(inner.id)) }
                         }
@@ -430,6 +473,74 @@ private fun RowCard(sentence: String, modifier: Modifier, onEdit: () -> Unit, on
 private fun ConditionCard(draft: ScanDraft, row: ScanDraft.Test, modifier: Modifier, onEdit: () -> Unit, onRemove: () -> Unit) {
     val sentence = draft.sentence(row, ScanValues::name)
     RowCard(sentence, modifier, onEdit, onRemove) { Text(sentence, style = MaterialTheme.typography.bodyLarge) }
+}
+
+@Composable
+private fun MemberCard(draft: ScanDraft, row: ScanDraft.Member, groups: GroupNames, modifier: Modifier, onEdit: () -> Unit, onRemove: () -> Unit) {
+    val sentence = draft.sentence(row, groups::cased, ScanValues::name)
+    RowCard(sentence, modifier, onEdit, onRemove) { Text(sentence, style = MaterialTheme.typography.bodyLarge) }
+}
+
+/** The names on the company pages held, any number of them ticked. [held] is null while they are read. */
+@Composable
+private fun MemberEditor(
+    edit: MemberEdit,
+    held: GroupNames?,
+    onChange: (MemberEdit) -> Unit,
+    onBack: () -> Unit,
+    apply: () -> String?,
+    modifier: Modifier = Modifier,
+) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var refused by rememberSaveable(edit) { mutableStateOf<String?>(null) }
+    val kind = if (edit.industry) "industry" else "sector"
+    val counts = held?.of(edit.industry).orEmpty().mapKeys { Formula.groupName(it.key) }
+    // A typed name that no page has stays in the list, to be seen and unticked.
+    val names = (edit.names.filter { it !in counts } + counts.keys).filter { Formula.groupName(query) in it }
+    Page(
+        title = kind.replaceFirstChar(Char::uppercase),
+        onBack = onBack,
+        action = if (edit.row == null) "Add" else "Done",
+        actionEnabled = edit.names.isNotEmpty(),
+        onAction = { refused = apply() },
+        modifier = modifier,
+    ) {
+        SegmentedControl(listOf("Is", "Is not"), if (edit.not) 1 else 0, { onChange(edit.copy(not = it == 1)) }, Gutter, height = 48.dp)
+        Hint("Tick one or more; a stock in any of them counts.")
+        refused?.let { Problem(it) }
+        if (held == null) {
+            Hint("Reading the company pages…")
+        } else if (counts.isEmpty()) {
+            Hint(
+                "No company page on this phone gives its $kind yet. Open a company's page, or pick a screen such as " +
+                    "“Debt-free and growing” on the Scans page and leave it open while pages load (followed and Nifty lists only).",
+            )
+        }
+        OutlinedTextField(value = query, onValueChange = { query = it }, label = { Text("Search") }, singleLine = true, modifier = Gutter)
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
+            items(names, key = { it }) { name ->
+                val ticked = name in edit.names
+                val n = counts[name]
+                Row(
+                    Gutter.heightIn(min = 48.dp).toggleable(ticked, role = Role.Checkbox) { onChange(edit.toggle(name)) },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked = ticked, onCheckedChange = null)
+                    Column(Modifier.padding(start = 10.dp)) {
+                        Text(held?.cased(edit.industry, name) ?: name, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            when (n) {
+                                null -> "No company on this phone"
+                                1 -> "1 stock"
+                                else -> "$n stocks"
+                            },
+                            style = MaterialTheme.typography.bodySmall, color = Chalk500,
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -692,7 +803,7 @@ private fun Count(label: String, allowed: List<Int>, typed: String, onChange: (S
 }
 
 @Composable
-private fun ValuePicker(onBack: () -> Unit, onPick: (ValueChoice, Boolean) -> Unit, modifier: Modifier = Modifier) {
+private fun ValuePicker(onBack: () -> Unit, onPick: (ValueChoice, Boolean) -> Unit, onGroup: ((Boolean) -> Unit)?, modifier: Modifier = Modifier) {
     var query by rememberSaveable { mutableStateOf("") }
     val found = ScanValues.search(query)
     Page(title = "Pick a value", onBack = onBack, modifier = modifier) {
@@ -705,7 +816,12 @@ private fun ValuePicker(onBack: () -> Unit, onPick: (ValueChoice, Boolean) -> Un
             modifier = Gutter,
         )
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
-            if (found.isEmpty()) item { Hint("No value by that name. Try another word.") }
+            val kinds = if (onGroup == null) emptyList() else listOf("Sector" to false, "Industry" to true)
+                .filter { it.first.startsWith(query.trim(), ignoreCase = true) }
+            if (found.isEmpty() && kinds.isEmpty()) item { Hint("No value by that name. Try another word.") }
+            items(kinds, key = { it.first }) { (label, industry) ->
+                PickRow(label, if (industry) "The narrower group, as the company page names it" else "As the company page names it, like Banks") { onGroup?.invoke(industry) }
+            }
             if (query.isBlank()) {
                 for ((group, choices) in found.groupBy { it.value.group }) {
                     item(key = group.name) { SectionTitle(group.title) }
@@ -719,11 +835,14 @@ private fun ValuePicker(onBack: () -> Unit, onPick: (ValueChoice, Boolean) -> Un
 }
 
 @Composable
-private fun ChoiceRow(choice: ValueChoice, label: String, onPick: (ValueChoice) -> Unit) {
+private fun ChoiceRow(choice: ValueChoice, label: String, onPick: (ValueChoice) -> Unit) = PickRow(label, choice.value.help) { onPick(choice) }
+
+@Composable
+private fun PickRow(label: String, help: String, onPick: () -> Unit) {
     Column(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { onPick(choice) }.padding(horizontal = ScreenGutter + 2.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onPick).padding(horizontal = ScreenGutter + 2.dp, vertical = 8.dp),
     ) {
         Text(label, style = MaterialTheme.typography.bodyLarge)
-        Text(choice.value.help, style = MaterialTheme.typography.bodySmall, color = Chalk500)
+        Text(help, style = MaterialTheme.typography.bodySmall, color = Chalk500)
     }
 }

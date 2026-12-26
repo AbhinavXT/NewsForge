@@ -78,6 +78,9 @@ class ScanInput(
 ) {
     private val data: StockData? get() = (facts as? DatedFacts)?.data
 
+    /** The sector or industry on the company page, as [Formula.groupName] writes it; null when not known. */
+    fun group(industry: Boolean): String? = data?.page?.let { if (industry) it.industry else it.broadIndustry }?.let(Formula::groupName)?.ifEmpty { null }
+
     private val unfinished: Boolean by lazy { candles.isNotEmpty() && !MarketClock.isFinalDaily(candles.last().openTimeMillis, nowMillis) }
 
     private val breakDates: Set<LocalDate> by lazy { breaks.mapTo(HashSet()) { day(candles[it].openTimeMillis) } }

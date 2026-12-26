@@ -8,6 +8,7 @@ import com.abhinavxt.newsforge.core.research.Valuations
 import com.abhinavxt.newsforge.core.scan.DatedFacts
 import com.abhinavxt.newsforge.core.scan.EventGaps
 import com.abhinavxt.newsforge.core.scan.Formula
+import com.abhinavxt.newsforge.core.scan.GroupNames
 import com.abhinavxt.newsforge.core.scan.ResultsDays
 import com.abhinavxt.newsforge.core.scan.ResultsMeeting
 import com.abhinavxt.newsforge.core.scan.ScanRule
@@ -171,6 +172,11 @@ class FactsRepository(
         throw e
     } catch (_: Exception) {
         NO_FILES
+    }
+
+    /** The sectors and industries on the company pages held for [symbols]; none is fetched. */
+    suspend fun groups(symbols: Collection<String>): GroupNames = withContext(Dispatchers.IO) {
+        GroupNames.of(symbols.mapNotNull { research.cachedFundamentals(it) })
     }
 
     /** One bar each from the price on the company pages held, for stocks whose history is not on the phone. */

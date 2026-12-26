@@ -209,6 +209,29 @@ data class SideEdit(val value: String = "", val count: String = "", val period: 
     }
 }
 
+/** A sector or industry condition while it is being edited; [row], [group] and [newGroup] as in [ConditionEdit]. */
+data class MemberEdit(
+    val industry: Boolean,
+    val row: Long? = null,
+    val group: Long? = null,
+    val newGroup: Boolean = false,
+    /** As [Formula.groupName] writes them. */
+    val names: List<String> = emptyList(),
+    val not: Boolean = false,
+) {
+    fun toggle(name: String): MemberEdit = Formula.groupName(name).let { copy(names = if (it in names) names - it else names + it) }
+
+    fun apply(draft: ScanDraft): ScanDraft.Edit = draft.put(Formula.Node.Member(industry, names), not, row, group, newGroup, !draft.any)
+
+    fun save(): List<String> = listOf(industry.toString(), row?.toString().orEmpty(), group?.toString().orEmpty(), newGroup.toString(), not.toString()) + names
+
+    companion object {
+        fun of(row: ScanDraft.Member) = MemberEdit(row.member.industry, row.id, names = row.member.names, not = row.not)
+
+        fun restore(s: List<String>) = MemberEdit(s[0].toBoolean(), s[1].toLongOrNull(), s[2].toLongOrNull(), s[3].toBoolean(), s.drop(5), s[4].toBoolean())
+    }
+}
+
 /**
  * A condition while it is being edited: the row [row], or a new one for the top rows, for [group], or
  * for a new group when [newGroup].

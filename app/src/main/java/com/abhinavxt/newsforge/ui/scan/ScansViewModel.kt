@@ -13,6 +13,7 @@ import com.abhinavxt.newsforge.core.scan.MarketMovers
 import com.abhinavxt.newsforge.core.scan.NewsMover
 import com.abhinavxt.newsforge.core.scan.NewsMovers
 import com.abhinavxt.newsforge.core.scan.Formula
+import com.abhinavxt.newsforge.core.scan.GroupNames
 import com.abhinavxt.newsforge.core.scan.EventGaps
 import com.abhinavxt.newsforge.core.scan.Loading
 import com.abhinavxt.newsforge.core.scan.Scan
@@ -205,6 +206,11 @@ class ScansViewModel(
 
     /** Counts [rule] over what the phone holds; null when nothing is being edited. */
     fun preview(rule: ScanRule?) = preview.ask(rule)
+
+    /** The sectors and industries of the stocks scanned whose company pages are on the phone. */
+    suspend fun heldGroups(): GroupNames = facts?.groups(
+        scanSymbols(preferences.current().universe, news.watchlistSymbols().keys, { preferences.members(it).first }, files),
+    ) ?: GroupNames()
 
     /** Never [universe], which may ask NSE for the index's members. */
     private suspend fun stocksOnPhone(): HeldStocks = pageBars.held ?: run {

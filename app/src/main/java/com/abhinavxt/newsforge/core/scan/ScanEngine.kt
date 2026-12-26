@@ -53,7 +53,7 @@ data class ScanRule(
     val noStreak: Boolean get() = formula?.todayOnly == true
 
     /** Every condition reads only figures that are the same on every bar, so it never newly holds during a session. */
-    val neverRings: Boolean get() = steps.isEmpty() && formula?.conditions.orEmpty().isNotEmpty() &&
+    val neverRings: Boolean get() = steps.isEmpty() && (formula?.conditions.orEmpty().isNotEmpty() || formula?.members.orEmpty().isNotEmpty()) &&
         formula!!.conditionOperands.all {
             it is Formula.Operand.Const || it is Formula.Operand.Line || it is Formula.Operand.Known && offTheBars(it.fact) ||
                 it is Formula.Operand.Of && it.series in Formula.TODAY_ONLY

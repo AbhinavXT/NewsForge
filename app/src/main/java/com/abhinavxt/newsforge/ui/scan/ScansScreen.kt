@@ -44,6 +44,7 @@ import com.abhinavxt.newsforge.core.scan.MarketMovers
 import com.abhinavxt.newsforge.core.scan.Mover
 import com.abhinavxt.newsforge.core.scan.NewsMover
 import com.abhinavxt.newsforge.core.scan.Scan
+import com.abhinavxt.newsforge.core.scan.GroupNames
 import com.abhinavxt.newsforge.core.scan.ScanEdit
 import com.abhinavxt.newsforge.core.scan.scanAlertNote
 import com.abhinavxt.newsforge.core.scan.AlertUse
@@ -107,6 +108,7 @@ fun ScansScreen(
     liveScanAlerts: Boolean,
     alertsEnabled: Boolean,
     onPreview: (ScanRule?) -> Unit,
+    loadGroups: suspend () -> GroupNames,
     onLoadOptions: (String) -> Unit,
     onSetMorningDigest: (Boolean) -> Unit,
     onSetCloseDigest: (Boolean) -> Unit,
@@ -136,6 +138,7 @@ fun ScansScreen(
             onEdit = { editing = it },
             count = previewCount,
             onPreview = onPreview,
+            loadGroups = loadGroups,
             hadAlerts = state.liveRecords.any { it.ruleId == edit.id },
             joins = { scanAlertNote(it, alertUse) },
             onSave = { rule ->
