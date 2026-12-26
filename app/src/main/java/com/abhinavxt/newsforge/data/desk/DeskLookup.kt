@@ -50,10 +50,13 @@ class DeskLookup(private val app: AppContainer) {
         return DeskPrice(null, close, "last close", closedAt)
     }
 
+    /** Held, at Zerodha or typed in by hand. */
+    suspend fun held(): Set<String> =
+        app.repository.watchlistView().first().desk.keys + app.holdingsRepository.holdings.value.map { it.symbol.uppercase() }
+
     /** Followed by hand, held (Zerodha or typed). */
     suspend fun mine(): Set<String> {
-        val view = app.repository.watchlistView().first()
-        return view.manual.keys + view.desk.keys + app.holdingsRepository.holdings.value.map { it.symbol.uppercase() }
+        return app.repository.watchlistView().first().manual.keys + held()
     }
 
     private fun day(millis: Long) = Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate()

@@ -7,6 +7,7 @@ import com.abhinavxt.newsforge.core.ta.BoardBars
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.quote.CandleBatch
 import com.abhinavxt.newsforge.core.quote.CandleInterval
+import com.abhinavxt.newsforge.core.quote.CorporateActions
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.data.db.CANDLE_LIMIT
 import com.abhinavxt.newsforge.data.db.CandleDao
@@ -23,6 +24,9 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+
+/** A history as it came; [complete] is false when a part of what was asked for did not answer. */
+data class FetchedHistory(val bars: List<Candle>, val complete: Boolean)
 
 /**
  * Price history for one company at a time: the reader's broker when signed in, the
@@ -41,6 +45,8 @@ class CandleRepository(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     /** Bars from the reader's own broker for this many days back; null when it has none to give. Asked before everyone else. */
     private val broker: (suspend (symbol: String, interval: CandleInterval, days: Int) -> List<Candle>?)? = null,
+    /** [fallback] for a long history, saying whether every part of it answered; without it, what comes is taken as all there is. */
+    private val whole: (suspend (symbol: String, bars: Int) -> FetchedHistory)? = null,
 ) {
     /** What the broker has sent in full since the app started; after that only the newest days are asked for. */
     private val brokerFilled = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
@@ -164,6 +170,56 @@ class CandleRepository(
         if (held.size >= wanted * 9 / 10 && fresh) return held
         withContext(ioDispatcher) { fetchFallback(key, wanted) }
         return series(key, CandleInterval.DAY).first().ifEmpty { held }
+    }
+
+    /** Per symbol, when a test over many stocks last asked for its whole two years. */
+    private val fullAskedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** Stocks left short of two years because the history asked for did not all arrive. */
+    private val cut = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** Whether [testBars] gave less than there is of [symbol], for a read that failed part way. */
+    fun cutShort(symbol: String): Boolean = symbol.trim().uppercase() in cut
+
+    /**
+     * Finished daily bars for a test over many stocks. The two years are asked for when the
+     * phone holds less, and only the newest days after that; a short listing, which can never
+     * hold them, is asked once a day. Not logged by name: the stocks may be ones the reader holds.
+     */
+    suspend fun testBars(symbol: String): List<Candle> = withContext(ioDispatcher) {
+        val key = symbol.trim().uppercase()
+        suspend fun read() = dailySeries(listOf(key), DAILY_KEEP_MS, finalOnly = true).first()[key].orEmpty()
+        val held = read()
+        val now = clock()
+        if (held.size < DEEP_BARS * 9 / 10 && now - (fullAskedAt[key] ?: 0L) >= DAY_MS) {
+            // A read that was cut off, or brought nothing, is tried again sooner than one that brought all there is.
+            val answered = fetchWhole(key)
+            fullAskedAt[key] = if (answered) now else now - DAY_MS + DAILY_ASK_GAP_MS
+            if (!answered && read().size < DEEP_BARS * 9 / 10) cut += key else cut -= key
+        } else if ((held.lastOrNull()?.openTimeMillis ?: 0L) < MarketClock.lastCloseMillis(now) - DAY_MS &&
+            now - (dailyAskedAt[key] ?: 0L) >= DAILY_ASK_GAP_MS
+        ) {
+            dailyAskedAt[key] = now
+            topUp(key)
+        }
+        // A top-up restates only the newest months after a split or bonus; this restates the rest.
+        CorporateActions.adjust(read())
+    }
+
+    /** Stores the two years a test wants, unlogged; true when nothing of them was left unasked or unanswered. */
+    private suspend fun fetchWhole(symbol: String): Boolean {
+        if (fetchBroker(symbol, CandleInterval.DAY, quiet = true, full = true) != null) return true
+        val fetched = try {
+            whole?.invoke(symbol, DEEP_BARS) ?: FetchedHistory(fallback?.invoke(symbol, DEEP_BARS).orEmpty(), complete = true)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "fallback history failed: ${e.javaClass.simpleName}")
+            return false
+        }
+        if (fetched.bars.isEmpty()) return false
+        storeBars(listOf(CandleBatch(symbol, CandleInterval.DAY, fetched.bars)), quiet = true)
+        return fetched.complete
     }
 
     /**
@@ -438,7 +494,7 @@ class CandleRepository(
             CandleInterval.DAY -> DAILY_STALE_MS
         }
 
-    private companion object {
+    internal companion object {
         const val TAG = "CandleRepository"
         const val MANY = 250
 

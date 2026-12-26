@@ -1146,7 +1146,7 @@ fun NewsForgeRoot(
                     }
 
                     is Detail.StrategyLab -> com.abhinavxt.newsforge.ui.strategy.StrategyLabScreen(
-                        viewModel(key = "strategy-${detail.symbol}", factory = com.abhinavxt.newsforge.ui.strategy.StrategyLabViewModel.factory(app.strategyRepository, backtestRepository, app.factsRepository)),
+                        viewModel(key = "strategy-${detail.symbol}", factory = com.abhinavxt.newsforge.ui.strategy.StrategyLabViewModel.factory(app.strategyRepository, backtestRepository, app.factsRepository, com.abhinavxt.newsforge.data.desk.DeskLookup(app)::held)),
                         app.strategyRepository, onOpenSymbol = pushSymbol, onBack = { Nav.pop(nav)?.let { nav = it } }, startSymbol = detail.symbol,
                     )
 

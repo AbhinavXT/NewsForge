@@ -26,7 +26,7 @@ class DeskCommandsTest {
             assertEquals(command.example, command, run(command.example).command)
             assertEquals(command.usage, command, run(command.usage).command)
         }
-        assertEquals(55, DeskCommand.entries.size)
+        assertEquals(59, DeskCommand.entries.size)
     }
 
     @Test
@@ -55,9 +55,6 @@ class DeskCommandsTest {
             assertTrue(line.message.startsWith("NewsForge cannot place"))
         }
         assertEquals(DeskLine.Refused("Mutual funds are on the Portfolio tab."), DeskCommands.parse("mf"))
-        for (word in listOf("batch", "wf", "heatmap", "mc")) {
-            assertEquals(DeskLine.Refused("Not built yet."), DeskCommands.parse(word))
-        }
     }
 
     @Test

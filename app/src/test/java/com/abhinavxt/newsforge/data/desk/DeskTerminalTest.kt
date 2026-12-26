@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
@@ -83,6 +84,61 @@ class DeskTerminalTest {
         handlers[DeskCommand.FOLLOW] = { delay(60_000); DeskReply.Change { made = true; DeskAnswer("done") } }
         assertEquals("`follow`: no answer after 1 seconds, so it was stopped. Nothing was changed.", ask("follow BEL"))
         assertFalse(made)
+    }
+
+    @Test
+    fun `a batch over held stocks is never stored, however it ends`() = runBlocking {
+        fun stored() = dao.rows.values.joinToString { "${it.body} ${it.tags}" }
+        val outcomes: List<DeskHandler> = listOf(
+            { DeskReply.Say(DeskAnswer("HELDCO +1%", listOf("HELDCO"))) },
+            { throw DeskProblem("HELDCO could not be read") },
+            { error("HELDCO") },
+        )
+        for (outcome in outcomes) {
+            handlers[DeskCommand.BATCH] = outcome
+            ask("batch supertrend Held")
+        }
+        limitMillis = 200
+        handlers[DeskCommand.BATCH] = { currentCoroutineContext()[DeskProgress]!!.report("HELDCO"); delay(60_000); error("unreached") }
+        ask("batch supertrend held")
+        limitMillis = 60_000
+        val started = CompletableDeferred<Unit>()
+        handlers[DeskCommand.BATCH] = { started.complete(Unit); delay(60_000); error("unreached") }
+        terminal.send("batch supertrend held")
+        started.await()
+        terminal.cancel(terminal.running.value.single().key)
+        settle()
+        assertFalse(stored(), "HELDCO" in stored())
+        assertEquals(5, terminal.unstored.value.size)
+        assertEquals(5, answers().count { it.startsWith("Shown while the app was open") })
+        // A typed list is kept as any other answer.
+        handlers[DeskCommand.BATCH] = { DeskReply.Say(DeskAnswer("TYPEDCO +1%")) }
+        ask("batch supertrend TYPEDCO")
+        assertTrue("TYPEDCO +1%" in stored())
+    }
+
+    @Test
+    fun `an answer that turns out to be private is not stored`() {
+        handlers[DeskCommand.BATCH] = { DeskReply.Say(DeskAnswer("HELDCO +1%", listOf("HELDCO"), private = true)) }
+        assertTrue(ask("batch supertrend").startsWith("Shown while the app was open"))
+        assertFalse(dao.rows.values.any { "HELDCO" in it.body || "HELDCO" in it.tags })
+        assertEquals("HELDCO +1%", terminal.unstored.value.values.single().text)
+    }
+
+    @Test
+    fun `a long command says how far it has got`() = runBlocking {
+        val reported = CompletableDeferred<Unit>()
+        handlers[DeskCommand.BATCH] = {
+            currentCoroutineContext()[DeskProgress]!!.report("Testing: 1 of 2")
+            reported.complete(Unit)
+            delay(60_000)
+            DeskReply.Say(DeskAnswer("done"))
+        }
+        terminal.send("batch supertrend")
+        reported.await()
+        assertEquals("Testing: 1 of 2", terminal.running.value.single().progress)
+        terminal.cancel(terminal.running.value.single().key)
+        settle()
     }
 
     @Test

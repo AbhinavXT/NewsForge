@@ -42,16 +42,19 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.abhinavxt.newsforge.core.desk.TestAnswers
 import com.abhinavxt.newsforge.core.plan.StrategyTrades
 import com.abhinavxt.newsforge.core.rank.MarketClock
+import com.abhinavxt.newsforge.core.strategy.BatchSort
 import com.abhinavxt.newsforge.core.strategy.BtTrade
 import com.abhinavxt.newsforge.core.strategy.Exits
 import com.abhinavxt.newsforge.core.scan.Formula
 import com.abhinavxt.newsforge.core.strategy.FormulaStrategy
+import com.abhinavxt.newsforge.core.strategy.HeatCell
 import com.abhinavxt.newsforge.core.strategy.Heatmap
-import com.abhinavxt.newsforge.core.strategy.Param
 import com.abhinavxt.newsforge.core.strategy.Strategy
 import com.abhinavxt.newsforge.core.strategy.Watched
+import com.abhinavxt.newsforge.data.BacktestRepository
 import com.abhinavxt.newsforge.data.ScanUniverse
 import com.abhinavxt.newsforge.core.ta.ChartEvent
 import com.abhinavxt.newsforge.data.StrategyRepository
@@ -94,10 +97,14 @@ fun StrategyLabScreen(vm: StrategyLabViewModel, strategies: StrategyRepository, 
     var tab by rememberSaveable { mutableStateOf(0) }
     var symbol by rememberSaveable { mutableStateOf(startSymbol) }
     var universe by rememberSaveable { mutableStateOf(ScanUniverse.NIFTY_50) }
+    // Which of the many-stocks choices: an index or the followed, those held, or those typed.
+    var source by rememberSaveable { mutableStateOf(0) }
+    var typedStocks by rememberSaveable { mutableStateOf("") }
+    var sort by rememberSaveable { mutableStateOf(BatchSort.AGAINST_HOLDING) }
     var strategy by rememberSaveable { mutableStateOf(Strategy.SMA_CROSS) }
     var params by rememberSaveable(strategy) { mutableStateOf(strategy.defaults.map(::plain)) }
     // Stop %, target %, trail in ATRs, most days held, cost each way in %, account risked on each trade in %.
-    var exits by rememberSaveable { mutableStateOf(listOf("", "", "", "", "%.2f".format(Locale.US, StrategyTrades.TESTED.costBps / 100), "")) }
+    var exits by rememberSaveable { mutableStateOf(StrategyTrades.TESTER_FIELDS) }
     var typed by rememberSaveable { mutableStateOf(false) }
     var buyText by rememberSaveable { mutableStateOf("") }
     var sellText by rememberSaveable { mutableStateOf("") }
@@ -119,7 +126,7 @@ fun StrategyLabScreen(vm: StrategyLabViewModel, strategies: StrategyRepository, 
         val out = (sell as? Formula.Parsed.Ok)?.query
         LabRule(Formula.format(b.query) + (out?.let { ", out on ${Formula.format(it)}" } ?: ""), null) { FormulaStrategy.positions(it, b.query, out) }
     }
-    val rules = Exits(stopPercent = exit(0)?.coerceAtMost(99.0), targetPercent = exit(1), trailAtr = exit(2), maxBars = exit(3)?.toInt()?.coerceAtLeast(1), costBps = (exits[4].toDoubleOrNull() ?: 0.0).coerceIn(0.0, 5.0) * 100, riskPercent = exit(5)?.coerceAtMost(100.0), nextOpen = true)
+    val rules = StrategyTrades.tester(exits)
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -129,7 +136,14 @@ fun StrategyLabScreen(vm: StrategyLabViewModel, strategies: StrategyRepository, 
             item("tabs") { SegmentedControl(listOf("One stock", "Many stocks"), tab, { tab = it }, Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 6.dp)) }
             item("where") {
                 if (tab == 0) SymbolField(symbol, { symbol = it }, "Stock", Modifier.padding(horizontal = ScreenGutter))
-                else ChipStrip { ScanUniverse.QUICK.forEach { NfChip(it.label, it == universe, { universe = it }) } }
+                else Column {
+                    ChipStrip {
+                        ScanUniverse.QUICK.forEach { NfChip(it.label, source == 0 && it == universe, { universe = it; source = 0 }) }
+                        NfChip("Held", source == 1, { source = 1 })
+                        NfChip("Typed", source == 2, { source = 2 })
+                    }
+                    if (source == 2) OutlinedTextField(typedStocks, { typedStocks = it }, label = { Text("Stocks, such as BEL, HAL") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = ScreenGutter))
+                }
             }
             item("strategies") { ChipStrip(Modifier.padding(top = 6.dp)) {
                 NfChip("My own formula", typed, { typed = true })
@@ -161,7 +175,10 @@ fun StrategyLabScreen(vm: StrategyLabViewModel, strategies: StrategyRepository, 
                     problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = QuoteDown, modifier = Modifier.padding(top = 6.dp)) }
                     PrimaryButton(
                         if (tab == 0) "Test it" else "Test them all",
-                        { rule?.let { if (tab == 0) vm.run(symbol.trim(), it, rules, marketFilter) else vm.batch(universe, it, rules, marketFilter) } },
+                        { rule?.let {
+                            val stocks = when (source) { 1 -> LabStocks.Held; 2 -> LabStocks.Typed(typedStocks); else -> LabStocks.Listed(universe) }
+                            if (tab == 0) vm.run(symbol.trim(), it, rules, marketFilter) else vm.batch(stocks, it, rules, marketFilter)
+                        } },
                         Modifier.fillMaxWidth().padding(top = 10.dp),
                         enabled = rule != null && state.busy == null && (tab == 1 || symbol.isNotBlank()),
                     )
@@ -186,7 +203,7 @@ fun StrategyLabScreen(vm: StrategyLabViewModel, strategies: StrategyRepository, 
                 }
             }
             state.error?.let { text -> item("error") { Text(text, style = MaterialTheme.typography.bodyMedium, color = QuoteDown, modifier = Modifier.padding(ScreenGutter)) } }
-            if (tab == 0) state.result?.let { resultItems(it, vm::heat, onOpenSymbol) } else state.batch?.let { batchItems(it, onOpenSymbol) }
+            if (tab == 0) state.result?.let { resultItems(it, vm::heat, onOpenSymbol) } else state.batch?.let { batchItems(it, sort, { s -> sort = s }, onOpenSymbol) }
         }
     }
 }
@@ -251,9 +268,12 @@ private fun LazyListScope.resultItems(r: LabResult, onHeat: (List<Double>, List<
         item("r-walk") {
             NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp)) {
                 Text("On prices it had not seen", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                Text("Settings chosen on one year, then traded on the next three months, ${w.windows.size} times over. This is the fairest number here.", style = MaterialTheme.typography.labelSmall, color = Chalk500)
+                Text("Settings chosen on one year, then traded on the next three months, ${if (w.windows.size == 1) "once" else "${w.windows.size} times over"}. This is the fairest number here.", style = MaterialTheme.typography.labelSmall, color = Chalk500)
                 KeyValue("Made", pc(w.stats.totalPercent), valueColor = if (w.stats.totalPercent >= 0) QuoteUp else QuoteDown)
                 KeyValue("Holding over the same time", pc(w.holdPercent))
+                w.tested?.let { KeyValue("Sharpe, trained then unseen", "%.2f then %.2f".format(Locale.US, w.trained, it)) }
+                Text(w.verdict, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
+                if (w.untrained > 0) Text("${w.untrained} more ${if (w.untrained == 1) "window" else "windows"} had no trained pick, as nothing completed a trade in training, and counted as out of the market.", style = MaterialTheme.typography.bodySmall, color = Chalk500)
                 Text(w.stability, style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(top = 4.dp))
             }
         }
@@ -261,15 +281,21 @@ private fun LazyListScope.resultItems(r: LabResult, onHeat: (List<Double>, List<
     r.shuffled?.let { m ->
         item("r-shuffle") {
             NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp)) {
-                Text("The same trades in 2,000 other orders", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text("The same trades, reshuffled and redrawn", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Text(m.verdict, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 4.dp))
                 KeyValue("Usual worst fall", "%.0f%%".format(Locale.US, m.medianDrawdown))
-                KeyValue("Bad luck (1 in 20)", "%.0f%%".format(Locale.US, m.badDrawdown))
+                KeyValue("Bad luck (1 in 20)", "%.0f%%".format(Locale.US, m.worstDrawdown))
+                KeyValue("Same trades, new order", "%.0f%%".format(Locale.US, m.badDrawdown))
+                KeyValue("Trades drawn again at random", "%.0f%%".format(Locale.US, m.redrawnBadDrawdown))
                 KeyValue("Chance of losing money", "%.0f%%".format(Locale.US, m.lossChancePercent))
+                Text("End results of the random draws. Falls are measured at trade closes, so dips during a trade are not counted.", style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(top = 4.dp))
+                KeyValue("1 in 20 below", pc(m.lowReturn))
+                KeyValue("Middle", pc(m.medianReturn))
+                KeyValue("1 in 20 above", pc(m.highReturn))
             }
         }
     }
-    r.heat?.let { heat -> item("r-heat") { HeatCard(heat, r.rule.watched!!.strategy.params, onHeat) } }
+    r.heat?.let { heat -> item("r-heat") { HeatCard(heat, r.rule.watched!!, onHeat) } }
     if (r.markets.isNotEmpty()) item("r-markets") {
         NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp)) {
             Text("By what the Nifty was doing", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
@@ -324,8 +350,10 @@ internal fun Curve(rule: List<Double>, hold: List<Double>) {
 }
 
 @Composable
-private fun HeatCard(h: Heatmap, params: List<Param>, onRun: (List<Double>, List<Double>) -> Unit) = NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp)) {
+private fun HeatCard(h: Heatmap, chosen: Watched, onRun: (List<Double>, List<Double>) -> Unit) = NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp)) {
+    val params = chosen.strategy.params
     Text("Nearby settings", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+    Text(h.chosen(chosen.params[0], chosen.params[1]), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
     Text(h.verdict, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 4.dp))
     val best = h.cells.mapNotNull { it.score }.maxOrNull()?.coerceAtLeast(0.01) ?: 1.0
     val worst = -(h.cells.mapNotNull { it.score }.minOrNull()?.coerceAtMost(-0.01) ?: -1.0)
@@ -337,7 +365,8 @@ private fun HeatCard(h: Heatmap, params: List<Param>, onRun: (List<Double>, List
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(plain(y), style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.width(40.dp))
             h.xs.forEach { x ->
-                val score = h.at(x, y)?.score
+                val cell = h.at(x, y)
+                val score = cell?.score
                 val flat = MaterialTheme.colorScheme.surfaceVariant
                 val fill = when {
                     score == null -> flat
@@ -345,47 +374,70 @@ private fun HeatCard(h: Heatmap, params: List<Param>, onRun: (List<Double>, List
                     else -> lerp(flat, QuoteDown, (-score / worst * 0.6).toFloat())
                 }
                 Box(Modifier.weight(1f).padding(1.dp).height(30.dp).background(fill), contentAlignment = Alignment.Center) {
-                    Text(score?.let { "%.1f".format(Locale.US, it) } ?: "–", style = MaterialTheme.typography.labelSmall)
+                    Text(score?.let { "%.1f".format(Locale.US, it) } ?: cell?.mark ?: "-", style = MaterialTheme.typography.labelSmall)
                 }
             }
         }
     }
-    Text("Across: ${h.xName}. Down: ${h.yName}. Each number is return for the bumps (Sharpe); higher is better.", style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(top = 6.dp))
+    Text("Across: ${h.xName}. Down: ${h.yName}. Each number is return for the bumps (Sharpe); higher is better. ${HeatCell.MARKS}", style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(top = 6.dp))
     var across by remember(h) { mutableStateOf(h.xs.joinToString(", ", transform = ::plain)) }
     var down by remember(h) { mutableStateOf(h.ys.joinToString(", ", transform = ::plain)) }
     val xs = Heatmap.values(across, params[0])
     val ys = Heatmap.values(down, params[1])
     OutlinedTextField(across, { across = it }, label = { Text("${h.xName} values to try") }, isError = xs == null, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
     OutlinedTextField(down, { down = it }, label = { Text("${h.yName} values to try") }, isError = ys == null, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
-    if (xs == null || ys == null) Text("Two to ${Heatmap.MAX_SIDE} numbers, separated by commas.", style = MaterialTheme.typography.labelSmall, color = QuoteDown)
+    if (xs == null || ys == null) Text("Two to ${Heatmap.MAX_SIDE} numbers, as 5, 10, 20 or 5:20:5.", style = MaterialTheme.typography.labelSmall, color = QuoteDown)
     TonalButton("Test these values", { if (xs != null && ys != null) onRun(xs, ys) }, Modifier.fillMaxWidth().padding(top = 6.dp), enabled = xs != null && ys != null)
 }
 
-private fun LazyListScope.batchItems(b: BatchResult, onOpenSymbol: (String) -> Unit) {
-    item("b-title") { SectionTitle("${b.universe.label} · ${b.title}", count = b.rows.size) }
+private fun LazyListScope.batchItems(b: BatchResult, sort: BatchSort, onSort: (BatchSort) -> Unit, onOpenSymbol: (String) -> Unit) {
+    val batch = b.batch
+    item("b-title") { SectionTitle("${b.label} · ${b.title}", count = batch.rows.size) }
     item("b-stats") {
         Column(Modifier.padding(horizontal = ScreenGutter)) {
             StatStrip(
                 listOf(
-                    Stat("Made money", "${b.profitable} of ${b.rows.size}"),
-                    Stat("Beat holding", "${b.beatHolding} of ${b.rows.size}"),
-                    Stat("Middle result", pc(b.rows.map { it.stats.totalPercent }.sorted()[b.rows.size / 2])),
+                    Stat("Middle stock, per trade", batch.medianExpectancy?.let { pc(it, 2) } ?: "–"),
+                    Stat("Made money", "${batch.profitable} of ${batch.scoredCount}", caption = batch.profitablePercent?.let { "%.0f%%".format(Locale.US, it) }),
+                    Stat("Beat holding", "${batch.beatHolding} of ${batch.scoredCount}"),
                 ),
             )
+            TestAnswers.cutNote(batch)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = QuoteDown, modifier = Modifier.padding(top = 8.dp)) }
+            Text(batch.verdict, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+            batch.notes.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = Chalk500) }
+            batch.skipped.forEach { (why, who) -> Text("Skipped ${who.size}, $why: ${who.joinToString(", ")}", style = MaterialTheme.typography.bodySmall, color = Chalk500) }
+            if (b.leftOut > 0) Text("${b.leftOut} more were left out: one run takes ${BacktestRepository.MAX_SYMBOLS}.", style = MaterialTheme.typography.bodySmall, color = Chalk500)
             Text(
-                "Two years each, best against holding first. A rule that works on only a few names was probably lucky there." + if (b.skipped > 0) " ${b.skipped} had too little history." else "",
+                "${TestAnswers.covered(batch)} After charges. A rule that works on only a few names was probably lucky there.",
                 style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(vertical = 8.dp),
             )
         }
     }
-    items(b.rows, key = { "b:${it.symbol}" }) { row ->
+    item("b-sort") { ChipStrip { BatchSort.entries.forEach { NfChip(it.label, it == sort, { onSort(it) }) } } }
+    items(sort.sort(batch.rows), key = { "b:${it.symbol}" }) { row ->
         NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 3.dp), onClick = { onOpenSymbol(row.symbol) }) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(row.symbol, style = NumStyle, fontWeight = FontWeight.Bold)
-                    Text("%d trades · holding %s · worst fall %.0f%%".format(Locale.US, row.stats.trades, pc(row.holdPercent), row.stats.drawdownPercent) + if (row.owns) " · in now" else "", style = MaterialTheme.typography.labelSmall, color = Chalk500)
+                    Text(
+                        (row.stats.expectancyPercent?.let { "${pc(it, 2)} a trade" } ?: "no completed trade") +
+                            " · %d %s · %s in all · holding %s · worst fall %.0f%%".format(
+                                Locale.US, row.stats.trades, if (row.stats.trades == 1) "trade" else "trades",
+                                pc(row.stats.totalPercent), pc(row.holdPercent), row.stats.drawdownPercent,
+                            ) +
+                            if (row.owns) " · in now" else "",
+                        style = MaterialTheme.typography.labelSmall, color = Chalk500,
+                    )
                 }
-                Delta(row.stats.totalPercent, decimals = 1)
+                Column(horizontalAlignment = Alignment.End) {
+                    val figure = sort.figure(row)
+                    when {
+                        figure == null -> Text("–", style = NumStyle)
+                        sort == BatchSort.TRADES -> Text("%.0f".format(Locale.US, figure), style = NumStyle)
+                        else -> Delta(figure, decimals = if (sort == BatchSort.EXPECTANCY) 2 else 1)
+                    }
+                    Text(sort.caption, style = MaterialTheme.typography.labelSmall, color = Chalk500)
+                }
             }
         }
     }
