@@ -181,14 +181,22 @@ object ScanAlerts {
         )
     }
 
-    /** Title and text of the notification. */
-    fun notice(scan: String, list: String, ring: List<String>, since: LocalDate?, live: Boolean): Pair<String, String> {
-        val title = "$scan: ${ring.size} new in $list" + since?.let { " since ${ScanResults.date(MarketClock.closeMillis(it))}" }.orEmpty()
-        val names = ring.take(NAMED).joinToString(", ") + if (ring.size > NAMED) " and ${ring.size - NAMED} more" else ""
-        return title to if (live) "$names. So far today; it can drop out before the close." else names
+    /**
+     * Title and text of the notification. It takes the place of the day's earlier one, so [earlier], the
+     * names that one told of, newest first, are said again. [day] is "today", or the session's date.
+     */
+    fun notice(
+        scan: String, list: String, ring: List<String>, since: LocalDate?, live: Boolean,
+        earlier: List<String> = emptyList(), day: String = "today",
+    ): Pair<String, String> {
+        val count = "${ring.size} new" + if (earlier.isEmpty()) "" else ", ${ring.size + earlier.size} $day,"
+        val title = "$scan: $count in $list" + since?.let { " since ${ScanResults.date(MarketClock.closeMillis(it))}" }.orEmpty()
+        var text = ring.joinToString(", ")
+        if (live) text += ". So far today; it can drop out before the close."
+        if (earlier.isNotEmpty()) text += (if (live) " " else ". ") + "Earlier $day: ${earlier.joinToString(", ")}"
+        return title to text
     }
 
-    private const val NAMED = 6
     private const val STALE_MS = 15L * 60 * 1000
 
     /** Chart shapes that the rest of the day can undo. */

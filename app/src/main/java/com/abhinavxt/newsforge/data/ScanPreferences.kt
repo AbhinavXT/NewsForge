@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.time.LocalDate
 
 /**
  * Which names the scans cover.
@@ -60,6 +61,15 @@ data class ScanSettings(
     /** The scan [id], saved or ready-made; null when it was deleted. */
     fun rule(id: String): ScanRule? = (custom + ScanRule.BUILT_IN + ScanRule.MOVES + ScanRule.SCREENS).firstOrNull { it.id == id }
 
+    /** Why the scan [ruleId]'s alert cannot be set to [list]; null when it can. */
+    fun alertRefusal(ruleId: String, list: ScanUniverse): String? {
+        val rule = rule(ruleId) ?: return "That scan is no longer saved."
+        if (ScanAlerts.timing(rule, list.alertList) == null) return ScanAlerts.timingNote(rule, list.alertList)
+        val others = activeAlerts().filter { it.second.ruleId != ruleId }
+        if (others.size < ScanPreferences.MAX_ALERTS) return null
+        return "At most ${ScanPreferences.MAX_ALERTS} scans can alert. Alerts are on for ${others.joinToString(", ") { it.first.name }}. Turn one off first, under Scan alerts further down."
+    }
+
     /** The alerts whose scan is there, each with its scan. */
     fun activeAlerts(): List<Pair<ScanRule, ScanAlert>> = alerts.mapNotNull { a -> rule(a.ruleId)?.let { it to a } }
 }
@@ -105,6 +115,7 @@ class ScanPreferences(private val prefs: SharedPreferences, private val alertSta
         val changed = !old.sameConditions(rule)
         // Stored in the same write as the rule, so that a kill cannot keep one without the other.
         val owed = if (changed) pending() + "${rule.id}$AT${nextCustomId()}" else null
+        if (changed) forgetRang(rule.id)
         update(owed) { it.copy(custom = it.custom.map { r -> if (r.id == rule.id) rule else r }) }
         return changed
     }
@@ -132,18 +143,17 @@ class ScanPreferences(private val prefs: SharedPreferences, private val alertSta
     @Synchronized
     fun setAlert(ruleId: String, list: ScanUniverse): String? {
         val settings = state.value
-        val rule = settings.rule(ruleId) ?: return "That scan is no longer saved."
-        if (ScanAlerts.timing(rule, list.alertList) == null) return ScanAlerts.timingNote(rule, list.alertList)
+        settings.alertRefusal(ruleId, list)?.let { return it }
         val old = settings.alerts.firstOrNull { it.ruleId == ruleId }
         if (old?.list == list) return null
         var others = settings.alerts.filter { it.ruleId != ruleId }
         // A deleted scan's entry gives way only when its room is needed.
         if (others.size >= MAX_ALERTS) others = others.filter { settings.rule(it.ruleId) != null }
-        if (others.size >= MAX_ALERTS) return "At most $MAX_ALERTS scans can alert. Turn one off first."
         val alert = ScanAlert(ruleId, list)
         // What a check still running wrote after the alert was last off.
         alertStates?.remove(alert)
         old?.let { alertStates?.remove(it) }
+        forgetRang(ruleId)
         update { it.copy(alerts = others + alert) }
         return null
     }
@@ -151,8 +161,24 @@ class ScanPreferences(private val prefs: SharedPreferences, private val alertSta
     @Synchronized
     fun removeAlert(ruleId: String) {
         state.value.alerts.filter { it.ruleId == ruleId }.forEach { alertStates?.remove(it) }
+        forgetRang(ruleId)
         update { s -> s.copy(alerts = s.alerts.filter { it.ruleId != ruleId }) }
     }
+
+    /** The stocks [alert] has told of for [session], newest first. */
+    fun rang(alert: ScanAlert, session: LocalDate): List<String> {
+        val raw = prefs.getString(rangKey(alert), null) ?: return emptyList()
+        if (raw.substringBefore('|') != session.toEpochDay().toString()) return emptyList()
+        return raw.substringAfter('|').split(',')
+    }
+
+    fun setRang(alert: ScanAlert, session: LocalDate, symbols: List<String>) =
+        prefs.edit().putString(rangKey(alert), "${session.toEpochDay()}|${symbols.joinToString(",")}").apply()
+
+    private fun rangKey(alert: ScanAlert) = "$KEY_RANG${alert.ruleId}|${alert.list.name}"
+
+    private fun forgetRang(ruleId: String) =
+        ScanUniverse.entries.forEach { prefs.edit().remove(rangKey(ScanAlert(ruleId, it))).apply() }
 
     /** The day missing company pages were last asked for on behalf of the alerts. */
     var lastAlertPagesDay: Long
@@ -258,6 +284,7 @@ class ScanPreferences(private val prefs: SharedPreferences, private val alertSta
         private const val KEY_ALERTS = "alerts"
         private const val KEY_ALERT_PAGES_DAY = "last_alert_pages_day"
 
+        private const val KEY_RANG = "rang:"
         private const val KEY_FORGET = "forget"
         private const val AT = "@"
         private const val KEY_UNIVERSE = "universe"

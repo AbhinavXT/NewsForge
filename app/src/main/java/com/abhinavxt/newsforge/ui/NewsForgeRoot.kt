@@ -775,6 +775,8 @@ fun NewsForgeRoot(
                             onDuplicatePipe = scansViewModel::duplicatePipe,
                             onRemovePipe = scansViewModel::removePipe,
                             onRestorePipe = scansViewModel::restorePipe,
+                            onSetAlert = scansViewModel::setAlert,
+                            onRemoveAlert = scansViewModel::removeAlert,
                             previewCount = preview,
                             liveScanAlerts = tradingPreferences.settings.collectAsStateWithLifecycle().value.liveScanAlerts,
                             alertsEnabled = alertsEnabled,

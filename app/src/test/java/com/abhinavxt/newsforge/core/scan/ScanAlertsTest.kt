@@ -212,12 +212,24 @@ class ScanAlertsTest {
     fun theNotification() {
         val names = (1..14).map { "S$it" }
         assertEquals(
-            "Volume breakout: 14 new in Nifty 500" to "S1, S2, S3, S4, S5, S6 and 8 more",
+            "Volume breakout: 14 new in Nifty 500" to names.joinToString(", "),
             ScanAlerts.notice("Volume breakout", "Nifty 500", names, null, live = false),
         )
         assertEquals(
             "Mine: 1 new in Followed since 5 Jan" to "TCS. So far today; it can drop out before the close.",
             ScanAlerts.notice("Mine", "Followed", listOf("TCS"), mon, live = true),
+        )
+    }
+
+    @Test
+    fun aLaterNotificationSaysTheDaysEarlierNamesAgain() {
+        assertEquals(
+            "Mine: 2 new, 4 today, in Followed" to "A, B. So far today; it can drop out before the close. Earlier today: C, D",
+            ScanAlerts.notice("Mine", "Followed", listOf("A", "B"), null, live = true, earlier = listOf("C", "D")),
+        )
+        assertEquals(
+            "Mine: 1 new, 2 on 5 Jan, in Followed" to "A. Earlier on 5 Jan: C",
+            ScanAlerts.notice("Mine", "Followed", listOf("A"), null, live = false, earlier = listOf("C"), day = "on 5 Jan"),
         )
     }
 

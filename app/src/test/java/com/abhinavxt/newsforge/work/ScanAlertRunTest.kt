@@ -158,6 +158,27 @@ class ScanAlertRunTest {
         assertTrue("$failures", failures.isEmpty())
     }
 
+    @Test fun `a later ring of the day keeps the earlier names, newest first`() {
+        turnOn()
+        run(10, 10)
+        prices["A"] = 110.0
+        run(10, 11)
+        prices["B"] = 110.0
+        run(10, 12)
+        prices["C"] = 110.0
+        run(10, 13)
+        assertEquals("Over 105: 1 new, 3 today, in Nifty 50", told.last().first)
+        assertTrue(told.last().second, told.last().second.startsWith("C. So far") && told.last().second.endsWith("Earlier today: B, A"))
+        // The next day starts over, and so does turning it off and on.
+        prices.clear()
+        prices["A"] = 110.0
+        run(11, 11)
+        assertEquals("Over 105: 1 new in Nifty 50", told.last().first)
+        assertEquals(listOf("A"), preferences().rang(ScanAlert("custom:1", ScanUniverse.NIFTY_50), march(11)))
+        preferences().removeAlert("custom:1")
+        assertTrue(preferences().rang(ScanAlert("custom:1", ScanUniverse.NIFTY_50), march(11)).isEmpty())
+    }
+
     @Test fun `live checks are ten minutes apart, only in the session`() {
         turnOn()
         run(10, 8)

@@ -8,6 +8,7 @@ import com.abhinavxt.newsforge.core.scan.AlertState
 import com.abhinavxt.newsforge.core.scan.AlertTiming
 import com.abhinavxt.newsforge.core.scan.Formula
 import com.abhinavxt.newsforge.core.scan.ScanAlerts
+import com.abhinavxt.newsforge.core.scan.ScanResults
 import com.abhinavxt.newsforge.core.scan.ScanRule
 import com.abhinavxt.newsforge.core.scan.TodayRows
 import com.abhinavxt.newsforge.core.sync.TickBudget
@@ -183,8 +184,14 @@ internal class ScanAlertRunner {
                 if (!on()) return@withContext null
                 if (step.ring.isNotEmpty()) {
                     val name = steps.preferences.current().rule(alert.ruleId)!!.name
-                    val (title, text) = ScanAlerts.notice(name, alert.list.label, step.ring, step.since, live = !finished)
+                    val earlier = steps.preferences.rang(alert, session) - step.ring.toSet()
+                    val (title, text) = ScanAlerts.notice(
+                        name, alert.list.label, step.ring, step.since, live = !finished, earlier = earlier,
+                        day = if (session == this@Pass.day) "today" else "on ${ScanResults.date(MarketClock.closeMillis(session))}",
+                    )
                     if (!steps.mayRing() || !steps.notify(alert, session, title, text)) return@withContext null
+                    // Before the keys: a kill between the two rings again, and the names are not said twice.
+                    steps.preferences.setRang(alert, session, step.ring + earlier)
                     markAnnounced({ steps.mark(step.keys) }, { steps.preferences.isCurrent(rule) }, { steps.forget(rule.id) })
                     if (!on()) return@withContext null
                 }

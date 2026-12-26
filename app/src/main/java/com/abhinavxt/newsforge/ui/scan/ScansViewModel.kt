@@ -352,7 +352,7 @@ class ScansViewModel(
             days.lastOrNull()?.let { lines += "Prices of the rest of the market are of the session of ${ScanResults.date(MarketClock.closeMillis(it))}." }
             if (files != null && !files.hasCompanyList()) lines += "The list of companies has not been read from NSE yet, so only followed stocks are scanned."
         }
-        lines += "Live alerts cover followed stocks only."
+        lines += "Today's live scan alerts cover followed stocks only."
         val rest = PriceLoad.restMegabytes(days.size).takeIf { days.size < PriceLoad.ALL && (wanted == PriceLoad.FIRST || asked && wanted > 0 && hold != null) }
         return PriceStatus(lines.joinToString(" "), rest, restAsked = asked, canTryNow = hold?.refused == false)
     }
@@ -383,6 +383,12 @@ class ScansViewModel(
     }
 
     fun setUniverse(universe: ScanUniverse) = preferences.setUniverse(universe)
+
+    fun setAlert(ruleId: String, list: ScanUniverse) {
+        preferences.setAlert(ruleId, list)
+    }
+
+    fun removeAlert(ruleId: String) = preferences.removeAlert(ruleId)
 
     fun setMorningDigest(enabled: Boolean) = preferences.setMorningDigest(enabled)
 

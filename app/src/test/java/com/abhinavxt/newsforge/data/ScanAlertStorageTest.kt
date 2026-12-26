@@ -42,6 +42,15 @@ class ScanAlertStorageTest {
         assertNull(preferences.setAlert("custom:10", ScanUniverse.ALL))
     }
 
+    @Test fun `the limit names the scans that have alerts, and leaves them changeable`() {
+        val p = scans(11)
+        val ids = p.current().custom.map { it.id }
+        ids.take(10).forEach { p.setAlert(it, ScanUniverse.FOLLOWED) }
+        val why = p.current().alertRefusal(ids[10], ScanUniverse.FOLLOWED)!!
+        assertTrue(why, "Alerts are on for 0, 1, 2" in why)
+        org.junit.Assert.assertNull(p.current().alertRefusal(ids[0], ScanUniverse.NIFTY_50))
+    }
+
     @Test fun `a scan that cannot alert there is refused with why`() {
         val preferences = preferences().apply { addCustom(rule("1", "pe < 20")) }
         assertNotNull(preferences.setAlert("custom:1", ScanUniverse.NIFTY_50))

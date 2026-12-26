@@ -138,9 +138,11 @@ class Notifier(private val context: Context, private val alertsOn: () -> Boolean
     }
 
     /** [canPost], and the reader has not blocked the scan alerts' own channel, which the system would swallow silently. */
-    fun canPostScanAlerts(): Boolean = canPost() &&
-        context.getSystemService(NotificationManager::class.java)
-            ?.getNotificationChannel(CHANNEL_SCAN_ALERTS)?.importance != NotificationManager.IMPORTANCE_NONE
+    fun canPostScanAlerts(): Boolean = canPost() && !scanAlertsBlocked()
+
+    /** Whether the reader turned the scan alerts' own channel off in the system's settings. */
+    fun scanAlertsBlocked(): Boolean = context.getSystemService(NotificationManager::class.java)
+        ?.getNotificationChannel(CHANNEL_SCAN_ALERTS)?.importance == NotificationManager.IMPORTANCE_NONE
 
     /**
      * The stocks that newly entered one scan on one list. A later one of the same [session] replaces it.
