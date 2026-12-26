@@ -370,4 +370,186 @@ class FormulaTest {
         )) assertEquals(typed, stored, Formula.format(ok(typed)))
         assertTrue(Formula.parse("price < 16,99") is Formula.Parsed.Error)
     }
+
+    /** Canonical text is what is saved, so the file holds what each formula printed before maths was added. */
+    @Test
+    fun formulasFromBeforeMathsPrintAsTheyDid() {
+        val lines = javaClass.getResource("/scan/formula_printing.tsv")!!.readText().lines().filter { it.isNotEmpty() }
+        assertTrue(lines.size > 150)
+        for (line in lines) {
+            val (typed, printed) = line.split('\t')
+            assertEquals(typed, printed, Formula.format(ok(typed)))
+            assertEquals(printed, Formula.format(ok(printed)))
+        }
+    }
+
+    private fun refusal(text: String) = (Formula.parse(text) as Formula.Parsed.Error).message
+
+    private fun left(text: String, input: ScanInput, i: Int = input.size - 1): Double? =
+        Formula.value(ok("$text > 0").conditions.single().left, input, i)
+
+    private val flat = ScanInput((0 until 10).map { Candle(open + it * day, 10.0, 14.0, 8.0, 10.0 + it, 100.0) })
+
+    @Test
+    fun mathsFollowsTheUsualOrder() {
+        // The last bar: open 10, high 14, low 8, close 19.
+        for ((text, value) in listOf(
+            "close + open * 2" to 39.0,
+            "(close + open) * 2" to 58.0,
+            "close - open - 1" to 8.0,
+            "close - (open - 1)" to 10.0,
+            "volume / open / 2" to 5.0,
+            "volume / (open / 2)" to 20.0,
+            "(dayhigh - daylow) / close * 100" to 600.0 / 19,
+            "-close + 20" to 1.0,
+            "-(dayhigh - daylow)" to -6.0,
+            "close - -open" to 29.0,
+            "2 * 3 * close" to 114.0,
+            "close * close" to 361.0,
+            "close * 1.0E-4" to 0.0019,
+            "close - 1.0e-4" to 18.9999,
+            "close+1e+1" to 29.0,
+            "((close))" to 19.0,
+        )) assertEquals(text, value, left(text, flat)!!, 1e-9)
+    }
+
+    @Test
+    fun mathsPrintsWithOnlyTheBracketsItNeeds() {
+        for ((typed, printed) in listOf(
+            "mcap / profitgrowth < 15" to "mcap / profitgrowth < 15",
+            "((dayhigh - daylow) / close) * 100 > 3" to "(dayhigh - daylow) / close * 100 > 3",
+            "(close + open) + 1 > (2)" to "close + open + 1 > 2",
+            "close - (open - 1) > 0" to "close - (open - 1) > 0",
+            "close / (2 * open) > 1" to "close / (2 * open) > 1",
+            "2 * close / 3 > open" to "2 * close / 3 > open",
+            "close * 2 * 3 > 1" to "6 * close > 1",
+            "close * 2 > 1" to "2 * close > 1",
+            "-close < -5" to "-1 * close < -5",
+            "-(close + 1) < 0" to "-1 * (close + 1) < 0",
+            "2 * (close * open) > 1" to "2 * (close * open) > 1",
+            "close > 1.0E-4 * volume" to "close > 1.0E-4 * volume",
+            "close > 100 * 1.05" to "close > 105",
+            "close > 100 / 4" to "close > 100 / 4",
+            "close-open>dayhigh-daylow" to "close - open > dayhigh - daylow",
+            "(close - open) crosses above (high - low) / 2" to "close - open crosses above (high(20) - low(20)) / 2",
+            "1 < close / open < 3" to "1 < close / open and close / open < 3",
+            "((dayhigh - daylow) / close > 1 or rsi < 30) and (close + 1) * 2 > 3" to "((dayhigh - daylow) / close > 1 or rsi(14) < 30) and (close + 1) * 2 > 3",
+            "not (close - open > 0) sort by (dayhigh - daylow) / close asc top 3" to "not close - open > 0 sort by (dayhigh - daylow) / close asc top 3",
+            "within(3, close - open > 0) and streak(close > open) * 2 - 1 > 0" to "within(3, close - open > 0) and 2 * streak(close > open) - 1 > 0",
+            "volume > 2 * avg(volume, 5)" to "volume > 2 * avg(volume, 5)",
+            "avg(2 * ago(price, 1), 5) / close > 1" to "avg(2 * ago(close, 1), 5) / close > 1",
+        )) {
+            val query = ok(typed)
+            assertEquals(typed, printed, Formula.format(query))
+            assertEquals(printed, query, ok(printed))
+        }
+    }
+
+    @Test
+    fun anyTreeSurvivesPrinting() {
+        val random = java.util.Random(7)
+        val words = listOf("close", "2 * open", "pe", "3", "-2", "avg(close, 3)", "ago(high, 1)")
+        fun tree(depth: Int): String = if (depth == 0 || random.nextInt(3) == 0) words[random.nextInt(words.size)] else
+            "(${tree(depth - 1)}) ${"+-*/"[random.nextInt(4)]} (${tree(depth - 1)})"
+        repeat(500) {
+            val text = "${tree(4)} > close"
+            val query = ok(text)
+            assertEquals(text, query, ok(Formula.format(query)))
+        }
+    }
+
+    @Test
+    fun dividingByZeroOrAnUnknownPartIsNeverAMatch() {
+        for (text in listOf("close / (open - 10) > 0", "close / 0 < 1", "not close / (open - 10) > 0", "close > pe * 2", "not mcap / profitgrowth < 15", "close * 1e308 * 10 > 0")) {
+            assertNull(text, Formula.judge(ok(text), flat, 9))
+        }
+        val facts = ScanInput(flat.candles, mapOf(Formula.Fact.MARKET_CAP to 100.0, Formula.Fact.PROFIT_GROWTH to 0.0))
+        assertFalse(Formula.holds(ok("mcap / profitgrowth < 15"), facts, 9))
+        assertFalse(Formula.holds(ok("not mcap / profitgrowth < 15"), facts, 9))
+    }
+
+    @Test
+    fun whatAFormulaNeedsIsFoundInsideMaths() {
+        val query = ok("(mcap + 1) / profitgrowth < 15 and avg(from52h, 1) > 0")
+        assertEquals(setOf(Formula.Fact.MARKET_CAP, Formula.Fact.PROFIT_GROWTH), query.facts)
+        val rule = ScanRule("custom:1", "n", emptyList(), formula = ok("mcap / profitgrowth < 15"))
+        assertTrue(rule.needsAccounts && rule.accountsOnly && rule.onlyToday)
+        assertFalse(rule.copy(formula = ok("mcap / close < 15")).accountsOnly)
+        assertEquals(20, Formula.minBars(ok("(close - sma(20)) / 2 > 0 or close > sma(200)").root))
+        assertEquals(200, Formula.minBars(ok("(close - sma(200)) / 2 > 0").root))
+        assertEquals(25, Formula.minBars(ok("avg(sma(20), 6) > 0").root))
+        assertTrue(IndicatorAlerts.problem(ok("close - from52h > 0"), Timeframe.M15) != null)
+        assertTrue(IndicatorAlerts.problem(ok("avg(from52h, 2) > -5"), Timeframe.M15) != null)
+        assertTrue(IndicatorAlerts.problem(ok("mcap / close > 0"), Timeframe.DAY) != null)
+    }
+
+    @Test
+    fun avgIsTheMeanOfTheLastSessions() {
+        assertEquals(18.0, left("avg(close, 3)", flat)!!, 1e-9)
+        assertEquals(17.0, left("avg(ago(close, 1), 3)", flat)!!, 1e-9)
+        assertEquals(100.0, left("avg(volume, 10)", flat)!!, 1e-9)
+        assertNull(left("avg(close, 11)", flat))
+        // The first of the five has no change from a day before.
+        assertNull(left("avg(change, 3)", flat, 2))
+    }
+
+    @Test
+    fun aBreakHidesAnExpressionAndTheWholeAvgWindow() {
+        val input = ScanInput(flat.candles, breaks = setOf(6))
+        assertNull(left("close - ago(close, 5)", input))
+        assertNull(left("1 + ret(5) / 2", input))
+        assertNull(left("avg(close, 5)", input))
+        assertNull(left("2 * avg(close, 5)", input))
+        assertEquals(18.0, left("avg(close, 3)", input)!!, 1e-9)
+        assertEquals(18.0, left("avg(close, 4)", input, 9)!! + 0.5, 1e-9)
+        // change reads the bar before the oldest in the window.
+        assertNull(left("avg(change, 4)", input))
+        assertTrue(left("avg(volume, 5)", input) != null)
+        assertNull(Formula.judge(ok("not avg(close, 5) > 100"), input, 9))
+    }
+
+    @Test
+    fun mathsThatCannotBeReadSaysWhy() {
+        for ((text, message) in listOf(
+            "close + > 5" to "“close +” needs a value on both sides of +",
+            "close > 5 -" to "“5 -” needs a value on both sides of -",
+            "close > * 5" to "“* 5” needs a value on both sides of *",
+            "close / > 5" to "“close /” needs a value on both sides of /",
+            "close + + 2 > 5" to "“+ 2” needs a value on both sides of +",
+            "close > -" to "“-” needs a value after it",
+            "(close + 1 > 5" to "A bracket is missing its pair",
+            "close > 5 sort by (close + 1" to "Sort: a bracket is missing its pair",
+            "close + foo > 5" to "“foo” isn't a value I know",
+            "close > 5 open" to "“5 open” isn't a value I know",
+            "close > 1 + 2 and 1 + 1 > 1" to "Condition 2: one side needs a value such as price or rsi(14)",
+            "close > 5 sort by 1 + 2" to "Sort by a value, not a number",
+            "pe * 2 crosses above 5" to "only a price value can cross",
+            "ago(close - open, 1) > 0" to "ago() can't hold maths or avg()",
+            "ago(avg(close, 2), 1) > 0" to "ago() can't hold maths or avg()",
+            "weekly(high - low) > 0" to "weekly() can't hold maths or avg()",
+            "monthly(avg(close, 2)) > 0" to "monthly() can't hold maths or avg()",
+            "avg(high - low, 5) > 0" to "avg() takes one price value",
+            "avg(pe, 5) > 0" to "avg() needs a daily price value",
+            "avg(weekly(close), 5) > 0" to "avg() needs a daily price value",
+            "avg(close) > 0" to "avg() needs a daily price value",
+            "avg(close, 251) > 0" to "avg() needs a daily price value",
+        )) assertTrue("$text: ${refusal(text)}", message in refusal(text))
+    }
+
+    @Test
+    fun aLongPastedTextIsRefusedRatherThanCrashing() {
+        val n = 20_000
+        for (text in listOf(
+            "(".repeat(n) + "close" + ")".repeat(n) + " > 1",
+            "(".repeat(n) + "close > 1" + ")".repeat(n),
+            "not ".repeat(n) + "close > 1",
+            "-".repeat(n) + "close > 1",
+            "close" + " + close".repeat(n) + " > 1",
+            "close" + " * close".repeat(n) + " > 1",
+            "streak(".repeat(2_000) + "close > 1" + ") > 1".repeat(2_000),
+            "close > 1 sort by " + "-".repeat(n) + "close",
+        )) assertTrue("nested too deeply" in refusal(text))
+        ok("close > 1" + " and close > 1".repeat(200))
+        ok("close" + " + 1".repeat(40) + " > 1")
+    }
 }

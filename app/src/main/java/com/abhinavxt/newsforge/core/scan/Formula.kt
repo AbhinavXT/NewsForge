@@ -27,10 +27,12 @@ import com.abhinavxt.newsforge.core.ta.Series as TaSeries
  * weekly(rsi(14)) > 55
  * within(5, rsi(14) crosses above 30) and close > 1.1 * ago(close, 20)
  * 40 < rsi(14) < 60 and streak(close > open) >= 3
+ * (dayhigh - daylow) / close * 100 > 3 and volume > 2 * avg(volume, 50)
  * ```
  *
  * Conditions join with `and`, `or`, `not` and brackets. The values are the [Series] and
- * company [Fact]s below; a number may scale a value (`2 * atr(14)`). Parsing never throws: a bad formula comes back as a
+ * company [Fact]s below, which `+ - * /` and brackets combine; `avg(value, n)` is a price
+ * value's mean over n sessions. Parsing never throws: a bad formula comes back as a
  * [Parsed.Error] naming what went wrong and where.
  */
 object Formula {
@@ -121,7 +123,7 @@ object Formula {
         GT(">"), LT("<"), GE(">="), LE("<="), CROSS_ABOVE("crosses above"), CROSS_BELOW("crosses below");
     }
 
-    /** A value: a series (scaled by [factor]) or a constant. */
+    /** A value: a series (scaled by [factor]), a constant, or maths on values. */
     sealed interface Operand {
         /** [frame] reads the value on weekly or monthly bars, up to the last finished one; [back] reads it that many bars ago. */
         data class Of(val series: Series, val period: Int?, val factor: Double = 1.0, val frame: Timeframe = Timeframe.DAY, val back: Int = 0) : Operand
@@ -130,6 +132,12 @@ object Formula {
         data class Count(val node: Node, val streak: Boolean, val factor: Double = 1.0) : Operand
         data class Known(val fact: Fact, val factor: Double = 1.0) : Operand
         data class Const(val value: Double) : Operand
+
+        /** Two values joined by + - * or /. A number times a single value is not one: that is its factor. */
+        data class Maths(val op: Char, val left: Operand, val right: Operand) : Operand
+
+        /** Mean of [value] over the last [bars] bars, this one included. */
+        data class Average(val value: Of, val bars: Int) : Operand
     }
 
     data class Condition(val left: Operand, val op: Op, val right: Operand)
@@ -148,11 +156,16 @@ object Formula {
     data class Query(val root: Node, val sort: Operand? = null, val ascending: Boolean = false, val top: Int? = null) {
         val conditions: List<Condition> get() = leaves(root)
 
-        /** Every value the formula reads, those inside bars_since() and streak() included. */
+        /** Every value the formula reads, those inside maths, avg(), bars_since() and streak() included. */
         val operands: List<Operand> get() = (conditions.flatMap { listOf(it.left, it.right) } + listOfNotNull(sort)).flatMap(::inside)
         val facts: Set<Fact> get() = operands.filterIsInstance<Operand.Known>().map { it.fact }.toSet()
 
-        private fun inside(o: Operand): List<Operand> = if (o is Operand.Count) leaves(o.node).flatMap { inside(it.left) + inside(it.right) } else listOf(o)
+        private fun inside(o: Operand): List<Operand> = when (o) {
+            is Operand.Count -> leaves(o.node).flatMap { inside(it.left) + inside(it.right) }
+            is Operand.Maths -> inside(o.left) + inside(o.right)
+            is Operand.Average -> listOf(o.value)
+            else -> listOf(o)
+        }
 
         private fun leaves(n: Node): List<Condition> = when (n) {
             is Node.Test -> listOf(n.condition)
@@ -172,6 +185,9 @@ object Formula {
 
     const val MAX_PERIOD = 250
 
+    /** Brackets, nots and terms in a row; each is a level of recursion here and when the formula is read. */
+    private const val MAX_DEPTH = 64
+
     private class Bad(message: String) : Exception(message)
 
     private val TOP = Regex("\\s+top\\s+(\\d+)$")
@@ -183,10 +199,10 @@ object Formula {
         var body = text.lowercase(Locale.ROOT).replace(Regex("\\s+"), " ").trim()
         val top = TOP.find(body)?.also { body = body.removeRange(it.range).trim() }?.groupValues?.get(1)?.toIntOrNull()
         val sort = SORT.find(body)?.also { body = body.removeRange(it.range).trim() }
-        val by = sort?.let { m -> operand(m.groupValues[1]).let { it as? Operand ?: throw Bad("Sort: $it") } }
-        if (by is Operand.Const) throw Bad("Sort by a value, not a number")
+        val by = sort?.let { m -> operand(m.groupValues[1], 0).let { it as? Operand ?: throw Bad("Sort: $it") } }
+        if (by != null && constant(by)) throw Bad("Sort by a value, not a number")
         if (top == 0) throw Bad("“top” needs at least 1")
-        Parsed.Ok(Query(node(body, IntArray(1)), by, sort?.groupValues?.get(2) == "asc", top))
+        Parsed.Ok(Query(node(body, IntArray(1), 0), by, sort?.groupValues?.get(2) == "asc", top))
     } catch (e: Bad) {
         Parsed.Error(e.message.orEmpty())
     }
@@ -204,25 +220,30 @@ object Formula {
         return (out + text.substring(from)).map { it.trim() }.filter { it.isNotEmpty() }
     }
 
-    private fun node(text: String, seen: IntArray): Node {
+    private fun deeper(depth: Int) {
+        if (depth > MAX_DEPTH) throw Bad("This formula is nested too deeply; make it shorter or use fewer brackets")
+    }
+
+    private fun node(text: String, seen: IntArray, depth: Int): Node {
+        deeper(depth)
         if (text.isBlank()) throw Bad("Write at least one condition, like rsi(14) < 30")
         if (text.count { it == '(' } != text.count { it == ')' }) throw Bad("A bracket is missing its pair")
-        split(text, OR).let { parts -> if (parts.size > 1) return Node.Either(parts.map { node(it, seen) }) }
+        split(text, OR).let { parts -> if (parts.size > 1) return Node.Either(parts.map { node(it, seen, depth + 1) }) }
         split(text, AND).let { parts ->
             if (parts.isEmpty()) throw Bad("Write at least one condition, like rsi(14) < 30")
-            if (parts.size > 1) return Node.All(parts.map { node(it, seen) })
-            if (parts.single() != text) return node(parts.single(), seen)
+            if (parts.size > 1) return Node.All(parts.map { node(it, seen, depth + 1) })
+            if (parts.single() != text) return node(parts.single(), seen, depth + 1)
         }
-        if (text.startsWith("not ") || text.startsWith("not(")) return Node.Not(node(text.substring(3).trim(), seen))
-        if (text.startsWith("(") && closing(text, 0) == text.lastIndex) return node(text.substring(1, text.lastIndex).trim(), seen)
+        if (text.startsWith("not ") || text.startsWith("not(")) return Node.Not(node(text.substring(3).trim(), seen, depth + 1))
+        if (text.startsWith("(") && closing(text, 0) == text.lastIndex) return node(text.substring(1, text.lastIndex).trim(), seen, depth + 1)
         if (text.startsWith("within(") && closing(text, 6) == text.lastIndex) {
             val inner = text.substring(7, text.lastIndex)
             val bars = inner.substringBefore(',').trim().toIntOrNull()?.takeIf { it in 1..MAX_PERIOD }
             if (bars == null || ',' !in inner) throw Bad("within() needs a number of bars from 1 to $MAX_PERIOD and a condition, like within(5, rsi(14) > 70)")
-            return Node.Within(bars, node(inner.substringAfter(',').trim(), seen))
+            return Node.Within(bars, node(inner.substringAfter(',').trim(), seen, depth + 1))
         }
         val n = ++seen[0]
-        val parts = conditions(text)
+        val parts = conditions(text, depth)
         if (parts is String) throw Bad("Condition $n: $parts")
         val tests = (parts as List<*>).map { Node.Test(it as Condition) }
         return when (tests.size) {
@@ -246,7 +267,7 @@ object Formula {
     private val COMPARE = Regex("crosses above|crosses below|>=|<=|>|<")
 
     /** The conditions in one clause (two for a range, `20 < rsi(14) < 30`), or a String saying what is wrong. */
-    private fun conditions(clause: String): Any {
+    private fun conditions(clause: String, depth: Int): Any {
         val marks = COMPARE.findAll(clause).filter { outside(clause, it.range.first) }.toList()
         if (marks.isEmpty()) return emptyList<Condition>()
         val ops = marks.map { m -> Op.entries.first { it.text == m.value } }
@@ -254,12 +275,12 @@ object Formula {
         val edges = listOf(-1) + marks.map { it.range.last } + clause.length
         val sides = (0..marks.size).map { i ->
             val raw = clause.substring(edges[i] + 1, marks.getOrNull(i)?.range?.first ?: clause.length).trim()
-            operand(raw).let { it as? Operand ?: return it }
+            operand(raw, depth + 1).let { it as? Operand ?: return it }
         }
         return ops.mapIndexed { i, op ->
             val (left, right) = sides[i] to sides[i + 1]
-            if (left is Operand.Const && right is Operand.Const) return "one side needs a value such as price or rsi(14)"
-            if ((op == Op.CROSS_ABOVE || op == Op.CROSS_BELOW) && left !is Operand.Of && right !is Operand.Of) return "only a price value can cross"
+            if (constant(left) && constant(right)) return "one side needs a value such as price or rsi(14)"
+            if ((op == Op.CROSS_ABOVE || op == Op.CROSS_BELOW) && !priced(left) && !priced(right)) return "only a price value can cross"
             Condition(left, op, right)
         }
     }
@@ -268,42 +289,96 @@ object Formula {
     private val COUNTS = listOf("bars_since", "streak")
     private val SERIES = Regex("^([a-z0-9]+)(?:\\(\\s*(\\d+)\\s*\\))?$")
 
+    private fun constant(o: Operand): Boolean = o is Operand.Const || o is Operand.Maths && constant(o.left) && constant(o.right)
+
+    /** Whether [o] reads a price value, so it has a yesterday to cross from. */
+    private fun priced(o: Operand): Boolean =
+        o is Operand.Of || o is Operand.Average || o is Operand.Maths && (priced(o.left) || priced(o.right))
+
+    /** Where the last of [ops] outside every bracket joins two values, so that a chain reads from the left. */
+    private fun operator(text: String, ops: String): Int? {
+        var depth = 0
+        for (i in text.lastIndex downTo 0) {
+            val c = text[i]
+            if (c == ')') depth++ else if (c == '(') depth-- else if (depth == 0 && c in ops && (c == '*' || c == '/' || joins(text, i))) return i
+        }
+        return null
+    }
+
+    /** Whether the + or - at [at] joins two values, rather than signing a number or an exponent (1.0e-4). */
+    private fun joins(text: String, at: Int): Boolean {
+        if (at >= 2 && text[at - 1] == 'e' && (text[at - 2].isDigit() || text[at - 2] == '.')) return false
+        val before = text.substring(0, at).trimEnd().lastOrNull()
+        return before != null && before !in "+-*/("
+    }
+
+    /** A number times a single value stays that value's factor, the form saved formulas are in. */
+    private fun times(a: Operand, b: Operand): Operand {
+        val (number, other) = when {
+            a is Operand.Const -> a.value to b
+            b is Operand.Const -> b.value to a
+            else -> return Operand.Maths('*', a, b)
+        }
+        fun scale(factor: Double) = (factor * number).takeIf { it.isFinite() }
+        return when (other) {
+            is Operand.Of -> scale(other.factor)?.let { other.copy(factor = it) }
+            is Operand.Known -> scale(other.factor)?.let { other.copy(factor = it) }
+            is Operand.Count -> scale(other.factor)?.let { other.copy(factor = it) }
+            is Operand.Const -> scale(other.value)?.let { Operand.Const(it) }
+            else -> null
+        } ?: Operand.Maths('*', a, b)
+    }
+
     /** An operand, or a String saying what is wrong with it. */
-    private fun operand(raw: String): Any {
+    private fun operand(raw: String, depth: Int): Any {
+        deeper(depth)
         if (raw.isEmpty()) return "a side is empty"
         // Also "₹699" and "1,699".
         deskNumber(raw)?.let { return Operand.Const(it) }
-        // "2 * atr(14)" or "atr(14) * 2"
-        val star = raw.indices.firstOrNull { i -> raw[i] == '*' && outside(raw, i) } ?: -1
-        if (star >= 0) {
-            val a = raw.substring(0, star).trim()
-            val b = raw.substring(star + 1).trim()
-            val (num, rest) = a.toDoubleOrNull()?.let { it to b } ?: (b.toDoubleOrNull() ?: return "“$raw” needs a number on one side of *") to a
-            val inner = operand(rest)
-            return when (inner) {
-                is Operand.Of -> inner.copy(factor = inner.factor * num)
-                is Operand.Known -> inner.copy(factor = inner.factor * num)
-                is Operand.Count -> inner.copy(factor = inner.factor * num)
-                is String -> inner
-                else -> "“$raw” multiplies two numbers"
-            }
+        if (raw.count { it == '(' } != raw.count { it == ')' }) return "a bracket is missing its pair"
+        (operator(raw, "+-") ?: operator(raw, "*/"))?.let { at ->
+            val a = raw.substring(0, at).trim()
+            val b = raw.substring(at + 1).trim()
+            if (a.isEmpty() || b.isEmpty()) return "“$raw” needs a value on both sides of ${raw[at]}"
+            val left = operand(a, depth + 1).let { it as? Operand ?: return it }
+            val right = operand(b, depth + 1).let { it as? Operand ?: return it }
+            return if (raw[at] == '*') times(left, right) else Operand.Maths(raw[at], left, right)
         }
-        FRAMES.entries.firstOrNull { raw.startsWith(it.key + "(") && raw.endsWith(")") }?.let { (word, frame) ->
-            val inner = operand(raw.substring(word.length + 1, raw.length - 1).trim())
+        if (raw.startsWith("+")) return "“$raw” needs a value on both sides of +"
+        if (raw.startsWith("-")) {
+            val rest = raw.substring(1).trim()
+            if (rest.isEmpty()) return "“-” needs a value after it"
+            val inner = operand(rest, depth + 1).let { it as? Operand ?: return it }
+            return if (inner is Operand.Const) Operand.Const(-inner.value) else times(Operand.Const(-1.0), inner)
+        }
+        if (raw.startsWith("(") && closing(raw, 0) == raw.lastIndex) return operand(raw.substring(1, raw.lastIndex).trim(), depth + 1)
+        FRAMES.entries.firstOrNull { raw.startsWith(it.key + "(") && closing(raw, it.key.length) == raw.lastIndex }?.let { (word, frame) ->
+            val inner = operand(raw.substring(word.length + 1, raw.length - 1).trim(), depth + 1)
             if (inner is String) return inner
+            if (inner is Operand.Maths || inner is Operand.Average) return "$word() can't hold maths or avg(); use it on each value, like $word(dayhigh) - $word(daylow)"
             if (inner !is Operand.Of || inner.frame != Timeframe.DAY || inner.back > 0 || inner.series == Series.AVWAP) return "$word() needs a price value inside, like $word(rsi(14))"
             return inner.copy(frame = frame)
         }
         if (raw.startsWith("ago(") && closing(raw, 3) == raw.lastIndex) {
             val inner = raw.substring(4, raw.lastIndex)
             val back = inner.substringAfterLast(',', "").trim().toIntOrNull()?.takeIf { it in 1..MAX_PERIOD }
-            val value = operand(inner.substringBeforeLast(',').trim())
+            val value = operand(inner.substringBeforeLast(',').trim(), depth + 1)
             if (value is String) return value
+            if (value is Operand.Maths || value is Operand.Average) return "ago() can't hold maths or avg(); use it on each value, like ago(dayhigh, 1) - ago(daylow, 1)"
             if (back == null || value !is Operand.Of) return "ago() needs a price value and a number of bars up to $MAX_PERIOD, like ago(close, 20)"
             return value.copy(back = value.back + back)
         }
+        if (raw.startsWith("avg(") && closing(raw, 3) == raw.lastIndex) {
+            val inner = raw.substring(4, raw.lastIndex)
+            val bars = inner.substringAfterLast(',', "").trim().toIntOrNull()?.takeIf { it in 1..MAX_PERIOD }
+            val value = operand(inner.substringBeforeLast(',').trim(), depth + 1)
+            if (value is String) return value
+            if (value is Operand.Maths || value is Operand.Average) return "avg() takes one price value, not maths or another avg()"
+            if (bars == null || value !is Operand.Of || value.frame != Timeframe.DAY) return "avg() needs a daily price value and a number of sessions up to $MAX_PERIOD, like avg(close, 20)"
+            return Operand.Average(value, bars)
+        }
         COUNTS.firstOrNull { raw.startsWith("$it(") && closing(raw, it.length) == raw.lastIndex }?.let { word ->
-            return Operand.Count(node(raw.substring(word.length + 1, raw.lastIndex).trim(), IntArray(1)), streak = word == "streak")
+            return Operand.Count(node(raw.substring(word.length + 1, raw.lastIndex).trim(), IntArray(1), depth + 1), streak = word == "streak")
         }
         Fact.of(raw)?.let { return Operand.Known(it) }
         val m = SERIES.matchEntire(raw) ?: return "“$raw” isn't a value I know"
@@ -342,6 +417,19 @@ object Formula {
         }
         is Operand.Count -> scaled(o.factor, "${if (o.streak) "streak" else "bars_since"}(${format(o.node)})")
         is Operand.Known -> scaled(o.factor, o.fact.word)
+        is Operand.Average -> "avg(${format(o.value)}, ${o.bars})"
+        is Operand.Maths -> {
+            // On the right, an equal rank needs brackets too: a - (b - c), a / (2 * b).
+            fun side(x: Operand, right: Boolean) = format(x).let { if (rank(x) < rank(o) || right && rank(x) == rank(o)) "($it)" else it }
+            "${side(o.left, false)} ${o.op} ${side(o.right, true)}"
+        }
+    }
+
+    /** How tightly the written form of [o] holds together: + and -, then * and /, then a single word. */
+    private fun rank(o: Operand): Int = when {
+        o is Operand.Maths -> if (o.op == '+' || o.op == '-') 1 else 2
+        o is Operand.Of && o.factor != 1.0 || o is Operand.Known && o.factor != 1.0 || o is Operand.Count && o.factor != 1.0 -> 2
+        else -> 3
     }
 
     private fun scaled(factor: Double, base: String) = if (factor == 1.0) base else "${number(factor)} * $base"
@@ -365,6 +453,8 @@ object Formula {
             else -> 1
         }
         is Operand.Count -> minBars(o.node)
+        is Operand.Maths -> maxOf(need(o.left), need(o.right))
+        is Operand.Average -> need(o.value) + o.bars - 1
         is Operand.Known, is Operand.Const -> 1
     }
 
@@ -406,7 +496,7 @@ object Formula {
 
     /** Each part that must hold, with its values, so a reader can see which one kept a stock out. */
     fun explain(q: Query, s: ScanInput, i: Int): List<Reading> = ((q.root as? Node.All)?.parts ?: listOf(q.root)).map { part ->
-        val values = Query(part).conditions.flatMap { listOf(it.left, it.right) }.filter { it !is Operand.Const }.distinct()
+        val values = Query(part).conditions.flatMap { listOf(it.left, it.right) }.filter { !constant(it) }.distinct()
         Reading(format(part), if (i < minBars(part) - 1) null else holds(part, s, i), values.joinToString(", ") { o -> "${format(o)} is ${value(o, s, i)?.let { "%,.2f".format(Locale.US, it) } ?: "not known"}" })
     }
 
@@ -427,11 +517,30 @@ object Formula {
         }
     }
 
+    /** Null when unknown, which covers dividing by zero and any result too large to be a number. */
     fun value(o: Operand, s: ScanInput, i: Int): Double? = when (o) {
         is Operand.Const -> o.value
         is Operand.Of -> if (s.breaks.isNotEmpty() && crossed(o, s, i)) null else s.series(o.series, o.period, o.frame).getOrNull(i - o.back)?.let { it * o.factor }
         is Operand.Count -> count(o, s, i)?.let { it * o.factor }
         is Operand.Known -> s.fact(o.fact, i)?.let { it * o.factor }
+        is Operand.Maths -> value(o.left, s, i)?.let { l -> value(o.right, s, i)?.let { r -> calculate(o.op, l, r) } }
+        is Operand.Average -> average(o, s, i)
+    }?.takeIf { it.isFinite() }
+
+    private fun calculate(op: Char, l: Double, r: Double): Double? = when (op) {
+        '+' -> l + r
+        '-' -> l - r
+        '*' -> l * r
+        else -> if (r == 0.0) null else l / r
+    }
+
+    /** A break anywhere in the window hides it: the mean would mix prices from both sides. */
+    private fun average(o: Operand.Average, s: ScanInput, i: Int): Double? {
+        val from = i - o.bars + 1
+        if (from < 0 || s.breaks.isNotEmpty() && crossed(o.value, s, i, o.bars - 1)) return null
+        var sum = 0.0
+        for (j in from..i) sum += value(o.value, s, j) ?: return null
+        return sum / o.bars
     }
 
     /** Values that are a price, set beside bar i's whatever bar they are from. */
@@ -440,8 +549,11 @@ object Formula {
     /** Those that take only the close of the oldest bar they read, not its range. */
     private val FROM_CLOSE = setOf(Series.CLOSE, Series.CHANGE, Series.GAP, Series.RETURN, Series.FROM_SMA, Series.UNUSUAL)
 
-    /** Whether [o] on bar [i] compares prices from both sides of a break. Averages and oscillators are left as they are. */
-    private fun crossed(o: Operand.Of, s: ScanInput, i: Int): Boolean {
+    /**
+     * Whether [o] on bar [i] compares prices from both sides of a break. Averages and oscillators are left as they are.
+     * [extra] is how many bars further back an avg() around [o] reads.
+     */
+    private fun crossed(o: Operand.Of, s: ScanInput, i: Int, extra: Int = 0): Boolean {
         val p = o.period ?: 1
         val reach = when (o.series) {
             Series.CLOSE, Series.OPEN, Series.HIGH_BAR, Series.LOW_BAR -> 0
@@ -451,7 +563,7 @@ object Formula {
             Series.FROM_SMA -> p - 1
             Series.UNUSUAL -> p + 1
             else -> return false
-        }
+        } + extra
         val at = i - o.back
         if (o.frame == Timeframe.DAY) return s.crosses(at - reach, if (o.series in PRICES) i else at)
         // A weekly or monthly value is that of the last period to have ended, as in [compute].

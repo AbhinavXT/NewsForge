@@ -781,6 +781,7 @@ private fun PipeBuilder(start: ScanRule?, onDismiss: () -> Unit, onSave: (String
                         }
                         Text(
                             "Compare with > < >= <= or “crosses above” / “crosses below”. Scale with a number: close > 1.02 * ema(21). " +
+                                "Do maths with + - * / and brackets, like (dayhigh - daylow) / close * 100 > 3, and average a value over sessions with avg(close, 20). " +
                                 "Use bigger bars with weekly(…) or monthly(…). End with “sort by rs top 10” to rank the list. " +
                                 "Ranges work: 40 < rsi(14) < 60. Look back with within(5, condition), streak(condition), bars_since(condition) and ago(close, 20).",
                             style = MaterialTheme.typography.bodySmall,

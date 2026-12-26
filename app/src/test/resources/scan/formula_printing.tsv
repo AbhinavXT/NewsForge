@@ -1,0 +1,193 @@
+(rsi(2) < 10 or close < bblower(20)) and not (pe > 40 or roe < 10) sort by rs asc top 5	(rsi(2) < 10 or close < bblower(20)) and not (pe > 40 or roe < 10) sort by rs asc top 5
+(rsi(2) < 10 or close < bblower(20)) and not pe > 40 sort by rs top 10	(rsi(2) < 10 or close < bblower(20)) and not pe > 40 sort by rs top 10
+2 * streak(close > open or change > 1) >= 4	2 * streak(close > open or change > 1) >= 4
+40 < rsi < 60	40 < rsi(14) and rsi(14) < 60
+40 < rsi(14) < 60 and streak(close > open) >= 3	40 < rsi(14) and rsi(14) < 60 and streak(close > open) >= 3
+40 < rsi(14) and rsi(14) < 60	40 < rsi(14) and rsi(14) < 60
+9 < close < 11	9 < close and close < 11
+9 < close < 12	9 < close and close < 12
+CLOSE > 103	close > 103
+MACD crosses above signal	macd crosses above signal
+MACD crosses below signal	macd crosses below signal
+PRICE < ₹699	close < 699
+RSI crosses above 30	rsi(14) crosses above 30
+RSI crosses below 70	rsi(14) crosses below 70
+RSI(14) < 30 and close crosses above 1.02 * ema(21) AND volratio > 2	rsi(14) < 30 and close crosses above 1.02 * ema(21) and volratio(20) > 2
+adx(14) > 25	adx(14) > 25
+adx(14) > 25 and close > supertrend(10)	adx(14) > 25 and close > supertrend(10)
+adx(14) crosses above 25	adx(14) crosses above 25
+ago(close, 5) > 2 * close	ago(close, 5) > 2 * close
+ago(price, 5) > 2 * price	ago(close, 5) > 2 * close
+ago(sma(20), 5) > close	ago(sma(20), 5) > close
+ago(weekly(rsi(14)), 5) < 40	ago(weekly(rsi(14)), 5) < 40
+agree <= -60	agree <= -60
+agree >= 60	agree >= 60
+agree >= 60 and pe < 5	agree >= 60 and pe < 5
+atrpct(14) < 2 and close > ema(50)	atrpct(14) < 2 and close > ema(50)
+bars_since(change < -5) < 5	bars_since(change < -5) < 5
+bars_since(close < 10) <= 2 and bars_since(close < 10) >= 2	bars_since(close < 10) <= 2 and bars_since(close < 10) >= 2
+bars_since(close > 50) < 5	bars_since(close > 50) < 5
+bars_since(close > sma(200)) > 60	bars_since(close > sma(200)) > 60
+cashprofit > 90 and fcf > 0 and roce > 20 sort by roce	cashprofit > 90 and fcf > 0 and roce > 20 sort by roce
+change < -5	change < -5
+change < -5 sort by change asc	change < -5 sort by change asc
+change > 0.5	change > 0.5
+change > 5	change > 5
+change > 5 sort by change	change > 5 sort by change
+close < 0.95 * ago(close, 10)	close < 0.95 * ago(close, 10)
+close < 123456.5	close < 123456.5
+close < 1699	close < 1699
+close < 699	close < 699
+close < 8.5	close < 8.5
+close < 90	close < 90
+close < low(20)	close < low(20)
+close < sma(50)	close < sma(50)
+close < trail(22)	close < trail(22)
+close < weekly(low(2))	close < weekly(low(2))
+close > 0 sort by close top 2	close > 0 sort by close top 2
+close > 1 sort by pe asc top 2	close > 1 sort by pe asc top 2
+close > 1.02 * ema(21)	close > 1.02 * ema(21)
+close > 10.5	close > 10.5
+close > 100	close > 100
+close > 100 sort by close asc	close > 100 sort by close asc
+close > 103	close > 103
+close > 105	close > 105
+close > 5 sort by volume top 3	close > 5 sort by volume top 3
+close > 500	close > 500
+close > ago(close, 1)	close > ago(close, 1)
+close > avwap(20251001)	close > avwap(20251001)
+close > avwap(20260107)	close > avwap(20260107)
+close > ema(20) and volratio(20) > 2	close > ema(20) and volratio(20) > 2
+close > high(20)	close > high(20)
+close > sma(20) and pe < 30 and roe > 15 and close > sma(200)	close > sma(20) and pe < 30 and roe > 15 and close > sma(200)
+close > sma(200)	close > sma(200)
+close > sma(200) and (rsi(2) < 10 or close < bblower(20))	close > sma(200) and (rsi(2) < 10 or close < bblower(20))
+close crosses above 105	close crosses above 105
+close crosses above 11.5	close crosses above 11.5
+close crosses above avwap(20260105)	close crosses above avwap(20260105)
+close crosses above avwap(20260110)	close crosses above avwap(20260110)
+close crosses above avwap(20260115)	close crosses above avwap(20260115)
+close crosses above bbupper(20)	close crosses above bbupper(20)
+close crosses above bbupper(20) and volratio(20) > 1.5	close crosses above bbupper(20) and volratio(20) > 1.5
+close crosses above ema(20)	close crosses above ema(20)
+close crosses above high(20)	close crosses above high(20)
+close crosses above high(20) and volratio(20) > 2	close crosses above high(20) and volratio(20) > 2
+close crosses above sma(200)	close crosses above sma(200)
+close crosses above sma(50)	close crosses above sma(50)
+close crosses above supertrend(10)	close crosses above supertrend(10)
+close crosses below avwap(20260105)	close crosses below avwap(20260105)
+close crosses below bblower(20)	close crosses below bblower(20)
+close crosses below ema(20)	close crosses below ema(20)
+close crosses below low(20)	close crosses below low(20)
+close crosses below sma(200)	close crosses below sma(200)
+close crosses below sma(50)	close crosses below sma(50)
+close crosses below supertrend(10)	close crosses below supertrend(10)
+debtequity < 0.1 and salesgrowth > 10 and profitgrowth > 10 and roce > 15 sort by profitgrowth	debtequity < 0.1 and salesgrowth > 10 and profitgrowth > 10 and roce > 15 sort by profitgrowth
+divyield > 2.5 and payout < 80 and profitgrowth > 0 and debtequity < 0.5 sort by divyield	divyield > 2.5 and payout < 80 and profitgrowth > 0 and debtequity < 0.5 sort by divyield
+ema(20) crosses above ema(50)	ema(20) crosses above ema(50)
+ema(20) crosses below ema(50)	ema(20) crosses below ema(50)
+from52h < -10	from52h < -10
+from52h < -30 and ago(close, 240) > 0 sort by from52h asc	from52h < -30 and ago(close, 240) > 0 sort by from52h asc
+from52h < -5	from52h < -5
+from52h > -2	from52h > -2
+from52h > -3 and ret(20) > 5	from52h > -3 and ret(20) > 5
+fromsma(50) < -10	fromsma(50) < -10
+fromsma(50) < -15 sort by fromsma(50) asc	fromsma(50) < -15 sort by fromsma(50) asc
+fromsma(50) < -4	fromsma(50) < -4
+fromsma(50) > 15 sort by fromsma(50)	fromsma(50) > 15 sort by fromsma(50)
+gap < -5	gap < -5
+gap > 2 and close > open and volratio(20) > 1.5	gap > 2 and close > open and volratio(20) > 1.5
+lead < -15	lead < -15
+lead < -15 sort by lead asc	lead < -15 sort by lead asc
+lead < -5	lead < -5
+lead < 5	lead < 5
+lead > 15 sort by lead	lead > 15 sort by lead
+macd crosses above 0	macd crosses above 0
+macd crosses above signal	macd crosses above signal
+macd crosses above signal and rsi(14) < 60	macd crosses above signal and rsi(14) < 60
+macd crosses below signal	macd crosses below signal
+margin > 0 and rs > 70 and close > sma(50)	margin > 0 and rs > 70 and close > sma(50)
+mfi(14) < 20	mfi(14) < 20
+not (ret(5) > -5)	not ret(5) > -5
+not change > -5	not change > -5
+not pe > 40	not pe > 40
+not streak(change > 0) >= 400	not streak(change > 0) >= 400
+not within(3, change > -5) and close > 0	not within(3, change > -5) and close > 0
+not within(3, close < 5)	not within(3, close < 5)
+pe < 0.8 * sectorpe and roe > 15 and fcf > 0	pe < 0.8 * sectorpe and roe > 15 and fcf > 0
+pe < 0.8 * sectorpe and roe > 15 and fcf > 0 sort by roe	pe < 0.8 * sectorpe and roe > 15 and fcf > 0 sort by roe
+pe < 20	pe < 20
+pe < 20 and close > 5	pe < 20 and close > 5
+pe > 40 or close > 50	pe > 40 or close > 50
+price < 1,699	close < 1699
+price < 699	close < 699
+price < 699 and rsi(14) < 30	close < 699 and rsi(14) < 30
+price < 699 and rsi(14) < 30 and volratio(20) > 1.5 and price > sma(50)	close < 699 and rsi(14) < 30 and volratio(20) > 1.5 and close > sma(50)
+price < ₹1,23,456.5	close < 123456.5
+price < ₹1,699	close < 1699
+price > ₹1,699	close > 1699
+price<699	close < 699
+promoter > 50 and salesgrowth > 15 and profitgrowth > 15 and debtequity < 1 sort by profitgrowth	promoter > 50 and salesgrowth > 15 and profitgrowth > 15 and debtequity < 1 sort by profitgrowth
+ret(10) < -5	ret(10) < -5
+ret(21) < -10	ret(21) < -10
+ret(21) < -20	ret(21) < -20
+ret(21) < -20 sort by ret(21) asc	ret(21) < -20 sort by ret(21) asc
+ret(21) < -5	ret(21) < -5
+ret(21) > 20	ret(21) > 20
+ret(21) > 20 sort by ret(21)	ret(21) > 20 sort by ret(21)
+ret(5) < -10	ret(5) < -10
+ret(5) < -10 sort by ret(5) asc	ret(5) < -10 sort by ret(5) asc
+ret(5) < -4	ret(5) < -4
+ret(5) < -5	ret(5) < -5
+ret(5) > 10 sort by ret(5)	ret(5) > 10 sort by ret(5)
+ret(5) > 8 and from52h > -5	ret(5) > 8 and from52h > -5
+ret(63) < -10	ret(63) < -10
+ret(63) < -30	ret(63) < -30
+ret(63) < -30 sort by ret(63) asc	ret(63) < -30 sort by ret(63) asc
+ret(63) > 30	ret(63) > 30
+ret(63) > 30 sort by ret(63)	ret(63) > 30 sort by ret(63)
+roce > 18 and debtequity < 0.5 and close > sma(200) and rsi(14) < 45 sort by roce	roce > 18 and debtequity < 0.5 and close > sma(200) and rsi(14) < 45 sort by roce
+roce > 18 and profitgrowth > 10 and rs > 75 and close > sma(200) sort by rs	roce > 18 and profitgrowth > 10 and rs > 75 and close > sma(200) sort by rs
+roe > 18 and debtequity < 0.5 and pe < 30 sort by rs top 10	roe > 18 and debtequity < 0.5 and pe < 30 sort by rs top 10
+roe > 18 and roce > 18 and debtequity < 0.5 and margin > 0 sort by margin	roe > 18 and roce > 18 and debtequity < 0.5 and margin > 0 sort by margin
+rs > 75	rs > 75
+rsi > 70	rsi(14) > 70
+rsi(14) < 30	rsi(14) < 30
+rsi(14) < 30 and close > sma(200)	rsi(14) < 30 and close > sma(200)
+rsi(14) < 30 and close crosses above 1.02 * ema(21) and macd > signal	rsi(14) < 30 and close crosses above 1.02 * ema(21) and macd > signal
+rsi(14) < 30 and price < 699	rsi(14) < 30 and close < 699
+rsi(14) < 35 and close > sma(200)	rsi(14) < 35 and close > sma(200)
+rsi(14) < 40	rsi(14) < 40
+rsi(14) > 65	rsi(14) > 65
+rsi(14) > 70	rsi(14) > 70
+rsi(14) crosses above 30	rsi(14) crosses above 30
+rsi(14) crosses above 30 and close > sma(200)	rsi(14) crosses above 30 and close > sma(200)
+rsi(14) crosses below 70	rsi(14) crosses below 70
+rsi<30	rsi(14) < 30
+salesyoy > 15 and profityoy > 25 and opm > 10 sort by profityoy	salesyoy > 15 and profityoy > 25 and opm > 10 sort by profityoy
+sma(50) crosses above sma(200)	sma(50) crosses above sma(200)
+sma(50) crosses below sma(200)	sma(50) crosses below sma(200)
+stoch(14) < 20 and cci(20) > -100 and close > kcupper(20)	stoch(14) < 20 and cci(20) > -100 and close > kcupper(20)
+streak(change < 0) >= 4 sort by streak(change < 0)	streak(change < 0) >= 4 sort by streak(change < 0)
+streak(change > 0) >= 3	streak(change > 0) >= 3
+streak(change > 0) >= 4	streak(change > 0) >= 4
+streak(change > 0) >= 4 sort by streak(change > 0)	streak(change > 0) >= 4 sort by streak(change > 0)
+streak(close > ago(close, 1)) >= 4 and rsi(14) < 70	streak(close > ago(close, 1)) >= 4 and rsi(14) < 70
+streak(pe > 5) > 1	streak(pe > 5) > 1
+unusual(20) < -3	unusual(20) < -3
+unusual(20) < -3 sort by unusual(20) asc	unusual(20) < -3 sort by unusual(20) asc
+unusual(20) > 3 sort by unusual(20)	unusual(20) > 3 sort by unusual(20)
+volratio(20) > 2	volratio(20) > 2
+weekly(close) > 100	weekly(close) > 100
+weekly(price) > 100	weekly(close) > 100
+weekly(ret(2)) < -5	weekly(ret(2)) < -5
+weekly(rsi(14)) > 55	weekly(rsi(14)) > 55
+weekly(rsi(14)) > 55 and rsi(14) < 40	weekly(rsi(14)) > 55 and rsi(14) < 40
+weekly(rsi) > 55	weekly(rsi(14)) > 55
+within(3, close < 1699)	within(3, close < 1699)
+within(3, close > 12.5)	within(3, close > 12.5)
+within(3, price < 1,699)	within(3, close < 1699)
+within(4, close > 12.5)	within(4, close > 12.5)
+within(5, change < -5)	within(5, change < -5)
+within(5, rsi(14) < 30) and close > ago(close, 1)	within(5, rsi(14) < 30) and close > ago(close, 1)
+within(5, rsi(14) crosses above 30) and close > 1.1 * ago(close, 20)	within(5, rsi(14) crosses above 30) and close > 1.1 * ago(close, 20)
