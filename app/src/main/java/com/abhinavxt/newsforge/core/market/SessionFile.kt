@@ -51,6 +51,12 @@ class SessionFile(val day: LocalDate, val rows: List<SessionRow>) {
         return if (both.size < ENOUGH) null else both.count { it } >= both.size * NEARLY_ALL
     }
 
+    /**
+     * Whether this file has so many fewer stocks than [other], of a session near it, that it must have
+     * been cut short: from one session to the next NSE's count moves by under 1 in 100.
+     */
+    fun cutShort(other: SessionFile): Boolean = other.rows.size >= ENOUGH && rows.size < other.rows.size * NEARLY_ALL
+
     companion object {
         private const val HALF_A_PAISA = 0.005
         private const val ENOUGH = 100

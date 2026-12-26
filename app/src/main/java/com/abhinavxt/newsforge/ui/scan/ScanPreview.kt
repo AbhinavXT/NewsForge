@@ -12,6 +12,7 @@ import com.abhinavxt.newsforge.core.scan.ScanRule
 import com.abhinavxt.newsforge.data.FactsRepository
 import com.abhinavxt.newsforge.data.NotEnoughMemory
 import com.abhinavxt.newsforge.data.PriceEvents
+import com.abhinavxt.newsforge.data.ScanUniverse
 import com.abhinavxt.newsforge.data.evaluateScans
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -35,6 +36,8 @@ data class HeldStocks(
     val bars: Map<String, List<Candle>>,
     /** Why there are no bars, when they could not be read. */
     val problem: String? = null,
+    /** The list [symbols] are of. */
+    val list: ScanUniverse? = null,
 )
 
 /** How many stocks an unsaved rule would match now. */

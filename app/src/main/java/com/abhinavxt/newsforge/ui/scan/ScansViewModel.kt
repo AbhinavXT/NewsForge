@@ -75,6 +75,8 @@ data class ScansUiState(
     val selectedId: String = ScanRule.PRESETS.first().id,
     val results: ScanResults = ScanResults(),
     val backtest: Backtest? = null,
+    /** Why the selected rule's track record could not be worked out. */
+    val backtestProblem: String? = null,
     val movers: MarketMovers? = null,
     val newsMovers: List<NewsMover> = emptyList(),
     val headlines: Map<String, BoardHeadline> = emptyMap(),
@@ -149,7 +151,7 @@ class ScansViewModel(
 
     /** Followed names plus the chosen list: an index's membership is fetched (and cached) on change. */
     private val universe = combine(chosen, followed, filesVersion) { u, f, _ -> u to f }
-        .mapLatest { (u, f) -> scanSymbols(u, f, { runCatching { market.members(it) }.getOrDefault(emptyList()) }, files) }
+        .mapLatest { (u, f) -> Listed(u, scanSymbols(u, f, { runCatching { market.members(it) }.getOrDefault(emptyList()) }, files)) }
         .distinctUntilChanged()
 
     private val restAsked = MutableStateFlow(false)
@@ -232,33 +234,33 @@ class ScansViewModel(
 
     init {
         viewModelScope.launch {
-            combine(universe, rules, chosen) { symbols, all, u -> Triple(symbols, all, u) }.collectLatest { (symbols, all, u) ->
-                // For the whole market no company page is fetched; those already on the phone are read.
-                runCatching { facts?.fill(all, if (u == ScanUniverse.ALL) emptySet() else symbols) { pages.value++ } }.onFailure { if (it is CancellationException) throw it }
+            // For the whole market no company page is fetched; those already on the phone are read.
+            combine(pagesWanted(chosen, universe), rules) { of, all -> of.second to all }.collectLatest { (symbols, all) ->
+                runCatching { facts?.fill(all, symbols) { pages.value++ } }.onFailure { if (it is CancellationException) throw it }
             }
         }
     }
 
     private val results = series
         .scanned(rules, pages.debounce(1_000).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)) { stocks, all ->
-            try {
+            val found = try {
                 stocks.problem?.let { ScanResults(loaded = true, problem = it) } ?: runner.evaluate(stocks.symbols, stocks.bars, all, busy = preview.counting)
             } catch (e: NotEnoughMemory) {
                 ScanResults(loaded = true, problem = e.message)
             }
+            Scanned(stocks.list, all, found)
         }
         .flowOn(Dispatchers.Default)
+        // The page and the headlines read it.
+        .oneForAll(viewModelScope, Scanned(null, emptyList(), ScanResults()))
 
     /** The selected rule's track record over everything held — recomputed only when either changes. */
     private val backtest = series
         .scanned(combine(rules, selected) { all, id -> all.firstOrNull { it.id == id } }.distinctUntilChanged(), flowOf(0)) { stocks, rule ->
-            try {
-                rule?.let { scanWhenIdle(preview.counting) { currentCoroutineContext().let { context -> ScanEngine.backtest(it, stocks.bars) { context.ensureActive() } } } }
-            } catch (_: NotEnoughMemory) {
-                null
-            }
+            rule?.let { trackRecord(stocks, it) { scanWhenIdle(preview.counting) { currentCoroutineContext().let { context -> ScanEngine.backtest(it, stocks.bars) { context.ensureActive() } } } } }
         }
         .flowOn(Dispatchers.Default)
+        .fromLast(null)
 
     private val newsMovers = combine(
         news.stories(),
@@ -284,7 +286,7 @@ class ScansViewModel(
     }.flowOn(Dispatchers.Default)
 
     private val headlines = results
-        .map { r -> r.hits.values.flatten().map { it.symbol }.distinct().sorted() }
+        .map { r -> r.results.hits.values.flatten().map { it.symbol }.distinct().sorted() }
         .distinctUntilChanged()
         .flatMapLatest { symbols ->
             // Older phones take under a thousand names in one query.
@@ -304,7 +306,8 @@ class ScansViewModel(
 
     val uiState: StateFlow<ScansUiState> = combine(
         combine(preferences.settings, rules, selected, results, backtest) { s, r, id, res, bt ->
-            ScansUiState(settings = s, rules = r, selectedId = id, results = res, backtest = bt)
+            val record = bt?.takeIf { it.list == s.universe && it.rule == r.firstOrNull { rule -> rule.id == id } }
+            ScansUiState(settings = s, rules = r, selectedId = id, results = res.shown(s.universe, r), backtest = record?.backtest, backtestProblem = record?.problem)
         }.combine(liveRecords) { base, live -> base.copy(liveRecords = live) },
         combine(quotes.movers(), newsMovers, headlines, followed) { m, n, h, f -> listOf(m, n, h, f) },
         combine(options, optionsSymbol, optionsLoading, optionsFailed) { o, sym, loading, failed ->
@@ -344,9 +347,8 @@ class ScansViewModel(
         // Ask for history for names that have none yet, so a newly chosen index starts
         // filling in while the screen is open rather than only on the next sync.
         viewModelScope.launch {
-            universe.collect { symbols ->
-                val wholeMarket = preferences.current().universe == ScanUniverse.ALL
-                runCatching { candles.warm((if (wholeMarket) news.watchlistSymbols().keys else symbols).toList(), max = WARM_ON_OPEN) }
+            universe.collect { (list, symbols) ->
+                runCatching { candles.warm((if (list == ScanUniverse.ALL) news.watchlistSymbols().keys else symbols).toList(), max = WARM_ON_OPEN) }
             }
         }
         // The market lists come from the quote fetch; make sure one has happened.
