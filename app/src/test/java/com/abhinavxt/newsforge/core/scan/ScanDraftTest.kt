@@ -245,7 +245,7 @@ class ScanDraftTest {
             listOf(
                 "RSI(14) above 40",
                 "CLOSE at least 1.02 times EMA(21)",
-                "Any of: GAP above 1; Advanced condition, edit as text: not pe > 4",
+                "Any of: GAP above 1%; Advanced condition, edit as text: not pe > 4",
                 "close - open above 0",
             ),
             d.rows!!.map { d.sentence(it, names) },

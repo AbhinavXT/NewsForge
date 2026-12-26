@@ -759,6 +759,8 @@ fun NewsForgeRoot(
                             onRemovePipe = scansViewModel::removePipe,
                             onRestorePipe = scansViewModel::restorePipe,
                             previewCount = preview,
+                            liveScanAlerts = tradingPreferences.settings.collectAsStateWithLifecycle().value.liveScanAlerts,
+                            alertsEnabled = alertsEnabled,
                             onPreview = scansViewModel::preview,
                             onLoadOptions = scansViewModel::loadOptions,
                             onSetMorningDigest = scansViewModel::setMorningDigest,

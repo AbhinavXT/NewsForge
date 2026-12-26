@@ -20,6 +20,12 @@ data class ScanEdit(
     val changed: Boolean
         get() = name != start.name || steps != start.steps || bias != start.bias || standard(draft.text) != standard(start.formula)
 
+    fun withExample(label: String, formula: String): ScanEdit = copy(name = name.ifBlank { label }, draft = draft.withText(formula))
+
+    /** Takes back the example that turned [before] into [after]; nothing once the formula has changed since. */
+    fun undoExample(before: ScanEdit, after: ScanEdit): ScanEdit = if (draft.text != after.draft.text) this
+    else copy(name = if (name == after.name) before.name else name, draft = before.draft)
+
     /** Why the formula cannot be saved, or null. It is never cut to fit. */
     val problem: String?
         get() {
@@ -65,7 +71,11 @@ data class ScanEdit(
     )
 
     companion object {
-        const val MAX_FORMULA = 400
+        /**
+         * Only stops pasted junk: nothing stored or notified depends on it. It is far above what the
+         * old 400 typed characters can grow to when spaced out, and tapping stops at it too.
+         */
+        const val MAX_FORMULA = 4000
 
         private fun opened(id: String?, name: String, formula: String, steps: List<Scan>, bias: ScanSide) =
             ScanEdit(id, name, ScanDraft.of(formula), steps, bias, Start(name, formula, steps, bias))
@@ -94,6 +104,22 @@ data class ScanEdit(
 }
 
 /**
+ * What saving a scan makes it part of, going by the reader's settings. [paper] trades are only
+ * made for scans that expect a rise.
+ */
+fun savedScanNote(morning: Boolean, close: Boolean, live: Boolean, paper: Boolean, rises: Boolean, alerts: Boolean): String {
+    val joins = listOfNotNull(
+        "the 08:30 digest".takeIf { morning },
+        "the 17:00 digest".takeIf { close },
+        "live scan alerts on followed stocks".takeIf { live },
+        "paper trades".takeIf { paper && rises },
+    )
+    val what = if (joins.isEmpty()) "Digests, live scan alerts and paper trades leave this scan alone as set now."
+    else "Saving adds this scan to ${joins.joinToString(", ")}." + if (alerts) "" else " Alerts are off, so nothing is notified."
+    return "$what Change this under Digests on the Scans page, and Live scan alerts on Today."
+}
+
+/**
  * One side of a condition while it is being edited. [value] is the formula text of the pick, or of a
  * value the picker cannot show; the rest are the number fields as typed.
  */
@@ -113,12 +139,42 @@ data class SideEdit(val value: String = "", val count: String = "", val period: 
         if (ScanDraft.Side(operand).scalable) {
             val factor = deskNumber(times.trim()) ?: return Built(null, "Enter a number in “times”")
             operand = ScanDraft.scaled(operand, factor)
+        } else if (deskNumber(times.trim()) != 1.0) {
+            return Built(null, "“times” does not work with this value. Set it to 1, or pick another figure.")
         }
         return ScanDraft.problem(operand)?.let { Built(null, it) } ?: Built(operand, null)
     }
 
-    /** Another pick on this side; a "times" already there stays. */
-    fun with(operand: Formula.Operand): SideEdit = of(operand).copy(times = times)
+    /** Another "which figure" of the same value. */
+    fun pick(variant: ValueVariant): SideEdit {
+        val value = choice?.value ?: return this
+        return take(of(value.operand(variant, variant.defaultCount, value.defaultPeriod)))
+    }
+
+    /** Another value on this side. A number the pick itself asks for, as a search for "ema 50" does, wins over a typed one. */
+    fun with(operand: Formula.Operand): SideEdit {
+        val asked = of(operand)
+        val next = take(asked)
+        val choice = asked.choice ?: return next
+        return next.copy(
+            count = if (choice.count != choice.variant.defaultCount) asked.count else next.count,
+            period = if (choice.period != choice.value.defaultPeriod) asked.period else next.period,
+        )
+    }
+
+    /** [next], keeping "times" and whatever was typed here; only an untouched number follows the new pick. */
+    private fun take(next: SideEdit): SideEdit {
+        val old = choice
+        fun typed(now: String, hadField: Boolean, filled: Int?) = now.takeIf { if (hadField) it != filled?.toString() else it.isNotEmpty() }
+        return next.copy(
+            count = typed(count, old != null && old.variant.counts.isNotEmpty(), old?.variant?.defaultCount) ?: next.count,
+            period = typed(period, old != null && old.value.periods.isNotEmpty(), old?.value?.defaultPeriod) ?: next.period,
+            times = times,
+        )
+    }
+
+    /** Whether "times" has a field: on every value that takes one, and while one is typed on a value that does not. */
+    val showsTimes: Boolean get() = choice?.let { ScanDraft.Side(it.operand).scalable || times.trim() != "1" } == true
 
     companion object {
         fun of(operand: Formula.Operand): SideEdit {

@@ -30,6 +30,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
@@ -77,6 +78,8 @@ import com.abhinavxt.newsforge.ui.components.ScreenHeader
 import com.abhinavxt.newsforge.ui.components.SectionTitle
 import com.abhinavxt.newsforge.ui.components.SegmentedControl
 import com.abhinavxt.newsforge.ui.components.TonalButton
+import com.abhinavxt.newsforge.ui.components.UndoHost
+import com.abhinavxt.newsforge.ui.components.rememberUndo
 import com.abhinavxt.newsforge.ui.theme.Chalk500
 import com.abhinavxt.newsforge.ui.theme.NumStyle
 import com.abhinavxt.newsforge.ui.theme.QuoteDown
@@ -108,6 +111,8 @@ internal fun ScanBuilderScreen(
     onPreview: (ScanRule?) -> Unit,
     /** Whether the saved scan has announced anything, so that starting its record again is worth saying. */
     hadAlerts: Boolean,
+    /** What saving makes this scan part of, given whether it expects a rise. */
+    joins: (rises: Boolean) -> String,
     onSave: (ScanRule) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
@@ -119,6 +124,17 @@ internal fun ScanBuilderScreen(
     var discard by rememberSaveable { mutableStateOf(false) }
     var restart by rememberSaveable { mutableStateOf(false) }
     val scroll = rememberScrollState()
+    val undo = rememberUndo()
+    val latest by rememberUpdatedState(edit)
+
+    fun example(label: String, formula: String) {
+        val before = edit
+        val after = before.withExample(label, formula)
+        onEdit(after)
+        if (before.draft.text.isNotBlank() && before.draft.text != formula) {
+            undo.offer("Formula replaced") { onEdit(latest.undoExample(before, after)) }
+        }
+    }
 
     val rule = edit.rule
     // The name does not change what matches, so typing it does not count again.
@@ -182,9 +198,11 @@ internal fun ScanBuilderScreen(
             actionEnabled = rule != null,
             onAction = ::save,
             modifier = modifier,
+            snackbar = { UndoHost(undo) },
         ) {
             Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(bottom = 32.dp)) {
-                Overview(edit, onEdit, count, tab, { tab = it }, { condition = it }, { picking = SORT })
+                Overview(edit, onEdit, count, tab, { tab = it }, { condition = it }, { picking = SORT }, ::example)
+                edit.rule?.let { Hint(joins(it.side != ScanSide.BEAR)) }
             }
         }
     }
@@ -218,11 +236,13 @@ private fun Page(
     action: String? = null,
     actionEnabled: Boolean = true,
     onAction: () -> Unit = {},
+    snackbar: @Composable () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = snackbar,
         topBar = {
             ScreenHeader(title = title, onBack = onBack) {
                 if (action != null) TonalButton(action, onAction, enabled = actionEnabled, contentColor = MaterialTheme.colorScheme.primary)
@@ -280,6 +300,7 @@ private fun Overview(
     onTab: (Int) -> Unit,
     onCondition: (ConditionEdit) -> Unit,
     onPickSort: () -> Unit,
+    onExample: (String, String) -> Unit,
 ) {
     val draft = edit.draft
 
@@ -309,7 +330,7 @@ private fun Overview(
 
     val rows = draft.rows
     if (tab == 1) {
-        TextTab(edit, onEdit)
+        TextTab(edit, onEdit, onExample)
     } else if (rows == null) {
         Hint(if (edit.problem == null) draft.error.orEmpty() + ". Change it as text." else "The formula has a mistake. Correct it as text.")
         TonalButton("Edit as text", { onTab(1) }, Gutter)
@@ -343,7 +364,7 @@ private fun Overview(
         }
         if (rows.isEmpty() && edit.steps.isEmpty()) {
             Hint("Or start from an example:")
-            Examples(edit, onEdit)
+            Examples(edit, onExample)
         }
         if (rows.isNotEmpty()) {
             SectionTitle("Sort by")
@@ -419,12 +440,10 @@ private fun LockedCard(draft: ScanDraft, row: ScanDraft.Locked, modifier: Modifi
 }
 
 @Composable
-private fun Examples(edit: ScanEdit, onEdit: (ScanEdit) -> Unit) {
+private fun Examples(edit: ScanEdit, onExample: (String, String) -> Unit) {
     Chips {
         for ((label, text) in Formula.EXAMPLES) {
-            Chip(label, edit.draft.text == text) {
-                onEdit(edit.copy(name = edit.name.ifBlank { label }, draft = edit.draft.withText(text)))
-            }
+            Chip(label, edit.draft.text == text) { onExample(label, text) }
         }
     }
 }
@@ -452,7 +471,7 @@ private fun Patterns(edit: ScanEdit, onEdit: (ScanEdit) -> Unit) {
 }
 
 @Composable
-private fun TextTab(edit: ScanEdit, onEdit: (ScanEdit) -> Unit) {
+private fun TextTab(edit: ScanEdit, onEdit: (ScanEdit) -> Unit, onExample: (String, String) -> Unit) {
     var help by rememberSaveable { mutableStateOf(false) }
     val query = edit.draft.query
     OutlinedTextField(
@@ -477,7 +496,7 @@ private fun TextTab(edit: ScanEdit, onEdit: (ScanEdit) -> Unit) {
         )
     }
     Hint("Start from")
-    Examples(edit, onEdit)
+    Examples(edit, onExample)
     Action(if (help) "Hide the values" else "Every value you can use", Modifier.padding(horizontal = 6.dp)) { help = !help }
     if (!help) return
     for (series in Formula.Series.entries) {
@@ -537,7 +556,7 @@ private fun ConditionEditor(
         modifier = modifier,
     ) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
-            SideFields("Value", edit.left, showTimes = edit.left.times != "1", onPick = { onPick(LEFT) }) { onChange(edit.copy(left = it)) }
+            SideFields("Value", edit.left, onPick = { onPick(LEFT) }) { onChange(edit.copy(left = it)) }
             shown(checked.left, edit.left.value.isEmpty())?.let { Problem(it) }
 
             SectionTitle("Comparison")
@@ -559,7 +578,7 @@ private fun ConditionEditor(
                 }
                 shown(checked.right, edit.number.isEmpty())?.let { Problem(it) }
             } else {
-                SideFields(null, edit.right, showTimes = true, onPick = { onPick(RIGHT) }) { onChange(edit.copy(right = it)) }
+                SideFields(null, edit.right, onPick = { onPick(RIGHT) }) { onChange(edit.copy(right = it)) }
                 shown(checked.right, edit.right.value.isEmpty())?.let { Problem(it) }
             }
             refused?.let { Problem(it) }
@@ -582,7 +601,12 @@ private fun NumberField(value: String, label: String, modifier: Modifier, unit: 
 
 private fun stepLabel(step: ValueStep, series: Boolean) =
     if (series) mapOf(ValueStep.DAY to "Daily", ValueStep.WEEK to "Weekly", ValueStep.MONTH to "Monthly").getValue(step)
-    else if (step == ValueStep.QUARTER) "Quarterly" else "Yearly"
+    else when (step) {
+        ValueStep.QUARTER -> "Quarterly"
+        // A holding's plain figure is today's, not a year's.
+        ValueStep.DAY -> "Latest"
+        else -> "Yearly"
+    }
 
 private fun figureLabel(variant: ValueVariant) = when (variant.function) {
     LineFunction.VALUE -> "Latest"
@@ -599,7 +623,7 @@ private fun countLabel(variant: ValueVariant): String {
 
 /** The pick on one side and "which figure" of it. */
 @Composable
-private fun SideFields(title: String?, side: SideEdit, showTimes: Boolean, onPick: () -> Unit, onChange: (SideEdit) -> Unit) {
+private fun SideFields(title: String?, side: SideEdit, onPick: () -> Unit, onChange: (SideEdit) -> Unit) {
     title?.let { SectionTitle(it) }
     val choice = side.choice
     if (choice == null && side.value.isNotEmpty()) {
@@ -610,13 +634,13 @@ private fun SideFields(title: String?, side: SideEdit, showTimes: Boolean, onPic
         return
     }
     NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp), onClick = onPick) {
-        Text(choice?.value?.label ?: "Pick a value", style = MaterialTheme.typography.titleMedium, color = if (choice == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+        Text(choice?.let { ScanValues.label(it.value.label, it.variant.step) } ?: "Pick a value", style = MaterialTheme.typography.titleMedium, color = if (choice == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
         choice?.let { Text(it.value.help, style = MaterialTheme.typography.bodySmall, color = Chalk500) }
     }
     if (choice == null) return
     val value = choice.value
     val variants = value.variants
-    fun take(variant: ValueVariant) = onChange(side.with(value.operand(variant, variant.defaultCount, choice.period)))
+    fun take(variant: ValueVariant) = onChange(side.pick(variant))
 
     val steps = variants.map { it.step }.distinct()
     // A plain figure sits under "Yearly" or "Daily"; with only quarters besides it, there is nothing to choose.
@@ -643,7 +667,7 @@ private fun SideFields(title: String?, side: SideEdit, showTimes: Boolean, onPic
         val label = if (value.series == Formula.Series.CAGR) "Years" else "Length in ${if (choice.variant.step == ValueStep.DAY) "days" else choice.variant.step.word + "s"}"
         Count(label, value.periods, side.period) { onChange(side.copy(period = it)) }
     }
-    if (ScanDraft.Side(choice.operand).scalable && showTimes) {
+    if (side.showsTimes) {
         NumberField(side.times, "Times (1 leaves it as it is)", Gutter.padding(top = 6.dp)) { onChange(side.copy(times = it)) }
     }
 }
@@ -651,7 +675,8 @@ private fun SideFields(title: String?, side: SideEdit, showTimes: Boolean, onPic
 /** A few allowed numbers as chips, a long run of them as a field. */
 @Composable
 private fun Count(label: String, allowed: List<Int>, typed: String, onChange: (String) -> Unit) {
-    if (allowed.size <= 6) {
+    // What is typed but is no number has no chip, so it stays in a field.
+    if (allowed.size <= 6 && (typed.isBlank() || typed.toIntOrNull() != null)) {
         Hint(label)
         Chips {
             // A saved number outside what is offered is shown, never changed.

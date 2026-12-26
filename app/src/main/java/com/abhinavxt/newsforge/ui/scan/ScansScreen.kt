@@ -45,6 +45,7 @@ import com.abhinavxt.newsforge.core.scan.Mover
 import com.abhinavxt.newsforge.core.scan.NewsMover
 import com.abhinavxt.newsforge.core.scan.Scan
 import com.abhinavxt.newsforge.core.scan.ScanEdit
+import com.abhinavxt.newsforge.core.scan.savedScanNote
 import com.abhinavxt.newsforge.data.ScanPreferences
 import com.abhinavxt.newsforge.ui.components.UndoHost
 import com.abhinavxt.newsforge.ui.components.rememberUndo
@@ -100,6 +101,9 @@ fun ScansScreen(
     onRemovePipe: (String) -> Unit,
     onRestorePipe: (ScanRule, Int) -> Unit,
     previewCount: PreviewCount,
+    /** Read only to say, in the builder, what a saved scan joins. */
+    liveScanAlerts: Boolean,
+    alertsEnabled: Boolean,
     onPreview: (ScanRule?) -> Unit,
     onLoadOptions: (String) -> Unit,
     onSetMorningDigest: (Boolean) -> Unit,
@@ -126,6 +130,10 @@ fun ScansScreen(
             count = previewCount,
             onPreview = onPreview,
             hadAlerts = state.liveRecords.any { it.ruleId == edit.id },
+            joins = { rises ->
+                val s = state.settings
+                savedScanNote(s.morningDigest, s.closeDigest, liveScanAlerts, s.paperTrade, rises, alertsEnabled)
+            },
             onSave = { rule ->
                 val id = edit.id
                 if (id == null) onAddPipe(rule.name, rule.steps, edit.draft.text, rule.bias)

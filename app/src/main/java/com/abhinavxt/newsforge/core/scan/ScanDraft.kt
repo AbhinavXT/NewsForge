@@ -165,8 +165,10 @@ class ScanDraft private constructor(
         is Locked -> "Advanced condition, edit as text: ${row.text}"
         is Group -> "${if (row.any) "Any" else "All"} of: ${row.rows.joinToString("; ") { sentence(it, name) }}"
         is Test -> {
+            val unit = ScanValues.choice(row.left.operand)?.variant?.unit
             fun say(side: Side): String {
-                if (side.number != null || !side.editable) return Formula.format(side.operand)
+                if (side.number != null) return Formula.format(side.operand).let { unit?.said(it) ?: it }
+                if (!side.editable) return Formula.format(side.operand)
                 val times = if (side.factor == 1.0) "" else "${Formula.format(Formula.Operand.Const(side.factor))} times "
                 return times + name(side.value)
             }
@@ -243,6 +245,10 @@ class ScanDraft private constructor(
         // An edit that changes nothing must not rewrite what was typed.
         if (rows == this.rows && any == this.any && sort == this.sort && ascending == this.ascending && top == this.top) return Edit.Done(this)
         val text = if (rows.isEmpty()) "" else Formula.format(build(rows, any, sort, ascending, top))
+        // Never one that Save would then refuse.
+        if (text.length > ScanEdit.MAX_FORMULA && text.length > this.text.length) {
+            return Edit.Refused("That would make the formula longer than ${ScanEdit.MAX_FORMULA} characters")
+        }
         return Edit.Done(ScanDraft(text, rows, null, any, sort, ascending, top, nextId))
     }
 

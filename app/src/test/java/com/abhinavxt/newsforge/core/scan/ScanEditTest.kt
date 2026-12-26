@@ -126,11 +126,141 @@ class ScanEditTest {
 
     @Test
     fun aLongFormulaIsRefusedAndNeverCut() {
-        val long = List(40) { "close > $it" }.joinToString(" and ")
+        val long = List(400) { "close > $it" }.joinToString(" and ")
         val edit = ScanEdit.new().let { it.copy(draft = it.draft.withText(long)) }
         assertEquals(long, edit.draft.text)
-        assertTrue("limit is 400" in edit.problem!!)
+        assertTrue("limit is ${ScanEdit.MAX_FORMULA}" in edit.problem!!)
         assertNull(edit.rule)
+    }
+
+    @Test
+    fun aFormulaAcceptedWhenTypedCanBeSavedAgainSpacedOut() {
+        // 396 characters as typed, which the builder stored longer.
+        val typed = List(36) { "rsi>${10 + it}" }.joinToString(" and ")
+        assertTrue(typed.length <= 400)
+        val stored = ScanEdit.of(saved(typed))
+        assertTrue(stored.draft.text.length > 400)
+        assertNull(stored.problem)
+        assertNotNull(stored.rule)
+    }
+
+    @Test
+    fun tappingNeverMakesAFormulaThatCannotBeSaved() {
+        var edit = ScanEdit.new()
+        val condition = ConditionEdit(left = SideEdit.of(value("sma(200)")), useNumber = false, right = SideEdit.of(value("ema(200)")))
+        var refused: String? = null
+        for (i in 1..1000) {
+            when (val result = condition.apply(edit.draft, condition.check().condition!!)) {
+                is ScanDraft.Edit.Done -> edit = edit.copy(draft = result.draft)
+                is ScanDraft.Edit.Refused -> { refused = result.reason; break }
+            }
+        }
+        assertNotNull(refused)
+        assertNull(edit.problem)
+        assertNotNull(edit.rule)
+    }
+
+    private fun SideEdit.variant(step: ValueStep, function: LineFunction) = choice!!.value.variants.first { it.step == step && it.function == function }
+    private fun SideEdit.tap(step: ValueStep, function: LineFunction) = pick(variant(step, function))
+
+    @Test
+    fun aTypedLengthStaysThroughEveryOtherTap() {
+        val typed = SideEdit.of(value("sma(20)")).copy(period = "200", times = "1.5")
+        assertEquals(value("1.5 * weekly(sma(200))"), typed.tap(ValueStep.WEEK, LineFunction.VALUE).build().operand)
+        assertEquals("200", typed.tap(ValueStep.DAY, LineFunction.AGO).period)
+        assertEquals("200", typed.tap(ValueStep.DAY, LineFunction.AVERAGE).period)
+        assertEquals("200", typed.with(value("ema(20)")).period)
+        // Kept through a value without a length, and back.
+        assertEquals("200", typed.with(value("close")).with(value("sma(20)")).period)
+        // A length the search asked for is its own pick.
+        assertEquals("50", SideEdit.of(value("sma(20)")).with(value("ema(50)")).period)
+        assertEquals("200", SideEdit.of(value("sma(200)")).with(value("ema(20)")).period)
+        // Half typed, it stays with its error.
+        val blank = typed.copy(period = "").tap(ValueStep.WEEK, LineFunction.VALUE)
+        assertEquals("", blank.period)
+        assertEquals("Enter a whole number for the length", blank.build().problem)
+    }
+
+    @Test
+    fun aTypedCountStaysAndAnUntouchedOneFollowsTheFigure() {
+        val ago = SideEdit.of(value("ago(close, 1)"))
+        assertEquals("20", ago.tap(ValueStep.DAY, LineFunction.AVERAGE).count)
+        assertEquals("20", ago.tap(ValueStep.DAY, LineFunction.VALUE).tap(ValueStep.DAY, LineFunction.AVERAGE).count)
+        val typed = ago.copy(count = "7")
+        assertEquals("7", typed.tap(ValueStep.WEEK, LineFunction.AGO).count)
+        assertEquals("7", typed.tap(ValueStep.DAY, LineFunction.VALUE).tap(ValueStep.DAY, LineFunction.AGO).count)
+        assertEquals("7", typed.tap(ValueStep.DAY, LineFunction.AVERAGE).count)
+        for (bad in listOf("0", "")) {
+            val kept = ago.copy(count = bad).tap(ValueStep.WEEK, LineFunction.AGO)
+            assertEquals(bad, kept.count)
+            assertEquals("Enter a whole number of 1 or more", kept.build().problem)
+        }
+    }
+
+    @Test
+    fun timesIsNeverDroppedSilently() {
+        val typed = SideEdit.of(value("volavg(20)")).copy(times = "1.5")
+        for (side in listOf(typed.tap(ValueStep.DAY, LineFunction.AVERAGE), typed.copy(times = "x").tap(ValueStep.DAY, LineFunction.AVERAGE))) {
+            assertNull(side.build().operand)
+            assertTrue(side.build().problem!!, "“times”" in side.build().problem!!)
+            assertTrue(side.showsTimes)
+        }
+        val fixed = typed.tap(ValueStep.DAY, LineFunction.AVERAGE).copy(times = "1")
+        assertNotNull(fixed.build().operand)
+        assertFalse(fixed.showsTimes)
+    }
+
+    @Test
+    fun timesShowsForEveryValueThatTakesOne() {
+        for (text in listOf("close", "pe", "quarterly(sales)", "1.5 * volavg(20)")) assertTrue(text, SideEdit.of(value(text)).showsTimes)
+        assertFalse(SideEdit.of(value("avg(close, 20)")).showsTimes)
+    }
+
+    @Test
+    fun anExampleCanBeTakenBack() {
+        val before = ScanEdit.of(saved("rsi(14) < 25"))
+        val after = before.withExample("Dips", "close > sma(200)")
+        assertEquals("Mine", after.name)
+        assertEquals(before.draft.text, after.undoExample(before, after).draft.text)
+        val renamed = after.copy(name = "Kept").undoExample(before, after)
+        assertEquals("Kept" to "rsi(14) < 25", renamed.name to renamed.draft.text)
+        val typedOn = after.copy(draft = after.draft.withText("close > 1"))
+        assertEquals("close > 1", typedOn.undoExample(before, after).draft.text)
+        val new = ScanEdit.new().let { it.copy(draft = it.draft.withText("pe < 1")) }
+        val named = new.withExample("Dips", "close > 1")
+        assertEquals("" to "pe < 1", named.undoExample(new, named).let { it.name to it.draft.text })
+    }
+
+    @Test
+    fun theNoteSaysWhatASavedScanJoins() {
+        val all = savedScanNote(morning = true, close = true, live = true, paper = true, rises = true, alerts = true)
+        assertTrue(all, all.startsWith("Saving adds this scan to the 08:30 digest, the 17:00 digest, live scan alerts on followed stocks, paper trades. Change"))
+        val falls = savedScanNote(morning = false, close = true, live = false, paper = true, rises = false, alerts = false)
+        assertTrue(falls, falls.startsWith("Saving adds this scan to the 17:00 digest. Alerts are off, so nothing is notified."))
+        assertTrue(savedScanNote(false, false, false, false, true, true).startsWith("Digests, live scan alerts and paper trades leave this scan alone"))
+    }
+
+    @Test
+    fun rowsSayTheUnit() {
+        fun said(formula: String): String = ScanDraft.of(formula).let { it.sentence(it.rows!!.single(), ScanValues::name) }
+        assertEquals("Day's change above 1%", said("change > 1"))
+        assertEquals("Market value above ₹5000 crore", said("mcap > 5000"))
+        assertEquals("Price below ₹100", said("100 > close"))
+        assertEquals("P/E ratio below 20 times", said("pe < 20"))
+        assertEquals("Debtor days at most 1 day", said("debtordays <= 1"))
+        assertEquals("RSI (14 days) above 40", said("rsi(14) > 40"))
+        assertEquals("Price above Moving average (20 days)", said("close > sma(20)"))
+    }
+
+    @Test
+    fun namesSayWhatTheValueIs() {
+        fun name(text: String) = ScanValues.name(value(text))
+        assertEquals("Week's change", name("weekly(change)"))
+        assertEquals("Month's range", name("monthly(rangepct)"))
+        assertEquals("Day's range", name("rangepct"))
+        assertEquals("Promoter holding", name("promoter"))
+        assertEquals("Quarterly promoter holding", name("quarterly(promoter)"))
+        assertEquals("FII holding", name("quarterly(fii)"))
     }
 
     @Test
