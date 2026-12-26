@@ -1,0 +1,166 @@
+package com.abhinavxt.newsforge.core.scan
+
+import com.abhinavxt.newsforge.core.research.Fundamentals
+import java.time.YearMonth
+import kotlin.math.pow
+
+/**
+ * A line of a company's accounts that a scan can name. [rows] are the page's labels for it,
+ * the first one present being read; a bank's page says "Revenue" and "Borrowing".
+ */
+enum class CompanyLine(val word: String, val unit: Unit, vararg val rows: String) {
+    SALES("sales", Unit.AMOUNT, "Sales", "Revenue"),
+    // A lender's "Financing Profit" is after interest, so it is not passed off as operating profit.
+    OPERATING_PROFIT("opprofit", Unit.AMOUNT, "Operating Profit"),
+    OTHER_INCOME("otherincome", Unit.AMOUNT, "Other Income"),
+    INTEREST("interest", Unit.AMOUNT, "Interest"),
+    DEPRECIATION("depreciation", Unit.AMOUNT, "Depreciation"),
+    PBT("pbt", Unit.AMOUNT, "Profit before tax"),
+    PROFIT("profit", Unit.AMOUNT, "Net Profit"),
+    EPS("eps", Unit.AMOUNT, "EPS in Rs"),
+    DEBT("debt", Unit.AMOUNT, "Borrowings", "Borrowing"),
+    /** Two rows added together. */
+    NET_WORTH("networth", Unit.AMOUNT, "Equity Capital", "Reserves"),
+    ASSETS("assets", Unit.AMOUNT, "Total Assets"),
+    FIXED_ASSETS("fixedassets", Unit.AMOUNT, "Fixed Assets"),
+    CWIP("cwip", Unit.AMOUNT, "CWIP"),
+    INVESTMENTS("investments", Unit.AMOUNT, "Investments"),
+    WORKING_DAYS("workingdays", Unit.DAYS, "Working Capital Days"),
+    ROCE("roce", Unit.PERCENT, "ROCE %"),
+    /** Only as the page's own 3, 5 and 10 year averages. */
+    ROE("roe", Unit.PERCENT),
+    OPM("opm", Unit.PERCENT, "OPM %"),
+    OCF("ocf", Unit.AMOUNT, "Cash from Operating Activity"),
+    FCF("fcf", Unit.AMOUNT, "Free Cash Flow"),
+    PAYOUT("payout", Unit.PERCENT, "Dividend Payout %"),
+    DEBTOR_DAYS("debtordays", Unit.DAYS, "Debtor Days"),
+    CASH_CYCLE("cashcycle", Unit.DAYS, "Cash Conversion Cycle"),
+    PROMOTER("promoter", Unit.PERCENT, "Promoters"),
+    FII("fii", Unit.PERCENT, "FIIs"),
+    DII("dii", Unit.PERCENT, "DIIs"),
+    ;
+
+    enum class Unit { AMOUNT, PERCENT, DAYS }
+
+    val isHolding: Boolean get() = this == PROMOTER || this == FII || this == DII
+
+    /** Whether the quarterly results or holdings carry this line. */
+    val hasQuarters: Boolean
+        get() = isHolding || this in setOf(SALES, OPERATING_PROFIT, OTHER_INCOME, INTEREST, DEPRECIATION, PBT, PROFIT, EPS, OPM)
+
+    companion object {
+        fun of(word: String): CompanyLine? = entries.firstOrNull { it.word == word }
+    }
+}
+
+enum class LineFunction { VALUE, AGO, GROWTH, AVERAGE, MEDIAN }
+
+/**
+ * One line of one company, by full years or by quarters. Counts are in those steps, back from
+ * the newest column of the page. Every answer is null when unknown; [allows] tells a use that
+ * makes no sense (growth of a percentage) from a figure the page does not have.
+ */
+class CompanyFigures internal constructor(
+    val line: CompanyLine,
+    val quarterly: Boolean,
+    private val back: (Int) -> Double?,
+    private val pageAverage: (Int) -> Double?,
+) {
+    fun allows(function: LineFunction, n: Int = 0): Boolean = when {
+        line == CompanyLine.ROE -> !quarterly && function == LineFunction.AVERAGE && n in PAGE_AVERAGES
+        quarterly && !line.hasQuarters -> false
+        !quarterly && line.isHolding -> false
+        else -> when (function) {
+            LineFunction.VALUE -> true
+            LineFunction.AGO -> n >= 0
+            LineFunction.GROWTH -> n >= 1 && line.unit == CompanyLine.Unit.AMOUNT
+            LineFunction.AVERAGE, LineFunction.MEDIAN -> n >= 1
+        }
+    }
+
+    fun value(): Double? = if (allows(LineFunction.VALUE)) back(0) else null
+
+    fun ago(n: Int): Double? = if (allows(LineFunction.AGO, n)) back(n) else null
+
+    /** Per cent: compounded yearly over years, the plain change over quarters. */
+    fun growth(n: Int): Double? {
+        if (!allows(LineFunction.GROWTH, n)) return null
+        val all = window(n + 1L) ?: return null
+        val now = all.first()
+        val then = all.last()
+        if (now <= 0 || then <= 0) return null
+        val ratio = now / then
+        return ((if (quarterly) ratio else ratio.pow(1.0 / n)) - 1) * 100
+    }
+
+    fun average(n: Int): Double? = when {
+        !allows(LineFunction.AVERAGE, n) -> null
+        line == CompanyLine.ROE -> pageAverage(n)
+        else -> window(n.toLong())?.average()
+    }
+
+    fun median(n: Int): Double? {
+        if (!allows(LineFunction.MEDIAN, n)) return null
+        val sorted = window(n.toLong())?.sorted() ?: return null
+        return (sorted[(sorted.size - 1) / 2] + sorted[sorted.size / 2]) / 2
+    }
+
+    /** The newest [size] steps, newest first; null if any one of them is missing. */
+    private fun window(size: Long): List<Double>? {
+        val out = ArrayList<Double>()
+        for (i in 0 until size) out += back(i.toInt()) ?: return null
+        return out
+    }
+
+    private companion object {
+        val PAGE_AVERAGES = setOf(3, 5, 10)
+    }
+}
+
+/** Multi-year and quarterly company figures from the page [Fundamentals] was read from. */
+object CompanyLines {
+
+    fun yearly(f: Fundamentals, line: CompanyLine): CompanyFigures {
+        // The profit and loss columns say which years exist: the balance sheet also has a half year.
+        val years = PROFIT_AND_LOSS.flatMap { f.statements[it]?.keys.orEmpty() }
+        return CompanyFigures(line, false, series(f.statements, line, years, 12)) { n -> f.roeHistory["$n Years"] }
+    }
+
+    fun quarterly(f: Fundamentals, line: CompanyLine): CompanyFigures {
+        val table = if (line.isHolding) f.quarterlyHoldings else f.quarterlyLines
+        return CompanyFigures(line, true, series(table, line, table.values.flatMap { it.keys }, 3)) { null }
+    }
+
+    /** The line's figure [step] months times n before the newest column, matched by month and year. */
+    private fun series(table: Map<String, Map<String, Double>>, line: CompanyLine, columns: List<String>, step: Int): (Int) -> Double? {
+        // A marked column ("Mar 2024 15m") still counts as the newest, but is never read as a whole period.
+        val newest = columns.mapNotNull { month(it.split(SPACE).take(2).joinToString(" ")) }.maxOrNull()
+        val rows = if (line == CompanyLine.NET_WORTH) {
+            line.rows.map { table[it].orEmpty() }
+        } else {
+            listOf(line.rows.firstNotNullOfOrNull { table[it] }.orEmpty())
+        }
+        val parts = rows.map { row -> row.mapNotNull { (label, v) -> month(label)?.let { it to v } }.toMap() }
+        return back@{ n ->
+            if (newest == null || n !in 0..MAX_BACK) return@back null
+            val at = newest.minusMonths(n.toLong() * step)
+            var sum = 0.0
+            for (part in parts) sum += part[at] ?: return@back null
+            sum
+        }
+    }
+
+    /** "Mar 2026" → March 2026; "TTM" and anything with more to it → null. */
+    private fun month(label: String): YearMonth? {
+        val words = label.trim().split(SPACE)
+        if (words.size != 2) return null
+        val month = MONTHS.indexOf(words[0]) + 1
+        val year = words[1].toIntOrNull() ?: return null
+        return if (month > 0) YearMonth.of(year.coerceIn(1900, 2200), month) else null
+    }
+
+    private val SPACE = Regex("[\\s\u00a0]+")
+    private val MONTHS = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+    private val PROFIT_AND_LOSS = listOf("Sales", "Revenue", "Net Profit", "Profit before tax", "EPS in Rs")
+    private const val MAX_BACK = 100
+}

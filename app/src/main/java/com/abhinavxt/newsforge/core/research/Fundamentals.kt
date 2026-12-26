@@ -50,6 +50,10 @@ data class Fundamentals(
     val cons: List<String> = emptyList(),
     /** The yearly accounts by line, then by period, oldest first: "EPS in Rs" to {"Mar 2025" to 134.2, …, "TTM" to 142.6}. */
     val statements: Map<String, Map<String, Double>> = emptyMap(),
+    /** Every line and column of the quarterly results, as [statements]. */
+    val quarterlyLines: Map<String, Map<String, Double>> = emptyMap(),
+    /** Each holder class's percentage by quarter: "FIIs" to {"Jun 2026" to 9.07, …}. */
+    val quarterlyHoldings: Map<String, Map<String, Double>> = emptyMap(),
     val fetchedAtMillis: Long,
 ) {
     /** One line of the accounts, whole years only: a half-year balance sheet has no full year beside it to compare. */
@@ -157,6 +161,8 @@ object ScreenerParser {
             pros = doc.select(".pros li").map { it.text().trim() }.filter { it.isNotEmpty() },
             cons = doc.select(".cons li").map { it.text().trim() }.filter { it.isNotEmpty() },
             statements = statements(doc),
+            quarterlyLines = doc.selectFirst("#quarters table")?.let(::byPeriod).orEmpty(),
+            quarterlyHoldings = doc.selectFirst("#shareholding table")?.let(::byPeriod).orEmpty(),
             fetchedAtMillis = nowMillis,
         )
     }
@@ -222,10 +228,13 @@ object ScreenerParser {
     }
 
     private fun statements(doc: Document): Map<String, Map<String, Double>> =
-        listOf("profit-loss", "balance-sheet", "cash-flow", "ratios").mapNotNull { doc.selectFirst("#$it table.data-table") }.flatMap { table ->
-            val periods = table.select("thead th").drop(1).map { it.text().trim() }
-            rows(table).map { (name, cells) -> name to periods.zip(cells).mapNotNull { (p, v) -> v?.let { p to it } }.toMap() }
-        }.toMap()
+        listOf("profit-loss", "balance-sheet", "cash-flow", "ratios").mapNotNull { doc.selectFirst("#$it table.data-table") }.flatMap { byPeriod(it).toList() }.toMap()
+
+    /** A table's rows by label, then by column heading; blank cells are left out. */
+    private fun byPeriod(table: Element): Map<String, Map<String, Double>> {
+        val periods = table.select("thead th").drop(1).map { it.text().trim() }
+        return rows(table).mapValues { (_, cells) -> periods.zip(cells).mapNotNull { (p, v) -> v?.let { p to it } }.toMap() }
+    }
 
     /** A table's body rows by their label, with the label's "+" expander stripped. */
     private fun rows(table: Element): Map<String, List<Double?>> =
