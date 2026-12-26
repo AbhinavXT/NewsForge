@@ -226,10 +226,6 @@ data class WalkForward(
             var untrained = 0
             /** The share of the account in the market as the last window closed; null when out. */
             var held: Double? = null
-            val cost = exits.costBps / 10_000
-            /** The first bar of a window's run whose entry charge falls inside the window. */
-            val first = TRAIN - 1 + if (exits.nextOpen) 1 else 0
-            fun charged(r: Double, share: Double) = (1 + r) * (1 - cost * share) - 1
             var start = 0
             while (start + TRAIN + TEST <= bars.size) {
                 step(start / TEST, (bars.size - TRAIN) / TEST)
@@ -238,21 +234,15 @@ data class WalkForward(
                 val best = tries.mapNotNull { p -> Backtester.run(train, strategy, p, exits)?.stats?.takeIf { it.trades > 0 }?.sharpe?.let { p to it } }.maxByOrNull { it.second }
                 if (best == null) {
                     untrained++
-                    returns += List(TEST) { i -> held?.takeIf { i == 0 }?.let { charged(0.0, it) } ?: 0.0 }
+                    returns += List(TEST) { i -> held?.takeIf { i == 0 }?.let { charged(0.0, exits, it) } ?: 0.0 }
                     held = null
                 } else {
                     // Run across the training bars too, so averages are warm; keep only what came after.
-                    val run = Backtester.run(bars.subList(start, split + TEST), strategy, best.first, exits)!!
-                    val tested = run.returns.takeLast(TEST).toMutableList()
-                    // Each window is its own run, so a trade across the boundary has to be paid for here.
-                    val across = run.trades.firstOrNull { t -> t.entryIndex <= first && run.bars.indexOfFirst { it.openTimeMillis == t.exitMillis } >= first }
-                    val before = held
-                    if (before == null && across != null && across.entryIndex < first) tested[0] = charged(tested[0], across.share)
-                    if (before != null && across == null) tested[0] = charged(tested[0], before)
-                    held = run.trades.lastOrNull()?.takeIf { it.open }?.share
-                    returns += tested
-                    val worth = tested.runningFold(1.0) { a, r -> a * (1 + r) }
-                    windows += WalkWindow(bars[split].openTimeMillis, bars[split + TEST - 1].openTimeMillis, best.first, best.second, (worth.last() - 1) * 100, Backtester.stats(worth, tested, emptyList()).sharpe)
+                    val unseen = unseen(Backtester.run(bars.subList(start, split + TEST), strategy, best.first, exits)!!, exits, held)
+                    held = unseen.held
+                    returns += unseen.returns
+                    val worth = unseen.returns.runningFold(1.0) { a, r -> a * (1 + r) }
+                    windows += WalkWindow(bars[split].openTimeMillis, bars[split + TEST - 1].openTimeMillis, best.first, best.second, (worth.last() - 1) * 100, unseen.sharpe)
                 }
                 start += TEST
             }
@@ -260,6 +250,34 @@ data class WalkForward(
             val equity = returns.runningFold(1.0) { a, r -> a * (1 + r) }
             val hold = (bars[TRAIN + returns.size - 1].close / bars[TRAIN - 1].close - 1) * 100
             return WalkForward(windows, equity, Backtester.stats(equity, returns, emptyList()), hold, stability(windows.map { it.params }), untrained)
+        }
+
+        /** A window's unseen part; [held] is the share of the account still in as it closed, null when out. */
+        internal class Unseen(val returns: List<Double>, val sharpe: Double?, val held: Double?)
+
+        private fun charged(r: Double, exits: Exits, share: Double) = (1 + r) * (1 - exits.costBps / 10_000 * share) - 1
+
+        private fun sharpe(returns: List<Double>) =
+            Backtester.stats(returns.runningFold(1.0) { a, r -> a * (1 + r) }, returns, emptyList()).sharpe
+
+        /**
+         * The last [TEST] returns of a window's own run, paid for as part of one unbroken record:
+         * [before] is the share still in from the window before.
+         */
+        internal fun unseen(run: BtResult, exits: Exits, before: Double?): Unseen {
+            /** The first bar whose entry charge falls inside the unseen part. */
+            val first = run.bars.size - TEST - 1 + if (exits.nextOpen) 1 else 0
+            val raw = run.returns.takeLast(TEST)
+            val returns = raw.toMutableList()
+            val across = run.trades.firstOrNull { t -> t.entryIndex <= first && run.bars.indexOfFirst { it.openTimeMillis == t.exitMillis } >= first }
+            when {
+                across == null -> if (before != null) returns[0] = charged(returns[0], exits, before)
+                before == null -> if (across.entryIndex < first) returns[0] = charged(returns[0], exits, across.share)
+                // Already in, so the run's own purchase at the first bar never happens.
+                across.entryIndex == first -> returns[0] = (1 + returns[0]) / (1 - exits.costBps / 10_000 * across.share) - 1
+            }
+            // A window that stayed out has no Sharpe, though it may have paid to get out of the one before.
+            return Unseen(returns, if (sharpe(raw) == null) null else sharpe(returns), run.trades.lastOrNull()?.takeIf { it.open }?.share)
         }
 
         /** The settings searched around [params]. */

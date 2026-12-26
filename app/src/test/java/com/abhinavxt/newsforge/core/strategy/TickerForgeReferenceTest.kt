@@ -134,6 +134,41 @@ class TickerForgeReferenceTest {
         assertEquals(0.99, growth(100.0) / growth(0.0), 1e-9)
     }
 
+    private val flat = List(WalkForward.TRAIN + WalkForward.TEST) { Candle(it * 86_400_000L, 100.0, 101.0, 99.0, 100.0, 1000.0) }
+    private val costly = Exits(costBps = 100.0, nextOpen = true)
+
+    /** A window's run in which the rule wants the stock on the bars [from] up to [to]. */
+    private fun unseen(from: Int, to: Int, before: Double?) =
+        WalkForward.unseen(Backtester.simulate(flat, BooleanArray(flat.size) { it in from until to }, costly), costly, before)
+
+    @Test
+    fun `a window that stayed out has no Sharpe, though it pays to leave`() {
+        val out = unseen(0, 0, before = 1.0)
+        assertEquals(-0.01, out.returns[0], 1e-12)
+        assertNull(out.sharpe)
+        assertNull(out.held)
+        val w = walk(listOf(1.0, 1.0), listOf(0.5, 0.5))
+        val withFlat = w.copy(windows = w.windows + WalkWindow(0, 0, listOf(1.0), 1.0, -1.0, out.sharpe))
+        assertEquals(w.tested!!, withFlat.tested!!, 0.0)
+        assertEquals(100.0, withFlat.positivePercent!!, 0.0)
+    }
+
+    @Test
+    fun `a position held over a window's start is paid for once`() {
+        val split = WalkForward.TRAIN
+        // Carried in: pays to get in only when the window before was out, and to leave when sold inside.
+        assertEquals(-0.01, unseen(100, flat.size, before = null).returns[0], 1e-12)
+        assertEquals(0.0, unseen(100, flat.size, before = 1.0).returns[0], 1e-12)
+        val sold = unseen(100, split + 10, before = 1.0)
+        assertEquals(0.99, sold.returns.fold(1.0) { a, r -> a * (1 + r) }, 1e-12)
+        assertNull(sold.held)
+        // Bought again at the first open while already in: nothing was really bought.
+        val again = unseen(split - 1, flat.size, before = 1.0)
+        assertEquals(0.0, again.returns[0], 1e-12)
+        assertEquals(1.0, again.held!!, 0.0)
+        assertEquals(-0.01, unseen(split - 1, flat.size, before = null).returns[0], 1e-12)
+    }
+
     @Test
     fun `plateau or lucky peak`() {
         val peak = grid({ x, y -> if (x == 2.0 && y == 2.0) 2.0 else 0.1 })
