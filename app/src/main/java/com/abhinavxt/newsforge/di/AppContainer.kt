@@ -128,7 +128,7 @@ class AppContainer(context: Context) {
         com.abhinavxt.newsforge.data.StrategyRepository(appContext, marketDataRepository, candleRepository, broker = { symbol, days -> kiteRepository.history(symbol, com.abhinavxt.newsforge.core.quote.CandleInterval.DAY, days) })
     }
     val deliveryRepository: com.abhinavxt.newsforge.data.DeliveryRepository by lazy {
-        com.abhinavxt.newsforge.data.DeliveryRepository(marketDataRepository, appContext.cacheDir)
+        com.abhinavxt.newsforge.data.DeliveryRepository(marketDataRepository::dailyFile, appContext.cacheDir, appScope)
     }
     val fundHoldingsRepository: com.abhinavxt.newsforge.data.FundHoldingsRepository by lazy { com.abhinavxt.newsforge.data.FundHoldingsRepository(appContext) }
 
@@ -148,7 +148,7 @@ class AppContainer(context: Context) {
 
     /** Accounts, fair value and strength against the Nifty, for typed scans. */
     val factsRepository: com.abhinavxt.newsforge.data.FactsRepository by lazy {
-        com.abhinavxt.newsforge.data.FactsRepository(researchRepository, marketDataRepository)
+        com.abhinavxt.newsforge.data.FactsRepository(researchRepository, marketDataRepository, deliveryRepository)
     }
 
     /** The chart's indicators and favourites, shared by every stock's chart. */

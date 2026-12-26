@@ -9,6 +9,8 @@ import com.abhinavxt.newsforge.core.scan.DatedFacts
 import com.abhinavxt.newsforge.core.scan.EventGaps
 import com.abhinavxt.newsforge.core.scan.Formula
 import com.abhinavxt.newsforge.core.scan.ScanRule
+import com.abhinavxt.newsforge.core.scan.StockData
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -20,6 +22,7 @@ import java.time.LocalDate
 class FactsRepository(
     private val research: ResearchRepository,
     private val market: MarketDataRepository,
+    private val delivery: DeliveryRepository? = null,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val lock = Mutex()
@@ -37,11 +40,22 @@ class FactsRepository(
     /**
      * Facts for the stocks in [bars], only when a rule asks for any. Accounts come from pages already on the phone; [fill] fetches them.
      * [live] is for bars that end in today's forming one: the Nifty's last price is then read too, when it is on the phone.
+     * Without [awaitFiles] only delivery files already read are used, and [fill] loads them; with it they are
+     * waited for at most [filesMillis]. [soon] as in [DeliveryRepository.sessions].
      */
-    suspend fun of(rules: List<ScanRule>, bars: Map<String, List<Candle>>, gaps: Map<String, EventGaps> = emptyMap(), live: Boolean = false): Map<String, Map<Formula.Fact, Double>> {
+    suspend fun of(rules: List<ScanRule>, bars: Map<String, List<Candle>>, gaps: Map<String, EventGaps> = emptyMap(), live: Boolean = false, awaitFiles: Boolean = true, filesMillis: Long = DeliveryRepository.WAIT_MS, soon: Boolean = false): Map<String, Map<Formula.Fact, Double>> {
         val wanted = wanted(rules)
-        if (wanted.isEmpty()) return emptyMap()
-        val index = if (wanted.none { it in STRENGTH }) emptyMap() else nifty() + (if (live) niftyLive() else emptyMap())
+        val accounts = rules.any { it.needsAccounts }
+        val asksDelivery = asks(rules, Formula.Series.DELIVERY)
+        val asksBeta = asks(rules, Formula.Series.BETA)
+        if (wanted.isEmpty() && !accounts && !asksDelivery && !asksBeta) return emptyMap()
+        val ranked = wanted.any { it in STRENGTH }
+        val closes = if (ranked || asksBeta) nifty() else emptyMap()
+        // A close read before its day was final is not that day's close.
+        val final = if (asksBeta) closes.filterKeys { MarketClock.isFinalDaily(MarketClock.closeMillis(it), this.nifty.first) } else emptyMap()
+        val files = if (asksDelivery) files(awaitFiles, filesMillis, soon) else NO_FILES
+        val sessions = files.days
+        val index = if (!ranked) emptyMap() else closes + (if (live) niftyLive() else emptyMap())
         val leads = if (index.isEmpty()) emptyMap() else bars.mapNotNull { (s, b) -> RelativeStrength.of(b, index)?.let { s to it.blend } }.toMap()
         val spans = leads.keys.associateWith { RelativeStrength.spans(bars.getValue(it), index, Formula.MAX_PERIOD, live) }
         // A lead measured across a bonus is no lead: it must not move the others' places.
@@ -54,7 +68,7 @@ class FactsRepository(
         // For how many sessions a rule has held: judged by each day's own lead, not today's.
         val past = if (Formula.Fact.LEAD !in wanted) emptyMap() else bars.mapValues { RelativeStrength.history(it.value, index, Formula.MAX_PERIOD, live) }
         return withContext(Dispatchers.IO) {
-            val pages = if (wanted.all { it in STRENGTH }) emptyMap() else bars.keys.mapNotNull { s -> research.cachedFundamentals(s)?.let { s to it } }.toMap()
+            val pages = if (!accounts) emptyMap() else bars.keys.mapNotNull { s -> research.cachedFundamentals(s)?.let { s to it } }.toMap()
             val sectors = middlePe(pages.values) { it.broadIndustry }
             val industries = middlePe(pages.values) { it.industry }
             bars.keys.associateWith { s ->
@@ -67,15 +81,33 @@ class FactsRepository(
                     leads[s]?.let { put(Formula.Fact.LEAD, it) }
                     ranks[s]?.let { put(Formula.Fact.STRENGTH, it) }
                 }
-                if (s in past || s in spans) DatedFacts(today, past[s].orEmpty(), spans[s].orEmpty()) else today
+                if (s !in past && s !in spans && !accounts && !asksDelivery && !asksBeta) return@associateWith today
+                val data = StockData(pages[s], sessions.values.mapNotNull { it[s] }, sessions.keys, final, files.closed, files.loading)
+                DatedFacts(today, past[s].orEmpty(), spans[s].orEmpty(), data)
             }
         }
     }
 
     /** Fetches the company pages the rules need, one at a time as Screener's pace allows. */
     suspend fun fill(rules: List<ScanRule>, symbols: Collection<String>, onEach: () -> Unit) {
-        if (wanted(rules).all { it in STRENGTH }) return
+        // Reported however it went: results drawn while it ran say the files are still loading.
+        if (asks(rules, Formula.Series.DELIVERY)) {
+            // The whole load, so that the results drawn next have it.
+            files(true, DeliveryRepository.LOAD_MS, soon = true)
+            onEach()
+        }
+        if (rules.none { it.needsAccounts }) return
         for (s in symbols) if (withContext(Dispatchers.IO) { research.cachedFundamentals(s) } == null && research.fundamentals(s) != null) onEach()
+    }
+
+    private fun asks(rules: List<ScanRule>, series: Formula.Series) = rules.any { it.formula?.uses(series) == true }
+
+    private suspend fun files(fetch: Boolean, waitMillis: Long, soon: Boolean) = try {
+        delivery?.sessions(fetch, waitMillis, soon) ?: NO_FILES
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        NO_FILES
     }
 
     /** One bar each from the price on the company pages held, for stocks whose history is not on the phone. */
@@ -124,6 +156,7 @@ class FactsRepository(
     ).mapNotNull { (k, v) -> v?.let { k to it } }.toMap()
 
     private companion object {
+        val NO_FILES = DeliveryFiles(emptyMap(), emptySet(), loading = false)
         const val MAX_AGE_MS = 6L * 60 * 60 * 1000
         const val MIN_PEERS = 3
         const val LIVE_MS = 10L * 60 * 1000

@@ -24,7 +24,24 @@ data class ScanResults(
     val ran: Set<String> = emptySet(),
     /** Names a bonus, split or the like kept from being judged, by rule id. */
     val leftOut: Map<String, List<LeftOut>> = emptyMap(),
+    /** What the delivery and beta figures were worked out from; null when no rule asked for company data. */
+    val data: StockData? = null,
+    /** Sessions with prices after the newest delivery file. */
+    val afterFiles: Int = 0,
 ) {
+    /** Why [rules] cannot be judged in full, or null. */
+    fun missingNote(rules: List<ScanRule>): String? {
+        val data = data ?: return null
+        val queries = rules.mapNotNull { it.formula }
+        // A longer window holds every shorter one, so the longest asked for decides.
+        val sessions = queries.flatMap { it.operands }.filterIsInstance<Formula.Operand.Of>()
+            .filter { it.series == Formula.Series.DELIVERY }.maxOfOrNull { it.period ?: 1 }
+        return listOfNotNull(
+            sessions?.let { data.deliveryGap(it, afterFiles) },
+            "The Nifty's prices could not be read, so no beta is known.".takeIf { data.nifty.isEmpty() && queries.any { it.uses(Formula.Series.BETA) } },
+        ).joinToString(" ").ifEmpty { null }
+    }
+
     /**
      * The session the results are for: the latest that at least half the names have reached. One that
      * synced first, or has today's unfinished bar, does not turn all the others into stocks not loaded.
@@ -35,6 +52,7 @@ data class ScanResults(
     fun judged(rules: List<ScanRule>): Int {
         val latest = sessionMillis?.let(::day)
         val out = leftOut(rules).mapTo(HashSet()) { it.symbol }
+        if (missingNote(rules) != null) return 0
         return fresh.count { (symbol, fresh) ->
             symbol !in out && rules.all { rule ->
                 fresh.bars >= rule.minBars &&
@@ -44,6 +62,20 @@ data class ScanResults(
                     (!rule.wantsLatest || latest == null || day(fresh.lastMillis) >= latest)
             }
         }
+    }
+
+    /** What the screen says above the list about how much was checked, in one note; null for an empty list, which says it itself by [emptyNote]. */
+    fun checkedNote(rule: ScanRule): String? {
+        if (rule.id !in ran || hits[rule.id].isNullOrEmpty()) return null
+        // With a file missing some still match on the rest of the rule, so no count would be true.
+        missingNote(listOf(rule))?.let { return listOfNotNull(LeftOut.note(leftOut(listOf(rule))), it).joinToString(" ") }
+        val checked = judged(listOf(rule))
+        if (!rule.needsAccounts) return checked.takeIf { it < universe }?.let { "Checked $it of $universe stocks. ${unchecked(rule)}" }
+        val soFar = "Checked $checked of $universe companies so far. " +
+            if (rule.accountsOnly) "Accounts arrive one every couple of seconds while this page is open."
+            else "This one also needs price history, which arrives for a few names at a time."
+        return listOfNotNull(LeftOut.note(leftOut(listOf(rule))), soFar.takeIf { checked + leftOut(listOf(rule)).size < universe })
+            .joinToString(" ").ifEmpty { null }
     }
 
     /** What an empty list for [rule] means: nothing passed, or not enough could be looked at. */
@@ -61,6 +93,7 @@ data class ScanResults(
     /** Why some stocks were not looked at. */
     fun unchecked(rule: ScanRule): String {
         val out = leftOut(listOf(rule))
+        missingNote(listOf(rule))?.let { return listOfNotNull(LeftOut.note(out), it).joinToString(" ") }
         val strength = rule.formula?.facts.orEmpty().any { it in STRENGTH_FACTS }
         val need = if (strength) maxOf(rule.minBars, STRENGTH_BARS + 1) else rule.minBars
         val rest = "The rest could not be checked: " + if (rule.needsAccounts) {
@@ -97,6 +130,14 @@ data class ScanResults(
         private val DATE = DateTimeFormatter.ofPattern("d MMM", Locale.US).withZone(MarketClock.ZONE)
 
         fun date(millis: Long): String = DATE.format(Instant.ofEpochMilli(millis))
+
+        fun data(known: Map<String, Map<Formula.Fact, Double>>): StockData? = known.values.firstNotNullOfOrNull { (it as? DatedFacts)?.data }
+
+        /** [missingNote] for scans run without [of]. */
+        fun missingNote(rules: List<ScanRule>, known: Map<String, Map<Formula.Fact, Double>>, bars: Map<String, List<Candle>>, nowMillis: Long = System.currentTimeMillis()): String? {
+            val data = data(known) ?: return null
+            return ScanResults(data = data, afterFiles = data.after(bars.values, nowMillis).size).missingNote(rules)
+        }
 
         private fun day(millis: Long) = Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate()
 
@@ -140,6 +181,7 @@ data class ScanResults(
                 ScanEngine.run(symbol, own, asked, newerThanMillis = since, facts = facts, gaps = moved)
             }.groupBy { it.rule.id }
                 .mapValues { (_, list) -> ScanEngine.ranked(list) }
+            val data = data(known)
             return ScanResults(
                 universe = symbols.size,
                 withHistory = bars.count { it.value.size >= MIN_HISTORY },
@@ -150,6 +192,8 @@ data class ScanResults(
                 paged = priced.keys,
                 ran = rules.map { it.id }.toSet(),
                 leftOut = leftOut,
+                data = data,
+                afterFiles = data?.after(bars.values, nowMillis)?.size ?: 0,
             )
         }
     }

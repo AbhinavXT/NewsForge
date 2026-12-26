@@ -50,7 +50,6 @@ import com.abhinavxt.newsforge.core.scan.Mover
 import com.abhinavxt.newsforge.core.scan.NewsMover
 import com.abhinavxt.newsforge.core.scan.Scan
 import com.abhinavxt.newsforge.core.scan.EventGaps
-import com.abhinavxt.newsforge.core.scan.LeftOut
 import com.abhinavxt.newsforge.core.scan.ScanHit
 import com.abhinavxt.newsforge.core.scan.ScanResults
 import com.abhinavxt.newsforge.core.scan.ScanRule
@@ -193,10 +192,15 @@ fun ScansScreen(
             }
             item(key = "screens") {
                 Column {
-                    Text("Ready-made screens on the business", style = MaterialTheme.typography.labelMedium, color = Chalk500, modifier = Modifier.padding(start = ScreenGutter + 2.dp, top = 6.dp))
-                    ChipStrip {
-                        for (rule in ScanRule.SCREENS) {
-                            NfChip(rule.name, selected = rule.id == state.selectedId, onClick = { onSelectRule(rule.id) }, count = results.hits[rule.id]?.size)
+                    for ((title, screens) in listOf(
+                        "Ready-made screens on the business" to ScanRule.SCREENS - ScanRule.RECORD_SCREENS.toSet(),
+                        "Screens on years and quarters of accounts" to ScanRule.RECORD_SCREENS,
+                    )) {
+                        Text(title, style = MaterialTheme.typography.labelMedium, color = Chalk500, modifier = Modifier.padding(start = ScreenGutter + 2.dp, top = 6.dp))
+                        ChipStrip {
+                            for (rule in screens) {
+                                NfChip(rule.name, selected = rule.id == state.selectedId, onClick = { onSelectRule(rule.id) }, count = results.hits[rule.id]?.size)
+                            }
                         }
                     }
                 }
@@ -210,14 +214,7 @@ fun ScansScreen(
                             results.sessionMillis?.let {
                                 Text("Results for the session of ${ScanResults.date(it)}.", style = MaterialTheme.typography.bodySmall, color = Chalk500)
                             }
-                            val judged = results.judged(listOf(rule))
-                            // An empty list says this itself.
-                            val note = when {
-                                state.selectedHits.isEmpty() -> null
-                                rule.needsAccounts -> LeftOut.note(results.leftOut(listOf(rule)))
-                                judged < results.universe -> "Checked $judged of ${results.universe} stocks. ${results.unchecked(rule)}"
-                                else -> null
-                            }
+                            val note = results.checkedNote(rule)
                             if (note != null) {
                                 Text(
                                     note,
@@ -225,14 +222,8 @@ fun ScansScreen(
                                 )
                             }
                         }
-                        val checked = if (rule.accountsOnly) results.withAccounts else minOf(results.withAccounts, results.withHistory)
-                        if (rule.needsAccounts && results.loaded && checked < results.universe) {
-                            Text(
-                                "Checked $checked of ${results.universe} companies so far. " +
-                                    if (rule.accountsOnly) "Accounts arrive one every couple of seconds while this page is open."
-                                    else "This one also needs price history, which arrives for a few names at a time.",
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp),
-                            )
+                        if (rule.neverRings) {
+                            Text("No alerts during the session: company and delivery figures do not change in the day.", style = MaterialTheme.typography.bodySmall, color = Chalk500)
                         }
                         if (!rule.custom && rule.formula != null) {
                             Text(
@@ -268,7 +259,7 @@ fun ScansScreen(
             } else if (hits.isEmpty()) {
                 item(key = "hits-empty") {
                     Note(
-                        if (results.withHistory == 0) {
+                        if (results.withHistory == 0 && state.selected?.accountsOnly != true) {
                             "No daily history on the phone yet. Bars are fetched from Zerodha when you are " +
                                 "signed in, otherwise from NSE, a few names per sync."
                         } else {
@@ -756,6 +747,7 @@ private fun PipeBuilder(start: ScanRule?, onDismiss: () -> Unit, onSave: (String
                                 is Formula.Parsed.Error -> Text(parsed.message)
                                 is Formula.Parsed.Ok -> Text(
                                     "Reads as: ${Formula.format(parsed.query)}" + when {
+                                        parsed.query.todayOnly -> ". Company figures, delivery, beta and cagr are today's, so there is no track record for it."
                                         parsed.query.facts.isEmpty() -> ""
                                         parsed.query.facts.all { it in ScanResults.STRENGTH_FACTS } -> ". There is no track record for comparisons with the Nifty."
                                         else -> ". Company facts are today's, so there is no track record for it."
@@ -805,8 +797,18 @@ private fun PipeBuilder(start: ScanRule?, onDismiss: () -> Unit, onSave: (String
                                 )
                             }
                         }
+                        for ((group, entries) in Formula.COMPANY_HELP) {
+                            Text(group, style = MaterialTheme.typography.labelMedium, color = Chalk500, modifier = Modifier.padding(top = 8.dp))
+                            for (entry in entries) {
+                                Column(Modifier.padding(vertical = 2.dp)) {
+                                    Text("${entry.word}   e.g. ${entry.example}", style = NumStyle)
+                                    Text(entry.help, style = MaterialTheme.typography.bodySmall, color = Chalk500)
+                                }
+                            }
+                        }
                         Text(
                             "Compare with > < >= <= or “crosses above” / “crosses below”. Scale with a number: close > 1.02 * ema(21). " +
+                                "Do maths with + - * / and brackets, like (dayhigh - daylow) / close * 100 > 3, and average a value over sessions with avg(close, 20). " +
                                 "Use bigger bars with weekly(…) or monthly(…). End with “sort by rs top 10” to rank the list. " +
                                 "Ranges work: 40 < rsi(14) < 60. Look back with within(5, condition), streak(condition), bars_since(condition) and ago(close, 20).",
                             style = MaterialTheme.typography.bodySmall,

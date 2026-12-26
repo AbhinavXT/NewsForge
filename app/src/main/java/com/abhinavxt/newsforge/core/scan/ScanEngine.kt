@@ -26,16 +26,29 @@ data class ScanRule(
     val note: String = "",
 ) {
     /** Needs the company's accounts, which the phone fetches one at a time. */
-    val needsAccounts: Boolean get() = formula?.facts.orEmpty().any(::fromAccounts)
+    val needsAccounts: Boolean get() = formula?.facts.orEmpty().any(::fromAccounts) || formula?.readsPage == true
 
     /** Reads nothing but the accounts, so a company can be judged before its price history arrives. */
     val accountsOnly: Boolean
-        get() = needsAccounts && steps.isEmpty() && formula!!.operands.all { it is Formula.Operand.Const || it is Formula.Operand.Known && fromAccounts(it.fact) }
+        get() = needsAccounts && steps.isEmpty() && formula!!.operands.all {
+            it is Formula.Operand.Const || it is Formula.Operand.Line || it is Formula.Operand.Known && fromAccounts(it.fact) ||
+                it is Formula.Operand.Of && it.series == Formula.Series.CAGR
+        }
 
     private fun fromAccounts(fact: Formula.Fact) = fact != Formula.Fact.STRENGTH && fact != Formula.Fact.LEAD
 
     /** Asks about the company as it is today, so past days cannot be judged by it. */
-    val onlyToday: Boolean get() = formula?.facts.orEmpty().isNotEmpty()
+    val onlyToday: Boolean get() = formula?.facts.orEmpty().isNotEmpty() || noStreak
+
+    /** Reads company lines, delivery, beta or cagr, so no count of sessions running can be claimed. */
+    val noStreak: Boolean get() = formula?.todayOnly == true
+
+    /** Every condition reads only figures that are the same on every bar, so it never newly holds during a session. */
+    val neverRings: Boolean get() = steps.isEmpty() && formula?.conditions.orEmpty().isNotEmpty() &&
+        formula!!.conditionOperands.all {
+            it is Formula.Operand.Const || it is Formula.Operand.Line || it is Formula.Operand.Known && fromAccounts(it.fact) ||
+                it is Formula.Operand.Of && it.series in Formula.TODAY_ONLY
+        }
 
     /** A typed condition on prices speaks of the latest session, so an older last bar is not judged by it. */
     val wantsLatest: Boolean get() = formula != null && !needsAccounts
@@ -83,6 +96,17 @@ data class ScanRule(
         private fun screen(id: String, name: String, note: String, formula: String) =
             ScanRule("$SCREEN_PREFIX$id", name, emptyList(), formula = (Formula.parse(formula) as Formula.Parsed.Ok).query, bias = ScanSide.BULL, note = note)
 
+        /** Screens on several years or quarters of the accounts. No golden crossover: [Scan.GOLDEN_CROSS] is that already. */
+        val RECORD_SCREENS: List<ScanRule> = listOf(
+            screen("coffee-can", "Coffee Can", "Sales up over 10% last year and over 10% a year for ten years, return on equity over 15%, return on capital averaging over 15% for ten years, and market value over ₹1,000 crore.", "growth(sales, 1) > 10 and growth(sales, 10) > 10 and roe > 15 and avg(roce, 10) > 15 and mcap > 1000 sort by avg(roce, 10)"),
+            screen("ten-year-earnings", "Low on 10-year earnings", "Market value under 15 times the ten-year average profit, which must not be a loss, over 20% of profit paid as dividends on average for three years, debt under 0.2 times shareholders' money, and return on capital averaging over 20% for seven years.", "avg(profit, 10) > 0 and mcap / avg(profit, 10) < 15 and avg(payout, 3) > 20 and debtequity < 0.2 and avg(roce, 7) > 20 sort by mcap / avg(profit, 10) asc"),
+            screen("quarterly-growers", "Quarterly growers", "Net profit rose in each of the newest three quarters on the company's page, and the quarter before them must be a profit. The newest can be up to nine months old.", "quarterly(profit) > ago(quarterly(profit), 1) and ago(quarterly(profit), 1) > ago(quarterly(profit), 2) and ago(quarterly(profit), 2) > ago(quarterly(profit), 3) and ago(quarterly(profit), 3) > 0 sort by growth(quarterly(profit), 3)"),
+            screen("fii-buying", "FII buying", "Foreign institutions' share rose by more than 1 point, from under 5%, between the newest two quarters on the company's page. The newest can be up to nine months old.", "quarterly(fii) - ago(quarterly(fii), 1) > 1 and ago(quarterly(fii), 1) < 5 sort by quarterly(fii) - ago(quarterly(fii), 1)"),
+            screen("returns-price", "High returns, low price", "Return on capital over 25%, last year's profit before interest and tax over 15% of market value plus debt, and book value above zero. Unlike the Magic Formula, it uses return on capital employed, does not take cash off the price and has no minimum size.", "roce > 25 and (pbt + interest) / (mcap + debt) * 100 > 15 and pb > 0 sort by roce"),
+            screen("growth-per-share", "Growth kept per share", "Sales up over 10% a year and return on capital averaging over 10% for ten years, profit per share growing at most 1 point a year slower than total profit, and market value over ₹100 crore. It compares profit per share with total profit, where Growth without dilution counts the shares.", "growth(sales, 10) > 10 and avg(roce, 10) > 10 and growth(eps, 10) >= growth(profit, 10) - 1 and mcap > 100 sort by growth(eps, 10)"),
+            screen("less-debt", "Less debt, more assets", "Debt lower than three years ago, and fixed assets more than 20% above a year ago. Unlike the Debt reduction screen, it counts fixed assets after wear and tear, not at what they cost.", "debt < ago(debt, 3) and fixedassets > 1.2 * ago(fixedassets, 1) sort by fixedassets / ago(fixedassets, 1)"),
+        )
+
         /** Questions about the business, not only the price. Kept out of [BUILT_IN]: each needs every company's accounts, so only the one chosen runs. */
         val SCREENS: List<ScanRule> = listOf(
             screen("debt-free", "Debt-free and growing", "Almost no borrowing, with sales and profit up more than 10% a year for three years.", "debtequity < 0.1 and salesgrowth > 10 and profitgrowth > 10 and roce > 15 sort by profitgrowth"),
@@ -94,7 +118,7 @@ data class ScanRule(
             screen("owner-run", "Owner-run and growing", "Promoters hold more than half, and sales and profit grow over 15% a year.", "promoter > 50 and salesgrowth > 15 and profitgrowth > 15 and debtequity < 1 sort by profitgrowth"),
             screen("leaders", "Strong business, strong share", "Good returns and growth, and the share is beating most others.", "roce > 18 and profitgrowth > 10 and rs > 75 and close > sma(200) sort by rs"),
             screen("dip", "Good company on a dip", "A sound business in a long uptrend whose share has fallen back lately.", "roce > 18 and debtequity < 0.5 and close > sma(200) and rsi(14) < 45 sort by roce"),
-        )
+        ) + RECORD_SCREENS
 
         private fun move(id: String, name: String, bias: ScanSide, formula: String, note: String) =
             ScanRule("$MOVE_PREFIX$id", name, emptyList(), formula = (Formula.parse(formula) as Formula.Parsed.Ok).query, bias = bias, note = note)

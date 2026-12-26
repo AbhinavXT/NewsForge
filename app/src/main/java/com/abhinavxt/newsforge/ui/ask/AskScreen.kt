@@ -197,7 +197,8 @@ class AskViewModel(private val app: AppContainer, private val clock: () -> Long 
         val bars = guard { app.candleRepository.dailySeries(scanSymbols).first() }.orEmpty()
         val rules = app.scanPreferences.current().custom + ScanRule.BUILT_IN
         val gaps = EventGaps.all(bars, guard { app.priceEventsNow() }?.let { it::between })
-        val facts = guard { app.factsRepository.of(rules, bars, gaps) }.orEmpty()
+        // Delivery files still loading must not use up the limit the other company scans share.
+        val facts = guard { app.factsRepository.of(rules, bars, gaps, filesMillis = FILES_MS) }.orEmpty()
         val scanLines = AskContext.scans(bars, rules, facts, gaps, newerThanMillis = now - 5L * 86_400_000)
 
         val alerts = buildList {
@@ -265,15 +266,18 @@ class AskViewModel(private val app: AppContainer, private val clock: () -> Long 
                     continue
                 }
                 val quote = app.quoteRepository.quotes().value[symbol]
-                val t = Technicals.from(bars, quote?.ltp)
+                val technicals = Technicals.from(bars, quote?.ltp)
                 append("\n$symbol\n")
-                if (t != null) {
+                if (technicals != null) {
+                    val events = guard { app.priceEventsNow() }?.let { it::between }
+                    val (t, hidden) = AskContext.guarded(technicals, bars, EventGaps.of(symbol, IndicatorAlerts.withLive(bars, quote, clock()), events))
                     append("- Last ${AskContext.rupees(t.last)}; returns ")
                     append(t.returns.entries.joinToString { "${it.key} ${AskContext.pct(it.value)}" })
                     append("\n- SMA20 ${t.sma20?.let { AskContext.rupees(it) } ?: "?"}, SMA50 ${t.sma50?.let { AskContext.rupees(it) } ?: "?"}, SMA200 ${t.sma200?.let { AskContext.rupees(it) } ?: "?"}")
                     append("; RSI ${t.rsi?.let { String.format(Locale.US, "%.1f", it) } ?: "?"}; ATR ${t.atrPercent?.let { String.format(Locale.US, "%.1f%%", it) } ?: "?"}")
                     t.belowHighPercent?.let { append("; ${String.format(Locale.US, "%.1f", it)}% below 52-week high") }
                     append('\n')
+                    hidden?.let { append("- ").append(it).append('\n') }
                     append("- Indicators now: ").append(IndicatorAlerts.context(IndicatorAlerts.withLive(bars, quote, clock()))).append('\n')
                 }
                 val fundamentals = app.researchRepository.cachedFundamentals(symbol)
@@ -298,6 +302,8 @@ class AskViewModel(private val app: AppContainer, private val clock: () -> Long 
         }
 
     companion object {
+        private const val FILES_MS = 5_000L
+
         fun factory(app: AppContainer): ViewModelProvider.Factory = viewModelFactory { initializer { AskViewModel(app) } }
     }
 }

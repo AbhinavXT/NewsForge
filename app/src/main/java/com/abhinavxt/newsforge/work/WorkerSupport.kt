@@ -152,7 +152,9 @@ internal suspend fun checkNotables(container: AppContainer) {
     }
     if (wantDelivery) {
         tolerate(TAG_DESK, "delivery") {
-            val history = followed.associateWith { container.deliveryRepository.history(it) }
+            // Read once: each call may wait for the files.
+            val files = container.deliveryRepository.sessions().days.values
+            val history = followed.associateWith { symbol -> files.mapNotNull { it[symbol.trim().uppercase()] } }
             for (notice in Notables.delivery(history, day)) found += notice.title.orEmpty().substringBefore(' ') to notice
             if (history.values.any { it.lastOrNull()?.day == day }) preferences.deliveryDay = day.toEpochDay()
         }
@@ -246,7 +248,8 @@ internal suspend fun postScanDigests(container: AppContainer) {
             com.abhinavxt.newsforge.core.scan.ScanEngine.leftOut(symbol, candles, rules, now - FRESH_BAR_MS, facts[symbol].orEmpty(), gaps.getValue(symbol)).values.firstOrNull()
         }
         val found = com.abhinavxt.newsforge.core.scan.ScanDigest.lines(hits)
-        val lines = if (found.isEmpty()) found else found + listOfNotNull(com.abhinavxt.newsforge.core.scan.LeftOut.note(leftOut))
+        val missing = com.abhinavxt.newsforge.core.scan.ScanResults.missingNote(rules, facts, series, now)
+        val lines = if (found.isEmpty()) found else found + listOfNotNull(com.abhinavxt.newsforge.core.scan.LeftOut.note(leftOut), missing)
         val day = com.abhinavxt.newsforge.core.scan.ScanDigest.dayOf(now)
         if (lines.isNotEmpty()) log(container, listOf(DeskNotice("scan#${kind.name}#$day", "Scan", kind.title, lines.joinToString("\n"))))
         if (
@@ -899,7 +902,7 @@ internal suspend fun postLiveSetups(container: AppContainer) {
         // Read with today's bar in place, as the scans are.
         val today = series.mapValues { (symbol, daily) -> com.abhinavxt.newsforge.core.scan.Intraday.withLiveBar(daily, quotes[symbol], now) }
         val gaps = com.abhinavxt.newsforge.core.scan.EventGaps.all(today, container.priceEventsNow()?.let { it::between })
-        val facts = container.factsRepository.of(rules, today, gaps, live = true)
+        val facts = container.factsRepository.of(rules, today, gaps, live = true, filesMillis = TickBudget.DELIVERY_MS)
         for ((symbol, daily) in series) {
             val live = today.getValue(symbol)
             if (live === daily) continue
