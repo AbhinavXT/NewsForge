@@ -7,6 +7,7 @@ import com.abhinavxt.newsforge.core.ta.BoardBars
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.quote.CandleBatch
 import com.abhinavxt.newsforge.core.quote.CandleInterval
+import com.abhinavxt.newsforge.core.quote.CorporateActions
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.data.db.CANDLE_LIMIT
 import com.abhinavxt.newsforge.data.db.CandleDao
@@ -189,7 +190,8 @@ class CandleRepository(
             dailyAskedAt[key] = now
             topUp(key)
         }
-        read()
+        // A top-up restates only the newest months after a split or bonus; this restates the rest.
+        CorporateActions.adjust(read())
     }
 
     /**

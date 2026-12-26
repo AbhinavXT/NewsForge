@@ -95,6 +95,34 @@ class FinalBarsTest {
         assertEquals(CandleRepository.DEEP_BARS, asked[2])
     }
 
+    /** Daily bars up to tuesday: 100 a share after [split] bars at 200, the newest [restated] of which already say 100. */
+    private suspend fun splitHistory(split: Int, restated: Int): List<Double> {
+        val count = CandleRepository.DEEP_BARS
+        val bars = (0 until count).map { i ->
+            val c = if (i < split && i < split - restated) 200.0 else 100.0
+            Candle(monday.minusDays((count - 1 - i).toLong()).atStartOfDay(MarketClock.ZONE).toInstant().toEpochMilli(), c, c, c, c, 1000.0)
+        }
+        now = at(monday, 18, 0)
+        candles.keep("SPLIT", bars)
+        return candles.testBars("SPLIT").map { it.close }
+    }
+
+    @Test
+    fun `a split older than the top-up is restated for a test`() = runBlocking {
+        // The top-ups since restated 60 bars of the old price, leaving a step far behind the split.
+        assertEquals(listOf(100.0), splitHistory(split = 400, restated = 60).distinct())
+    }
+
+    @Test
+    fun `a split the top-up has wholly restated is not restated twice`() = runBlocking {
+        assertEquals(listOf(100.0), splitHistory(split = 40, restated = 40).distinct())
+    }
+
+    @Test
+    fun `a split not yet restated at all is restated once`() = runBlocking {
+        assertEquals(listOf(100.0), splitHistory(split = 450, restated = 0).distinct())
+    }
+
     private val sources = object : AutoSources {
         override val hasHistory = false
         override suspend fun symbols(list: StockList) = listOf("AAA")
