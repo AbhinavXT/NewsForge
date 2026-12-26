@@ -53,7 +53,7 @@ object TradeFlagParser {
         return out
     }
 
-    /** `sec_bhavdata_full_DDMMYYYY.csv`: SYMBOL, SERIES, …, DELIV_PER last. EQ rows only. */
+    /** `sec_bhavdata_full_DDMMYYYY.csv`: SYMBOL, SERIES, …, DELIV_PER last. EQ and BE rows; a stock in both keeps EQ. */
     fun delivery(csv: String): Map<String, Double> {
         val lines = csv.lineSequence().iterator()
         if (!lines.hasNext()) return emptyMap()
@@ -66,7 +66,8 @@ object TradeFlagParser {
         while (lines.hasNext()) {
             val f = lines.next().split(',')
             if (f.size <= deliveryAt) continue
-            if (seriesAt >= 0 && f[seriesAt].trim() != "EQ") continue
+            val series = if (seriesAt >= 0) f[seriesAt].trim() else "EQ"
+            if (series != "EQ" && (series != "BE" || f[symbolAt].trim().uppercase(Locale.US) in out)) continue
             val value = f[deliveryAt].trim().toDoubleOrNull() ?: continue
             out[f[symbolAt].trim().uppercase(Locale.US)] = value
         }

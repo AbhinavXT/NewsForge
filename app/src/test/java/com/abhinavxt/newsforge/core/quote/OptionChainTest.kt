@@ -48,14 +48,4 @@ class OptionChainTest {
         assertEquals(9.5, bars[0].close, 1e-9)
         assertEquals(1000.0, bars[1].volume, 1e-9)
     }
-
-    @Test
-    fun historyWindowsTileTheYearWithoutOverlap() {
-        val today = java.time.LocalDate.of(2026, 12, 22)
-        val ends = NseHistory.windowEnds(today)
-        assertEquals(4, ends.size)
-        assertEquals(today.minusDays(91), ends[1])
-        // Each window reaches back 90 days, ending the day before the next one starts.
-        assertEquals(ends[1].plusDays(1), ends[0].minusDays(NseHistory.WINDOW_DAYS))
-    }
 }

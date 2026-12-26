@@ -42,6 +42,8 @@ data class SymbolSnapshot(
     val updatedAtMillis: Long?,
     /** When the phone read it, which [updatedAtMillis], NSE's stamp of the last trade, does not say. */
     val fetchedAtMillis: Long = 0,
+    /** The series the quote is of: BE while the stock is trade-to-trade. */
+    val series: String? = null,
 ) {
     /** Share of the resting book on the buy side, 0–1; above a half leans to buyers. */
     val buyShare: Double?
@@ -59,8 +61,8 @@ data class SymbolSnapshot(
 
 object NseSymbolQuotes {
 
-    fun url(symbol: String): String =
-        "https://www.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=" +
+    fun url(symbol: String, series: String = NseSeries.EQ): String =
+        "https://www.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=$series&symbol=" +
             URLEncoder.encode(symbol.trim().uppercase(Locale.US), "UTF-8")
 
     /**
@@ -84,7 +86,8 @@ object NseSymbolQuotes {
             yearLow = num(fields["yearLow"])?.takeIf { it > 0 },
             totalBuyQuantity = num(fields["totalBuyQuantity"])?.toLong(),
             totalSellQuantity = num(fields["totalSellQuantity"])?.toLong(),
-            deliveryPercent = num(fields["deliveryToTradedQuantity"] ?: fields["deliveryTotradedQuantity"]),
+            // In BE every share is delivered, and NSE gives 0.
+            deliveryPercent = num(fields["deliveryToTradedQuantity"] ?: fields["deliveryTotradedQuantity"]).takeUnless { fields["series"]?.trim() == NseSeries.BE },
             bandLow = band?.takeIf { it.size == 2 }?.get(0),
             bandHigh = band?.takeIf { it.size == 2 }?.get(1),
             dailyVolatility = num(fields["cmDailyVolatility"]),
@@ -92,6 +95,7 @@ object NseSymbolQuotes {
             pe = num(fields["pdSymbolPe"]),
             sectorPe = num(fields["pdSectorPe"]),
             updatedAtMillis = fields["lastUpdateTime"]?.let { stamp(it, zone) },
+            series = fields["series"]?.trim(),
         )
     }
 
@@ -180,9 +184,10 @@ object NseIntradayBars {
     /** Pre-open points are the auction, not trading, and are left out. */
     const val NORMAL_MARKET = "NM"
 
-    fun url(symbol: String): String =
+    /** NSE's identifier is the symbol, the series and N, as its quote page gives it. */
+    fun url(symbol: String, series: String = NseSeries.EQ): String =
         "https://www.nseindia.com/api/NextApi/apiClient/marketWatchApi?functionName=getSymbolgraphData&identifier=" +
-            URLEncoder.encode(symbol.trim().uppercase(Locale.US) + "EQN", "UTF-8") + "&flag=1D"
+            URLEncoder.encode(symbol.trim().uppercase(Locale.US) + "${series}N", "UTF-8") + "&flag=1D"
 
     data class Point(val wallMillis: Long, val price: Double, val phase: String?)
 

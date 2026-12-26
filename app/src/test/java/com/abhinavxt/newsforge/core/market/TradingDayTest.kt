@@ -67,9 +67,10 @@ class TradingDayTest {
         )
         assertEquals(mapOf("ABC" to 5.0, "XYZ" to 20.0), bands)
         val delivery = TradeFlagParser.delivery(
-            "SYMBOL, SERIES, DATE1, TTL_TRD_QNTY, DELIV_QTY, DELIV_PER\nSBIN, EQ, 19-Dec-2026, 100, 60, 60.00\nSBIN, BL, 19-Dec-2026, 1, 1, -\nTCS, EQ, x, 1, -, -\n"
+            "SYMBOL, SERIES, DATE1, TTL_TRD_QNTY, DELIV_QTY, DELIV_PER\nSBIN, EQ, 19-Dec-2026, 100, 60, 60.00\nSBIN, BL, 19-Dec-2026, 1, 1, -\nTCS, EQ, x, 1, -, -\n" +
+                "A2ZINFRA, BE, 19-Dec-2026, 100, 100, 100.00\nBOTH, EQ, x, 9, 3, 33.00\nBOTH, BE, x, 9, 9, 100.00\nGONE, BZ, x, 9, 9, 100.00\n"
         )
-        assertEquals(mapOf("SBIN" to 60.0), delivery)
+        assertEquals(mapOf("SBIN" to 60.0, "A2ZINFRA" to 100.0, "BOTH" to 33.0), delivery)
         val asm = TradeFlagParser.surveillance(listOf(mapOf("symbol" to "foo", "survCode" to "STASM (Stage I)", "asmSurvIndicator" to "Stage I")))
         assertEquals("STASM", asm["FOO"])
 

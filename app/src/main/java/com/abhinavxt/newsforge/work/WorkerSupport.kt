@@ -1038,7 +1038,7 @@ internal suspend fun postLiveSetups(container: AppContainer) {
         val rules = digestRules(container.scanPreferences.current())
         val quotes = container.quoteRepository.quotes().value
         // These scans read only what is stored, and the tick's warm-up comes after them.
-        withTimeoutOrNull(TickBudget.FOLLOWED_BARS_MS) { tolerate(TAG_TICK, "followed bars") { container.candleRepository.warm(followed.toList()) } }
+        withTimeoutOrNull(TickBudget.FOLLOWED_BARS_MS) { tolerate(TAG_TICK, "followed bars") { container.candleRepository.warm(followed.toList(), mend = false) } }
         val series = container.candleRepository.dailySeries(followed).first()
         val tracked = ArrayList<com.abhinavxt.newsforge.core.scan.TrackedSignal>()
         // Read with today's bar in place, as the scans are.
