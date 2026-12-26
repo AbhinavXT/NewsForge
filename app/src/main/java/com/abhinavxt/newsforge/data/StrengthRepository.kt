@@ -72,7 +72,9 @@ class StrengthRepository(
     private var kept = emptyMap<String, InsiderRead>()
     private val readTried = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
-    @Synchronized
+    /** The file is read and written only in here: off the main thread, one caller at a time. */
+    private suspend fun <T> onReads(block: () -> T): T = withContext(Dispatchers.IO) { synchronized(keptFile) { block() } }
+
     private fun todaysReads(): Map<String, InsiderRead> {
         val today = ScoreLedger.dayOf(clock())
         if (keptDay != today) {
@@ -83,8 +85,7 @@ class StrengthRepository(
         return kept
     }
 
-    @Synchronized
-    private fun keep(key: String, read: InsiderRead) {
+    private suspend fun keep(key: String, read: InsiderRead) = onReads {
         kept = todaysReads() + (key to read)
         runCatching {
             val tmp = java.io.File(keptFile.path + ".tmp")
@@ -93,9 +94,9 @@ class StrengthRepository(
         }
     }
 
-    private fun keptInsiders(key: String): InsiderRead? = todaysReads()[key]
+    private suspend fun keptInsiders(key: String): InsiderRead? = onReads { todaysReads()[key] }
 
-    fun hasInsiders(symbol: String): Boolean = keptInsiders(symbol.uppercase()) != null
+    suspend fun hasInsiders(symbol: String): Boolean = keptInsiders(symbol.uppercase()) != null
 
     /** False for a while after [markRead], so a source that will not answer is not asked on every refresh. */
     fun readDue(symbol: String): Boolean = clock() - (readTried[symbol.uppercase()] ?: 0L) >= RETRY_MS
