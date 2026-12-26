@@ -59,8 +59,8 @@ data class Batch(val rows: List<BatchRow>, val skipped: Map<String, List<String>
             val top = best.stats.expectancyPercent!!
             val trades = median(scored.map { it.stats.trades.toDouble() })!!
             return listOfNotNull(
-                "Only ${scored.size} stocks with trades, too few to judge how widely it works.".takeIf { scored.size < MIN_FOR_BREADTH },
-                "The middle stock made only %.0f trades.".format(Locale.US, trades).takeIf { trades < 20 },
+                "Only ${scored.size} ${if (scored.size == 1) "stock" else "stocks"} with trades, too few to judge how widely it works.".takeIf { scored.size < MIN_FOR_BREADTH },
+                "The middle stock made only %.0f %s.".format(Locale.US, trades, if (trades == 1.0) "trade" else "trades").takeIf { trades < 20 },
                 when {
                     top > 0 && mid <= 0 -> "${best.symbol} tops the list while the middle stock loses: an exception, not a find."
                     mid > 0 && top / mid >= OUTLIER -> "${best.symbol} is far above the middle: an outlier, not a preview."

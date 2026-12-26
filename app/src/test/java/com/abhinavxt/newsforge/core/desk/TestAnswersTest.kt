@@ -123,6 +123,15 @@ class TestAnswersTest {
     }
 
     @Test
+    fun `one of a thing is said in the singular`() {
+        val rule = ask("sma cross fast=5 slow=20")
+        val result = Batch.run(mapOf("A" to bars), Exits(), { rule.strategy.positions(it, rule.params) })
+        val text = TestAnswers.batch(rule.title, "held", result, leftOut = 1).text
+        assertTrue(text, "on 1 held stock\n" in text && "Only 1 stock with trades" in text && "1 more was left out" in text)
+        assertTrue("only 1 day of" in TestAnswers.shortHistory("BEL", 1)!!.text)
+    }
+
+    @Test
     fun `answers from a run`() {
         val rule = ask("sma cross fast=5 slow=20")
         val walk = TestAnswers.walk("BEL", rule, bars, WalkForward.run(bars, rule.strategy, rule.params, Exits())).text

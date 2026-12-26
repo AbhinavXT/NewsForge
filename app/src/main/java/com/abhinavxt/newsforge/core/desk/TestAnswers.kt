@@ -103,7 +103,6 @@ object TestAnswers {
     private fun number(v: Double) = if (v % 1.0 == 0.0) v.toInt().toString() else v.toString()
     private fun day(millis: Long) = DAY.format(Instant.ofEpochMilli(millis))
     private fun span(bars: List<Candle>) = "${day(bars.first().openTimeMillis)} to ${day(bars.last().openTimeMillis)}"
-    private fun trades(n: Int) = if (n == 1) "1 trade" else "$n trades"
     private const val COSTS = "Bought and sold at the next open, after charges."
 
     /** Whether a list of stocks gives away a holding: one that is held and that the reader did not follow by hand. */
@@ -113,33 +112,33 @@ object TestAnswers {
     fun shortHistory(symbol: String, bars: Int): DeskAnswer? = when {
         bars >= Batch.MIN_BARS -> null
         bars == 0 -> DeskAnswer("No price history for $symbol could be read.", listOf(symbol))
-        else -> DeskAnswer("$symbol has only $bars days of history; a test needs ${Batch.MIN_BARS}.", listOf(symbol))
+        else -> DeskAnswer("$symbol has only ${counted(bars, "day")} of history; a test needs ${Batch.MIN_BARS}.", listOf(symbol))
     }
 
     /** [unread] are the stocks the time limit was reached before. */
     fun batch(title: String, universe: String, b: Batch, leftOut: Int, unread: Int = 0): DeskAnswer {
         val asked = b.rows.size + b.skippedCount + unread
         val partial = listOfNotNull(
-            "Time limit reached: ${asked - unread} of $asked read. This is for those only; send it again for the rest.".takeIf { unread > 0 },
+            "Time limit reached: ${asked - unread} of $asked read. This is for what was read; send it again for the rest.".takeIf { unread > 0 },
         )
         val skipped = b.skipped.map { (why, who) -> "Skipped ${who.size}, $why: ${some(who)}." } +
-            listOfNotNull("$leftOut more were left out: one run takes 100.".takeIf { leftOut > 0 })
+            listOfNotNull("$leftOut more ${if (leftOut == 1) "was" else "were"} left out: one run takes 100.".takeIf { leftOut > 0 })
         if (b.scoredCount == 0) {
             val none = if (b.rows.isEmpty()) "None of these stocks could be tested." else b.verdict
-            return DeskAnswer((partial + "$title on $universe stocks: $none" + skipped).joinToString("\n"), b.skipped.values.flatten())
+            return DeskAnswer((partial + "$title, $universe: $none" + skipped).joinToString("\n"), b.skipped.values.flatten())
         }
         val ranked = b.rows.take(SHOWN).map { r ->
-            val each = r.stats.expectancyPercent?.let { "${pct(it, 2)} a trade, ${trades(r.stats.trades)}" } ?: "no completed trade"
+            val each = r.stats.expectancyPercent?.let { "${pct(it, 2)} a trade, ${counted(r.stats.trades, "trade")}" } ?: "no completed trade"
             "${r.symbol}: $each, ${pct(r.stats.totalPercent)} in all"
         }
         val lines = partial + listOf(
-            "$title on ${b.rows.size} $universe stocks",
+            "$title on ${counted(b.rows.size, "$universe stock")}",
             "Middle stock ${pct(b.medianExpectancy!!, 2)} a trade. Made money on ${b.profitable} of ${b.scoredCount} (${whole(b.profitablePercent!!)}).",
             b.verdict,
             "Middle total ${pct(b.medianTotal!!)}; beat holding on ${b.beatHolding} of ${b.scoredCount}.",
         ) + ranked +
             listOfNotNull("and ${b.rows.size - SHOWN} more".takeIf { b.rows.size > SHOWN }) +
-            listOfNotNull("${b.rows.size - b.scoredCount} completed no trade and are not counted.".takeIf { b.rows.size > b.scoredCount }) +
+            listOfNotNull((b.rows.size - b.scoredCount).let { n -> "$n completed no trade and ${if (n == 1) "is" else "are"} not counted.".takeIf { n > 0 } }) +
             b.notes + skipped + "Up to two years each. $COSTS"
         return DeskAnswer(lines.joinToString("\n"), b.rows.take(SHOWN).map { it.symbol } + b.skipped.values.flatten())
     }
@@ -188,13 +187,13 @@ object TestAnswers {
         }
         val trained = w.trained ?: return say("${ask.strategy.label} on $symbol$period: ${w.verdict}")
         val lines = listOf(
-            "$symbol, ${ask.strategy.label}$period: ${w.windows.size + w.untrained} windows of ${WalkForward.TEST} days",
+            "$symbol, ${ask.strategy.label}$period: ${counted(w.windows.size + w.untrained, "window")} of ${WalkForward.TEST} days",
             w.verdict,
             "Return for the bumps (Sharpe): ${two(trained)} trained, ${two(w.tested!!)} unseen.",
             "Unseen bars made ${pct(w.stats.totalPercent)} against ${pct(w.holdPercent)} holding; ${whole(w.positivePercent!!)} of windows were positive.",
             w.stability,
         ) + listOfNotNull(
-            "${w.untrained} windows had no trained pick, as nothing completed a trade in training; they count as out of the market."
+            "${counted(w.untrained, "window")} had no trained pick, as nothing completed a trade in training, and counted as out of the market."
                 .takeIf { w.untrained > 0 },
         ) + w.windows.takeLast(SHOWN).map { x ->
             "${day(x.fromMillis)}: ${x.params.take(2).joinToString("/", transform = ::number)} made ${pct(x.testedPercent)}"
@@ -225,7 +224,7 @@ object TestAnswers {
     fun shuffled(symbol: String, ask: Ask, bars: List<Candle>, closed: Int, m: MonteCarlo?): DeskAnswer {
         val head = "$symbol, ${ask.title}, ${span(bars)}"
         if (m == null) {
-            return DeskAnswer("$head\nOnly ${trades(closed)} closed; reshuffling needs ${MonteCarlo.MIN_TRADES} to mean anything.", listOf(symbol))
+            return DeskAnswer("$head\nOnly ${counted(closed, "trade")} closed; reshuffling needs ${MonteCarlo.MIN_TRADES} to mean anything.", listOf(symbol))
         }
         val lines = listOf(
             head,

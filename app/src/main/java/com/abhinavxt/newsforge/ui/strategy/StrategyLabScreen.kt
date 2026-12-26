@@ -267,12 +267,12 @@ private fun LazyListScope.resultItems(r: LabResult, onHeat: (List<Double>, List<
         item("r-walk") {
             NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp)) {
                 Text("On prices it had not seen", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                Text("Settings chosen on one year, then traded on the next three months, ${w.windows.size} times over. This is the fairest number here.", style = MaterialTheme.typography.labelSmall, color = Chalk500)
+                Text("Settings chosen on one year, then traded on the next three months, ${if (w.windows.size == 1) "once" else "${w.windows.size} times over"}. This is the fairest number here.", style = MaterialTheme.typography.labelSmall, color = Chalk500)
                 KeyValue("Made", pc(w.stats.totalPercent), valueColor = if (w.stats.totalPercent >= 0) QuoteUp else QuoteDown)
                 KeyValue("Holding over the same time", pc(w.holdPercent))
                 w.tested?.let { KeyValue("Sharpe, trained then unseen", "%.2f then %.2f".format(Locale.US, w.trained, it)) }
                 Text(w.verdict, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
-                if (w.untrained > 0) Text("${w.untrained} more windows had no trained pick, as nothing completed a trade in training; they count as out of the market.", style = MaterialTheme.typography.bodySmall, color = Chalk500)
+                if (w.untrained > 0) Text("${w.untrained} more ${if (w.untrained == 1) "window" else "windows"} had no trained pick, as nothing completed a trade in training, and counted as out of the market.", style = MaterialTheme.typography.bodySmall, color = Chalk500)
                 Text(w.stability, style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(top = 4.dp))
             }
         }

@@ -92,7 +92,7 @@ data class Heatmap(val xName: String, val yName: String, val xs: List<Double>, v
             around >= 0.7 -> "Your setting sits on a plateau: the ones next to it work about as well."
             else -> "Your setting is on a ridge: some neighbours hold up, others do not."
         }
-        return shape + if (cell.trades < THIN) " It traded only ${cell.trades} times." else ""
+        return shape + if (cell.trades < THIN) " It traded only ${if (cell.trades == 1) "once" else "${cell.trades} times"}." else ""
     }
 
     companion object {
@@ -151,7 +151,7 @@ data class Heatmap(val xName: String, val yName: String, val xs: List<Double>, v
             val best = cells.filter { it.score != null }.maxByOrNull { it.score!! } ?: return "No setting traded."
             val top = best.score!!
             val most = cells.maxOf { it.trades }
-            if (most < MonteCarlo.MIN_TRADES) return "No setting traded more than $most times, too few to read a shape from."
+            if (most < MonteCarlo.MIN_TRADES) return "No setting traded more than ${if (most == 1) "once" else "$most times"}, too few to read a shape from."
             if (top <= 0) return "No setting here made money for its risk."
             val neighbours = ratio(xs, ys, cells, best, top)
             val plateau = cells.count { (it.score ?: 0.0) >= top * PLATEAU }.toDouble() / cells.count { it.score != null }
@@ -160,7 +160,7 @@ data class Heatmap(val xName: String, val yName: String, val xs: List<Double>, v
                 neighbours >= 0.4 -> "Partly steady: it works along a line of settings, not everywhere near the best."
                 else -> "One lucky spot: the settings next to the best do much worse. Don't trust it."
             }
-            return shape + if (best.trades < THIN) " Only ${best.trades} trades at the best setting." else ""
+            return shape + if (best.trades < THIN) " Only ${best.trades} ${if (best.trades == 1) "trade" else "trades"} at the best setting." else ""
         }
 
         /** The average of the settings touching [cell], as a part of [score]. */
@@ -207,7 +207,7 @@ data class WalkForward(
                 part >= 0.3 -> "Weaker: only $kept of the trained result survived."
                 else -> "Curve-fit: only $kept of the trained result survived."
             }
-            return read + if (windows.size < 4) " Only ${windows.size} windows, too few to conclude much." else ""
+            return read + if (windows.size < 4) " Only ${windows.size} ${if (windows.size == 1) "window" else "windows"}, too few to conclude much." else ""
         }
 
     companion object {
