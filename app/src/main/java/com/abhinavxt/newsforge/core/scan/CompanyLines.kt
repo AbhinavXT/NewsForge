@@ -145,8 +145,10 @@ object CompanyLines {
         val dated = columns.mapNotNull { label -> leadingMonth(label)?.let { it to label } }
         val newest = dated.maxOfOrNull { it.first }
         val marked = dated.any { it.first == newest && month(it.second) == null }
-        // A half-yearly reporter's results columns are six months each, not quarters.
-        val halfYearly = quarterly && !line.isHolding && dated.none { it.first == newest?.minusMonths(3) }
+        // Half-yearly results are six months each, not quarters: a column counts only when it follows
+        // the one before by three months. The oldest has none before it, so the next one tells.
+        val months = dated.map { it.first }.toSet()
+        fun isQuarter(at: YearMonth) = at.minusMonths(3) in months || (at == months.min() && at.plusMonths(3) in months)
         val rows = if (line == CompanyLine.NET_WORTH) {
             line.rows.map { table[it].orEmpty() }
         } else {
@@ -157,8 +159,9 @@ object CompanyLines {
         val parts = rows.map { row -> row.mapNotNull { (label, v) -> month(label)?.let { it to v } }.toMap() }
         val step = if (quarterly) 3 else 12
         return CompanyFigures(line, quarterly, newest, back@{ n ->
-            if (newest == null || halfYearly || unfilled || n !in 0..MAX_BACK || (n == 0 && marked)) return@back null
+            if (newest == null || unfilled || n !in 0..MAX_BACK || (n == 0 && marked)) return@back null
             val at = newest.minusMonths(n.toLong() * step)
+            if (quarterly && !line.isHolding && !isQuarter(at)) return@back null
             var sum = 0.0
             for (part in parts) sum += part[at] ?: return@back null
             sum

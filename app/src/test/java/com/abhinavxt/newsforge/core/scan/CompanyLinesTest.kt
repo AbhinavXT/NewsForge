@@ -176,6 +176,17 @@ class CompanyLinesTest {
     }
 
     @Test
+    fun oldSixMonthColumnsAreNotQuarters() {
+        val f = page("quarters" to table(listOf("Sep 2025", "Mar 2026", "Jun 2026", "Sep 2026"), "Sales" to listOf("100", "120", "60", "65")))
+        val sales = f.quarter(CompanyLine.SALES)
+        assertEquals(65.0, sales.value()!!, 0.0)
+        assertEquals(60.0, sales.ago(1)!!, 0.0)
+        assertNull(sales.ago(2))
+        assertNull(sales.ago(4))
+        assertNull(sales.average(3))
+    }
+
+    @Test
     fun theNewestPeriodNeverSlipsBack() {
         // As the page marks a long year: no space before the span.
         val marked = sales(listOf("Mar 2025", "Mar 2026<span>15m</span>"), "100", "150").year(CompanyLine.SALES)
