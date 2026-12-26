@@ -525,7 +525,7 @@ private fun QuietHoursSetting(quiet: QuietHours, onChange: (QuietHours) -> Unit)
     var editing by remember { mutableStateOf<String?>(null) }
     SettingToggle(
         title = "Quiet hours",
-        subtitle = "No alerts overnight. Regulatory news and holdings wait too.",
+        subtitle = "News waits overnight, holdings and regulatory news too. Your own price and indicator alerts, paper trades and digests still ring.",
         enabled = quiet.enabled,
         onToggle = { onChange(quiet.copy(enabled = it)) },
     )

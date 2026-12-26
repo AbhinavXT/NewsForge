@@ -6,6 +6,7 @@ import com.abhinavxt.newsforge.ui.components.AlertHealthLine
 import com.abhinavxt.newsforge.ui.theme.Mono
 import com.abhinavxt.newsforge.ui.theme.NumStyle
 import com.abhinavxt.newsforge.ui.components.ControlShape
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.getValue
@@ -120,7 +121,8 @@ fun DeskScreen(
         },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
-            AlertHealthLine()
+            // A phone on its side has no room for it above the log; every other screen still says so.
+            if (LocalConfiguration.current.screenHeightDp >= 480) AlertHealthLine()
             // Scrolls past a few, so that many at once cannot push the log off screen.
             Column(Modifier.heightIn(max = 144.dp).verticalScroll(rememberScrollState())) {
                 for (job in state.running) RunningRow(job, onCancel)
