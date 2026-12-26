@@ -17,11 +17,15 @@ class ScanDigestFileTest {
     private val before = today.minusDays(1)
     private fun at(hour: Int, minute: Int = 0) = today.atTime(hour, minute).atZone(MarketClock.ZONE).toInstant().toEpochMilli()
 
-    @Test fun `it waits for today's file until half past eight`() {
-        assertTrue(ScanDigest.waitsForFile(at(17), before))
-        assertTrue(ScanDigest.waitsForFile(at(20, 29), null))
-        assertFalse(ScanDigest.waitsForFile(at(17), today))
-        assertFalse(ScanDigest.waitsForFile(at(20, 30), before))
+    @Test fun `it waits until half past eight for a run to today that is long enough`() {
+        val long = (0L..29).map { today.minusDays(29 - it) }
+        assertTrue(ScanDigest.waitsForFiles(at(17), long.dropLast(1), 20))
+        assertTrue(ScanDigest.waitsForFiles(at(17), listOf(today), 20))
+        assertTrue(ScanDigest.waitsForFiles(at(20, 29), emptyList(), 2))
+        assertFalse(ScanDigest.waitsForFiles(at(17), long, 20))
+        assertFalse(ScanDigest.waitsForFiles(at(20, 30), listOf(today), 20))
+        // One bar never is a day done, whatever the rules ask.
+        assertEquals(2, ScanDigest.needs(emptyList()))
     }
 
     @Test fun `it says which stocks were judged on the session before`() {
@@ -29,11 +33,11 @@ class ScanDigestFileTest {
         val new = SessionFile.openTime(today)
         val rest = (1..2431).associate { "S$it" to old }
         assertEquals(
-            "NSE's prices of 24 Dec have not come for 2431 stocks you do not follow: judged on the session of 23 Dec.",
+            "The prices of 24 Dec are not on this phone for 2431 stocks you do not follow: judged on the session of 23 Dec.",
             ScanDigest.olderNote(today, rest + ("SBIN" to new), setOf("SBIN")),
         )
         assertEquals(
-            "NSE's prices of 24 Dec have not come for 1 stock you do not follow and TCS: judged on the session of 23 Dec.",
+            "The prices of 24 Dec are not on this phone for 1 stock you do not follow and TCS: judged on the session of 23 Dec.",
             ScanDigest.olderNote(today, mapOf("A" to old, "TCS" to old, "SBIN" to new), setOf("SBIN", "TCS")),
         )
         assertNull(ScanDigest.olderNote(today, mapOf("SBIN" to new), setOf("SBIN")))

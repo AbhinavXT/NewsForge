@@ -26,6 +26,9 @@ class ScanFiles(
         sessions.days().lastOrNull()?.let(sessions::read)?.rows.orEmpty().mapNotNullTo(LinkedHashSet()) { row -> row.symbol.takeIf { it in listed } }
     }
 
+    /** The sessions a scan can read in a row, oldest first. */
+    suspend fun run(): List<java.time.LocalDate> = withContext(Dispatchers.IO) { sessions.run() }
+
     suspend fun hasCompanyList(): Boolean = withContext(Dispatchers.IO) { companies() != null }
 
     /**

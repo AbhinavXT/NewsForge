@@ -210,6 +210,25 @@ internal suspend fun loadDailyFiles(container: AppContainer, sessions: Int = Pri
     if (limit() > 0) container.sessionFileRepository.load(sessions, ::limit)
 }
 
+/**
+ * Off Wi-Fi, the few newest files (about 130 KB each) that the whole market's closing digest waits for,
+ * tried once an hour. The rest of the year stays for Wi-Fi or the reader's word.
+ */
+internal suspend fun loadDigestFiles(container: AppContainer) {
+    val preferences = container.scanPreferences
+    val settings = preferences.current()
+    val now = System.currentTimeMillis()
+    if (settings.universe != ScanUniverse.ALL || !settings.closeDigest && !settings.paperTrade || container.unmetered()) return
+    if (!com.abhinavxt.newsforge.core.scan.ScanDigest.isDue(com.abhinavxt.newsforge.core.scan.ScanDigest.Kind.CLOSE, now, preferences.lastCloseDay)) return
+    if (now - digestFilesAskedAt in 0 until HOUR_MS) return
+    digestFilesAskedAt = now
+    container.sessionFileRepository.load(MOBILE_SESSIONS)
+}
+
+@Volatile private var digestFilesAskedAt = 0L
+private const val MOBILE_SESSIONS = 5
+private const val HOUR_MS = 60L * 60 * 1000
+
 /** After the close, today's bar for every stock in the scanned index, from one request. */
 internal suspend fun addIndexSession(container: AppContainer) {
     val preferences = container.scanPreferences
@@ -234,10 +253,56 @@ internal suspend fun addIndexSession(container: AppContainer) {
  * today" is an answer, and asking again every
  * fifteen minutes would only send whatever crept in late.
  */
-internal suspend fun postScanDigests(container: AppContainer) {
-    val preferences = container.scanPreferences
+internal suspend fun postScanDigests(container: AppContainer) = postScanDigests(
+    DigestSteps(
+        preferences = container.scanPreferences,
+        files = container.scanFiles,
+        facts = container.factsRepository,
+        followed = { container.repository.watchlistSymbols().keys },
+        symbols = { scanUniverse(container) },
+        stored = { container.candleRepository.dailySeries(it).first() },
+        events = container::priceEventsNow,
+        closed = { hits, stored, now ->
+            trackDigestHits(container, hits, now)
+            if (container.scanPreferences.current().paperTrade) {
+                val book = container.scanPaperRepository
+                val (cash, held) = book.book.value
+                val free = com.abhinavxt.newsforge.core.plan.PaperBook.stats(cash, held, emptyMap()).cash
+                com.abhinavxt.newsforge.core.plan.ScanTrades.orders(hits, stored, held, free, now).forEach(book::open)
+            }
+        },
+        // The feed's screen chips: what this scan picked out.
+        screens = { tolerate(TAG_DESK, "screens") { container.repository.applyScreens(listOf(it)) } },
+        log = { log(container, listOf(it)) },
+        notify = { title, lines, morning -> container.notifier.postScanDigest(title, lines, morning) },
+        alertsOn = { container.alertPreferences.enabled },
+    ),
+)
+
+/** What the scan digests read and tell. */
+internal class DigestSteps(
+    val preferences: com.abhinavxt.newsforge.data.ScanPreferences,
+    val files: com.abhinavxt.newsforge.data.ScanFiles,
+    val facts: com.abhinavxt.newsforge.data.FactsRepository,
+    val followed: suspend () -> Set<String>,
+    /** Every stock scanned. */
+    val symbols: suspend () -> Set<String>,
+    val stored: suspend (Set<String>) -> Map<String, List<com.abhinavxt.newsforge.core.quote.Candle>>,
+    val events: suspend () -> com.abhinavxt.newsforge.data.PriceEvents?,
+    /** Follows up the close's hits, on paper too, with the history they came from. */
+    val closed: suspend (hits: List<com.abhinavxt.newsforge.core.scan.ScanHit>, stored: Map<String, List<com.abhinavxt.newsforge.core.quote.Candle>>, now: Long) -> Unit,
+    val screens: suspend (ScreenResult) -> Unit,
+    val log: suspend (DeskNotice) -> Unit,
+    /** False when it could not be shown. */
+    val notify: (title: String, lines: List<String>, morning: Boolean) -> Boolean,
+    val alertsOn: () -> Boolean,
+    val clock: () -> Long = System::currentTimeMillis,
+)
+
+internal suspend fun postScanDigests(steps: DigestSteps) {
+    val preferences = steps.preferences
     val settings = preferences.current()
-    val now = System.currentTimeMillis()
+    val now = steps.clock()
     for (kind in com.abhinavxt.newsforge.core.scan.ScanDigest.Kind.entries) {
         val enabled = when (kind) {
             com.abhinavxt.newsforge.core.scan.ScanDigest.Kind.MORNING -> settings.morningDigest
@@ -249,48 +314,41 @@ internal suspend fun postScanDigests(container: AppContainer) {
         if (!com.abhinavxt.newsforge.core.scan.ScanDigest.isDue(kind, now, last)) continue
 
         val wholeMarket = settings.universe == ScanUniverse.ALL
-        if (!morning && wholeMarket && com.abhinavxt.newsforge.core.scan.ScanDigest.waitsForFile(now, container.sessionFileRepository.days().lastOrNull())) continue
-
         val rules = digestRules(settings)
-        val symbols = scanUniverse(container)
-        val stored = container.candleRepository.dailySeries(symbols).first()
+        val needs = com.abhinavxt.newsforge.core.scan.ScanDigest.needs(rules)
+        val run = if (!morning && wholeMarket) steps.files.run() else emptyList()
+        if (!morning && wholeMarket && com.abhinavxt.newsforge.core.scan.ScanDigest.waitsForFiles(now, run, needs)) continue
+
+        val symbols = steps.symbols()
+        val stored = steps.stored(symbols)
         val scan = try {
-            digestScan(container, symbols, stored, rules, now)
+            digestScan(steps, symbols, stored, rules, now)
         } catch (e: NotEnoughMemory) {
             // Said once: the next sync has no more memory than this one.
             val day = com.abhinavxt.newsforge.core.scan.ScanDigest.dayOf(now)
-            log(container, listOf(DeskNotice("scan#${kind.name}#$day", "Scan", kind.title, e.message!!)))
-            if (morning || settings.closeDigest) container.notifier.postScanDigest(kind.title, listOf(e.message!!), morning)
+            steps.log(DeskNotice("scan#${kind.name}#$day", "Scan", kind.title, e.message!!))
+            if (morning || settings.closeDigest) steps.notify(kind.title, listOf(e.message!!), morning)
             if (morning) preferences.lastMorningDay = day else preferences.lastCloseDay = day
             continue
         }
         val hits = scan.hits
         // Tracked and paper traded only where the stock's history is held, as before the daily files.
-        val own = hits.filter { it.symbol in stored }
-        if (!morning) trackDigestHits(container, own, now)
-        if (!morning && settings.paperTrade) {
-            val book = container.scanPaperRepository
-            val (cash, held) = book.book.value
-            val free = com.abhinavxt.newsforge.core.plan.PaperBook.stats(cash, held, emptyMap()).cash
-            com.abhinavxt.newsforge.core.plan.ScanTrades.orders(own, stored, held, free, now).forEach(book::open)
-        }
-        // The feed's screen chips: what this scan picked out.
-        tolerate(TAG_DESK, "screens") {
-            container.repository.applyScreens(listOf(ScreenResult(kind.title, hits.map { it.symbol }.distinct(), now)))
-        }
+        if (!morning) steps.closed(hits.filter { it.symbol in stored }, stored, now)
+        steps.screens(ScreenResult(kind.title, hits.map { it.symbol }.distinct(), now))
         val day = com.abhinavxt.newsforge.core.scan.ScanDigest.dayOf(now)
         val dated = !morning && wholeMarket
         val found = com.abhinavxt.newsforge.core.scan.ScanDigest.lines(hits, today = day.takeIf { dated })
         val today = java.time.LocalDate.ofEpochDay(day)
-        val older = if (dated && !container.sessionFileRepository.has(today)) {
-            com.abhinavxt.newsforge.core.scan.ScanDigest.olderNote(today, scan.ends, container.repository.watchlistSymbols().keys)
-        } else null
-        val lines = if (found.isEmpty()) found else listOfNotNull(older) + found + listOfNotNull(com.abhinavxt.newsforge.core.scan.LeftOut.note(scan.leftOut), scan.missing)
-        if (lines.isNotEmpty()) log(container, listOf(DeskNotice("scan#${kind.name}#$day", "Scan", kind.title, lines.joinToString("\n"))))
+        val older = if (dated && today !in run) com.abhinavxt.newsforge.core.scan.ScanDigest.olderNote(today, scan.ends, steps.followed()) else null
+        val short = if (dated) com.abhinavxt.newsforge.core.scan.ScanDigest.shortNote(run.size, needs) else null
+        // Nothing found is no news, unless little could be looked at.
+        val lines = if (found.isEmpty() && short == null) found
+        else listOfNotNull(short, older) + found + listOfNotNull(com.abhinavxt.newsforge.core.scan.LeftOut.note(scan.leftOut), scan.missing)
+        if (lines.isNotEmpty()) steps.log(DeskNotice("scan#${kind.name}#$day", "Scan", kind.title, lines.joinToString("\n")))
         if (
-            lines.isEmpty() || (!morning && !settings.closeDigest) || container.notifier.postScanDigest(kind.title, lines, morning) ||
+            lines.isEmpty() || (!morning && !settings.closeDigest) || steps.notify(kind.title, lines, morning) ||
             // Alerts off: nothing to send, and everything above must still happen only once.
-            !container.alertPreferences.enabled ||
+            !steps.alertsOn() ||
             // Some thousands of stocks are scanned once a session, whether or not the phone lets it be shown.
             dated
         ) {
@@ -309,19 +367,19 @@ private class DigestScan(
 
 /** One stock at a time, so that the whole market fits in memory. */
 private suspend fun digestScan(
-    container: AppContainer,
+    steps: DigestSteps,
     symbols: Set<String>,
     stored: Map<String, List<com.abhinavxt.newsforge.core.quote.Candle>>,
     rules: List<com.abhinavxt.newsforge.core.scan.ScanRule>,
     now: Long,
 ): DigestScan {
-    val events = container.priceEventsNow()
-    val series = container.scanFiles.read(symbols).over(symbols, stored, events, now)
+    val events = steps.events()
+    val series = steps.files.read(symbols).over(symbols, stored, events, now)
     // Whatever may wait for a server comes before the turn.
-    val sources = container.factsRepository.sources(rules)
+    val sources = steps.facts.sources(rules)
     return scanAlone {
         val gaps = com.abhinavxt.newsforge.core.scan.EventGaps.all(series, events?.let { it::between })
-        val facts = container.factsRepository.of(rules, series, gaps, sources)
+        val facts = steps.facts.of(rules, series, gaps, sources)
         val hits = ArrayList<com.abhinavxt.newsforge.core.scan.ScanHit>()
         val leftOut = ArrayList<com.abhinavxt.newsforge.core.scan.LeftOut>()
         val ends = HashMap<String, Long>()

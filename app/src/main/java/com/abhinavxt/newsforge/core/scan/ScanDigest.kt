@@ -34,14 +34,25 @@ object ScanDigest {
     /** NSE's file of the day is out by then on most evenings. */
     private val FILE_BY: LocalTime = LocalTime.of(20, 30)
 
-    /** Whether the closing digest of the whole market, which only NSE's daily file prices, waits for today's: [newest] is the last one held. */
-    fun waitsForFile(nowMillis: Long, newest: LocalDate?): Boolean {
-        val local = Instant.ofEpochMilli(nowMillis).atZone(MarketClock.ZONE)
-        return local.toLocalTime() < FILE_BY && (newest == null || newest < local.toLocalDate())
-    }
+    /** Sessions in a row that [rules] ask for, at most the year that is loaded. */
+    fun needs(rules: List<ScanRule>): Int = (rules.maxOfOrNull { it.minBars } ?: 1).coerceIn(2, PriceLoad.ALL)
 
     /**
-     * Says which stocks were judged on an older session than [today], when its file has not come; null when none was.
+     * Whether the closing digest of the whole market, which only NSE's daily files price, waits for more of
+     * them: [run], the sessions held in a row, must reach today and be the [needs] of the rules.
+     */
+    fun waitsForFiles(nowMillis: Long, run: List<LocalDate>, needs: Int): Boolean {
+        val local = Instant.ofEpochMilli(nowMillis).atZone(MarketClock.ZONE)
+        return local.toLocalTime() < FILE_BY && (run.isEmpty() || run.last() < local.toLocalDate() || run.size < needs)
+    }
+
+    /** Why few stocks could be judged when the digest could wait no longer; null when [run] is long enough. */
+    fun shortNote(run: Int, needs: Int): String? = if (run >= needs) null else
+        "Only $run ${if (run == 1) "session" else "sessions"} in a row of the market's daily prices ${if (run == 1) "is" else "are"} on this phone and these scans need up to $needs, " +
+            "so stocks without a longer history of their own were not fully checked."
+
+    /**
+     * Says which stocks were judged on an older session than [today], when its file is not here; null when none was.
      * [ends] is each stock's newest bar.
      */
     fun olderNote(today: LocalDate, ends: Map<String, Long>, followed: Set<String>): String? {
@@ -53,7 +64,7 @@ object ScanDigest {
             rest.size.takeIf { it > 0 }?.let { "$it ${if (it == 1) "stock" else "stocks"} you do not follow" },
             own.size.takeIf { it > 0 }?.let { if (it <= NAMED) own.sorted().joinToString(", ") else "$it you follow" },
         ).joinToString(" and ")
-        return "NSE's prices of ${ScanResults.date(MarketClock.closeMillis(today))} have not come for $who: judged on the session of $session."
+        return "The prices of ${ScanResults.date(MarketClock.closeMillis(today))} are not on this phone for $who: judged on the session of $session."
     }
 
     private const val NAMED = 3

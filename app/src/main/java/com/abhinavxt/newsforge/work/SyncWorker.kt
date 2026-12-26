@@ -105,7 +105,7 @@ class SyncWorker(
             tolerate(TAG, "zerodha trades") { container.kiteRepository.importAfterClose() }
             tolerate(TAG, "index bars") { addIndexSession(container) }
             // The newest days before the digests read them; the rest of the year after the sync.
-            withTimeoutOrNull(TickBudget.NEW_FILES_MS) { tolerate(TAG, "daily files") { loadDailyFiles(container, PriceLoad.FIRST) } }
+            withTimeoutOrNull(TickBudget.NEW_FILES_MS) { tolerate(TAG, "daily files") { loadDailyFiles(container, PriceLoad.FIRST); loadDigestFiles(container) } }
             tolerate(TAG, "scan digests") { postScanDigests(container) }
             tolerate(TAG, "evening wrap") { postEveningWrap(container) }
             tolerate(TAG, "thesis checks") { checkTheses(container) }
