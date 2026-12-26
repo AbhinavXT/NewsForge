@@ -9,6 +9,30 @@ class DividendsTest {
     private fun row(subject: String, ex: String) = mapOf("symbol" to "X", "subject" to subject, "exDate" to ex)
     private fun day(s: String) = LocalDate.parse(s)
     private fun perShare(subject: String) = Dividends.parse(listOf(row(subject, "12-Sep-2026"))).payouts.singleOrNull()?.perShare
+    private fun factors(subject: String) = Dividends.parse(listOf(row(subject, "12-Sep-2026"))).factors.map { it.second }
+
+    @Test
+    fun `a bonus paid in preference shares or debentures adds no shares`() {
+        for (subject in listOf(
+            "Scheme Of Arrangement - Bonus Ncrps 4:1",
+            "Scheme Of Arrangement - Bonus Ncrps 46:1",
+            "Bonus Preference Shares 4:1",
+            "Bonus Non-Convertible Redeemable Preference Shares 3:1",
+            "Bonus Debentures 1:1",
+            "Bonus NCD 1:1",
+        )) assertEquals(subject, emptyList<Double>(), factors(subject))
+    }
+
+    @Test
+    fun `an ordinary bonus beside other actions still counts`() {
+        for (subject in listOf(
+            "Bonus 1:1",
+            "Bonus 1:1/Dividend - Rs 2 Per Share",
+            "Annual General Meeting/Dividend - Rs 10/- Per Share/Bonus 1:1",
+            "Bonus 1:1 And Redemption Of Preference Shares",
+            "Bonus Ncrps 4:1/Bonus 1:1",
+        )) assertEquals(subject, listOf(2.0), factors(subject))
+    }
 
     @Test
     fun `reads the ways NSE words a dividend`() {
