@@ -441,6 +441,224 @@ class AutoTraderRepositoryTest {
         assertTrue("${days[606] - state.lastSession} days behind", state.lastSession >= days[604])
     }
 
+    /**
+     * S1 trades at 100 until [EX], then opens at 100 / [factor] moved by [move] per cent and stays there;
+     * one paper trade holds 100 of it. The other stocks are ordinary.
+     */
+    private inner class Event(val factor: Double, val move: Double, val stop: Double = 1.0) {
+        val base = Sources(4)
+        val after = 100 / factor * (1 + move / 100)
+        /** What S1's bars before the event are divided by, on the phone and in a full download. */
+        var stored = 1.0
+        var download: Double? = 1.0
+        /** What NSE says of S1; null when it is silent. */
+        var told: List<Pair<LocalDate, Double>>? = listOf(LocalDate.ofEpochDay(days[EX]) to factor)
+        val askedFrom = ArrayList<Long>()
+        var downloads = 0
+        private val template = AutoState.decode(trading(base, EX - 2))!!
+        val store = Store(
+            template.copy(
+                picks = emptyList(), closes = mapOf("S1" to listOf(days[EX - 2] to 100.0)),
+                trades = listOf(PaperTrade(1, "S1", true, 100, 100.0, stop, null, evening(days[EX - 5]), firstStop = stop)),
+            ).encode(),
+        )
+
+        val sources = object : AutoSources by base {
+            override suspend fun bars(symbols: Collection<String>) = base.bars(symbols).mapValues { (symbol, bars) ->
+                if (symbol != "S1") bars else bars.map { c ->
+                    val before = ScanDigest.dayOf(c.openTimeMillis) < days[EX]
+                    val p = if (before) 100 / stored else after
+                    c.copy(open = p, high = p * 1.001, low = p * 0.999, close = p)
+                }
+            }
+            override suspend fun topUp(symbol: String, full: Boolean): Long? {
+                if (symbol != "S1" || !full) return null
+                downloads++
+                stored = download ?: return null
+                return base.bars(listOf(symbol)).getValue(symbol).last().openTimeMillis
+            }
+            override suspend fun shareFactors(symbol: String, from: LocalDate): List<Pair<LocalDate, Double>>? {
+                askedFrom += from.toEpochDay()
+                return told
+            }
+        }
+
+        /** One evening, from what is saved and nothing else, as after a restart. */
+        fun evening(session: Int): AutoState = runBlocking {
+            base.now = evening(days[session])
+            AutoTraderRepository(store, sources, folder.root.resolve("event"), clock = { base.now }).tick()
+            AutoState.decode(store.text)!!
+        }
+
+        /** The trade after two ordinary evenings, the event's and two more, checked against [shares] on each from the event on. */
+        fun shares(shares: Int): PaperTrade {
+            evening(EX - 1)
+            var t: PaperTrade? = null
+            for (session in EX..EX + 2) {
+                val s = evening(session)
+                assertEquals(days[session], s.lastSession)
+                t = s.trades.single()
+                assertEquals("session $session", shares, t.quantity)
+                // What it cost is unchanged, but for the fraction of a share that went back to cash.
+                assertEquals(100 / factor, t.entry, 1e-6)
+                if (t.open) assertEquals(after, s.closes.getValue("S1").last().second, 1e-9)
+                assertTrue("the money adds up", s.realised == (t.realised ?: 0.0))
+            }
+            return t!!
+        }
+    }
+
+    @Test
+    fun aBonusWithARealFallGivesTheRightSharesFromEitherKindOfBars() {
+        for ((factor, move, shares) in listOf(Triple(1.25, -12.0, 125), Triple(1.1, -8.5, 110), Triple(2.0, -12.0, 200))) {
+            for (adjusted in listOf(false, true)) {
+                val e = Event(factor, move)
+                e.evening(EX - 1)
+                if (adjusted) { e.stored = factor; e.download = factor }
+                assertTrue(e.shares(shares).open)
+                assertEquals("one whole history for one new factor", 1, e.downloads)
+            }
+        }
+    }
+
+    @Test
+    fun aSplitAdjustedByTheOvernightGapItselfStillGivesTheRightShares() {
+        for (move in listOf(-12.0, -1.0, 3.0)) {
+            val e = Event(2.0, move)
+            e.evening(EX - 1)
+            e.stored = 100 / e.after
+            e.download = e.stored
+            assertTrue("moved $move", e.shares(200).open)
+        }
+    }
+
+    @Test
+    fun aSmallBonusOnADayTheStockRoseIsStillSeen() {
+        for (stored in listOf(1.0, 1.1)) {
+            val e = Event(1.1, 2.0, stop = 92.0)
+            e.evening(EX - 1)
+            e.stored = stored
+            e.download = stored
+            assertTrue(e.shares(110).open)
+        }
+    }
+
+    @Test
+    fun aOneForOneBonusDoesNotHitTheStop() {
+        for (stored in listOf(1.0, 2.0)) {
+            val e = Event(2.0, 0.0, stop = 92.0)
+            e.evening(EX - 1)
+            e.stored = stored
+            e.download = stored
+            val t = e.shares(200)
+            assertTrue(t.open)
+            assertEquals(46.0, t.stop!!, 1e-9)
+        }
+    }
+
+    @Test
+    fun aRealFallStillHitsTheStopWithAndWithoutABonus() {
+        val plain = Event(1.0, -12.0, stop = 92.0).apply { told = emptyList() }
+        val sold = plain.shares(100)
+        assertEquals("Stop", sold.exitReason)
+        assertEquals(88.0, sold.exit!!, 0.1)
+        val bonus = Event(1.25, -12.0, stop = 92.0)
+        bonus.evening(EX - 1)
+        bonus.stored = 1.25
+        bonus.download = 1.25
+        val t = bonus.shares(125)
+        assertEquals("Stop", t.exitReason)
+        assertEquals(70.4, t.exit!!, 0.1)
+    }
+
+    @Test
+    fun threeSilentSessionsSellNothingAndTheAnswerThenGivesTheRightShares() {
+        for (adjusted in listOf(false, true)) {
+            val e = Event(1.25, -5.5, stop = 92.0)
+            val answer = e.told
+            e.told = null
+            e.evening(EX - 1)
+            if (adjusted) { e.stored = 1.25; e.download = 1.25 }
+            for (session in EX..EX + 2) {
+                val s = e.evening(session)
+                val t = s.trades.single()
+                assertTrue("session $session", t.open)
+                assertEquals(100, t.quantity)
+                assertEquals(100.0, s.closes.getValue("S1").last().second, 0.0)
+            }
+            assertEquals("the others go on after two more sessions", days[EX], AutoState.decode(e.store.text)!!.lastSession)
+            e.told = answer
+            val s = e.evening(EX + 3)
+            assertEquals("asked from the last session it remembers", days[EX - 1], e.askedFrom.last())
+            assertEquals(days[EX + 3], s.lastSession)
+            assertTrue(s.trades.single().open)
+            assertEquals(125, s.trades.single().quantity)
+            assertEquals(125, e.evening(EX + 4).trades.single().quantity)
+        }
+    }
+
+    @Test
+    fun aHistoryAdjustedTheMorningOfTheBonusIsNotAdjustedAgainThatEvening() {
+        val e = Event(1.25, -12.0)
+        // Nothing ran on the evening before; the broker's bars came adjusted before the bonus's own session.
+        e.stored = 1.25
+        e.download = 1.25
+        assertEquals(125, e.evening(EX - 1).trades.single().quantity)
+        assertEquals(125, e.evening(EX).trades.single().quantity)
+        assertEquals(125, e.evening(EX + 1).trades.single().quantity)
+    }
+
+    @Test
+    fun aBonusMetWhileCatchingUpAfterDaysOfflineGivesTheRightShares() {
+        for (stored in listOf(1.0, 1.25)) {
+            val e = Event(1.25, -12.0)
+            e.stored = stored
+            e.download = stored
+            assertEquals(125, e.evening(EX + 2).trades.single().quantity)
+            assertEquals(125, e.evening(EX + 3).trades.single().quantity)
+        }
+    }
+
+    @Test
+    fun barsOnNeitherScaleAreWithheldAndTheHistoryIsAskedForAgain() {
+        val e = Event(1.25, -12.0, stop = 92.0)
+        e.download = 1.1
+        e.evening(EX - 1)
+        for (session in EX..EX + 2) assertEquals(100, e.evening(session).trades.single { it.open }.quantity)
+        e.download = 1.0
+        assertEquals(125, e.evening(EX + 3).trades.single().quantity)
+    }
+
+    @Test
+    fun aHistoryThatDoesNotDownloadIsNotGuessedAt() {
+        val e = Event(1.25, -12.0, stop = 92.0)
+        e.download = null
+        e.evening(EX - 1)
+        for (session in EX..EX + 2) assertEquals(100, e.evening(session).trades.single { it.open }.quantity)
+        assertTrue(e.downloads > 0)
+    }
+
+    @Test
+    fun aStockNseNeverExplainsIsClosedOnlyAfterFortySessionsAtItsLastKnownPrice() {
+        val e = Event(1.25, 0.0, stop = 92.0)
+        e.told = null
+        for (session in EX - 1..EX + 38) assertTrue("session $session", e.evening(session).trades.single().open)
+        val t = (EX + 39..EX + 42).map { e.evening(it) }.last().trades.single()
+        assertEquals("Stopped trading", t.exitReason)
+        assertEquals(100, t.quantity)
+        assertEquals(100.0, t.exit!!, 0.1)
+    }
+
+    @Test
+    fun pausingWithoutAskingDoesNotRunPastAFallInQuestion() = runBlocking {
+        val e = Event(1.25, 0.0, stop = 92.0)
+        e.evening(EX - 1)
+        e.base.now = evening(days[EX + 3])
+        AutoTraderRepository(e.store, e.sources, folder.root.resolve("event"), clock = { e.base.now }).setPaused(true)
+        assertEquals(days[EX - 1], AutoState.decode(e.store.text)!!.lastSession)
+        assertEquals(125, e.evening(EX + 3).trades.single().quantity)
+    }
+
     /** Not a phone, but it says whether fifty stocks over five years is near any limit. */
     @Test
     fun learningFiftyStocksStaysWellInsideAPhonesMemory() = runBlocking {
@@ -459,5 +677,10 @@ class AutoTraderRepositoryTest {
         val seconds = (System.nanoTime() - began) / 1e9
         println("learning 50x1250: %.1f s, live heap %d MB above start, peak with garbage %d MB".format(seconds, peakLive - before, heap.sumOf { it.peakUsage.used } shr 20))
         assertTrue(peakLive - before < 200)
+    }
+
+    private companion object {
+        /** The session of the bonus or split in the tests of one. */
+        const val EX = 610
     }
 }

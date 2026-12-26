@@ -68,6 +68,44 @@ class AutoRunTest {
     }
 
     @Test
+    fun theCloseAsTradedSaysWhetherTheBarsWereAlreadyAdjusted() {
+        val ex = monday + 2
+        val traded = mapOf(ex to ((monday + 1) to 100.0))
+        fun bars(before: Double) = listOf(candle(monday, before), candle(monday + 1, before), candle(ex, 70.4), candle(monday + 3, 70.0))
+        fun first(before: Double, seen: Long = monday + 1) = AutoRun.restate(bars(before), listOf(ex to 1.25), traded, seen).firstOrNull()?.close
+        assertEquals(80.0, first(100.0)!!, 1e-9)
+        assertEquals(80.0, first(80.0)!!, 1e-9)
+        assertEquals("a price rounded to the tick", 80.0, first(80.05)!!, 1e-9)
+        assertNull("neither: nothing to read", first(90.0))
+        assertEquals("already worked through: only what came before is left out", 70.4, first(90.0, seen = ex)!!, 1e-9)
+        // Its session not in yet: bars as traded stay so.
+        assertEquals(100.0, AutoRun.restate(bars(100.0).take(2), listOf(ex to 1.25), traded, monday + 1).first().close, 1e-9)
+    }
+
+    @Test
+    fun twoFactorsAreEachAppliedOnce() {
+        val days = (0L..4).map { monday + it }
+        val small = listOf(days[1] to 1.25, days[3] to 1.1)
+        val traded = mapOf(days[1] to (days[0] to 110.0), days[3] to (days[2] to 88.0))
+        fun series(vararg prices: Double) = AutoRun.restate(days.zip(prices.toList()) { d, p -> candle(d, p) }, small, traded).map { it.close }
+        val right = listOf(80.0, 80.0, 80.0, 80.0, 80.0)
+        for (bars in listOf(series(110.0, 88.0, 88.0, 80.0, 80.0), series(80.0, 80.0, 80.0, 80.0, 80.0), series(88.0, 88.0, 88.0, 80.0, 80.0))) {
+            right.zip(bars) { a, b -> assertEquals(a, b, 1e-9) }
+            assertEquals(5, bars.size)
+        }
+    }
+
+    @Test
+    fun aStateSavedByAnOlderVersionStillLoads() {
+        val old = AutoState.start(AutoSettings(), listOf("AAA"), after = monday).copy(factors = mapOf("AAA" to listOf(monday to 1.1)))
+        val state = old.copy(traded = mapOf("AAA" to mapOf(monday to ((monday - 3) to 100.5))))
+        assertEquals(state, AutoState.decode(state.encode()))
+        val lines = state.encode().lines()
+        assertEquals(1, lines.count { it.startsWith("traded=") })
+        assertEquals(old, AutoState.decode(lines.filterNot { it.startsWith("traded=") }.joinToString("\n")))
+    }
+
+    @Test
     fun learningContinuesFromFinishedUnits() {
         val series = list.associateWith { s -> AutoRun.tradingDays(monday - 1, monday + 900).map { candle(it, 100.0 + it % 17 + s.length) } }
         val market = Market(series)
