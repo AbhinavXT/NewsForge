@@ -19,8 +19,10 @@ import com.abhinavxt.newsforge.core.desk.DeskNotice
 import com.abhinavxt.newsforge.core.desk.Notables
 import com.abhinavxt.newsforge.core.desk.ScreenResult
 import com.abhinavxt.newsforge.data.askLiveQuotes
+import com.abhinavxt.newsforge.data.NotEnoughMemory
 import com.abhinavxt.newsforge.data.ScanUniverse
 import com.abhinavxt.newsforge.data.over
+import com.abhinavxt.newsforge.data.scanAlone
 import com.abhinavxt.newsforge.data.scanSymbols
 import com.abhinavxt.newsforge.core.scan.PriceLoad
 import com.abhinavxt.newsforge.core.notify.CompanyAlertLevel
@@ -30,6 +32,7 @@ import com.abhinavxt.newsforge.di.AppContainer
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.rank.MarketPhase
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import com.abhinavxt.newsforge.core.sync.TickLimits
@@ -197,10 +200,14 @@ internal suspend fun scanUniverse(container: AppContainer): Set<String> = scanSy
  * The newest [sessions] of NSE's daily files, on Wi-Fi, for a scan list Zerodha does not serve.
  * What is already held is not asked for again, so this is also the evening's top-up.
  */
-internal suspend fun loadDailyFiles(container: AppContainer, unmetered: Boolean, sessions: Int = PriceLoad.ALL) {
-    val universe = container.scanPreferences.current().universe
-    val wanted = PriceLoad.wanted(universe != ScanUniverse.FOLLOWED, universe == ScanUniverse.ALL, container.kiteRepository.hasHistory, unmetered, restAsked = false)
-    if (wanted == PriceLoad.ALL) container.sessionFileRepository.load(sessions)
+internal suspend fun loadDailyFiles(container: AppContainer, sessions: Int = PriceLoad.ALL) {
+    // Asked before each file: the phone may leave Wi-Fi, or the reader choose another list.
+    fun limit(): Int {
+        val universe = container.scanPreferences.current().universe
+        val wanted = PriceLoad.wanted(universe != ScanUniverse.FOLLOWED, universe == ScanUniverse.ALL, container.kiteRepository.hasHistory, container.unmetered(), restAsked = false)
+        return if (wanted == PriceLoad.ALL) sessions else 0
+    }
+    if (limit() > 0) container.sessionFileRepository.load(sessions, ::limit)
 }
 
 /** After the close, today's bar for every stock in the scanned index, from one request. */
@@ -241,17 +248,23 @@ internal suspend fun postScanDigests(container: AppContainer) {
         val last = if (morning) preferences.lastMorningDay else preferences.lastCloseDay
         if (!com.abhinavxt.newsforge.core.scan.ScanDigest.isDue(kind, now, last)) continue
 
+        val wholeMarket = settings.universe == ScanUniverse.ALL
+        if (!morning && wholeMarket && com.abhinavxt.newsforge.core.scan.ScanDigest.waitsForFile(now, container.sessionFileRepository.days().lastOrNull())) continue
+
         val rules = digestRules(settings)
         val symbols = scanUniverse(container)
         val stored = container.candleRepository.dailySeries(symbols).first()
-        val series = container.scanFiles.read(symbols).over(symbols, stored, container.priceEventsNow(), now)
-        val gaps = com.abhinavxt.newsforge.core.scan.EventGaps.all(series, container.priceEventsNow()?.let { it::between })
-        val facts = container.factsRepository.of(rules, series, gaps)
-        val hits = series.flatMap { (symbol, candles) ->
-            com.abhinavxt.newsforge.core.scan.ScanEngine.run(
-                symbol, candles, rules, newerThanMillis = now - FRESH_BAR_MS, facts = facts[symbol].orEmpty(), gaps = gaps.getValue(symbol),
-            )
-        }.groupBy { it.rule.id }.values.flatMap(com.abhinavxt.newsforge.core.scan.ScanEngine::ranked)
+        val scan = try {
+            digestScan(container, symbols, stored, rules, now)
+        } catch (e: NotEnoughMemory) {
+            // Said once: the next sync has no more memory than this one.
+            val day = com.abhinavxt.newsforge.core.scan.ScanDigest.dayOf(now)
+            log(container, listOf(DeskNotice("scan#${kind.name}#$day", "Scan", kind.title, e.message!!)))
+            if (morning || settings.closeDigest) container.notifier.postScanDigest(kind.title, listOf(e.message!!), morning)
+            if (morning) preferences.lastMorningDay = day else preferences.lastCloseDay = day
+            continue
+        }
+        val hits = scan.hits
         // Tracked and paper traded only where the stock's history is held, as before the daily files.
         val own = hits.filter { it.symbol in stored }
         if (!morning) trackDigestHits(container, own, now)
@@ -265,21 +278,65 @@ internal suspend fun postScanDigests(container: AppContainer) {
         tolerate(TAG_DESK, "screens") {
             container.repository.applyScreens(listOf(ScreenResult(kind.title, hits.map { it.symbol }.distinct(), now)))
         }
-        val leftOut = series.mapNotNull { (symbol, candles) ->
-            com.abhinavxt.newsforge.core.scan.ScanEngine.leftOut(symbol, candles, rules, now - FRESH_BAR_MS, facts[symbol].orEmpty(), gaps.getValue(symbol)).values.firstOrNull()
-        }
-        val found = com.abhinavxt.newsforge.core.scan.ScanDigest.lines(hits)
-        val missing = com.abhinavxt.newsforge.core.scan.ScanResults.missingNote(rules, facts, series, now)
-        val lines = if (found.isEmpty()) found else found + listOfNotNull(com.abhinavxt.newsforge.core.scan.LeftOut.note(leftOut), missing)
         val day = com.abhinavxt.newsforge.core.scan.ScanDigest.dayOf(now)
+        val dated = !morning && wholeMarket
+        val found = com.abhinavxt.newsforge.core.scan.ScanDigest.lines(hits, today = day.takeIf { dated })
+        val today = java.time.LocalDate.ofEpochDay(day)
+        val older = if (dated && !container.sessionFileRepository.has(today)) {
+            com.abhinavxt.newsforge.core.scan.ScanDigest.olderNote(today, scan.ends, container.repository.watchlistSymbols().keys)
+        } else null
+        val lines = if (found.isEmpty()) found else listOfNotNull(older) + found + listOfNotNull(com.abhinavxt.newsforge.core.scan.LeftOut.note(scan.leftOut), scan.missing)
         if (lines.isNotEmpty()) log(container, listOf(DeskNotice("scan#${kind.name}#$day", "Scan", kind.title, lines.joinToString("\n"))))
         if (
             lines.isEmpty() || (!morning && !settings.closeDigest) || container.notifier.postScanDigest(kind.title, lines, morning) ||
             // Alerts off: nothing to send, and everything above must still happen only once.
-            !container.alertPreferences.enabled
+            !container.alertPreferences.enabled ||
+            // Some thousands of stocks are scanned once a session, whether or not the phone lets it be shown.
+            dated
         ) {
             if (morning) preferences.lastMorningDay = day else preferences.lastCloseDay = day
         }
+    }
+}
+
+private class DigestScan(
+    val hits: List<com.abhinavxt.newsforge.core.scan.ScanHit>,
+    val leftOut: List<com.abhinavxt.newsforge.core.scan.LeftOut>,
+    val missing: String?,
+    /** The newest bar of each stock recent enough to be judged. */
+    val ends: Map<String, Long>,
+)
+
+/** One stock at a time, so that the whole market fits in memory. */
+private suspend fun digestScan(
+    container: AppContainer,
+    symbols: Set<String>,
+    stored: Map<String, List<com.abhinavxt.newsforge.core.quote.Candle>>,
+    rules: List<com.abhinavxt.newsforge.core.scan.ScanRule>,
+    now: Long,
+): DigestScan {
+    val events = container.priceEventsNow()
+    val series = container.scanFiles.read(symbols).over(symbols, stored, events, now)
+    // Whatever may wait for a server comes before the turn.
+    val sources = container.factsRepository.sources(rules)
+    return scanAlone {
+        val gaps = com.abhinavxt.newsforge.core.scan.EventGaps.all(series, events?.let { it::between })
+        val facts = container.factsRepository.of(rules, series, gaps, sources)
+        val hits = ArrayList<com.abhinavxt.newsforge.core.scan.ScanHit>()
+        val leftOut = ArrayList<com.abhinavxt.newsforge.core.scan.LeftOut>()
+        val ends = HashMap<String, Long>()
+        for ((symbol, candles) in series) {
+            kotlin.coroutines.coroutineContext.ensureActive()
+            val own = facts[symbol].orEmpty()
+            val moved = gaps.getValue(symbol)
+            candles.lastOrNull()?.openTimeMillis?.takeIf { it >= now - FRESH_BAR_MS }?.let { ends[symbol] = it }
+            hits += com.abhinavxt.newsforge.core.scan.ScanEngine.run(symbol, candles, rules, newerThanMillis = now - FRESH_BAR_MS, facts = own, gaps = moved)
+            com.abhinavxt.newsforge.core.scan.ScanEngine.leftOut(symbol, candles, rules, now - FRESH_BAR_MS, own, moved).values.firstOrNull()?.let(leftOut::add)
+        }
+        DigestScan(
+            hits.groupBy { it.rule.id }.values.flatMap(com.abhinavxt.newsforge.core.scan.ScanEngine::ranked), leftOut,
+            com.abhinavxt.newsforge.core.scan.ScanResults.missingNote(rules, facts, series, now), ends,
+        )
     }
 }
 
