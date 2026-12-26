@@ -29,6 +29,7 @@ import com.abhinavxt.newsforge.core.ta.PriceRange
 import com.abhinavxt.newsforge.core.ta.Range
 import com.abhinavxt.newsforge.data.CandleRepository
 import com.abhinavxt.newsforge.data.NewsRepository
+import com.abhinavxt.newsforge.data.PriceEvents
 import com.abhinavxt.newsforge.data.PriceHistoryRepository
 import com.abhinavxt.newsforge.data.QuoteRepository
 import com.abhinavxt.newsforge.data.VolumeHistoryRepository
@@ -176,8 +177,10 @@ class SymbolViewModel(
         flowOf(emptyMap()),
     /** Broker targets found by searching the web, beyond the app's own feeds. */
     private val webTargets: suspend () -> List<BrokerTarget> = { emptyList() },
-    /** The market's ex-dates, so that a bonus is not read as a fall. */
-    private val events: suspend () -> com.abhinavxt.newsforge.data.PriceEvents? = { null },
+    /** As [listEvents], but not waited for long: the scans need it so that a bonus is not read as a fall. */
+    private val events: suspend () -> PriceEvents? = { null },
+    /** The market's bonus, split and similar ex-dates; null while not known. */
+    private val listEvents: suspend () -> PriceEvents? = { null },
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
@@ -438,6 +441,11 @@ class SymbolViewModel(
 
     private val foundTargets = MutableStateFlow<List<BrokerTarget>>(emptyList())
 
+    private val foundEvents = MutableStateFlow<PriceEvents?>(null)
+
+    /** For the chart's marks; arrives after the chart has drawn, or never. */
+    val priceEvents: StateFlow<PriceEvents?> = foundEvents
+
     /** The chart for one range, before any comparison is drawn over it. */
     private fun chartBase(selected: ChartRange) =
         combine(
@@ -484,6 +492,7 @@ class SymbolViewModel(
         // the reader wants the chart.
         requestHistory(ChartRange.Default.interval)
         viewModelScope.launch { runCatching { foundTargets.value = webTargets() } }
+        viewModelScope.launch { runCatching { foundEvents.value = listEvents() } }
         // The exchange's full quote while the screen is open: VWAP, book and delivery
         // without the desk. Every half minute in the session, once otherwise.
         viewModelScope.launch {
@@ -676,7 +685,8 @@ class SymbolViewModel(
             snapshots: kotlinx.coroutines.flow.Flow<Map<String, com.abhinavxt.newsforge.core.quote.SymbolSnapshot>> =
                 flowOf(emptyMap()),
             webTargets: suspend () -> List<BrokerTarget> = { emptyList() },
-            events: suspend () -> com.abhinavxt.newsforge.data.PriceEvents? = { null },
+            events: suspend () -> PriceEvents? = { null },
+            listEvents: suspend () -> PriceEvents? = { null },
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer<SymbolViewModel> {
                 SymbolViewModel(
@@ -692,6 +702,7 @@ class SymbolViewModel(
                     snapshots = snapshots,
                     webTargets = webTargets,
                     events = events,
+                    listEvents = listEvents,
                 )
             }
         }
