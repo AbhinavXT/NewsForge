@@ -1,5 +1,7 @@
 package com.abhinavxt.newsforge.core.scan
 
+import com.abhinavxt.newsforge.core.rank.MarketClock
+import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -25,11 +27,18 @@ object PriceLoad {
     fun restMegabytes(held: Int): Int = ((ALL - held).coerceAtLeast(0) * KB_A_SESSION + 999) / 1000
 
     private val DAY = DateTimeFormatter.ofPattern("d MMM", Locale.US)
+    private val DAY_OF_YEAR = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.US)
+    private val TIME = DateTimeFormatter.ofPattern("HH:mm", Locale.US).withZone(MarketClock.ZONE)
 
-    /** "Prices loaded back to 12 Nov. This scan needs 221 sessions; 64 are loaded." */
-    fun note(oldest: LocalDate?, held: Int, needs: Int): String {
+    /** "Prices loaded back to 12 Nov. This scan needs 221 sessions; 64 are loaded." The year is named when it is not [today]'s. */
+    fun note(oldest: LocalDate?, held: Int, needs: Int, today: LocalDate? = null): String {
         if (oldest == null || held == 0) return "No daily prices of the market are loaded yet."
         val short = if (needs > held) " This scan needs $needs sessions; $held ${if (held == 1) "is" else "are"} loaded." else ""
-        return "Prices loaded back to ${DAY.format(oldest)}.$short"
+        return "Prices loaded back to ${(if (today == null || today.year == oldest.year) DAY else DAY_OF_YEAR).format(oldest)}.$short"
     }
+
+    /** Why loading stands still and when it goes on. */
+    fun holdNote(untilMillis: Long, refused: Boolean): String =
+        (if (refused) "NSE turned the last request away" else "The last prices asked for did not come") +
+            ", so loading waits until ${TIME.format(Instant.ofEpochMilli(untilMillis))}."
 }

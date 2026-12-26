@@ -42,12 +42,24 @@ sealed interface DayFile {
     data object OtherDay : DayFile
     /** NSE turned the request away; nothing more is asked for a while. */
     data object Refused : DayFile
-    /** A timeout or any other error, which says nothing about the day. */
+    /** No connection, a timeout or a fault at the server: worth another try soon. */
+    data object NoAnswer : DayFile
+    /** Anything else, such as a page in place of the file, which says nothing about the day. */
     data object Failed : DayFile
 
     companion object {
         fun of(text: String, day: java.time.LocalDate): DayFile =
             if ((com.abhinavxt.newsforge.core.market.DeliveryHistory.dateOf(text) ?: day) == day) Csv(text) else OtherDay
+
+        /** Why no text came: the HTTP [status], -1 when the request never completed, null when a page came instead. */
+        fun without(status: Int?): DayFile = when {
+            status == null -> Failed
+            status == 404 -> Absent
+            status == 401 || status == 403 || status == 429 -> Refused
+            // A 200 without a body was cut off on the way.
+            status < 300 || status == 408 || status >= 500 -> NoAnswer
+            else -> Failed
+        }
     }
 }
 
@@ -332,11 +344,7 @@ class MarketDataRepository(
     suspend fun dailyFile(day: java.time.LocalDate): DayFile {
         var status: Int? = null
         val text = getArchive("$ARCHIVES/products/content/sec_bhavdata_full_${day.format(DDMMYYYY)}.csv") { status = it }
-        return text?.let { DayFile.of(it, day) } ?: when (status) {
-            404 -> DayFile.Absent
-            403, 429 -> DayFile.Refused
-            else -> DayFile.Failed
-        }
+        return text?.let { DayFile.of(it, day) } ?: DayFile.without(status)
     }
 
     /** The newest full bhavcopy, walking back from today over at most a week of days. */
@@ -489,6 +497,7 @@ class MarketDataRepository(
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "archive fetch failed: $url", e)
+            failed(-1)
             return null
         }
         if (result !is FetchResult.Success) {

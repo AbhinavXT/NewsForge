@@ -17,11 +17,16 @@ import kotlin.math.ln
  */
 object ScanBars {
 
-    /** Files when they hold over 10/9 as many sessions as [stored], or end later with at least 9/10 as many. */
+    /**
+     * The end decides before the length. Files that end earlier than [stored] never win, however long,
+     * unless [stored] is a single bar, which is no history. Those that end later win with at least 9/10
+     * as many sessions, and those that end on the same day with over 10/9 as many.
+     */
     fun fromFiles(stored: List<Candle>, files: List<Candle>): Boolean {
         if (files.isEmpty()) return false
-        if (stored.isEmpty()) return true
-        return files.size * 9L > stored.size * 10L || day(files.last()) > day(stored.last()) && files.size * 10L >= stored.size * 9L
+        if (stored.size < 2) return true
+        val ends = day(files.last()).compareTo(day(stored.last()))
+        return if (ends < 0) false else if (ends > 0) files.size * 10L >= stored.size * 9L else files.size * 9L > stored.size * 10L
     }
 
     /**
@@ -53,23 +58,24 @@ object ScanBars {
         return CorporateActions.scaled(bars, once.map { bars[at(it)].openTimeMillis to 1 / it.factor!! })
     }
 
-    /** One stock's bars for a scan; today's bar from [stored], which no file has yet, is kept on a file's history. */
+    /**
+     * One stock's bars for a scan. The stored bar of the session right after the files' last is put on
+     * the end of the files, so that stocks read from either end on the same day wherever they can.
+     */
     fun of(symbol: String, stored: List<Candle>, files: List<Candle>, events: EventLookup?, now: Long): List<Candle> {
-        if (!fromFiles(stored, files)) return stored
+        if (files.isEmpty()) return stored
         val today = Instant.ofEpochMilli(now).atZone(MarketClock.ZONE).toLocalDate()
         val last = day(files.last())
-        val forming = stored.lastOrNull()?.takeIf { bar ->
-            day(bar) == today && last < today &&
+        val next = stored.lastOrNull()?.takeIf { bar ->
+            day(bar) in last.plusDays(1)..today &&
                 // Only onto the session before it: a hole would read as one day's move.
-                generateSequence(last.plusDays(1)) { it.plusDays(1) }.takeWhile { it < today }.none(MarketClock::isTradingDay)
+                generateSequence(last.plusDays(1)) { it.plusDays(1) }.takeWhile { it < day(bar) }.none(MarketClock::isTradingDay)
         }
-        return adjusted(symbol, if (forming == null) files else files + forming, events)
+        val longer = if (next == null) files else files + next
+        return if (fromFiles(stored, longer)) adjusted(symbol, longer, events) else stored
     }
 
-    /**
-     * [of] for each of [symbols] that has bars, made when asked for and not held: the whole market
-     * over a year is some 600,000 bars.
-     */
+    /** [of] for each of [symbols] that has bars. */
     fun merged(
         symbols: Set<String>,
         stored: Map<String, List<Candle>>,
@@ -77,20 +83,27 @@ object ScanBars {
         files: (String) -> List<Candle>,
         events: EventLookup?,
         now: Long,
-    ): Map<String, List<Candle>> {
-        val held = symbols.filterTo(LinkedHashSet()) { it in inFiles || !stored[it].isNullOrEmpty() }
-        return object : AbstractMap<String, List<Candle>>() {
-            private fun make(symbol: String) = of(symbol, stored[symbol].orEmpty(), files(symbol), events, now)
-            override val keys: Set<String> get() = held
-            override val size: Int get() = held.size
-            override fun containsKey(key: String) = key in held
-            override fun get(key: String): List<Candle>? = if (key in held) make(key) else null
-            override val entries: Set<Map.Entry<String, List<Candle>>>
-                get() = object : AbstractSet<Map.Entry<String, List<Candle>>>() {
-                    override val size: Int get() = held.size
-                    override fun iterator() = held.asSequence().map { java.util.AbstractMap.SimpleImmutableEntry(it, make(it)) }.iterator()
-                }
-        }
+    ): Map<String, List<Candle>> =
+        made(symbols.filterTo(LinkedHashSet()) { it in inFiles || !stored[it].isNullOrEmpty() }) { of(it, stored[it].orEmpty(), files(it), events, now) }
+
+    /** [bars] and [more], none of them copied. */
+    fun joined(bars: Map<String, List<Candle>>, more: Map<String, List<Candle>>): Map<String, List<Candle>> =
+        if (more.isEmpty()) bars else made(bars.keys + more.keys) { more[it] ?: bars.getValue(it) }
+
+    /**
+     * Each stock's bars made when asked for and not held: the whole market over a year is some 600,000
+     * bars. Go through the entries one at a time; a copy of this map would hold them all.
+     */
+    private fun made(symbols: Set<String>, make: (String) -> List<Candle>): Map<String, List<Candle>> = object : AbstractMap<String, List<Candle>>() {
+        override val keys: Set<String> get() = symbols
+        override val size: Int get() = symbols.size
+        override fun containsKey(key: String) = key in symbols
+        override fun get(key: String): List<Candle>? = if (key in symbols) make(key) else null
+        override val entries: Set<Map.Entry<String, List<Candle>>>
+            get() = object : AbstractSet<Map.Entry<String, List<Candle>>>() {
+                override val size: Int get() = symbols.size
+                override fun iterator() = symbols.asSequence().map { java.util.AbstractMap.SimpleImmutableEntry(it, make(it)) }.iterator()
+            }
     }
 
     private fun day(bar: Candle): LocalDate = Instant.ofEpochMilli(bar.openTimeMillis).atZone(MarketClock.ZONE).toLocalDate()

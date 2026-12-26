@@ -39,6 +39,17 @@ class ScanBarsTest {
         assertFalse(ScanBars.fromFiles(bars(90), bars(81)))
     }
 
+    @Test fun `files that end earlier never win for being longer`() {
+        assertFalse(ScanBars.fromFiles(bars(150), bars(180, end = 12)))
+        assertEquals(bars(150), ScanBars.of("X", bars(150), bars(180, end = 12), null, now))
+    }
+
+    @Test fun `yesterday's stored bar is put on files that end the session before, so that all stocks end on one day`() {
+        val files = bars(100, end = 2)
+        val stored = bars(5, end = 1)
+        assertEquals(bars(101, end = 1), ScanBars.of("X", stored, files, null, now))
+    }
+
     @Test fun `a bonus is applied once, and the guard then finds nothing left`() {
         val adjusted = ScanBars.adjusted("X", traded, listed(bonus))
         assertTrue(adjusted.all { it.close == 100.0 })
