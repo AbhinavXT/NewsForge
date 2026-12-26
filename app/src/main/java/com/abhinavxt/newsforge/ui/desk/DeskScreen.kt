@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -83,6 +84,7 @@ fun DeskScreen(
     var command by rememberSaveable { mutableStateOf("") }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val keyboard = LocalSoftwareKeyboardController.current
 
     // Newest first, so the top is where an answer lands. Followed only when the top is already
     // in view: scrolled back through yesterday, being yanked away would make it unreadable.
@@ -107,6 +109,8 @@ fun DeskScreen(
                 onSend = {
                     onSend(command)
                     command = ""
+                    // On a short window the keyboard leaves no room for the answer.
+                    if (short) keyboard?.hide()
                     // Typing is asking to see the answer, wherever the list was.
                     scope.launch { listState.animateScrollToItem(0) }
                 },
