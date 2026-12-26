@@ -11,7 +11,6 @@ import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.filings.InsiderTrade
 import com.abhinavxt.newsforge.core.filings.PledgeReading
 import com.abhinavxt.newsforge.core.filings.SastDeal
-import com.abhinavxt.newsforge.core.quote.NseSymbolQuotes
 import com.abhinavxt.newsforge.core.quote.SymbolSnapshot
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.research.BuyStrength
@@ -19,6 +18,7 @@ import com.abhinavxt.newsforge.core.research.BuyStrengthScorer
 import com.abhinavxt.newsforge.core.research.CompanyMatch
 import com.abhinavxt.newsforge.core.research.Fundamentals
 import com.abhinavxt.newsforge.core.research.Horizon
+import com.abhinavxt.newsforge.core.research.PriceView
 import com.abhinavxt.newsforge.core.research.ScoreInputs
 import com.abhinavxt.newsforge.core.research.ScoreLedger
 import com.abhinavxt.newsforge.core.research.StockScore
@@ -26,9 +26,7 @@ import com.abhinavxt.newsforge.core.research.StockScorer
 import com.abhinavxt.newsforge.core.research.StrengthSnapshot
 import com.abhinavxt.newsforge.core.research.Technicals
 import com.abhinavxt.newsforge.core.research.Verdict
-import com.abhinavxt.newsforge.core.scan.ScanEngine
 import com.abhinavxt.newsforge.core.scan.ScanHit
-import com.abhinavxt.newsforge.core.scan.ScanRule
 import com.abhinavxt.newsforge.data.CandleRepository
 import com.abhinavxt.newsforge.data.MarketDataRepository
 import com.abhinavxt.newsforge.data.QuoteRepository
@@ -198,15 +196,8 @@ class ResearchViewModel(
 
         val snapshot = snapshotJob.await()
         val bars = barsJob.await()
-        val quote = snapshot?.let { snap ->
-            NseSymbolQuotes.toPayload(snap, guard { candles.averageDailyVolume(symbol) }, clock())
-        } ?: quotes.quotes().value[symbol]
-        val technicals = Technicals.from(bars, live = snapshot?.ltp ?: quote?.ltp)
-        val hits = if (bars.isEmpty()) {
-            emptyList()
-        } else {
-            ScanEngine.run(symbol, bars, ScanRule.BUILT_IN, newerThanMillis = clock() - FRESH_BAR_MS)
-        }
+        val average = snapshot?.let { guard { candles.averageDailyVolume(symbol) } }
+        val (quote, technicals, hits) = PriceView.of(symbol, bars, snapshot, quotes.quotes().value[symbol], average, clock())
         patch { it.copy(snapshot = snapshot, quote = quote, technicals = technicals, hits = hits) }
         rescore(symbol)
         restrength(symbol, bars, deep = false)
@@ -277,7 +268,6 @@ class ResearchViewModel(
     companion object {
         private const val SEARCH_DEBOUNCE_MS = 300L
         private const val MAX_FINDS = 10
-        private const val FRESH_BAR_MS = 5L * 24 * 60 * 60 * 1000
 
         fun factory(
             symbol: String?,

@@ -65,12 +65,15 @@ fun BigInvestorsScreen(
     LaunchedEffect(Unit) { repository.load() }
     val held = remember(book) { Shareholders.KNOWN.map { it to Shareholders.positions(it, book) }.sortedByDescending { it.second.size } }
 
+    val lacking = remember(book, scan.running) { repository.lackingPrevious(book).size }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = { ScreenHeader(title = "Big investors", subtitle = "What they own, and what changed in the quarter", onBack = onBack) },
     ) { padding ->
         LazyColumn(Modifier.padding(padding).fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
             item(key = "scan") { ScanCard(scan, book.size, all, { all = it }, { repository.start(if (all) null else nifty500) }, repository::stop) }
+            if (lacking > 0 && !scan.running) item(key = "previous") { PreviousCard(lacking, repository::startPrevious) }
             if (book.isEmpty()) return@LazyColumn
             item(key = "filter") {
                 ChipStrip {
@@ -125,6 +128,20 @@ private fun ScanCard(scan: HolderScan, read: Int, all: Boolean, onAll: (Boolean)
             }
             TonalButton(if (read == 0) "Start reading" else "Check for new filings", onStart, Modifier.fillMaxWidth().padding(top = 8.dp))
         }
+    }
+}
+
+@Composable
+private fun PreviousCard(companies: Int, onRead: () -> Unit) {
+    NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 6.dp)) {
+        Text("Sold-out holdings may be missing", style = MaterialTheme.typography.titleSmall)
+        Text(
+            "Anyone who sold out in the latest quarter shows only if the quarter before is read. " +
+                "For $companies ${if (companies == 1) "company" else "companies"} it has not been: about " +
+                "${maxOf(1, companies / FILINGS_PER_MB)} MB and ${maxOf(1, (companies * SECONDS_PER_COMPANY + 59) / 60)} min.",
+            style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(top = 2.dp),
+        )
+        TonalButton("Read the quarter before", onRead, Modifier.fillMaxWidth().padding(top = 8.dp))
     }
 }
 
@@ -187,4 +204,8 @@ internal fun LazyListScope.namedHolderItems(quarters: List<QuarterHolders>, onNe
 }
 
 private const val FIRST = 8
+/** A filing is about 50 KB, so this many to a megabyte. */
+private const val FILINGS_PER_MB = 20
+/** A list and a filing each, one request a second. */
+private const val SECONDS_PER_COMPANY = 2
 private val QUARTER: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM yyyy", Locale.US)

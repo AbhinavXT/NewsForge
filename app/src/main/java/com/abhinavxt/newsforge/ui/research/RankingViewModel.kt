@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.abhinavxt.newsforge.core.quote.NseSymbolQuotes
+import com.abhinavxt.newsforge.core.quote.SnapshotFreshness
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.rank.MarketPhase
 import com.abhinavxt.newsforge.core.research.BuyStrength
@@ -190,7 +191,7 @@ class RankingViewModel(
         val snapshot = if (horizon == Horizon.INTRADAY || (open && horizon == Horizon.SWING && held == null)) {
             guard { market.symbolQuote(symbol) }
         } else {
-            market.snapshots().value[symbol]
+            market.snapshots().value[symbol]?.takeIf { SnapshotFreshness.usable(it.fetchedAtMillis, clock()) }
         }
         val quote = snapshot?.let { NseSymbolQuotes.toPayload(it, guard { candles.averageDailyVolume(symbol) }, clock()) } ?: held
         val fundamentals = if (horizon == Horizon.LONG_TERM) {

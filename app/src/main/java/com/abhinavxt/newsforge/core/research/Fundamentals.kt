@@ -161,6 +161,9 @@ object ScreenerParser {
         )
     }
 
+    /** A company page with nothing in its ratio list, as an ETF's is: Screener has no accounts for it. */
+    fun hasNoAccounts(html: String): Boolean = Jsoup.parse(html).let { it.selectFirst("#top-ratios") != null && topRatios(it).isEmpty() }
+
     /** Screener's search answer: `[{"name": …, "url": "/company/TCS/consolidated/"}]`. */
     fun parseSearch(json: String): List<CompanyMatch> {
         val array = runCatching { org.json.JSONArray(json) }.getOrNull() ?: return emptyList()

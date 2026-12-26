@@ -91,6 +91,9 @@ object Insiders {
         )
     }.sortedByDescending { it.filedAtMillis ?: 0L }
 
+    /** False for the HTML page NSE's archive can answer with in place of a disclosure. */
+    fun isXbrl(text: String): Boolean = "<xbrli:xbrl" in text || "<xbrl" in text
+
     /**
      * The trades in one PIT disclosure's XBRL instance.
      *
@@ -140,20 +143,27 @@ object Insiders {
     fun sast(rows: List<Map<String, String?>>): List<SastDeal> = rows.mapNotNull { row ->
         val symbol = row["symbol"]?.trim()?.uppercase(Locale.US)?.takeIf(String::isNotEmpty) ?: return@mapNotNull null
         val acquisition = !row["acqSaleType"].orEmpty().contains("sale", ignoreCase = true)
+        val acquirer = row["acquirerName"].orEmpty().trim()
         SastDeal(
             symbol = symbol,
             company = row["company"].orEmpty().trim(),
-            acquirer = row["acquirerName"].orEmpty().trim(),
+            acquirer = acquirer,
             acquisition = acquisition,
             shares = num(if (acquisition) row["noOfShareAcq"] else row["noOfShareSale"])?.toLong(),
             afterPercent = num(row["totAftShare"]),
             changePercent = num(if (acquisition) row["totAcqShare"] else row["totSaleShare"]),
             mode = row["acquisitionMode"].orEmpty().trim(),
-            promoter = row["promoterType"]?.trim().equals("Y", ignoreCase = true),
+            // NSE's flag has been wrong (MARUTI, Dec 2026: "Y" where the filing says no); SEBI does not count a mutual fund as a promoter.
+            promoter = row["promoterType"]?.trim().equals("Y", ignoreCase = true) && !isMutualFund(acquirer),
             filedAtMillis = time(row["timestamp"] ?: row["sysTime"]),
             link = row["attachement"]?.trim()?.takeIf { it.startsWith("http") },
         )
     }.sortedByDescending { it.filedAtMillis ?: 0L }
+
+    /** A trustee's name can carry the fund's and still be a promoter's, so those keep NSE's flag. */
+    private fun isMutualFund(name: String): Boolean = FUND.containsMatchIn(name) && !name.contains("trustee", ignoreCase = true)
+
+    private val FUND = Regex("""\b(mutual\s+fund|mf)\b""", RegexOption.IGNORE_CASE)
 
     /** `api/corporate-pledgedata` rows; the newest shareholding pattern first. */
     fun pledge(rows: List<Map<String, String?>>): PledgeReading? = rows.firstOrNull()?.let { row ->

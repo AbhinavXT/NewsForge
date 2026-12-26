@@ -16,6 +16,12 @@ data class ScoreMark(
     val price: Double,
     /** What each pillar said that day, for learning which to trust; empty on older marks. */
     val pillars: Map<Pillar, Int> = emptyMap(),
+    /** Scored on everything, not just what the phone happened to hold. */
+    val complete: Boolean = false,
+    /** Written by the after-close sweep, or over one it wrote. */
+    val swept: Boolean = false,
+    /** When [price] was taken; asked of a new mark only, and not saved. */
+    val pricedAtMillis: Long = 0,
 )
 
 /** How marks in one verdict band did afterwards. */
@@ -54,13 +60,14 @@ object ScoreLedger {
     fun encode(marks: List<ScoreMark>): String = marks.joinToString("\n") { m ->
         listOf(m.symbol, m.day, m.score.toString(), m.verdict.name, String.format(Locale.US, "%.2f", m.price),
             m.pillars.entries.joinToString(",") { (p, v) -> "${p.name}=$v" },
-        ).joinToString("|")
+        ).joinToString("|") + listOfNotNull("full".takeIf { m.complete }, "close".takeIf { m.swept })
+            .joinToString(",").let { if (it.isEmpty()) "" else "|$it" }
     }
 
     fun decode(text: String?): List<ScoreMark> = text.orEmpty().lineSequence().mapNotNull { line ->
         val p = line.split('|')
-        // Marks kept before pillars were recorded have five fields.
-        if (p.size !in 5..6) return@mapNotNull null
+        // Marks kept before pillars were recorded have five fields; flags are a seventh.
+        if (p.size !in 5..7) return@mapNotNull null
         val verdict = runCatching { Verdict.valueOf(p[3]) }.getOrNull() ?: return@mapNotNull null
         val score = p[2].toIntOrNull() ?: return@mapNotNull null
         val price = p[4].toDoubleOrNull()?.takeIf { it > 0 } ?: return@mapNotNull null
@@ -68,16 +75,28 @@ object ScoreLedger {
             val pillar = Pillar.entries.firstOrNull { it.name == kv.substringBefore('=') } ?: return@mapNotNull null
             kv.substringAfter('=', "").toIntOrNull()?.let { pillar to it }
         }.toMap()
-        ScoreMark(p[0], p[1], score, verdict, price, pillars)
+        val flags = p.getOrNull(6).orEmpty().split(',')
+        ScoreMark(p[0], p[1], score, verdict, price, pillars, "full" in flags, "close" in flags)
     }.toList()
 
     fun dayOf(millis: Long): String = Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate().toString()
 
-    /** Adds [fresh], replacing any mark for the same stock on the same day. */
-    fun record(existing: List<ScoreMark>, fresh: List<ScoreMark>): List<ScoreMark> {
+    /**
+     * Adds [fresh], replacing any mark for the same stock on the same day, except a complete one with a
+     * partial one. [afterClose] is the sweep on the day's final prices, which replaces either; after it
+     * no mark priced before the close gets in, complete or not.
+     */
+    fun record(existing: List<ScoreMark>, fresh: List<ScoreMark>, afterClose: Boolean = false): List<ScoreMark> {
         if (fresh.isEmpty()) return existing
-        val keys = fresh.map { it.symbol to it.day }.toSet()
-        return (existing.filterNot { (it.symbol to it.day) in keys } + fresh)
+        val full = existing.filter { it.complete }.map { it.symbol to it.day }.toSet()
+        val swept = existing.filter { it.swept }.map { it.symbol to it.day }.toSet()
+        val added = fresh.filter { m ->
+            val key = m.symbol to m.day
+            afterClose || (m.complete || key !in full) &&
+                (key !in swept || m.pricedAtMillis >= MarketClock.closeMillis(LocalDate.parse(m.day)))
+        }.map { if (afterClose || (it.symbol to it.day) in swept) it.copy(swept = true) else it }
+        val keys = added.map { it.symbol to it.day }.toSet()
+        return (existing.filterNot { (it.symbol to it.day) in keys } + added)
             .sortedBy { it.day }
             .takeLast(MAX_MARKS)
     }

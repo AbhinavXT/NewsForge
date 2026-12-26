@@ -5,6 +5,7 @@ import com.abhinavxt.newsforge.core.feed.FeedParser
 import com.abhinavxt.newsforge.core.model.Category
 import com.abhinavxt.newsforge.core.research.CompanyMatch
 import com.abhinavxt.newsforge.core.research.Fundamentals
+import com.abhinavxt.newsforge.core.research.ScoreLedger
 import com.abhinavxt.newsforge.core.links.Industries
 import com.abhinavxt.newsforge.core.links.Industry
 import com.abhinavxt.newsforge.core.links.Listed
@@ -68,6 +69,13 @@ class ResearchRepository(
             ?.also { parsed[key] = it }
     }
 
+    /** Screener answered today that it has no accounts for [symbol]: not a failure, and not worth asking again. */
+    fun hasNoAccounts(symbol: String): Boolean = noneFile(symbol.trim().uppercase()).let {
+        it.exists() && ScoreLedger.dayOf(it.lastModified()) == ScoreLedger.dayOf(clock())
+    }
+
+    private fun noneFile(symbol: String): File = File(File(cacheDir, "screener"), "$symbol.none")
+
     /** Market value and a year's sales from cached pages only; no network. */
     suspend fun companySizes(symbols: Collection<String>): Map<String, com.abhinavxt.newsforge.core.research.CompanySize> =
         withContext(Dispatchers.IO) {
@@ -82,9 +90,15 @@ class ResearchRepository(
      */
     suspend fun fundamentals(symbol: String, force: Boolean = false): Fundamentals? = withContext(Dispatchers.IO) {
         val key = symbol.trim().uppercase()
-        if (!force) cachedFundamentals(key)?.let { return@withContext it }
+        // A copy held in memory outlives the day; only a current one saves the request.
+        if (!force) cachedFundamentals(key)?.takeIf { clock() - it.fetchedAtMillis <= PAGE_MAX_AGE_MS }?.let { return@withContext it }
+        if (!force && hasNoAccounts(key)) return@withContext null
+        var none = 0
         for (consolidated in listOf(true, false)) {
-            val html = screener(ScreenerParser.companyUrl(key, consolidated)) ?: continue
+            val answer = ask(ScreenerParser.companyUrl(key, consolidated))
+            if ((answer as? FetchResult.Failure)?.status == 404) none++
+            val html = (answer as? FetchResult.Success)?.bytes?.decodeToString() ?: continue
+            if (ScreenerParser.hasNoAccounts(html)) none++
             val result = runCatching { ScreenerParser.parse(key, html, clock()) }.getOrNull() ?: continue
             // A consolidated page with no quarterly numbers means there are no consolidated
             // accounts; the standalone page has them.
@@ -93,6 +107,7 @@ class ResearchRepository(
             parsed[key] = result
             return@withContext result
         }
+        if (none == 2) runCatching { noneFile(key).apply { parentFile?.mkdirs(); writeText(""); setLastModified(clock()) } }
         // Stale beats nothing when the site will not answer.
         parsed[key] ?: pageFile(key).takeIf { it.exists() }?.let { file ->
             runCatching { ScreenerParser.parse(key, readPage(file), file.lastModified()) }.getOrNull()
@@ -200,7 +215,11 @@ class ResearchRepository(
     }
 
     /** One Screener request at a time, spaced out; the body as text, or null. */
-    private suspend fun screener(url: String, accept: String = "text/html"): String? = screenerLock.withLock {
+    private suspend fun screener(url: String, accept: String = "text/html"): String? =
+        (ask(url, accept) as? FetchResult.Success)?.bytes?.decodeToString()
+
+    /** Failures are logged without the address, which names a stock the reader may hold. */
+    private suspend fun ask(url: String, accept: String = "text/html"): FetchResult? = screenerLock.withLock {
         val wait = lastScreenerAt + SCREENER_GAP_MS - clock()
         if (wait > 0) delay(wait)
         lastScreenerAt = clock()
@@ -209,11 +228,11 @@ class ResearchRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "screener fetch failed: $url", e)
+            Log.w(TAG, "screener fetch failed: ${e.javaClass.simpleName}")
             return@withLock null
         }
-        if (result !is FetchResult.Success) Log.w(TAG, "screener: $url $result")
-        (result as? FetchResult.Success)?.bytes?.decodeToString()
+        if (result !is FetchResult.Success) Log.w(TAG, "screener: ${(result as? FetchResult.Failure)?.status ?: result.javaClass.simpleName}")
+        result
     }
 
     private fun pageFile(symbol: String): File = File(File(cacheDir, "screener"), "$symbol.html.gz")

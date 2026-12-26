@@ -147,6 +147,10 @@ object Shareholders {
     fun previous(quarters: List<QuarterHolders>, latest: QuarterHolders): QuarterHolders? =
         quarters.firstOrNull { it.quarter == before(latest.quarter) }
 
+    /** Companies whose quarter before has not been read, so who sold out entirely cannot be told. */
+    fun lackingPrevious(book: Map<String, List<QuarterHolders>>): List<String> =
+        book.filterValues { quarters -> quarters.maxByOrNull { it.quarter }?.let { previous(quarters, it) == null } == true }.keys.toList()
+
     /** The newest quarter every company must have filed for by [today]: they get 21 days. */
     fun due(today: LocalDate): LocalDate = today.minusDays(21).let { d -> d.withDayOfMonth(1).minusMonths(((d.monthValue - 1) % 3).toLong()).minusDays(1) }
 

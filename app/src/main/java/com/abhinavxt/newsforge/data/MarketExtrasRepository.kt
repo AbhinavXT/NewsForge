@@ -3,6 +3,8 @@ package com.abhinavxt.newsforge.data
 import com.abhinavxt.newsforge.core.funds.FundPages
 import com.abhinavxt.newsforge.core.funds.FundFacts
 import android.util.Log
+import com.abhinavxt.newsforge.core.feed.NseSession
+import com.abhinavxt.newsforge.data.net.NsePrimer
 import com.abhinavxt.newsforge.core.filings.InsiderFiling
 import com.abhinavxt.newsforge.core.filings.InsiderTrade
 import com.abhinavxt.newsforge.core.filings.Insiders
@@ -50,7 +52,12 @@ data class InsiderBook(
     val pledgesUnanswered: Set<String> = emptySet(),
     /** Those of [unread] never asked for, being past [MarketExtrasRepository]'s cap. */
     val unopened: List<InsiderFiling> = emptyList(),
-)
+    /** True when the takeover-code list or a disclosure's detail did not come. */
+    val listsFailed: Boolean = false,
+) {
+    /** Every request was answered, so this read can be kept. */
+    val complete: Boolean get() = unanswered.isEmpty() && pledgesUnanswered.isEmpty() && !listsFailed
+}
 
 /**
  * The sources beyond the feeds and the quote poll: world markets overnight (CNBC's public
@@ -62,6 +69,7 @@ data class InsiderBook(
  */
 class MarketExtrasRepository(
     private val fetcher: FeedFetcher,
+    private val warn: (String) -> Unit = { Log.w("MarketExtras", it) },
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
 
@@ -178,36 +186,49 @@ class MarketExtrasRepository(
                 }
             }
             val sastJob = async {
-                val from = today.minusDays(minOf(days, 30)).format(DMY)
-                get("$NSE_API/corporate-sast-reg29?index=equities&from_date=$from&to_date=${today.format(DMY)}", nse = true)
-                    ?.let { runCatching { Insiders.sast(ExtraJson.nseList(it)) }.getOrNull() }
-                    .orEmpty()
+                sastDeals(today.minusDays(minOf(days, 30)).format(DMY), today.format(DMY))
             }
             val asked = filingsJob.awaitAll()
             val filings = asked.flatMap { it.second.orEmpty() }.sortedByDescending { it.filedAtMillis ?: 0L }
             val detailed = filings.filter { it.xmlUrl != null }
             val opened = detailed.take(MAX_DISCLOSURES)
+            val unfetched = java.util.concurrent.atomic.AtomicBoolean()
             val details = opened.map { filing ->
                 async {
                     gate.withPermit {
-                        filing to get(filing.xmlUrl!!, nse = false)
-                            ?.let { runCatching { Insiders.disclosure(it.decodeToString(), filing) }.getOrNull() }
+                        // One the archive says it does not have will not come on a second try either.
+                        var gone = false
+                        val xml = get(filing.xmlUrl!!, nse = false, notFound = { gone = true })?.decodeToString()?.takeIf(Insiders::isXbrl)
+                        if (xml == null && !gone) unfetched.set(true)
+                        filing to xml?.let { runCatching { Insiders.disclosure(it, filing) }.getOrNull() }
                     }
                 }
             }.awaitAll()
             val read = details.filter { !it.second.isNullOrEmpty() }
             val pledged = pledgeJob.awaitAll()
+            val sast = sastJob.await()
             InsiderBook(
                 trades = read.flatMap { it.second.orEmpty() }.sortedByDescending { it.filedAtMillis ?: 0L },
                 unread = filings - read.map { it.first }.toSet(),
-                sast = sastJob.await(),
+                sast = sast.orEmpty(),
                 pledges = pledged.mapNotNull { (s, rows) -> rows?.let { runCatching { Insiders.pledge(it) }.getOrNull() }?.let { s to it } }.toMap(),
                 atMillis = clock(),
                 unanswered = asked.filter { it.second == null }.map { it.first }.toSet(),
                 pledgesUnanswered = pledged.filter { it.second == null }.map { it.first }.toSet(),
                 unopened = detailed.drop(MAX_DISCLOSURES),
+                listsFailed = sast == null || unfetched.get(),
             )
         }
+    }
+
+    private var sastCache: Triple<String, Long, List<SastDeal>>? = null
+
+    /** One market-wide list, so reading stock after stock asks for it once; null when NSE will not answer. */
+    private suspend fun sastDeals(from: String, to: String): List<SastDeal>? {
+        val url = "$NSE_API/corporate-sast-reg29?index=equities&from_date=$from&to_date=$to"
+        sastCache?.let { (held, at, deals) -> if (held == url && clock() - at < SAST_GAP_MS) return deals }
+        return get(url, nse = true)?.let { runCatching { Insiders.sast(ExtraJson.nseList(it)) }.getOrNull() }
+            ?.also { sastCache = Triple(url, clock(), it) }
     }
 
     // Company web
@@ -267,30 +288,41 @@ class MarketExtrasRepository(
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
-    private suspend fun get(url: String, nse: Boolean, accept: String = JSON): ByteArray? {
+    private val primer = NsePrimer { fetcher.primeNse() }
+
+    private suspend fun get(url: String, nse: Boolean, accept: String = JSON, notFound: () -> Unit = {}): ByteArray? {
         val result = try {
-            if (nse) fetcher.fetch(url = url, validators = null, referer = FeedFetcher.NSE_HOME, prime = true, accept = accept)
-            else fetcher.fetch(url = url, validators = null, accept = accept)
+            if (!nse) fetcher.fetch(url = url, validators = null, accept = accept)
+            // Primed once and again only after a refusal: priming before each request trebles the load.
+            else primer.fetch {
+                val answer = fetcher.fetch(url = url, validators = null, referer = FeedFetcher.NSE_HOME, accept = accept)
+                if (accept == JSON && answer is FetchResult.Success && NseSession.isBlocked(answer.bytes)) {
+                    FetchResult.Failure(NseSession.REJECTED_STATUS, NseSession.REJECTED_MESSAGE)
+                } else {
+                    answer
+                }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "fetch failed: ${url.substringBefore('?')}: ${e.javaClass.simpleName}")
+            warn("fetch failed: ${url.substringBefore('?')}: ${e.javaClass.simpleName}")
             return null
         }
         if (result !is FetchResult.Success) {
-            Log.w(TAG, "${url.substringBefore('?')}: ${(result as? FetchResult.Failure)?.status ?: result.javaClass.simpleName}")
+            if ((result as? FetchResult.Failure)?.status == 404) notFound()
+            warn("${url.substringBefore('?')}: ${(result as? FetchResult.Failure)?.status ?: result.javaClass.simpleName}")
             return null
         }
         return result.bytes
     }
 
     private companion object {
-        const val TAG = "MarketExtras"
         const val NSE_API = "https://www.nseindia.com/api"
         const val MFAPI = "https://api.mfapi.in"
         const val JSON = "application/json, text/xml, */*"
         const val CUE_GAP_MS = 5L * 60 * 1000
         const val ETF_GAP_MS = 5L * 60 * 1000
+        const val SAST_GAP_MS = 60L * 60 * 1000
         /** Holdings change once a month. */
         const val FACTS_MAX_AGE_MS = 24L * 60 * 60 * 1000
         const val FUND_MAX_AGE_MS = 6L * 60 * 60 * 1000

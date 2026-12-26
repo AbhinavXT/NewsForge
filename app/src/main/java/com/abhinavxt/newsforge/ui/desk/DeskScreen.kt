@@ -1,4 +1,4 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 
 package com.abhinavxt.newsforge.ui.desk
 
@@ -23,6 +23,11 @@ import com.abhinavxt.newsforge.ui.components.ScreenGutter
 import com.abhinavxt.newsforge.ui.components.ScreenHeader
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -79,9 +84,13 @@ fun DeskScreen(
     var command by rememberSaveable { mutableStateOf("") }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val keyboard = LocalSoftwareKeyboardController.current
 
     // Newest first, so the top is where an answer lands. Followed only when the top is already
     // in view: scrolled back through yesterday, being yanked away would make it unreadable.
+    // Landscape on a phone: the header and the bar's extras would leave the log about one answer.
+    val short = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } < SHORT_WINDOW
+
     LaunchedEffect(state.messages.firstOrNull()?.id) {
         if (listState.firstVisibleItemIndex <= FOLLOW_THRESHOLD) listState.animateScrollToItem(0)
     }
@@ -93,18 +102,22 @@ fun DeskScreen(
             CommandBar(
                 value = command,
                 recent = state.recentCommands,
+                // With no header, its button moves down beside the field.
+                onMarkAllRead = onMarkAllRead.takeIf { short },
                 onValueChange = { command = it },
                 onPick = { command = it },
                 onSend = {
                     onSend(command)
                     command = ""
+                    // On a short window the keyboard leaves no room for the answer.
+                    if (short) keyboard?.hide()
                     // Typing is asking to see the answer, wherever the list was.
                     scope.launch { listState.animateScrollToItem(0) }
                 },
             )
         },
         topBar = {
-            ScreenHeader(
+            if (!short) ScreenHeader(
                 title = "Desk",
                 subtitle = "What the app noticed. Type help to ask.",
                 subtitleLines = 3,
@@ -120,7 +133,7 @@ fun DeskScreen(
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             // Scrolls past a few, so that many at once cannot push the log off screen.
-            Column(Modifier.heightIn(max = 144.dp).verticalScroll(rememberScrollState())) {
+            Column(Modifier.heightIn(max = if (short) 56.dp else 144.dp).verticalScroll(rememberScrollState())) {
                 for (job in state.running) RunningRow(job, onCancel)
             }
             if (state.messages.isEmpty()) {
@@ -235,7 +248,10 @@ private fun CommandBar(
     onValueChange: (String) -> Unit,
     onPick: (String) -> Unit,
     onSend: () -> Unit,
+    /** Set on a short window, which also drops the past commands while the keyboard is up. */
+    onMarkAllRead: (() -> Unit)?,
 ) {
+    val cramped = onMarkAllRead != null && WindowInsets.isImeVisible
     Column(
         Modifier
             .fillMaxWidth()
@@ -249,11 +265,11 @@ private fun CommandBar(
             // After the background, so the surface colour fills the strip the padding
             // opens up rather than leaving the scaffold showing through behind it.
             .imePadding()
-            .padding(vertical = 6.dp),
+            .padding(vertical = if (onMarkAllRead == null) 6.dp else 0.dp),
     ) {
         // Only while the field is empty: once there is something to send, a row of past
         // commands is competing with the thing being typed.
-        if (recent.isNotEmpty() && value.isEmpty()) {
+        if (recent.isNotEmpty() && value.isEmpty() && !cramped) {
             ChipStrip {
                 for (line in recent) {
                     NfChip(
@@ -300,6 +316,9 @@ private fun CommandBar(
                 ),
                 keyboardActions = KeyboardActions(onSend = { onSend() }),
             )
+            onMarkAllRead?.let {
+                IconCircleButton(icon = R.drawable.ic_done_all, contentDescription = "Mark all read", onClick = it, size = 48.dp)
+            }
             val canSend = value.isNotBlank()
             IconCircleButton(
                 icon = R.drawable.ic_send,
@@ -324,3 +343,6 @@ private fun CommandBar(
 
 /** How far down the reader can be and still be followed: a command adds two rows at once. */
 private const val FOLLOW_THRESHOLD = 2
+
+/** Below this a window is a phone on its side; portrait is well over it. */
+private val SHORT_WINDOW = 480.dp

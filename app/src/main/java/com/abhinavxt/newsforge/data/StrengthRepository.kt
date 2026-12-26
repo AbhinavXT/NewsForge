@@ -3,12 +3,15 @@ package com.abhinavxt.newsforge.data
 import android.content.Context
 import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.calendar.ResultHeadlines
+import com.abhinavxt.newsforge.core.filings.InsiderRead
+import com.abhinavxt.newsforge.core.filings.InsiderReads
 import com.abhinavxt.newsforge.core.model.Category
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.quote.EarningsHistory
 import com.abhinavxt.newsforge.core.quote.ResultsStory
 import com.abhinavxt.newsforge.core.quote.SymbolSnapshot
 import com.abhinavxt.newsforge.core.research.BuyStrength
+import com.abhinavxt.newsforge.core.research.BuyStrengthScorer
 import com.abhinavxt.newsforge.core.research.Fundamentals
 import com.abhinavxt.newsforge.core.research.PredictionReport
 import com.abhinavxt.newsforge.core.research.PredictionReview
@@ -63,6 +66,54 @@ class StrengthRepository(
     private val prefs = context.applicationContext.getSharedPreferences("score_ledger", Context.MODE_PRIVATE)
     private val ledgerLock = Mutex()
 
+    /** Today's fully answered insider reads. In the cache folder, which is never backed up. */
+    private val keptFile = java.io.File(context.applicationContext.cacheDir, "insider_reads.json")
+    private var keptDay = ""
+    private var kept = emptyMap<String, InsiderRead>()
+    private val readTried = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** The file is read and written only in here: off the main thread, one caller at a time. */
+    private suspend fun <T> onReads(block: () -> T): T = withContext(Dispatchers.IO) { synchronized(keptFile) { block() } }
+
+    private fun todaysReads(): Map<String, InsiderRead> {
+        val today = ScoreLedger.dayOf(clock())
+        if (keptDay != today) {
+            kept = InsiderReads.decode(runCatching { keptFile.readText() }.getOrNull(), today)
+            keptDay = today
+            if (kept.isEmpty()) keptFile.delete()
+        }
+        return kept
+    }
+
+    private suspend fun keep(key: String, read: InsiderRead) = onReads {
+        kept = todaysReads() + (key to read)
+        runCatching {
+            val tmp = java.io.File(keptFile.path + ".tmp")
+            tmp.writeText(InsiderReads.encode(keptDay, kept))
+            tmp.renameTo(keptFile)
+        }
+    }
+
+    private suspend fun keptInsiders(key: String): InsiderRead? = onReads { todaysReads()[key] }
+
+    suspend fun hasInsiders(symbol: String): Boolean = keptInsiders(symbol.uppercase()) != null
+
+    /** False for a while after [markRead], so a source that will not answer is not asked on every refresh. */
+    fun readDue(symbol: String): Boolean = clock() - (readTried[symbol.uppercase()] ?: 0L) >= RETRY_MS
+
+    fun markRead(symbol: String) {
+        readTried[symbol.uppercase()] = clock()
+    }
+
+    private suspend fun readInsiders(key: String): InsiderRead? {
+        val read = guard { extras.insiderBook(listOf(key)) }?.let { book ->
+            // Only this stock's deals: the list NSE gives is the whole market's.
+            InsiderRead(book.trades, book.sast.filter { it.symbol == key }, book.pledges[key], book.complete)
+        }
+        if (read?.complete == true) keep(key, read)
+        return read?.takeIf { it.complete } ?: keptInsiders(key) ?: read
+    }
+
     /** The day's exchange files, fetched at most as often as the repository allows. */
     suspend fun warm() {
         guard { market.refreshFlags() }
@@ -72,7 +123,8 @@ class StrengthRepository(
 
     /**
      * @param deep also read insider trades, takeover-code deals and pledges: four or more
-     *   requests, so for one report at a time, not a ranking.
+     *   requests, so for one stock at a time, not a ranking. A fully answered read is kept for
+     *   the day and used either way, so every screen scores the stock on the same filings.
      */
     suspend fun inputs(
         symbol: String,
@@ -87,7 +139,7 @@ class StrengthRepository(
         val key = symbol.uppercase()
         val storiesJob = async { guard { news.storiesForSymbol(key).first() }.orEmpty() }
         val eventsJob = async { guard { news.eventsForSymbol(key).first() }.orEmpty() }
-        val insidersJob = if (deep) async { guard { extras.insiderBook(listOf(key)) } } else null
+        val insidersJob = if (deep) async { readInsiders(key) } else null
         val stories = storiesJob.await()
         val flags = market.tradeFlags().value
         val derivatives = market.derivatives().value
@@ -95,15 +147,17 @@ class StrengthRepository(
         val nifty = market.pulse().value?.indices?.firstOrNull { it.name.equals("NIFTY 50", true) }?.changePercent
         val results = stories.filter { it.article.category == Category.RESULTS && ResultHeadlines.isReport(it.article.title, it.article.summary) }
             .map { ResultsStory(it.article.publishedAt, it.article.title, it.article.sourceName) }
-        val insiders = insidersJob?.await()
+        val insiders = insidersJob?.await() ?: keptInsiders(key)
         StrengthInputs(
             symbol = key,
             nowMillis = clock(),
             bars = bars,
             technicals = technicals,
             snapshot = snapshot,
+            noQuote = snapshot == null && market.hasNoQuote(key),
             quote = quote,
             fundamentals = fundamentals,
+            noAccounts = fundamentals == null && research?.hasNoAccounts(key) == true,
             scanHits = hits,
             stories = stories.take(MAX_STORIES).map {
                 StoryFact(it.article.publishedAt, it.article.title, ResultHeadlines.category(it.article.category, it.article.title, it.article.summary), it.article.outletCount, it.moveProbability)
@@ -117,7 +171,8 @@ class StrengthRepository(
             sector = sector?.let { quotes.sectorBreadth().value[it] },
             insiderTrades = insiders?.trades.orEmpty(),
             sast = insiders?.sast.orEmpty(),
-            pledge = insiders?.pledges?.get(key),
+            pledge = insiders?.pledge,
+            insidersRead = insiders?.complete == true,
             bulkDeals = derivatives.bulkDeals.filter { it.symbol == key },
             events = eventsJob.await(),
             fnoBan = key in flags.fnoBan,
@@ -148,26 +203,31 @@ class StrengthRepository(
         val symbols = (held + guard { news.watchlist().first() }.orEmpty()).map { it.uppercase() }.distinct().take(MAX_SWEEP)
         if (symbols.isEmpty()) return Sweep(0, emptyList())
         warm()
-        val scored = symbols.mapNotNull { symbol ->
+        val gathered = symbols.mapNotNull { symbol ->
             val bars = guard { candles.series(symbol, com.abhinavxt.newsforge.core.quote.CandleInterval.DAY).first() }.orEmpty()
-            scoreHeld(symbol, bars, quotes.quotes().value[symbol])
+            heldInputs(symbol, bars, quotes.quotes().value[symbol])
         }
-        record(scored)
-        val changes = keepSnapshots(scored.map { StrengthSnapshot.of(it.first, today) }, held)
+        val scored = gathered.map { BuyStrengthScorer.score(it.first) to it.second }
+        record(scored, afterClose = true)
+        val changes = keepSnapshots(gathered.map { StrengthSnapshot.of(BuyStrengthScorer.alertScore(it.first), today) }, held)
         prefs.edit().putString(SWEPT, today).apply()
         return Sweep(scored.size, changes)
     }
 
     /** One stock's swing score from [bars] and what the phone already holds, with the price it was given at. */
-    private suspend fun scoreHeld(symbol: String, bars: List<Candle>, quote: DeskPayload?): Pair<BuyStrength, Double?>? {
+    private suspend fun scoreHeld(symbol: String, bars: List<Candle>, quote: DeskPayload?): Pair<BuyStrength, Double?>? =
+        heldInputs(symbol, bars, quote)?.let { BuyStrengthScorer.score(it.first) to it.second }
+
+    private suspend fun heldInputs(symbol: String, bars: List<Candle>, quote: DeskPayload?): Pair<StrengthInputs, Double?>? {
         if (bars.size < MIN_SWEEP_BARS) return null
-        val snapshot = market.snapshots().value[symbol]
+        // A quote read at ten in the morning must not be scored as the day's close.
+        val snapshot = market.snapshots().value[symbol]?.takeIf { com.abhinavxt.newsforge.core.quote.SnapshotFreshness.usable(it.fetchedAtMillis, clock()) }
         val technicals = Technicals.from(bars, snapshot?.ltp ?: quote?.ltp)
         val hits = com.abhinavxt.newsforge.core.scan.ScanEngine.run(
             symbol, bars, com.abhinavxt.newsforge.core.scan.ScanRule.BUILT_IN, newerThanMillis = clock() - 5 * DAY_MS,
         )
         val inputs = inputs(symbol, bars, technicals, snapshot, quote, research?.cachedFundamentals(symbol), hits, deep = false)
-        return com.abhinavxt.newsforge.core.research.BuyStrengthScorer.score(inputs) to (snapshot?.ltp ?: quote?.ltp ?: technicals?.last)
+        return inputs to (snapshot?.ltp ?: quote?.ltp ?: technicals?.last)
     }
 
     private val marketState = MutableStateFlow(StrengthChanges.decode(prefs.getString(MARKET, null)).values.toList())
@@ -222,7 +282,7 @@ class StrengthRepository(
         if (MarketClock.isClosedAndSettled(now)) {
             val last = prefs.getString(MARKET_MARKED, null)
             if (last == null || last == session || LocalDate.parse(last).plusDays(7) <= LocalDate.parse(session)) {
-                record(scored)
+                record(scored, afterClose = true)
                 prefs.edit().putString(MARKET_MARKED, session).apply()
             }
         }
@@ -259,21 +319,28 @@ class StrengthRepository(
 
     // ---- Ledger -------------------------------------------------------------------------
 
-    suspend fun record(scores: List<Pair<BuyStrength, Double?>>) = withContext(Dispatchers.IO) {
+    suspend fun record(scores: List<Pair<BuyStrength, Double?>>, afterClose: Boolean = false) = withContext(Dispatchers.IO) {
         val day = ScoreLedger.dayOf(clock())
         val fresh = scores.mapNotNull { (s, price) ->
-            price?.takeIf { it > 0 }?.let { ScoreMark(s.symbol, day, s.score, s.verdict, it, StrengthSnapshot.of(s, day).pillars) }
+            price?.takeIf { it > 0 }?.let { ScoreMark(s.symbol, day, s.score, s.verdict, it, StrengthSnapshot.of(s, day).pillars, s.complete, pricedAtMillis = s.pricedAtMillis) }
         }
         if (fresh.isEmpty()) return@withContext
         ledgerLock.withLock {
-            val merged = ScoreLedger.record(marks(), fresh)
-            prefs.edit().putString(KEY, ScoreLedger.encode(merged)).apply()
+            val merged = ScoreLedger.record(marks(), fresh, afterClose)
+            // The reasons behind the marks just written: the alert snapshots are scored without filings, so may not match.
+            val written = merged.filter { it.day == day }.associate { it.symbol to it.score }
+            val reasons = StrengthChanges.decode(prefs.getString(RECORDED, null)) +
+                scores.filter { written[it.first.symbol] == it.first.score }.associate { it.first.symbol to StrengthSnapshot.of(it.first, day) }
+            prefs.edit().putString(KEY, ScoreLedger.encode(merged)).putString(RECORDED, StrengthChanges.encode(reasons.values)).apply()
         }
     }
 
     fun marks(): List<ScoreMark> = ScoreLedger.decode(prefs.getString(KEY, null))
 
-    suspend fun clearLedger() = ledgerLock.withLock { prefs.edit().remove(KEY).apply() }
+    /** Each stock's last score written to the ledger, with its reasons. */
+    fun recorded(): List<StrengthSnapshot> = StrengthChanges.decode(prefs.getString(RECORDED, null)).values.toList()
+
+    suspend fun clearLedger() = ledgerLock.withLock { prefs.edit().remove(KEY).remove(RECORDED).apply() }
 
     /**
      * The ledger checked against daily bars. Bars come from the phone first and NSE after,
@@ -330,6 +397,7 @@ class StrengthRepository(
         private const val KEY = "marks"
         private const val SWEPT = "swept_day"
         private const val SNAPSHOTS = "snapshots"
+        private const val RECORDED = "recorded"
         private const val MAX_SWEEP = 60
         private const val MIN_SWEEP_BARS = 60
         private const val MAX_STORIES = 80
@@ -344,5 +412,6 @@ class StrengthRepository(
         private const val MARKET_MARKED = "market_marked"
         private const val PARALLEL = 4
         private const val DAY_MS = 24L * 60 * 60 * 1000
+        private const val RETRY_MS = 30L * 60 * 1000
     }
 }

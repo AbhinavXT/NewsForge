@@ -129,6 +129,18 @@ class CompanyAnswersTest {
         )
     }
 
+    /** The alert snapshot is scored without filings; the one kept with the ledger mark gives that score's reasons. */
+    @Test
+    fun reasonsAreThoseOfTheScoreShown() {
+        val alert = StrengthSnapshot("BEL", "2026-12-04", 62, Verdict.FAVOURABLE, emptyMap(), topFor = "Trend up")
+        val recorded = alert.copy(score = 40, verdict = Verdict.WEAK, topFor = "Cheap", topAgainst = "Promoter selling")
+        val mark = ScoreMark("BEL", "2026-12-04", 40, Verdict.WEAK, 400.0)
+        assertEquals(
+            "BEL buy score 40 of 100: Weak, worked out 4 Dec.\nFor: Cheap\nAgainst: Promoter selling",
+            CompanyAnswers.score("BEL", listOf(recorded, alert), listOf(mark)),
+        )
+    }
+
     @Test
     fun peSaysWhyThereIsNoRange() {
         val years = mapOf("Mar 2023" to 1.0, "Mar 2024" to 1.0, "Mar 2025" to 1.0)

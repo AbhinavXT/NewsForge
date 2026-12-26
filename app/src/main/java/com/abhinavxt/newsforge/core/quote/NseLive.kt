@@ -40,6 +40,8 @@ data class SymbolSnapshot(
     val pe: Double?,
     val sectorPe: Double?,
     val updatedAtMillis: Long?,
+    /** When the phone read it, which [updatedAtMillis], NSE's stamp of the last trade, does not say. */
+    val fetchedAtMillis: Long = 0,
 ) {
     /** Share of the resting book on the buy side, 0–1; above a half leans to buyers. */
     val buyShare: Double?

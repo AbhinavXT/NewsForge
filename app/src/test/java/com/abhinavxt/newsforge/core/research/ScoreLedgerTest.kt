@@ -32,6 +32,38 @@ class ScoreLedgerTest {
     }
 
     @Test
+    fun partialScoreNeverReplacesACompleteOneOfTheSameDay() {
+        val full = ScoreMark("A", "2026-12-01", 60, Verdict.FAVOURABLE, 100.0, complete = true)
+        val partial = full.copy(score = 40, verdict = Verdict.WEAK, complete = false)
+        assertEquals(listOf(full), ScoreLedger.record(listOf(full), listOf(partial)))
+        assertEquals(listOf(full), ScoreLedger.record(listOf(partial), listOf(full)))
+        val next = partial.copy(day = "2026-12-02")
+        assertEquals(listOf(full, next), ScoreLedger.record(listOf(full), listOf(next)))
+        assertEquals(listOf(full, partial.copy(symbol = "B")), ScoreLedger.decode(ScoreLedger.encode(listOf(full, partial.copy(symbol = "B")))))
+    }
+
+    @Test
+    fun theAfterCloseSweepReplacesTheDaysEarlierMark() {
+        val earlier = ScoreMark("A", "2026-12-01", 60, Verdict.FAVOURABLE, 100.0, complete = true)
+        val close = earlier.copy(score = 40, verdict = Verdict.WEAK, price = 95.0, complete = false)
+        assertEquals(listOf(close.copy(swept = true)), ScoreLedger.record(listOf(earlier), listOf(close), afterClose = true))
+    }
+
+    @Test
+    fun nothingPricedBeforeTheCloseReplacesTheSweepsMark() {
+        val closing = MarketClock.closeMillis(LocalDate.of(2026, 12, 1))
+        val sweep = ScoreLedger.record(emptyList(), listOf(ScoreMark("A", "2026-12-01", 40, Verdict.WEAK, 95.0)), afterClose = true)
+        val morning = sweep.single().copy(score = 60, complete = true, swept = false, pricedAtMillis = closing - 1)
+        assertEquals(sweep, ScoreLedger.record(sweep, listOf(morning)))
+        // One on the closing price does, and stays protected, saved and read back.
+        val later = ScoreLedger.record(sweep, listOf(morning.copy(pricedAtMillis = closing + 1)))
+        assertEquals(60, later.single().score)
+        val saved = ScoreLedger.decode(ScoreLedger.encode(later))
+        assertEquals(saved, ScoreLedger.record(saved, listOf(morning)))
+        assertEquals(true, ScoreLedger.decode("A|2026-12-01|60|NEUTRAL|100.00||full").single().complete)
+    }
+
+    @Test
     fun forwardReturnsByBand() {
         val start = LocalDate.of(2026, 11, 2)
         // Price rises 1 a session from 100 after the mark's day.

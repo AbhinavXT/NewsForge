@@ -139,6 +139,10 @@ data class BuyStrength(
     val alignment: Alignment?,
     /** Share of the weighted evidence that had data, 0–1. */
     val coverage: Double,
+    /** False while the accounts, the live quote or the insider filings are still unread. */
+    val complete: Boolean = false,
+    /** When the price scored on was taken; 0 when only the daily bars gave one. */
+    val pricedAtMillis: Long = 0,
 ) {
     val factors: List<Factor> get() = pillars.flatMap { it.factors }
     val reasonsFor: List<Factor>
@@ -178,8 +182,12 @@ data class StrengthInputs(
     val bars: List<Candle> = emptyList(),
     val technicals: Technicals? = null,
     val snapshot: SymbolSnapshot? = null,
+    /** NSE answered that it has no quote for this symbol, so none is missing. */
+    val noQuote: Boolean = false,
     val quote: DeskPayload? = null,
     val fundamentals: Fundamentals? = null,
+    /** The source answered that there are no accounts, as for an ETF, so none are missing. */
+    val noAccounts: Boolean = false,
     val scanHits: List<ScanHit> = emptyList(),
     val stories: List<StoryFact> = emptyList(),
     val results: List<ResultsEvent> = emptyList(),
@@ -195,6 +203,8 @@ data class StrengthInputs(
     val insiderTrades: List<InsiderTrade> = emptyList(),
     val sast: List<SastDeal> = emptyList(),
     val pledge: PledgeReading? = null,
+    /** True when [insiderTrades], [sast] and [pledge] come from a fully answered read. */
+    val insidersRead: Boolean = false,
     val bulkDeals: List<BulkDeal> = emptyList(),
     val events: List<UpcomingEvent> = emptyList(),
     val fnoBan: Boolean = false,
@@ -290,8 +300,18 @@ object BuyStrengthScorer {
             redFlags = flags,
             alignment = alignment,
             coverage = coverage,
+            pricedAtMillis = i.snapshot?.fetchedAtMillis ?: i.quote?.timestampMillis ?: 0L,
+            complete = i.insidersRead && (i.snapshot != null || i.noQuote) &&
+                (i.noAccounts || i.fundamentals?.let { i.nowMillis - it.fetchedAtMillis <= DAY_MS } == true),
         )
     }
+
+    /**
+     * The score band-change alerts compare: never with insider filings, which are read only for
+     * stocks the reader happens to look at, so that looking cannot move a band.
+     */
+    fun alertScore(i: StrengthInputs): BuyStrength =
+        score(i.copy(insiderTrades = emptyList(), sast = emptyList(), pledge = null, insidersRead = false))
 
     /** Bands set so that a plain stock with nothing going for or against it reads neutral. */
     fun verdict(score: Int): Verdict = when {
