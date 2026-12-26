@@ -345,7 +345,7 @@ private fun WhyCard(rule: ScanRule, onExplain: suspend (ScanRule, String) -> Lis
         val readings = answer?.getOrNull()
         when {
             answer == null -> Text("Checking $name…", style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(top = 6.dp))
-            readings == null -> Text("No prices for $name could be read. Check the symbol, or try again in a minute.", style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(top = 6.dp))
+            readings == null -> Text((answer?.exceptionOrNull() as? com.abhinavxt.newsforge.data.NotEnoughMemory)?.message ?: "No prices for $name could be read. Check the symbol, or try again in a minute.", style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(top = 6.dp))
             else -> {
                 Text(
                     if (readings.all { it.holds == true }) "$name passes every part. If it isn't listed, it is outside the stocks scanned or below the “top” cut."

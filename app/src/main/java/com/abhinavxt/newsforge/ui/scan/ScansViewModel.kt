@@ -334,10 +334,13 @@ class ScansViewModel(
         selected.value = id
     }
 
-    /** Each part of [rule] on [symbol]'s newest bar; null when the phone has no prices for it. */
+    /**
+     * Each part of [rule] on [symbol]'s newest bar; null when the phone has no prices for it.
+     * @throws NotEnoughMemory when the stocks it is ranked among do not fit.
+     */
     suspend fun explain(rule: ScanRule, symbol: String): List<com.abhinavxt.newsforge.core.scan.Formula.Reading>? {
         val key = symbol.trim().uppercase()
-        val scanned = series.first().bars
+        val scanned = series.first().let { if (it.problem != null) throw NotEnoughMemory() else it.bars }
         // The bars the scan read, where it read any: nothing is fetched for a stock of the list.
         val bars = (scanned[key] ?: candles.dailyBars(key)).ifEmpty { if (rule.accountsOnly) facts?.pagePrices(listOf(key))?.get(key).orEmpty() else emptyList() }.ifEmpty { return null }
         // Ranks and sector figures only mean something among the stocks scanned.
