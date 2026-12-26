@@ -761,6 +761,7 @@ fun NewsForgeRoot(
                             onOpenSymbol = pushSymbol,
                             onBack = { Nav.pop(nav)?.let { nav = it } },
                             onLoadRest = scansViewModel::loadRest,
+                            onLoadNow = scansViewModel::tryLoadNow,
                         )
                     }
 

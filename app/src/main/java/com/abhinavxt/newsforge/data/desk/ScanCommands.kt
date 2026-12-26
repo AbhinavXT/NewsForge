@@ -11,6 +11,7 @@ import com.abhinavxt.newsforge.core.plan.StrategyRecord
 import com.abhinavxt.newsforge.core.scan.Formula
 import com.abhinavxt.newsforge.core.scan.ScanResults
 import com.abhinavxt.newsforge.core.scan.ScanRule
+import com.abhinavxt.newsforge.data.NotEnoughMemory
 import com.abhinavxt.newsforge.data.ScanRunner
 import com.abhinavxt.newsforge.data.ScanUniverse
 import com.abhinavxt.newsforge.di.AppContainer
@@ -73,8 +74,11 @@ class ScanCommands(private val app: AppContainer) {
     }
 
     private suspend fun ran(label: String, rules: List<ScanRule>): DeskAnswer {
-        val results = runner.run(rules)
-        val stored = runner.bars(results.fresh.keys, finalOnly = true)
+        val (results, stored) = try {
+            runner.run(rules).let { it to runner.bars(it.fresh.keys, finalOnly = true) }
+        } catch (e: NotEnoughMemory) {
+            throw DeskProblem(e.message!!)
+        }
         val strength = rules.any { rule -> rule.formula?.facts.orEmpty().any { it in ScanResults.STRENGTH_FACTS } }
         // Asked again only when no stock got a figure, to tell a missing Nifty from short histories.
         val strengthUnread = strength && results.fresh.isNotEmpty() && results.fresh.values.none { it.strength } &&

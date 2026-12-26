@@ -1,0 +1,74 @@
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, kotlinx.coroutines.FlowPreview::class)
+
+package com.abhinavxt.newsforge.ui.scan
+
+import com.abhinavxt.newsforge.core.quote.Candle
+import com.abhinavxt.newsforge.data.NotEnoughMemory
+import com.abhinavxt.newsforge.data.PriceEvents
+import com.abhinavxt.newsforge.data.SessionBars
+import com.abhinavxt.newsforge.data.over
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.shareIn
+
+/** The bars the Scans page draws from, kept only while it is watched. */
+class PageBars(
+    scope: CoroutineScope,
+    symbols: Flow<Set<String>>,
+    /** Goes up as daily files arrive. */
+    version: Flow<Int>,
+    /** The daily files' bars; null without them. */
+    private val files: suspend (Set<String>) -> SessionBars?,
+    stored: (Set<String>) -> Flow<Map<String, List<Candle>>>,
+    events: suspend () -> PriceEvents?,
+    clock: () -> Long,
+    keepMillis: Long = 5_000,
+) {
+    /** What the page last drew from, for the preview to count over. */
+    @Volatile var held: HeldStocks? = null
+        private set
+
+    val stocks: SharedFlow<HeldStocks> = symbols
+        // The files are read once per change of the list or the files, not with every change of the stored bars.
+        .flatMapLatest { names -> version.conflate().map { names to read(names) } }
+        .flatMapLatest { (names, read) ->
+            val inFiles = read.getOrElse { return@flatMapLatest flowOf(HeldStocks(names, emptyMap(), it.message)) }
+            stored(names).distinctUntilChanged().map { HeldStocks(names, inFiles?.over(names, it, events(), clock()) ?: it) }
+        }
+        .debounce(300)
+        .onEach { held = it }
+        .onCompletion { held = null }
+        .flowOn(Dispatchers.Default)
+        // Only the newest waits for a slow reader: each may hold the bars of the whole market.
+        .conflate()
+        .shareIn(scope, SharingStarted.WhileSubscribed(keepMillis, replayExpirationMillis = 0), replay = 1)
+
+    private suspend fun read(names: Set<String>): Result<SessionBars?> = try {
+        Result.success(files(names))
+    } catch (e: NotEnoughMemory) {
+        Result.failure(e)
+    }
+}
+
+/**
+ * Runs [run] over the newest stocks. Other [with] or another list starts it afresh; a change of the bars
+ * or of [pages] lets a run finish, and then it runs once more over the newest, however many changes came.
+ */
+fun <A, T> Flow<HeldStocks>.scanned(with: Flow<A>, pages: Flow<Int>, run: suspend (HeldStocks, A) -> T): Flow<T> =
+    combine(with, map { it.symbols }.distinctUntilChanged()) { a, names -> a to names }.flatMapLatest { (a, names) ->
+        combine(filter { it.symbols == names }, pages) { stocks, _ -> stocks }.conflate().map { run(it, a) }
+    }

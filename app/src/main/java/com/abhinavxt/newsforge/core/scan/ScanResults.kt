@@ -30,6 +30,8 @@ data class ScanResults(
     val afterFiles: Int = 0,
     /** Sessions of daily files loaded, where the scans are still loading them. */
     val loadedSessions: Int? = null,
+    /** Why nothing could be scanned at all. */
+    val problem: String? = null,
 ) {
     /** Why [rules] cannot be judged in full, or null. */
     fun missingNote(rules: List<ScanRule>): String? {
@@ -90,6 +92,7 @@ data class ScanResults(
 
     /** What an empty list for [rule] means: nothing passed, or not enough could be looked at. */
     fun emptyNote(rule: ScanRule): String {
+        problem?.let { return it }
         if (rule.id !in ran) return "Reading the bars on the phone…"
         if (rule.unreadable != null) return UNREADABLE
         val strength = rule.formula?.facts.orEmpty().any { it in STRENGTH_FACTS }

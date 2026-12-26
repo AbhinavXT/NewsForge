@@ -7,6 +7,7 @@ import com.abhinavxt.newsforge.core.scan.LeftOut
 import com.abhinavxt.newsforge.core.scan.ScanResults
 import com.abhinavxt.newsforge.core.scan.ScanRule
 import com.abhinavxt.newsforge.data.FactsRepository
+import com.abhinavxt.newsforge.data.NotEnoughMemory
 import com.abhinavxt.newsforge.data.PriceEvents
 import com.abhinavxt.newsforge.data.evaluateScans
 import kotlinx.coroutines.CancellationException
@@ -22,7 +23,12 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
 
 /** The stocks scanned and the daily bars the phone has for them. */
-data class HeldStocks(val symbols: Set<String>, val bars: Map<String, List<Candle>>)
+data class HeldStocks(
+    val symbols: Set<String>,
+    val bars: Map<String, List<Candle>>,
+    /** Why there are no bars, when they could not be read. */
+    val problem: String? = null,
+)
 
 /** How many stocks an unsaved rule would match now. */
 sealed interface PreviewCount {
@@ -71,6 +77,8 @@ class ScanPreview(
                     count(rule)
                 } catch (e: CancellationException) {
                     throw e
+                } catch (_: NotEnoughMemory) {
+                    PreviewCount.NotAvailable(NO_MEMORY)
                 } catch (_: Exception) {
                     PreviewCount.NotAvailable()
                 },
@@ -86,6 +94,7 @@ class ScanPreview(
     private suspend fun count(rule: ScanRule): PreviewCount {
         if (rule.unreadable != null || rule.isEmpty) return PreviewCount.NotAvailable()
         val held = stocks()
+        if (held.problem != null) return PreviewCount.NotAvailable(NO_MEMORY)
         if (held.symbols.isEmpty()) return PreviewCount.NotAvailable("no stocks to check")
         // "sort by" and "top" order and cut the list; they do not say what matches.
         val whole = rule.copy(formula = rule.formula?.copy(sort = null, top = null))
@@ -122,5 +131,6 @@ class ScanPreview(
     private companion object {
         /** How long the rule must stay as it is before it is counted. */
         const val QUIET_MS = 400L
+        const val NO_MEMORY = "not enough free memory for so many stocks"
     }
 }

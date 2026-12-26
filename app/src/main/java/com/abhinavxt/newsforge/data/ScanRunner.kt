@@ -3,6 +3,7 @@ package com.abhinavxt.newsforge.data
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.scan.EventGaps
 import com.abhinavxt.newsforge.core.scan.EventLookup
+import com.abhinavxt.newsforge.core.scan.ScanBars
 import com.abhinavxt.newsforge.core.scan.ScanResults
 import com.abhinavxt.newsforge.core.scan.ScanRule
 import kotlinx.coroutines.Dispatchers
@@ -35,16 +36,16 @@ class ScanRunner(
     suspend fun evaluate(symbols: Set<String>, bars: Map<String, List<Candle>>, rules: List<ScanRule>, awaitFiles: Boolean = false): ScanResults =
         evaluateScans(symbols, bars, rules, facts, events, clock(), awaitFiles)
 
-    /** Reads the list of ex-dates once for all of [bars]. */
-    suspend fun gaps(bars: Map<String, List<Candle>>): Map<String, EventGaps> = EventGaps.all(bars, events()?.let { it::between })
-
     suspend fun run(rules: List<ScanRule>): ScanResults = withContext(Dispatchers.Default) {
         val symbols = universe()
         evaluate(symbols, bars(symbols), rules, awaitFiles = true)
     }
 }
 
-/** [ScanRunner.evaluate] without its stores. With [heldOnly] no server is asked, and [events] must ask none either. */
+/**
+ * [ScanRunner.evaluate] without its stores. With [heldOnly] no server is asked, and [events] must ask none either.
+ * @throws NotEnoughMemory when it could not be finished.
+ */
 suspend fun evaluateScans(
     symbols: Set<String>,
     bars: Map<String, List<Candle>>,
@@ -58,10 +59,14 @@ suspend fun evaluateScans(
     val priced = if (rules.none { it.accountsOnly }) emptyMap() else facts?.pagePrices(symbols - bars.keys).orEmpty()
     val context = coroutineContext
     val between: EventLookup? = events()?.let { it::between }
-    val gaps = bars.mapValues { (symbol, own) ->
-        context.ensureActive()
-        EventGaps.of(symbol, own, between)
+    // Whatever may wait for a server comes before the turn.
+    val sources = facts?.sources(rules, awaitFiles = awaitFiles, soon = awaitFiles, heldOnly = heldOnly)
+    return scanAlone {
+        val gaps = bars.mapValues { (symbol, own) ->
+            context.ensureActive()
+            EventGaps.of(symbol, own, between)
+        }
+        val known = sources?.let { facts.of(rules, ScanBars.joined(bars, priced), gaps, it) }.orEmpty()
+        ScanResults.of(symbols, bars, priced, rules, known, now, gaps) { context.ensureActive() }
     }
-    val known = facts?.of(rules, bars + priced, gaps, awaitFiles = awaitFiles, soon = awaitFiles, heldOnly = heldOnly).orEmpty()
-    return ScanResults.of(symbols, bars, priced, rules, known, now, gaps) { context.ensureActive() }
 }

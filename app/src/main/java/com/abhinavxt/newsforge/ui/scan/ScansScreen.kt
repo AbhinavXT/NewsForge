@@ -102,6 +102,7 @@ fun ScansScreen(
     onOpenSymbol: (String) -> Unit,
     onBack: () -> Unit,
     onLoadRest: () -> Unit = {},
+    onLoadNow: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var building by rememberSaveable { mutableStateOf(false) }
@@ -164,7 +165,7 @@ fun ScansScreen(
                     }
                 }
             }
-            state.prices?.let { item(key = "prices") { PriceLoadNote(it, onLoadRest) } }
+            state.prices?.let { item(key = "prices") { PriceLoadNote(it, onLoadRest, onLoadNow) } }
             item(key = "rules") {
                 ChipStrip {
                     NfChip("+ Build a scan", selected = false, onClick = { building = true }, accent = MaterialTheme.colorScheme.primary)
@@ -261,7 +262,7 @@ fun ScansScreen(
             } else if (hits.isEmpty()) {
                 item(key = "hits-empty") {
                     Note(
-                        if (results.withHistory == 0 && state.selected?.accountsOnly != true) {
+                        results.problem ?: if (results.withHistory == 0 && state.selected?.accountsOnly != true) {
                             "No daily history on the phone yet. Bars are fetched from Zerodha when you are " +
                                 "signed in, otherwise from NSE, a few names per sync."
                         } else {
