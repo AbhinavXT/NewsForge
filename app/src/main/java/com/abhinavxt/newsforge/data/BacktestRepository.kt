@@ -142,6 +142,9 @@ class BacktestRepository(
         else -> guard { market.members(index) }.orEmpty()
     }.map { it.trim().uppercase(Locale.US) }.filter { it.isNotEmpty() }.distinct()
 
+    /** Those of [symbols] that [dailyHistory] gave on less history than there is. */
+    fun cutShort(symbols: Collection<String>): Set<String> = symbols.filter(candles::cutShort).toSet()
+
     /**
      * Finished daily bars for a strategy test, up to the two years the phone keeps, a few stocks
      * at a time. A stock whose history could not be read is there with no bars; one not reached

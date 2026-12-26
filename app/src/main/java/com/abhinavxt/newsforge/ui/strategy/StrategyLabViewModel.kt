@@ -142,7 +142,7 @@ class StrategyLabViewModel(
         }
         val tested = symbols.take(BacktestRepository.MAX_SYMBOLS)
         val series = backtests.dailyHistory(tested) { done, total -> state.update { it.copy(busy = "Reading prices: $done of $total") } }
-        val batch = withContext(Dispatchers.Default) { Batch.run(series, limits, rule.positions, steps("Testing")) }
+        val batch = withContext(Dispatchers.Default) { Batch.run(series, limits, rule.positions, backtests.cutShort(series.keys), steps("Testing")) }
         if (batch.rows.isEmpty()) throw IllegalStateException("None of these stocks had enough history.")
         state.update { it.copy(busy = null, batch = BatchResult(rule.title, label, batch, symbols.size - tested.size)) }
     }

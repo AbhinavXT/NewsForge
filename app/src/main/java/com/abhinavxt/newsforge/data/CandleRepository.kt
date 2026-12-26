@@ -175,6 +175,12 @@ class CandleRepository(
     /** Per symbol, when a test over many stocks last asked for its whole two years. */
     private val fullAskedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
+    /** Stocks left short of two years because the history asked for did not all arrive. */
+    private val cut = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** Whether [testBars] gave less than there is of [symbol], for a read that failed part way. */
+    fun cutShort(symbol: String): Boolean = symbol.trim().uppercase() in cut
+
     /**
      * Finished daily bars for a test over many stocks. The two years are asked for when the
      * phone holds less, and only the newest days after that; a short listing, which can never
@@ -187,7 +193,9 @@ class CandleRepository(
         val now = clock()
         if (held.size < DEEP_BARS * 9 / 10 && now - (fullAskedAt[key] ?: 0L) >= DAY_MS) {
             // A read that was cut off, or brought nothing, is tried again sooner than one that brought all there is.
-            fullAskedAt[key] = if (fetchWhole(key)) now else now - DAY_MS + DAILY_ASK_GAP_MS
+            val answered = fetchWhole(key)
+            fullAskedAt[key] = if (answered) now else now - DAY_MS + DAILY_ASK_GAP_MS
+            if (!answered && read().size < DEEP_BARS * 9 / 10) cut += key else cut -= key
         } else if ((held.lastOrNull()?.openTimeMillis ?: 0L) < MarketClock.lastCloseMillis(now) - DAY_MS &&
             now - (dailyAskedAt[key] ?: 0L) >= DAILY_ASK_GAP_MS
         ) {

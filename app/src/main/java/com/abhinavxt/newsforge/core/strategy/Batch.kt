@@ -29,7 +29,15 @@ enum class BatchSort(val label: String, val caption: String, private val value: 
  * stock and the share that made money. Every figure is counted over the stocks that completed a
  * trade; one that never did has no result to add.
  */
-data class Batch(val rows: List<BatchRow>, val skipped: Map<String, List<String>>) {
+data class Batch(
+    val rows: List<BatchRow>,
+    val skipped: Map<String, List<String>>,
+    /** When the earliest and latest bars tested open; null with nothing tested. */
+    val fromMillis: Long? = null,
+    val toMillis: Long? = null,
+    /** How many of [rows] had part of their history fail to arrive. */
+    val cutShort: Int = 0,
+) {
 
     private val scored: List<BatchRow> get() = rows.filter { it.stats.expectancyPercent != null }
     val scoredCount: Int get() = scored.size
@@ -91,6 +99,8 @@ data class Batch(val rows: List<BatchRow>, val skipped: Map<String, List<String>
             series: Map<String, List<Candle>>,
             exits: Exits,
             positions: (List<Candle>) -> BooleanArray,
+            /** Those whose history is known to be short of what there is. */
+            short: Set<String> = emptySet(),
             /** Called before each stock, with stocks done and in all: the place to stop a long run. */
             step: (Int, Int) -> Unit = { _, _ -> },
         ): Batch {
@@ -105,7 +115,12 @@ data class Batch(val rows: List<BatchRow>, val skipped: Map<String, List<String>
                     rows += BatchRow(symbol, test.stats, test.holdPercent, test.trades.lastOrNull()?.open == true)
                 }
             }
-            return Batch(BatchSort.EXPECTANCY.sort(rows), skipped)
+            val tested = rows.map { series.getValue(it.symbol) }
+            return Batch(
+                BatchSort.EXPECTANCY.sort(rows), skipped,
+                tested.minOfOrNull { it.first().openTimeMillis }, tested.maxOfOrNull { it.last().openTimeMillis },
+                rows.count { it.symbol in short },
+            )
         }
     }
 }

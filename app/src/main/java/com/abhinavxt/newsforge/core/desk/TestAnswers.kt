@@ -125,7 +125,7 @@ object TestAnswers {
             listOfNotNull("$leftOut more ${if (leftOut == 1) "was" else "were"} left out: one run takes 100.".takeIf { leftOut > 0 })
         if (b.scoredCount == 0) {
             val none = if (b.rows.isEmpty()) "None of these stocks could be tested." else b.verdict
-            return DeskAnswer((partial + "$title, $universe: $none" + skipped).joinToString("\n"), b.skipped.values.flatten())
+            return DeskAnswer((partial + "$title, $universe: $none" + skipped + listOfNotNull(cutNote(b))).joinToString("\n"), b.skipped.values.flatten())
         }
         val ranked = b.rows.take(SHOWN).map { r ->
             val each = r.stats.expectancyPercent?.let { "${pct(it, 2)} a trade, ${counted(r.stats.trades, "trade")}" } ?: "no completed trade"
@@ -139,8 +139,15 @@ object TestAnswers {
         ) + ranked +
             listOfNotNull("and ${b.rows.size - SHOWN} more".takeIf { b.rows.size > SHOWN }) +
             listOfNotNull((b.rows.size - b.scoredCount).let { n -> "$n completed no trade and ${if (n == 1) "is" else "are"} not counted.".takeIf { n > 0 } }) +
-            b.notes + skipped + "Up to two years each. $COSTS"
+            b.notes + skipped + listOfNotNull(cutNote(b)) + "${covered(b)} $COSTS"
         return DeskAnswer(lines.joinToString("\n"), b.rows.take(SHOWN).map { it.symbol } + b.skipped.values.flatten())
+    }
+
+    /** The dates a batch read, for the Desk and the tester alike. */
+    fun covered(b: Batch): String = "Up to two years each, ${day(b.fromMillis!!)} to ${day(b.toMillis!!)}."
+
+    fun cutNote(b: Batch): String? = b.cutShort.takeIf { it > 0 }?.let {
+        "${counted(it, "stock")} ${if (it == 1) "was" else "were"} tested on less history, as part of it could not be read."
     }
 
     private fun some(who: List<String>) =

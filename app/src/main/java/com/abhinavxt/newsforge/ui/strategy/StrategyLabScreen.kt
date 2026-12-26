@@ -42,6 +42,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.abhinavxt.newsforge.core.desk.TestAnswers
 import com.abhinavxt.newsforge.core.plan.StrategyTrades
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.strategy.BatchSort
@@ -401,12 +402,13 @@ private fun LazyListScope.batchItems(b: BatchResult, sort: BatchSort, onSort: (B
                     Stat("Beat holding", "${batch.beatHolding} of ${batch.scoredCount}"),
                 ),
             )
+            TestAnswers.cutNote(batch)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = QuoteDown, modifier = Modifier.padding(top = 8.dp)) }
             Text(batch.verdict, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
             batch.notes.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = Chalk500) }
             batch.skipped.forEach { (why, who) -> Text("Skipped ${who.size}, $why: ${who.joinToString(", ")}", style = MaterialTheme.typography.bodySmall, color = Chalk500) }
             if (b.leftOut > 0) Text("${b.leftOut} more were left out: one run takes ${BacktestRepository.MAX_SYMBOLS}.", style = MaterialTheme.typography.bodySmall, color = Chalk500)
             Text(
-                "Up to two years each, after charges. A rule that works on only a few names was probably lucky there.",
+                "${TestAnswers.covered(batch)} After charges. A rule that works on only a few names was probably lucky there.",
                 style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(vertical = 8.dp),
             )
         }

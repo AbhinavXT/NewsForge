@@ -85,7 +85,7 @@ class TickerForgeReferenceTest {
         assertEquals(listOf("A"), result.rows.map { it.symbol })
         assertEquals(mapOf(Batch.NO_HISTORY to listOf("B"), Batch.SHORT_HISTORY to listOf("C")), result.skipped)
         assertThrows(IllegalStateException::class.java) {
-            Batch.run(series, Exits(), { BooleanArray(it.size) }, { done, _ -> check(done < 1) })
+            Batch.run(series, Exits(), { BooleanArray(it.size) }, step = { done, _ -> check(done < 1) })
         }
     }
 

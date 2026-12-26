@@ -107,6 +107,7 @@ class FinalBarsTest {
             val asked = ArrayList<String>()
             val tested = repository(complete, asked)
             tested.testBars("AAA")
+            assertEquals(!complete, tested.cutShort("aaa"))
             now += 30 * 60 * 1000
             tested.testBars("AAA")
             assertEquals(1, asked.size)

@@ -66,6 +66,11 @@ class TestAnswersTest {
         assertTrue(lines[1], lines[1].startsWith("Middle stock ") && "Made money on" in lines[1])
         assertTrue(text, "and 2 more" in lines)
         assertTrue(text, "Skipped 1, no price history: GONE." in lines)
+        assertTrue(text, lines.last().startsWith("Up to two years each, 16 Nov 23 to 24 Mar 25."))
+        assertTrue("less history" !in text)
+        val cut = Batch.run(series, Exits(), { rule.strategy.positions(it, rule.params) }, short = setOf("S1", "S2", "GONE"))
+        val told = TestAnswers.batch(rule.title, "followed", cut, leftOut = 0).text
+        assertTrue(told, "2 stocks were tested on less history, as part of it could not be read." in told)
         val partial = TestAnswers.batch(rule.title, "followed", result, leftOut = 0, unread = 4).text
         assertTrue(partial, partial.startsWith("Time limit reached: 8 of 12 read."))
     }
