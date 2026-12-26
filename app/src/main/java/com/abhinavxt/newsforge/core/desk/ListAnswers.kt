@@ -8,6 +8,7 @@ import com.abhinavxt.newsforge.core.quote.PriceAlertRule
 import com.abhinavxt.newsforge.core.quote.PriceAlerts
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.rank.MarketPhase
+import com.abhinavxt.newsforge.core.scan.Formula
 import com.abhinavxt.newsforge.core.scan.IndicatorAlert
 import com.abhinavxt.newsforge.core.ta.Timeframe
 import java.math.BigDecimal
@@ -114,10 +115,12 @@ object ListAnswers {
         val condition = alert.formula + frame + if (alert.repeat) " repeat" else ""
         val read = AlertLine.parse(condition.split(' ')) as? AlertAsk.Indicator
         val same = read != null && read.formula == alert.formula && read.frame == alert.frame && read.repeat == alert.repeat
+        // A label that is only the condition as typed (`price < 699`) is not a name.
+        val typed = (Formula.parse(alert.label) as? Formula.Parsed.Ok)?.query?.let(Formula::format)
         return ListedAlert(
             indicatorId(alert.id), alert.id, false, alert.symbol, indicatorText(alert), alert.armed, note,
             retype = "alert ${alert.symbol} $condition".takeIf { same },
-            named = alert.label != read?.label.orEmpty().ifBlank { alert.formula }.take(60),
+            named = typed != alert.formula && alert.label != read?.label.orEmpty().ifBlank { alert.formula }.take(60),
         )
     }
 

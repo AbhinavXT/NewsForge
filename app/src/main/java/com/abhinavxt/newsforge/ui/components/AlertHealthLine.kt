@@ -39,9 +39,11 @@ fun AlertHealthLine(
     var health by remember { mutableStateOf<AlertHealth?>(null) }
     var taps by remember { mutableIntStateOf(0) }
     val watchOn by app.watchPreferences.enabledState.collectAsStateWithLifecycle()
-    LifecycleResumeEffect(watchOn, taps) {
+    val alertsOn by app.alertPreferences.enabledState.collectAsStateWithLifecycle()
+    LifecycleResumeEffect(alertsOn, watchOn, taps) {
         health = AlertHealth.of(
-            canPost = app.notifier.canPost(),
+            canPost = app.notifier.hasPermission(),
+            alertsOn = alertsOn,
             watchOn = watchOn,
             refused = app.watchPreferences.lastRefusedAt > 0L,
             batteryExempt = BackgroundStart.isExempt(context),
@@ -59,6 +61,7 @@ fun AlertHealthLine(
                         Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                             .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
                     )
+                    AlertHealth.ALERTS_OFF -> app.alertPreferences.enabled = true
                     AlertHealth.WATCH_OFF -> if (onTurnOn != null) onTurnOn() else {
                         app.watchPreferences.enabled = true
                         if (!BackgroundStart.isExempt(context)) BackgroundStart.request(context)

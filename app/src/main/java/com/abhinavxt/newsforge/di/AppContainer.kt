@@ -68,7 +68,7 @@ class AppContainer(context: Context) {
     val appearancePreferences: AppearancePreferences by lazy { AppearancePreferences(appContext) }
 
 
-    val notifier: Notifier by lazy { Notifier(appContext) }
+    val notifier: Notifier by lazy { Notifier(appContext) { alertPreferences.enabled } }
 
     /** Listen mode. App-scoped so speech survives rotation and tab changes. */
     val narrator: Narrator by lazy { Narrator(appContext) }
@@ -163,6 +163,11 @@ class AppContainer(context: Context) {
     /** World markets overnight, mutual funds, ETFs and NSE's insider and pledge lists. */
     val marketExtrasRepository: com.abhinavxt.newsforge.data.MarketExtrasRepository by lazy {
         com.abhinavxt.newsforge.data.MarketExtrasRepository(fetcher)
+    }
+
+    /** Ex-dates that change a price without trading; one instance, so that only one refresh runs. */
+    val priceEventRepository: com.abhinavxt.newsforge.data.PriceEventRepository by lazy {
+        com.abhinavxt.newsforge.data.PriceEventRepository(marketExtrasRepository::corporateActions, appContext.cacheDir)
     }
 
     /** Who owns more than 1% of each company. Not backed up: it can be read again. */

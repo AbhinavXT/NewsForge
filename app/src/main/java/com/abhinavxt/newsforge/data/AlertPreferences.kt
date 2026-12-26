@@ -1,6 +1,9 @@
 package com.abhinavxt.newsforge.data
 
 import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.time.LocalTime
 import com.abhinavxt.newsforge.core.mute.AlertSensitivity
 import com.abhinavxt.newsforge.core.notify.AlertSettings
@@ -17,9 +20,23 @@ class AlertPreferences(context: Context) {
     private val prefs =
         context.applicationContext.getSharedPreferences("alerts", Context.MODE_PRIVATE)
 
+    private val state = MutableStateFlow(prefs.getBoolean(KEY_ENABLED, true))
+
+    /** What the screens draw from, so a change made on one reaches the others. */
+    val enabledState: StateFlow<Boolean> = state.asStateFlow()
+
+    /** The main switch: off silences every notification the app sends as an alert. */
     var enabled: Boolean
-        get() = prefs.getBoolean(KEY_ENABLED, true)
-        set(value) = prefs.edit().putBoolean(KEY_ENABLED, value).apply()
+        get() = state.value
+        set(value) {
+            // Turning on releases no backlog: older stories and the night's digest count as done.
+            if (value && !state.value) {
+                armedAt = System.currentTimeMillis()
+                lastDigestFor = armedAt
+            }
+            prefs.edit().putBoolean(KEY_ENABLED, value).apply()
+            state.value = value
+        }
 
     var sensitivity: AlertSensitivity
         get() = AlertSensitivity.parse(prefs.getString(KEY_SENSITIVITY, null))

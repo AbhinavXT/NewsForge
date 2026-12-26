@@ -7,12 +7,11 @@ import java.io.File
 class AlertTypeTest {
 
     @Test
-    fun theTypesThatIgnoreTheSwitchAndQuietHoursAreTheSameAsBefore() {
+    fun theTypesThatIgnoreQuietHoursAreTheSameAsBefore() {
         assertEquals(
-            listOf("PRICE", "INDICATOR", "PAPER", "MORNING_BRIEF", "EVENING_WRAP", "SCAN_DIGEST"),
-            AlertType.entries.filterNot { it.mainSwitch }.map { it.name },
+            listOf("PRICE", "INDICATOR", "PAPER", "MORNING_BRIEF", "EVENING_WRAP", "SCAN_DIGEST", "FLIPS", "STRENGTH"),
+            AlertType.entries.filterNot { it.quiet }.map { it.name },
         )
-        assertEquals(listOf("FLIPS", "STRENGTH"), AlertType.entries.filter { it.mainSwitch && !it.quiet }.map { it.name })
     }
 
     @Test
