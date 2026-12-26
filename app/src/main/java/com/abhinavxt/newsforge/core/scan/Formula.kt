@@ -38,49 +38,49 @@ import com.abhinavxt.newsforge.core.ta.Series as TaSeries
 object Formula {
 
     /** A value per bar. [period] is the look-back where the value has one. */
-    enum class Series(val word: String, val help: String, val defaultPeriod: Int?) {
-        CLOSE("close", "Closing price; “price” means the same", null),
-        OPEN("open", "Opening price", null),
-        HIGH_BAR("dayhigh", "The bar's high", null),
-        LOW_BAR("daylow", "The bar's low", null),
-        VOLUME("volume", "Shares traded", null),
-        CHANGE("change", "Change from the previous close, %", null),
-        GAP("gap", "Open against the previous close, %", null),
-        SMA("sma", "Simple moving average of closes", 20),
-        EMA("ema", "Exponential moving average of closes", 20),
-        RSI("rsi", "Relative strength index, 0–100", 14),
-        MFI("mfi", "Money flow index, 0–100", 14),
-        MACD("macd", "MACD line (12, 26)", null),
-        MACD_SIGNAL("signal", "MACD signal line (9)", null),
-        MACD_HIST("hist", "MACD histogram", null),
-        ATR("atr", "Average true range, in rupees", 14),
-        ATR_PCT("atrpct", "Average true range as % of the close", 14),
-        VOL_AVG("volavg", "Average volume of the previous n sessions", 20),
-        VOL_RATIO("volratio", "Volume against the previous n sessions' average", 20),
-        HIGHEST("high", "Highest high of the previous n sessions, today excluded", 20),
-        LOWEST("low", "Lowest low of the previous n sessions, today excluded", 20),
-        RETURN("ret", "Change over the last n sessions, %", 5),
-        FROM_HIGH("from52h", "Distance from the 52-week high, % (0 at the high, negative below)", null),
-        FROM_LOW("from52l", "Distance above the 52-week low, %", null),
-        BB_UPPER("bbupper", "Upper Bollinger band (n, 2σ)", 20),
-        BB_LOWER("bblower", "Lower Bollinger band (n, 2σ)", 20),
-        SUPERTREND("supertrend", "Supertrend line (n, 3 ATRs): under the price in an uptrend, over it in a downtrend", 10),
-        ADX("adx", "Trend strength, 0–100, whichever way it points; over 25 is a trend", 14),
-        TRAIL("trail", "Trailing stop: 3 ATRs under the highest price of the last n bars", 22),
-        STOCH("stoch", "Stochastic %K, 0–100: where the close sits in the last n bars' range", 14),
-        CCI("cci", "Commodity channel index: distance from the usual price, ±100 is stretched", 20),
-        KELT_UPPER("kcupper", "Upper Keltner channel (n-bar EMA plus 2 ATRs)", 20),
-        KELT_LOWER("kclower", "Lower Keltner channel (n-bar EMA less 2 ATRs)", 20),
+    enum class Series(val word: String, val label: String, val group: ValueGroup, val unit: ScanUnit, val help: String, val defaultPeriod: Int?) {
+        CLOSE("close", "Price", ValueGroup.PRICE, ScanUnit.RUPEES, "Closing price; “price” means the same", null),
+        OPEN("open", "Opening price", ValueGroup.PRICE, ScanUnit.RUPEES, "Opening price", null),
+        HIGH_BAR("dayhigh", "Day's high", ValueGroup.PRICE, ScanUnit.RUPEES, "The bar's high", null),
+        LOW_BAR("daylow", "Day's low", ValueGroup.PRICE, ScanUnit.RUPEES, "The bar's low", null),
+        VOLUME("volume", "Volume", ValueGroup.PRICE, ScanUnit.NONE, "Shares traded", null),
+        CHANGE("change", "Day's change", ValueGroup.PRICE, ScanUnit.PERCENT, "Change from the previous close, %", null),
+        GAP("gap", "Opening gap", ValueGroup.PRICE, ScanUnit.PERCENT, "Open against the previous close, %", null),
+        SMA("sma", "Moving average", ValueGroup.TREND, ScanUnit.RUPEES, "Simple moving average of closes", 20),
+        EMA("ema", "Exponential average", ValueGroup.TREND, ScanUnit.RUPEES, "Exponential moving average of closes", 20),
+        RSI("rsi", "RSI", ValueGroup.TREND, ScanUnit.POINTS, "Relative strength index, 0–100", 14),
+        MFI("mfi", "Money flow index", ValueGroup.TREND, ScanUnit.POINTS, "Money flow index, 0–100", 14),
+        MACD("macd", "MACD", ValueGroup.TREND, ScanUnit.RUPEES, "MACD line (12, 26)", null),
+        MACD_SIGNAL("signal", "MACD signal", ValueGroup.TREND, ScanUnit.RUPEES, "MACD signal line (9)", null),
+        MACD_HIST("hist", "MACD histogram", ValueGroup.TREND, ScanUnit.RUPEES, "MACD histogram", null),
+        ATR("atr", "ATR daily range", ValueGroup.TREND, ScanUnit.RUPEES, "Average true range, in rupees", 14),
+        ATR_PCT("atrpct", "ATR as % of price", ValueGroup.TREND, ScanUnit.PERCENT, "Average true range as % of the close", 14),
+        VOL_AVG("volavg", "Usual volume", ValueGroup.PRICE, ScanUnit.NONE, "Average volume of the previous n sessions", 20),
+        VOL_RATIO("volratio", "Volume against usual", ValueGroup.PRICE, ScanUnit.TIMES, "Volume against the previous n sessions' average", 20),
+        HIGHEST("high", "Highest high", ValueGroup.PRICE, ScanUnit.RUPEES, "Highest high of the previous n sessions, today excluded", 20),
+        LOWEST("low", "Lowest low", ValueGroup.PRICE, ScanUnit.RUPEES, "Lowest low of the previous n sessions, today excluded", 20),
+        RETURN("ret", "Price change", ValueGroup.PRICE, ScanUnit.PERCENT, "Change over the last n sessions, %", 5),
+        FROM_HIGH("from52h", "From the 52-week high", ValueGroup.PRICE, ScanUnit.PERCENT, "Distance from the 52-week high, % (0 at the high, negative below)", null),
+        FROM_LOW("from52l", "Above the 52-week low", ValueGroup.PRICE, ScanUnit.PERCENT, "Distance above the 52-week low, %", null),
+        BB_UPPER("bbupper", "Upper Bollinger band", ValueGroup.TREND, ScanUnit.RUPEES, "Upper Bollinger band (n, 2σ)", 20),
+        BB_LOWER("bblower", "Lower Bollinger band", ValueGroup.TREND, ScanUnit.RUPEES, "Lower Bollinger band (n, 2σ)", 20),
+        SUPERTREND("supertrend", "Supertrend", ValueGroup.TREND, ScanUnit.RUPEES, "Supertrend line (n, 3 ATRs): under the price in an uptrend, over it in a downtrend", 10),
+        ADX("adx", "ADX trend strength", ValueGroup.TREND, ScanUnit.POINTS, "Trend strength, 0–100, whichever way it points; over 25 is a trend", 14),
+        TRAIL("trail", "Trailing stop", ValueGroup.TREND, ScanUnit.RUPEES, "Trailing stop: 3 ATRs under the highest price of the last n bars", 22),
+        STOCH("stoch", "Stochastic", ValueGroup.TREND, ScanUnit.POINTS, "Stochastic %K, 0–100: where the close sits in the last n bars' range", 14),
+        CCI("cci", "CCI", ValueGroup.TREND, ScanUnit.POINTS, "Commodity channel index: distance from the usual price, ±100 is stretched", 20),
+        KELT_UPPER("kcupper", "Upper Keltner channel", ValueGroup.TREND, ScanUnit.RUPEES, "Upper Keltner channel (n-bar EMA plus 2 ATRs)", 20),
+        KELT_LOWER("kclower", "Lower Keltner channel", ValueGroup.TREND, ScanUnit.RUPEES, "Lower Keltner channel (n-bar EMA less 2 ATRs)", 20),
         /** Its number is a date, so the anchor cannot move once written. */
-        AVWAP("avwap", "Average price paid since a date, written avwap(20260115)", null),
-        RANGE_PCT("rangepct", "The bar's high–low range as % of the close", null),
-        UNUSUAL("unusual", "Today's change ÷ the average size of the daily change in the n sessions before today; 3 is three times the usual rise, −3 the same fall", 20),
-        FROM_SMA("fromsma", "Close against its n-day simple average, % (negative below)", 50),
-        TURNOVER("turnover", "Value traded, ₹ crore, approximate: avg(turnover, 21) > 50", null),
-        DELIVERY("delivery", "Mean share of traded shares taken home over n sessions, %: delivery(5) > 50", 20),
-        VOLATILITY("volatility", "Yearly volatility from n daily changes, %: volatility(240) < 30", 240),
-        BETA("beta", "Moves against the Nifty's over n sessions: beta(240) < 1", 240),
-        CAGR("cagr", "Price growth a year over 1, 3, 5 or 10 years, %, Screener's rounded figure: cagr(5) > 15", 3),
+        AVWAP("avwap", "Average price since a date", ValueGroup.TREND, ScanUnit.RUPEES, "Average price paid since a date, written avwap(20260115)", null),
+        RANGE_PCT("rangepct", "Day's range", ValueGroup.PRICE, ScanUnit.PERCENT, "The bar's high–low range as % of the close", null),
+        UNUSUAL("unusual", "Unusual move", ValueGroup.PRICE, ScanUnit.TIMES, "Today's change ÷ the average size of the daily change in the n sessions before today; 3 is three times the usual rise, −3 the same fall", 20),
+        FROM_SMA("fromsma", "Distance from average", ValueGroup.TREND, ScanUnit.PERCENT, "Close against its n-day simple average, % (negative below)", 50),
+        TURNOVER("turnover", "Value traded", ValueGroup.PRICE, ScanUnit.CRORE, "Value traded, ₹ crore, approximate: avg(turnover, 21) > 50", null),
+        DELIVERY("delivery", "Delivery share", ValueGroup.PRICE, ScanUnit.PERCENT, "Mean share of traded shares taken home over n sessions, %: delivery(5) > 50", 20),
+        VOLATILITY("volatility", "Volatility", ValueGroup.MARKET, ScanUnit.PERCENT, "Yearly volatility from n daily changes, %: volatility(240) < 30", 240),
+        BETA("beta", "Beta", ValueGroup.MARKET, ScanUnit.TIMES, "Moves against the Nifty's over n sessions: beta(240) < 1", 240),
+        CAGR("cagr", "Price growth a year", ValueGroup.GROWTH, ScanUnit.PERCENT, "Price growth a year over 1, 3, 5 or 10 years, %, Screener's rounded figure: cagr(5) > 15", 3),
         ;
 
         companion object {
@@ -90,33 +90,33 @@ object Formula {
     }
 
     /** What is known about the company today. It has no history, so a backtest cannot use it. */
-    enum class Fact(val word: String, val help: String) {
-        PE("pe", "Price to earnings"),
-        PB("pb", "Price to book"),
-        ROE("roe", "Return on equity, %"),
-        ROCE("roce", "Return on capital employed, %"),
-        MARKET_CAP("mcap", "Market value, ₹ crore"),
-        YIELD("divyield", "Dividend yield, %"),
-        SALES_GROWTH("salesgrowth", "Sales growth a year over 3 years, %"),
-        PROFIT_GROWTH("profitgrowth", "Profit growth a year over 3 years, %"),
-        SALES_YOY("salesyoy", "Latest quarter's sales against a year earlier, %"),
-        PROFIT_YOY("profityoy", "Latest quarter's profit against a year earlier, %"),
-        PROMOTER("promoter", "Promoters' holding, %"),
-        DEBT_EQUITY("debtequity", "Borrowings against shareholders' money"),
-        MARGIN("margin", "Fair value over the price, % of fair value; higher is cheaper"),
-        SECTOR_PE("sectorpe", "Middle P/E of the scanned companies in its sector"),
-        INDUSTRY_PE("industrype", "Middle P/E of the scanned companies in its industry"),
-        OPERATING_CASH("ocf", "Cash from operations last year, ₹ crore"),
-        FREE_CASH("fcf", "Free cash flow last year, ₹ crore"),
-        CASH_SHARE("cashprofit", "Cash from operations against net profit last year, %"),
-        OPERATING_MARGIN("opm", "Operating margin last year, %"),
-        DEBTOR_DAYS("debtordays", "Days customers take to pay"),
-        CASH_CYCLE("cashcycle", "Days from paying suppliers to being paid"),
-        INTEREST_COVER("intcover", "Times profit before interest covers the interest bill"),
-        PAYOUT("payout", "Share of profit paid as dividends last year, %"),
-        AGREE("agree", "How far the 5m, 15m, 1h and daily trends agree, −100 to 100; alerts only"),
-        STRENGTH("rs", "Rank by strength against the Nifty among the stocks scanned, 0–100"),
-        LEAD("lead", "Lead over the Nifty across 3, 6 and 12 months (those the history covers), % points"),
+    enum class Fact(val word: String, val label: String, val group: ValueGroup, val unit: ScanUnit, val help: String) {
+        PE("pe", "P/E ratio", ValueGroup.VALUATION, ScanUnit.TIMES, "Price to earnings"),
+        PB("pb", "Price to book", ValueGroup.VALUATION, ScanUnit.TIMES, "Price to book"),
+        ROE("roe", "ROE", ValueGroup.GROWTH, ScanUnit.PERCENT, "Return on equity, %"),
+        ROCE("roce", "ROCE", ValueGroup.GROWTH, ScanUnit.PERCENT, "Return on capital employed, %"),
+        MARKET_CAP("mcap", "Market value", ValueGroup.VALUATION, ScanUnit.CRORE, "Market value, ₹ crore"),
+        YIELD("divyield", "Dividend yield", ValueGroup.VALUATION, ScanUnit.PERCENT, "Dividend yield, %"),
+        SALES_GROWTH("salesgrowth", "Sales growth (3 years)", ValueGroup.GROWTH, ScanUnit.PERCENT, "Sales growth a year over 3 years, %"),
+        PROFIT_GROWTH("profitgrowth", "Profit growth (3 years)", ValueGroup.GROWTH, ScanUnit.PERCENT, "Profit growth a year over 3 years, %"),
+        SALES_YOY("salesyoy", "Quarter's sales against a year ago", ValueGroup.GROWTH, ScanUnit.PERCENT, "Latest quarter's sales against a year earlier, %"),
+        PROFIT_YOY("profityoy", "Quarter's profit against a year ago", ValueGroup.GROWTH, ScanUnit.PERCENT, "Latest quarter's profit against a year earlier, %"),
+        PROMOTER("promoter", "Promoter holding", ValueGroup.HOLDING, ScanUnit.PERCENT, "Promoters' holding, %"),
+        DEBT_EQUITY("debtequity", "Debt to equity", ValueGroup.CASH, ScanUnit.TIMES, "Borrowings against shareholders' money"),
+        MARGIN("margin", "Margin of safety", ValueGroup.VALUATION, ScanUnit.PERCENT, "Fair value over the price, % of fair value; higher is cheaper"),
+        SECTOR_PE("sectorpe", "Sector P/E", ValueGroup.VALUATION, ScanUnit.TIMES, "Middle P/E of the scanned companies in its sector"),
+        INDUSTRY_PE("industrype", "Industry P/E", ValueGroup.VALUATION, ScanUnit.TIMES, "Middle P/E of the scanned companies in its industry"),
+        OPERATING_CASH("ocf", "Cash from operations", ValueGroup.CASH, ScanUnit.CRORE, "Cash from operations last year, ₹ crore"),
+        FREE_CASH("fcf", "Free cash flow", ValueGroup.CASH, ScanUnit.CRORE, "Free cash flow last year, ₹ crore"),
+        CASH_SHARE("cashprofit", "Cash against profit", ValueGroup.CASH, ScanUnit.PERCENT, "Cash from operations against net profit last year, %"),
+        OPERATING_MARGIN("opm", "Operating margin", ValueGroup.GROWTH, ScanUnit.PERCENT, "Operating margin last year, %"),
+        DEBTOR_DAYS("debtordays", "Debtor days", ValueGroup.CASH, ScanUnit.DAYS, "Days customers take to pay"),
+        CASH_CYCLE("cashcycle", "Cash cycle", ValueGroup.CASH, ScanUnit.DAYS, "Days from paying suppliers to being paid"),
+        INTEREST_COVER("intcover", "Interest cover", ValueGroup.CASH, ScanUnit.TIMES, "Times profit before interest covers the interest bill"),
+        PAYOUT("payout", "Dividend payout", ValueGroup.CASH, ScanUnit.PERCENT, "Share of profit paid as dividends last year, %"),
+        AGREE("agree", "Timeframe agreement", ValueGroup.TREND, ScanUnit.POINTS, "How far the 5m, 15m, 1h and daily trends agree, −100 to 100; alerts only"),
+        STRENGTH("rs", "Strength rank", ValueGroup.MARKET, ScanUnit.POINTS, "Rank by strength against the Nifty among the stocks scanned, 0–100"),
+        LEAD("lead", "Lead over the Nifty", ValueGroup.MARKET, ScanUnit.POINTS, "Lead over the Nifty across 3, 6 and 12 months (those the history covers), % points"),
         ;
 
         companion object {
@@ -203,6 +203,16 @@ object Formula {
 
     const val MAX_PERIOD = 250
 
+    /** The periods [series] can be written with; none for a value without one, or one whose number is a date. */
+    internal fun periods(series: Series): List<Int> = when {
+        series.defaultPeriod == null || series == Series.AVWAP -> emptyList()
+        series == Series.CAGR -> CAGR_YEARS.toList()
+        else -> {
+            val min = if (series == Series.VOLATILITY || series == Series.BETA) 2 else 1
+            (min..if (series == Series.DELIVERY) MAX_DELIVERY else MAX_PERIOD).toList()
+        }
+    }
+
     /** The files hold 22 sessions. */
     private const val MAX_DELIVERY = 20
     private val CAGR_YEARS = setOf(1, 3, 5, 10)
@@ -276,7 +286,10 @@ object Formula {
         if (parts is String) throw Bad("Condition $n: $parts")
         val tests = (parts as List<*>).map { Node.Test(it as Condition) }
         return when (tests.size) {
-            0 -> throw Bad("Condition $n (“$text”) isn't one I can read")
+            0 -> throw Bad(
+                if (text.last() in "+-*/") "Condition $n: something is missing after ${text.last()} in “$text”"
+                else "Condition $n (“$text”) isn't one I can read",
+            )
             1 -> tests.single()
             else -> Node.All(tests)
         }
@@ -374,7 +387,8 @@ object Formula {
         (operator(raw, "+-") ?: operator(raw, "*/"))?.let { at ->
             val a = raw.substring(0, at).trim()
             val b = raw.substring(at + 1).trim()
-            if (a.isEmpty() || b.isEmpty()) return "“$raw” needs a value on both sides of ${raw[at]}"
+            if (b.isEmpty()) return "something is missing after ${raw[at]} in “$raw”"
+            if (a.isEmpty()) return "something is missing before ${raw[at]} in “$raw”"
             val left = operand(a, depth + 1).let { it as? Operand ?: return it }
             val right = operand(b, depth + 1).let { it as? Operand ?: return it }
             return if (raw[at] == '*') times(left, right) else Operand.Maths(raw[at], left, right)
@@ -413,6 +427,7 @@ object Formula {
             val value = operand(inner.substringBeforeLast(',').trim(), depth + 1)
             if (value is String) return value
             if (value is Operand.Maths || value is Operand.Average) return "avg() takes one price value, not maths or another avg()"
+            if (value is Operand.Known) return "${value.fact.word} is known for today only, so avg() cannot average it; average a price value, like avg(close, 20), or a yearly figure from the accounts, like avg(roce, 5) or avg(sales, 3)"
             if (value is Operand.Line) return "avg() takes the name of a company figure, not another function, like avg(roce, 5)"
             if (value is Operand.Of && value.series in TODAY_ONLY) return "${value.series.word}() is known for today only, so avg() cannot average it"
             if (bars == null || value !is Operand.Of || value.frame != Timeframe.DAY) return "avg() needs a daily price value and a number of sessions up to $MAX_PERIOD, like avg(close, 20)"
@@ -434,9 +449,7 @@ object Formula {
         if (given != null && series.defaultPeriod == null) return "${series.word} takes no period"
         val period = given ?: series.defaultPeriod
         if (series == Series.CAGR && period !in CAGR_YEARS) return "cagr() is on the company page for 1, 3, 5 and 10 years only, like cagr(5)"
-        val min = if (series == Series.VOLATILITY || series == Series.BETA) 2 else 1
-        val max = if (series == Series.DELIVERY) MAX_DELIVERY else MAX_PERIOD
-        if (period != null && (period < min || period > max)) return "${series.word}'s period must be $min–$max"
+        if (period != null && period !in periods(series)) return "${series.word}'s period must be ${periods(series).first()}–${periods(series).last()}"
         return Operand.Of(series, period)
     }
 
@@ -479,9 +492,9 @@ object Formula {
             line == CompanyLine.ROE -> "roe over years is only the page's own 3, 5 and 10 year averages: avg(roe, 3), avg(roe, 5) or avg(roe, 10)"
             quarterly && !line.hasQuarters -> "the quarterly results have no $word; use it by year"
             !quarterly && line.isHolding -> "$word is known by quarter only here, like ago(quarterly($word), 1)"
-            function == LineFunction.GROWTH && line.unit != CompanyLine.Unit.AMOUNT -> {
+            function == LineFunction.GROWTH && !line.isAmount -> {
                 val of = if (quarterly) "quarterly($word)" else word
-                val unit = if (line.unit == CompanyLine.Unit.PERCENT) "a percentage" else "a number of days"
+                val unit = if (line.unit == ScanUnit.PERCENT) "a percentage" else "a number of days"
                 "growth() is for amounts and $word is $unit; take the difference, like $of - ago($of, 1)"
             }
             else -> "$word cannot be used that way"
@@ -799,23 +812,25 @@ object Formula {
     /** A company word for the builder's help: what it is and a condition using it. */
     data class Word(val word: String, val help: String, val example: String)
 
+    private fun word(line: CompanyLine, example: String) = Word(line.word, line.help, example)
+
     val COMPANY_HELP: List<Pair<String, List<Word>>> = listOf(
         "Accounts, newest full year, ₹ crore" to listOf(
-            Word("sales", "Sales, or a bank's revenue", "sales > 1000"),
-            Word("opprofit", "Operating profit; none for banks", "opprofit > 500"),
-            Word("otherincome", "Other income", "otherincome < 0.2 * pbt"),
-            Word("interest", "Interest paid", "pbt > 3 * interest"),
-            Word("depreciation", "Depreciation", "depreciation < 0.1 * sales"),
-            Word("pbt", "Profit before tax", "pbt > 100"),
-            Word("profit", "Net profit", "mcap < 15 * profit"),
-            Word("eps", "Earnings a share, ₹", "eps > 20"),
-            Word("debt", "Borrowings", "debt < 0.5 * networth"),
-            Word("networth", "Share capital and reserves", "networth > 500"),
-            Word("assets", "Total assets", "sales > assets"),
-            Word("fixedassets", "Fixed assets", "sales > 2 * fixedassets"),
-            Word("cwip", "Capital work in progress", "cwip > 0.2 * fixedassets"),
-            Word("investments", "Investments", "investments > debt"),
-            Word("workingdays", "Working capital days", "workingdays < 60"),
+            word(CompanyLine.SALES, "sales > 1000"),
+            word(CompanyLine.OPERATING_PROFIT, "opprofit > 500"),
+            word(CompanyLine.OTHER_INCOME, "otherincome < 0.2 * pbt"),
+            word(CompanyLine.INTEREST, "pbt > 3 * interest"),
+            word(CompanyLine.DEPRECIATION, "depreciation < 0.1 * sales"),
+            word(CompanyLine.PBT, "pbt > 100"),
+            word(CompanyLine.PROFIT, "mcap < 15 * profit"),
+            word(CompanyLine.EPS, "eps > 20"),
+            word(CompanyLine.DEBT, "debt < 0.5 * networth"),
+            word(CompanyLine.NET_WORTH, "networth > 500"),
+            word(CompanyLine.ASSETS, "sales > assets"),
+            word(CompanyLine.FIXED_ASSETS, "sales > 2 * fixedassets"),
+            word(CompanyLine.CWIP, "cwip > 0.2 * fixedassets"),
+            word(CompanyLine.INVESTMENTS, "investments > debt"),
+            word(CompanyLine.WORKING_DAYS, "workingdays < 60"),
         ),
         "Over full years; also roce, opm, ocf, fcf, payout, debtordays, cashcycle" to listOf(
             Word("growth(x, n)", "Compounded growth a year, %, of an amount. Worked out from reported yearly figures, so growth(profit, 3) can differ from Screener's profitgrowth", "growth(sales, 10) > 10"),
