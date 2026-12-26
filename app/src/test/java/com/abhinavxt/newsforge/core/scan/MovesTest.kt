@@ -197,6 +197,17 @@ class MovesTest {
     }
 
     @Test
+    fun theUncheckedAreSaidToBeWaitingForHistory() {
+        val some = mapOf("S1" to moves())
+        fun said(id: String) = rule(id).let { results(listOf(it), 50, some).unchecked(it) }
+        val waiting = "The rest could not be checked: their latest price history has not loaded yet"
+        val later = ". History loads in the background, so check again later."
+        assertEquals("$waiting, or they have fewer than the ${rule("fell-1d").minBars} sessions this scan needs$later", said("fell-1d"))
+        // The lead over the Nifty needs three months, whatever the formula itself asks for.
+        assertEquals("$waiting, or they have fewer than the 64 sessions this scan needs$later", said("beat-nifty"))
+    }
+
+    @Test
     fun anOlderLastBarIsNotAMoveToday() {
         val day = rule("fell-1d")
         val found = results(listOf(day), 2, mapOf("S1" to moves(-9.0), "S2" to moves(0.0, -1.0)))
