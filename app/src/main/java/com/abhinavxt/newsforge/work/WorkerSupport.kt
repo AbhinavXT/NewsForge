@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.work
 
+import com.abhinavxt.newsforge.core.sync.fetchWithin
 import com.abhinavxt.newsforge.core.sync.ringEach
 import com.abhinavxt.newsforge.core.sync.quotePass
 import com.abhinavxt.newsforge.core.sync.QuoteSteps
@@ -514,15 +515,28 @@ internal suspend fun checkIndicatorAlerts(container: AppContainer) {
     val alerts = repo.alerts.value.filter { it.armed }
     if (alerts.isEmpty()) return
     val quotes = container.quoteRepository.quotes().value
-    val (daily, intraday) = alerts.partition { it.frame == com.abhinavxt.newsforge.core.ta.Timeframe.DAY }
     val alerting = com.abhinavxt.newsforge.core.scan.IndicatorAlerts
-    val (oneMinute, longer) = intraday.partition { it.frame.source == com.abhinavxt.newsforge.core.quote.CandleInterval.MINUTE }
-    val fiveMinute = intradayBars(container, (longer + daily.filter { alerting.needsAgreement(it.formula) }).map { it.symbol }.distinct(), com.abhinavxt.newsforge.core.quote.CandleInterval.FIVE_MINUTE)
-    val minute = intradayBars(container, oneMinute.map { it.symbol }.distinct(), com.abhinavxt.newsforge.core.quote.CandleInterval.MINUTE)
-    val bars = daily.map { it.symbol }.distinct().associateWith { symbol ->
-        tolerate(TAG_QUOTES, "bars for $symbol") { container.candleRepository.dailyBars(symbol, 300, upToLastClose = true) }.orEmpty()
+    fun needs(alert: com.abhinavxt.newsforge.core.scan.IndicatorAlert): List<BarNeed> = when {
+        alert.frame != com.abhinavxt.newsforge.core.ta.Timeframe.DAY -> listOf(BarNeed(alert.symbol, alert.frame.source))
+        else -> listOfNotNull(
+            BarNeed(alert.symbol, com.abhinavxt.newsforge.core.quote.CandleInterval.DAY),
+            BarNeed(alert.symbol, com.abhinavxt.newsforge.core.quote.CandleInterval.FIVE_MINUTE).takeIf { alerting.needsAgreement(alert.formula) },
+        )
     }
-    val (next, hits) = alerting.check(alerts, bars, quotes, System.currentTimeMillis(), fiveMinute, minute)
+    val got = fetchWithin(TickBudget.ALERT_BARS_MS, alerts.flatMap(::needs).distinct(), barTriedAt) { need ->
+        if (need.interval == com.abhinavxt.newsforge.core.quote.CandleInterval.DAY) {
+            tolerate(TAG_QUOTES, "bars for ${need.symbol}") { container.candleRepository.dailyBars(need.symbol, 300, upToLastClose = true) }.orEmpty()
+        } else {
+            intradayBars(container, need)
+        }
+    }
+    // One whose bars did not all arrive is left for the next tick, never judged on part of them.
+    val ready = alerts.filter { alert -> needs(alert).all { it in got } }
+    fun bars(interval: com.abhinavxt.newsforge.core.quote.CandleInterval) = got.filterKeys { it.interval == interval }.mapKeys { it.key.symbol }
+    val (next, hits) = alerting.check(
+        ready, bars(com.abhinavxt.newsforge.core.quote.CandleInterval.DAY), quotes, System.currentTimeMillis(),
+        bars(com.abhinavxt.newsforge.core.quote.CandleInterval.FIVE_MINUTE), bars(com.abhinavxt.newsforge.core.quote.CandleInterval.MINUTE),
+    )
     repo.applyCheck(next)
     // Posted before the log, which can be cut off: the store above already says it fired.
     container.notifier.postIndicatorAlerts(hits)
@@ -534,29 +548,34 @@ internal suspend fun checkIndicatorAlerts(container: AppContainer) {
     })
 }
 
+private data class BarNeed(val symbol: String, val interval: com.abhinavxt.newsforge.core.quote.CandleInterval)
+
+private val barTriedAt = java.util.concurrent.ConcurrentHashMap<BarNeed, Long>()
+
 /**
- * All the stored bars of size [interval] for [symbols], topped up once per bar while there are new ones.
+ * The stored intraday bars for [need], topped up once per bar while there are new ones.
  *
  * Asked for [BAR_LAG_MS] into each five-minute bar, when the one before it has settled; the answer is
  * stored before this returns.
  */
-private suspend fun intradayBars(container: AppContainer, symbols: List<String>, interval: com.abhinavxt.newsforge.core.quote.CandleInterval): Map<String, List<com.abhinavxt.newsforge.core.quote.Candle>> {
-    if (symbols.isEmpty()) return emptyMap()
+private suspend fun intradayBars(container: AppContainer, need: BarNeed): List<com.abhinavxt.newsforge.core.quote.Candle> {
     val candles = container.candleRepository
+    val (symbol, interval) = need
     val now = System.currentTimeMillis()
     val slot = if (interval == com.abhinavxt.newsforge.core.quote.CandleInterval.MINUTE) now / MINUTE_MS else (now - BAR_LAG_MS) / RANGE_CHECK_GAP_MS
     val trading = com.abhinavxt.newsforge.core.rank.MarketClock.phase(now) == com.abhinavxt.newsforge.core.rank.MarketPhase.OPEN ||
         now - com.abhinavxt.newsforge.core.rank.MarketClock.lastCloseMillis(now) < AFTER_CLOSE_MS
-    val ask = trading && slot != lastBarSlots.put(interval, slot)
-    return symbols.associateWith { symbol ->
-        tolerate(TAG_QUOTES, "${interval.wireName} bars for $symbol") {
-            suspend fun stored() = candles.series(symbol, interval, candles.keepMillis(interval)).first()
+    return tolerate(TAG_QUOTES, "${interval.wireName} bars for $symbol") {
+        suspend fun stored() = candles.series(symbol, interval, candles.keepMillis(interval)).first()
+        if (trading && slot != barSlots[need]) {
             // Asked for every minute, so once there is a history only the newest few are sent for.
-            if (ask && interval == com.abhinavxt.newsforge.core.quote.CandleInterval.MINUTE && stored().size >= 60) candles.request(symbol, interval, 10)
-            else if (ask) candles.request(symbol, interval)
-            stored()
-        }.orEmpty()
-    }
+            if (interval == com.abhinavxt.newsforge.core.quote.CandleInterval.MINUTE && stored().size >= 60) candles.request(symbol, interval, 10)
+            else candles.request(symbol, interval)
+            // Only once it has answered: a request cut off is made again, not read as done.
+            barSlots[need] = slot
+        }
+        stored()
+    }.orEmpty()
 }
 
 /**
@@ -901,4 +920,4 @@ private const val AFTER_CLOSE_MS = com.abhinavxt.newsforge.core.rank.MarketClock
 @Volatile
 private var lastRangeCheckAt = 0L
 
-private val lastBarSlots = java.util.concurrent.ConcurrentHashMap<com.abhinavxt.newsforge.core.quote.CandleInterval, Long>()
+private val barSlots = java.util.concurrent.ConcurrentHashMap<BarNeed, Long>()

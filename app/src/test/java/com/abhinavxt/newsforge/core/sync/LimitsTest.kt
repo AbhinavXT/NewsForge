@@ -10,7 +10,7 @@ class LimitsTest {
 
     @Test
     fun theLimitsInsideATickFitInIt() = with(TickBudget) {
-        assertTrue(LIVE_QUOTES_MS + ALERT_CONTEXT_MS + BOARD_MS + FOLLOWED_BARS_MS < TICK_MS)
+        assertTrue(LIVE_QUOTES_MS + ALERT_CONTEXT_MS + ALERT_BARS_MS + BOARD_MS + FOLLOWED_BARS_MS < TICK_MS)
     }
 
     @Test
@@ -18,6 +18,15 @@ class LimitsTest {
         val rung = ArrayList<String>()
         ringEach(listOf("a", "b", "c"), describeMillis = 20, describe = { if (it == "b") awaitCancellation() else "$it+" }) { rung += it }
         assertEquals(listOf("a+", "b", "c"), rung)
+    }
+
+    @Test
+    fun aHungBarSourceLeavesItsStockOutAndGoesLastNextTime() = runBlocking {
+        val triedAt = HashMap<String, Long>()
+        var now = 0L
+        suspend fun pass() = fetchWithin(20, listOf("a", "hung", "b"), triedAt, { ++now }) { if (it == "hung") awaitCancellation() else it }
+        assertEquals(setOf("a"), pass().keys)
+        assertEquals(setOf("b", "a"), pass().keys)
     }
 
     @Test

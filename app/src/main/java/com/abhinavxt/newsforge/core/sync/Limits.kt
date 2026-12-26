@@ -12,6 +12,8 @@ object TickBudget {
     const val TICK_MS = 5L * 60 * 1000
     const val LIVE_QUOTES_MS = 60_000L
     const val ALERT_CONTEXT_MS = 10_000L
+    /** Shared by every bar an indicator alert needs. */
+    const val ALERT_BARS_MS = 60_000L
     const val BOARD_MS = 90_000L
     const val FOLLOWED_BARS_MS = 30_000L
 
@@ -51,4 +53,27 @@ suspend fun <T> ringEach(
     val ready = hits.toMutableList()
     withTimeoutOrNull(describeMillis) { for (i in hits.indices) ready[i] = describe(hits[i]) }
     for (hit in ready) withContext(NonCancellable) { ring(hit) }
+}
+
+/**
+ * Fetches for [keys] until the time runs out, least recently tried first so one that hangs does
+ * not stay ahead of the rest.
+ *
+ * @return only those that finished.
+ */
+suspend fun <K : Any, V> fetchWithin(
+    limitMillis: Long,
+    keys: List<K>,
+    triedAt: MutableMap<K, Long>,
+    clock: () -> Long = System::currentTimeMillis,
+    fetch: suspend (K) -> V,
+): Map<K, V> {
+    val done = LinkedHashMap<K, V>()
+    withTimeoutOrNull(limitMillis) {
+        for (key in keys.sortedBy { triedAt[it] ?: 0L }) {
+            triedAt[key] = clock()
+            done[key] = fetch(key)
+        }
+    }
+    return done
 }
