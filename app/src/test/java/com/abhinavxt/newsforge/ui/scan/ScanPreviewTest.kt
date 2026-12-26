@@ -102,6 +102,7 @@ class ScanPreviewTest {
         for (formula in listOf("rs > 50", "beta(100) > 0")) {
             val none = preview.counted(formula)
             assertTrue("$formula: $none", none is PreviewCount.NotAvailable)
+            assertTrue(none.line, "can be counted after the page has loaded" in none.line)
         }
         val delivery = preview.counted("delivery > 40")
         assertEquals(delivery.line, 1, (delivery as PreviewCount.Counted).matches)

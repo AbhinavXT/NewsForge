@@ -746,13 +746,20 @@ fun NewsForgeRoot(
                             ),
                         )
                         val scans by scansViewModel.uiState.collectAsStateWithLifecycle()
+                        val preview by scansViewModel.previewCount.collectAsStateWithLifecycle()
                         com.abhinavxt.newsforge.ui.scan.ScansScreen(
                             state = scans,
                             onSelectRule = scansViewModel::select,
                             onExplain = scansViewModel::explain,
                             onSetUniverse = scansViewModel::setUniverse,
                             onAddPipe = scansViewModel::addPipe,
+                            onUpdatePipe = scansViewModel::updatePipe,
+                            onRenamePipe = scansViewModel::renamePipe,
+                            onDuplicatePipe = scansViewModel::duplicatePipe,
                             onRemovePipe = scansViewModel::removePipe,
+                            onRestorePipe = scansViewModel::restorePipe,
+                            previewCount = preview,
+                            onPreview = scansViewModel::preview,
                             onLoadOptions = scansViewModel::loadOptions,
                             onSetMorningDigest = scansViewModel::setMorningDigest,
                             onSetCloseDigest = scansViewModel::setCloseDigest,

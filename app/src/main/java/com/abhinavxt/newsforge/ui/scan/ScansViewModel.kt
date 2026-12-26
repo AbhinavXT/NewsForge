@@ -314,6 +314,12 @@ class ScansViewModel(
         if (selected.value == id) selected.value = ScanRule.PRESETS.first().id
     }
 
+    /** Puts a deleted scan back at [position] among the saved ones, and selects it. */
+    fun restorePipe(rule: ScanRule, position: Int) {
+        preferences.restoreCustom(rule, position)
+        selected.value = rule.id
+    }
+
     fun loadOptions(symbol: String = optionsSymbol.value) {
         if (optionsLoading.value && symbol == optionsSymbol.value) return
         optionsSymbol.value = symbol

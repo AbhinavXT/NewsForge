@@ -95,6 +95,11 @@ class ScanDraft private constructor(
         change(id) { if (it is Group) null else Test(id, node) }
     }
 
+    /** The row [id] as the builder shows it, value first; a row typed number-first stays so while its number does. */
+    fun rewrite(id: Long, shown: Formula.Condition): Edit = test(id) { row ->
+        if (row.flipped && constant(shown.right)) Formula.Condition(shown.right, mirror(shown.op), shown.left) else shown
+    }
+
     /** Removes a row, a row of a group, or a whole group. */
     fun remove(id: Long): Edit {
         if (find(id) == null) return Edit.Refused(GONE)
@@ -253,6 +258,18 @@ class ScanDraft private constructor(
 
         fun of(text: String): ScanDraft = open(text, 1)
 
+        /** Why the parser will not take [condition], or null. */
+        fun problem(condition: Formula.Condition): String? = (checked(condition) as? Checked.No)?.reason
+
+        /** The value written as [text], or null. */
+        fun operand(text: String): Formula.Operand? = (Formula.parse("$text > 0") as? Formula.Parsed.Ok)?.query?.conditions?.singleOrNull()?.left
+
+        /** Why [o] cannot be used, or null. */
+        fun problem(o: Formula.Operand): String? = when (val result = Formula.parse("${Formula.format(o)} > 0")) {
+            is Formula.Parsed.Error -> result.message.removePrefix("Condition 1: ")
+            is Formula.Parsed.Ok -> "This value cannot be used".takeIf { result.query.conditions.singleOrNull()?.left != o }
+        }
+
         fun restore(saved: String): ScanDraft {
             val lines = saved.split("\n")
             val head = lines.first().split(" ", limit = 6)
@@ -344,7 +361,7 @@ class ScanDraft private constructor(
             Formula.Op.CROSS_BELOW -> Formula.Op.CROSS_ABOVE
         }
 
-        private fun scaled(o: Formula.Operand, factor: Double): Formula.Operand = when (o) {
+        internal fun scaled(o: Formula.Operand, factor: Double): Formula.Operand = when (o) {
             is Formula.Operand.Of -> o.copy(factor = factor)
             is Formula.Operand.Known -> o.copy(factor = factor)
             is Formula.Operand.Line -> o.copy(factor = factor)

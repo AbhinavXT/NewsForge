@@ -64,6 +64,12 @@ class ScanPreferences(private val prefs: SharedPreferences) {
 
     fun removeCustom(id: String) = update { it.copy(custom = it.custom.filterNot { r -> r.id == id }) }
 
+    /** Puts a deleted scan back at [position]; nothing when its id is there again. */
+    fun restoreCustom(rule: ScanRule, position: Int) = update { s ->
+        if (s.custom.any { it.id == rule.id }) s
+        else s.copy(custom = s.custom.toMutableList().apply { add(position.coerceIn(0, size), rule) })
+    }
+
     /**
      * Puts [rule] where the saved scan with its id is.
      *

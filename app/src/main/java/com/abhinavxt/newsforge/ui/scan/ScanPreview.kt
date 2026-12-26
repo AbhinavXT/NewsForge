@@ -3,6 +3,7 @@
 package com.abhinavxt.newsforge.ui.scan
 
 import com.abhinavxt.newsforge.core.quote.Candle
+import com.abhinavxt.newsforge.core.scan.Formula
 import com.abhinavxt.newsforge.core.scan.LeftOut
 import com.abhinavxt.newsforge.core.scan.ScanResults
 import com.abhinavxt.newsforge.core.scan.ScanRule
@@ -94,6 +95,9 @@ class ScanPreview(
         // An "or" can pass a stock that could not be judged on every part.
         val checked = maxOf(results.judged(listOf(whole)), matches)
         val missing = missing(whole, results, checked)
+        if (checked == 0 && needsNifty(whole) && results.fresh.values.none { it.strength } && results.data?.nifty.isNullOrEmpty()) {
+            return PreviewCount.NotAvailable(NO_NIFTY)
+        }
         return if (checked == 0) PreviewCount.NotAvailable(missing) else PreviewCount.Counted(matches, checked, results.universe, missing)
     }
 
@@ -119,7 +123,12 @@ class ScanPreview(
         return notes.joinToString(" ").ifEmpty { null }
     }
 
+    private fun needsNifty(rule: ScanRule) = rule.formula != null &&
+        (rule.formula.facts.any { it in ScanResults.STRENGTH_FACTS } || rule.formula.uses(Formula.Series.BETA))
+
     private companion object {
+        const val NO_NIFTY = "It compares with the Nifty, whose prices are not on this phone yet. It can be counted after the page has loaded."
+
         /** How long the rule must stay as it is before it is counted. */
         const val QUIET_MS = 400L
     }

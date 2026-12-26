@@ -37,6 +37,15 @@ class SavedScanTest {
         assertTrue(preferences.isCurrent(saved[1]))
     }
 
+    @Test fun `an undone delete returns to its place once`() {
+        val preferences = three()
+        val second = preferences.current().custom[1]
+        preferences.removeCustom(second.id)
+        preferences.restoreCustom(second, 1)
+        preferences.restoreCustom(second, 1)
+        assertEquals(listOf("1", "2", "3"), preferences().current().custom.map { it.name })
+    }
+
     @Test fun `rename and duplicate`() {
         val preferences = three()
         preferences.renameCustom("custom:2", "  Dips ")

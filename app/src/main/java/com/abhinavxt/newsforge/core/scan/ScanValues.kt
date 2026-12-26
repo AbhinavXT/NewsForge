@@ -99,6 +99,40 @@ object ScanValues {
 
     fun of(word: String): ScanValue? = all.firstOrNull { it.word == word }
 
+    /**
+     * The pick that stands for [o], its "times" aside, so that editing opens on it. Null when the picker
+     * cannot show it: maths, a count of days, a number, or a word that can only be typed.
+     */
+    fun choice(o: Operand): ValueChoice? {
+        val plain = ScanDraft.Side(o).value
+        val choice = when (plain) {
+            is Operand.Of -> {
+                val step = when (plain.frame) {
+                    Timeframe.WEEK -> ValueStep.WEEK
+                    Timeframe.MONTH -> ValueStep.MONTH
+                    else -> ValueStep.DAY
+                }
+                val function = if (plain.back > 0) LineFunction.AGO else LineFunction.VALUE
+                pick(plain.series.word, function, step, plain.back.takeIf { it > 0 }, plain.period)
+            }
+            is Operand.Average -> pick(plain.value.series.word, LineFunction.AVERAGE, ValueStep.DAY, plain.bars, plain.value.period)
+            is Operand.Known -> pick(plain.fact.word, LineFunction.VALUE, null, null, null)
+            is Operand.Line -> {
+                val step = if (plain.quarterly) ValueStep.QUARTER else ValueStep.YEAR
+                pick(plain.line.word, plain.function, step, plain.n.takeIf { plain.function != LineFunction.VALUE }, null)
+            }
+            else -> null
+        }
+        return choice?.takeIf { it.operand == plain }
+    }
+
+    /** A null [step] is the plain figure, whatever it steps in. */
+    private fun pick(word: String, function: LineFunction, step: ValueStep?, count: Int?, period: Int?): ValueChoice? {
+        val value = of(word) ?: return null
+        val variant = value.variants.firstOrNull { it.function == function && (if (step == null) it.step != ValueStep.QUARTER else it.step == step) }
+        return variant?.let { ValueChoice(value, it, count, period) }
+    }
+
     private fun value(word: String): ScanValue {
         val series = Series.entries.firstOrNull { it.word == word }
         val fact = Fact.of(word)
