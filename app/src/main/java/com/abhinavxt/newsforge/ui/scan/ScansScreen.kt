@@ -193,10 +193,15 @@ fun ScansScreen(
             }
             item(key = "screens") {
                 Column {
-                    Text("Ready-made screens on the business", style = MaterialTheme.typography.labelMedium, color = Chalk500, modifier = Modifier.padding(start = ScreenGutter + 2.dp, top = 6.dp))
-                    ChipStrip {
-                        for (rule in ScanRule.SCREENS) {
-                            NfChip(rule.name, selected = rule.id == state.selectedId, onClick = { onSelectRule(rule.id) }, count = results.hits[rule.id]?.size)
+                    for ((title, screens) in listOf(
+                        "Ready-made screens on the business" to ScanRule.SCREENS - ScanRule.RECORD_SCREENS.toSet(),
+                        "Screens on years and quarters of accounts" to ScanRule.RECORD_SCREENS,
+                    )) {
+                        Text(title, style = MaterialTheme.typography.labelMedium, color = Chalk500, modifier = Modifier.padding(start = ScreenGutter + 2.dp, top = 6.dp))
+                        ChipStrip {
+                            for (rule in screens) {
+                                NfChip(rule.name, selected = rule.id == state.selectedId, onClick = { onSelectRule(rule.id) }, count = results.hits[rule.id]?.size)
+                            }
                         }
                     }
                 }
