@@ -78,10 +78,14 @@ data class ScanResults(
     fun unchecked(rule: ScanRule): String {
         val out = leftOut(listOf(rule))
         missingNote(listOf(rule))?.let { return listOfNotNull(LeftOut.note(out), it).joinToString(" ") }
-        val rest = "The rest are not known: their " + when {
-            rule.needsAccounts -> "accounts or prices have not arrived yet."
-            rule.minBars > 1 -> "latest prices are not loaded yet, or they have fewer than ${rule.minBars} sessions of history."
-            else -> "latest prices are not loaded yet."
+        val strength = rule.formula?.facts.orEmpty().any { it in STRENGTH_FACTS }
+        val need = if (strength) maxOf(rule.minBars, STRENGTH_BARS + 1) else rule.minBars
+        val rest = "The rest could not be checked: " + if (rule.needsAccounts) {
+            "their accounts or price history have not loaded yet. Check again later."
+        } else {
+            "their latest price history has not loaded yet" +
+                (if (need > 1) ", or they have fewer than the $need sessions this scan needs" else "") +
+                ". History loads in the background, so check again later."
         }
         return listOfNotNull(LeftOut.note(out), rest.takeIf { judged(listOf(rule)) + out.size < universe }).joinToString(" ")
     }

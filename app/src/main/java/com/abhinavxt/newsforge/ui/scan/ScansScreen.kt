@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -39,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -254,7 +254,7 @@ fun ScansScreen(
                         }
                         if (rule.custom) {
                             Text(
-                                "Delete this pipe",
+                                "Delete this scan",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = QuoteDown,
                                 modifier = Modifier
@@ -449,30 +449,41 @@ private fun MarketCard(
 
 @Composable
 private fun MoverRow(mover: Mover, relative: Double? = null, onClick: () -> Unit) {
-    Row(
+    NameAndPrice(
         Modifier
-            .fillMaxWidth()
             .heightIn(min = 44.dp)
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        name = { Text(mover.symbol, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold) },
     ) {
-        Text(
-            mover.symbol,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.weight(1f),
-        )
-        Text("%,.2f".format(Locale.US, mover.last), style = NumStyle, modifier = Modifier.padding(end = 10.dp))
+        Text("%,.2f".format(Locale.US, mover.last), style = NumStyle, modifier = Modifier.padding(end = 4.dp))
         relative?.let {
             Text(
                 "%+.1f pts".format(Locale.US, it),
                 style = NumStyle,
                 color = if (it >= 0) QuoteUp else QuoteDown,
-                modifier = Modifier.padding(end = 10.dp),
+                modifier = Modifier.padding(end = 4.dp),
             )
         }
         Delta(mover.changePercent)
+    }
+}
+
+/** A stock's name on the left and its figures on the right; where large text leaves no room, the figures go below. */
+@Composable
+private fun NameAndPrice(
+    modifier: Modifier = Modifier,
+    name: @Composable () -> Unit,
+    figures: @Composable () -> Unit,
+) {
+    FlowRow(
+        modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.Center,
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        FlowRow(Modifier.padding(end = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) { name() }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) { figures() }
     }
 }
 
@@ -483,16 +494,18 @@ private fun NewsMoverRow(mover: NewsMover, nowMillis: Long, onClick: () -> Unit)
         onClick = onClick,
         contentPadding = PaddingValues(12.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(mover.symbol, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            Pill("Vol ${"%.1f".format(Locale.US, mover.relativeVolume)}×", CatPolicy, monospace = true)
-            val (label, color) = when (mover.tone) {
-                Tone.POSITIVE -> "▲ Positive" to QuoteUp
-                Tone.NEGATIVE -> "▼ Negative" to QuoteDown
-                Tone.NEUTRAL -> "Neutral" to Chalk500
-            }
-            Pill(label, color)
-            Box(Modifier.weight(1f))
+        NameAndPrice(
+            name = {
+                Text(mover.symbol, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Pill("Vol ${"%.1f".format(Locale.US, mover.relativeVolume)}×", CatPolicy, monospace = true)
+                val (label, color) = when (mover.tone) {
+                    Tone.POSITIVE -> "▲ Positive" to QuoteUp
+                    Tone.NEGATIVE -> "▼ Negative" to QuoteDown
+                    Tone.NEUTRAL -> "Neutral" to Chalk500
+                }
+                Pill(label, color)
+            },
+        ) {
             mover.changePercent?.let { Delta(it) }
         }
         Text(
@@ -556,31 +569,38 @@ private fun BacktestCard(backtest: Backtest?) {
             return@NfCard
         }
         Text(
-            "${backtest.signals} signals across ${backtest.symbols} names. " +
+            "${backtest.signals} ${if (backtest.signals == 1) "signal" else "signals"} across " +
+                "${backtest.symbols} ${if (backtest.symbols == 1) "stock" else "stocks"}. " +
                 "\"Right\" means it moved the scan's way (${arrow(backtest.rule.side)}).",
             style = MaterialTheme.typography.bodySmall,
             color = Chalk500,
             modifier = Modifier.padding(top = 6.dp, bottom = 6.dp),
         )
+        val large = LocalDensity.current.fontScale > 1.15f
         for (stat in backtest.stats) {
-            Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            FlowRow(
+                Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (large) 12.dp else 0.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                fun column(weight: Float) = if (large) Modifier else Modifier.weight(weight)
                 Text(
                     "${stat.horizon} d".padStart(4),
                     style = NumStyle,
                     color = Chalk500,
-                    modifier = Modifier.weight(0.8f),
+                    modifier = column(0.8f),
                 )
-                Delta(stat.averagePercent, modifier = Modifier.weight(1f))
+                Delta(stat.averagePercent, modifier = column(1f))
                 Text(
                     "med ${"%+.1f".format(Locale.US, stat.medianPercent)}%",
                     style = NumStyle,
                     color = Chalk500,
-                    modifier = Modifier.weight(1.2f),
+                    modifier = column(1.2f),
                 )
                 Text(
                     "${(stat.hitRate * 100).toInt()}% right",
                     style = NumStyle,
-                    modifier = Modifier.weight(1.2f),
+                    modifier = column(1.2f),
                 )
             }
         }
@@ -600,18 +620,20 @@ private fun HitRow(hit: ScanHit, session: Long?, followed: Boolean, headline: St
         onClick = onClick,
         contentPadding = PaddingValues(12.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                hit.symbol,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = if (followed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-            )
-            if (!hit.rule.onlyToday) Pill(
-                if (hit.fresh) "New ${ScanResults.date(hit.barMillis)}" else "Day ${hit.streak}" + if (hit.streak >= 99) "+" else "",
-                if (hit.fresh) MaterialTheme.colorScheme.primary else Chalk500,
-            )
-            Box(Modifier.weight(1f))
+        NameAndPrice(
+            name = {
+                Text(
+                    hit.symbol,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (followed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                )
+                if (!hit.rule.onlyToday) Pill(
+                    if (hit.fresh) "New ${ScanResults.date(hit.barMillis)}" else "Day ${hit.streak}" + if (hit.streak >= 99) "+" else "",
+                    if (hit.fresh) MaterialTheme.colorScheme.primary else Chalk500,
+                )
+            },
+        ) {
             Text("%,.2f".format(Locale.US, hit.close), style = NumStyle)
             hit.changePercent?.let { Delta(it) }
         }
@@ -743,8 +765,9 @@ private fun PipeBuilder(start: ScanRule?, onDismiss: () -> Unit, onSave: (String
                                 is Formula.Parsed.Ok -> Text(
                                     "Reads as: ${Formula.format(parsed.query)}" + when {
                                         parsed.query.todayOnly -> ". Company figures, delivery, beta and cagr are today's, so there is no track record for it."
-                                        parsed.query.facts.isNotEmpty() -> ". Company facts are today's, so there is no track record for it."
-                                        else -> ""
+                                        parsed.query.facts.isEmpty() -> ""
+                                        parsed.query.facts.all { it in ScanResults.STRENGTH_FACTS } -> ". There is no track record for comparisons with the Nifty."
+                                        else -> ". Company facts are today's, so there is no track record for it."
                                     },
                                 )
                                 null -> Text("Join conditions with “and”, “or”, “not”")
