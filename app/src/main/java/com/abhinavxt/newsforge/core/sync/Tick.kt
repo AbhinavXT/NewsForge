@@ -15,6 +15,9 @@ class TickSteps<R>(
     val warmUp: suspend () -> Unit,
 )
 
+/** One warm-up at a time, since it runs outside the tick's lock. */
+private val warming = Mutex()
+
 data class TickLimits(val tickMillis: Long, val boardMillis: Long, val warmUpMillis: Long)
 
 /**
@@ -35,6 +38,12 @@ suspend fun <R> Mutex.tick(limits: TickLimits, steps: TickSteps<R>): R? {
         withTimeoutOrNull(limits.boardMillis) { steps.board() }
         steps.setUps()
     }
-    withTimeoutOrNull(limits.warmUpMillis) { steps.warmUp() }
+    if (warming.tryLock()) {
+        try {
+            withTimeoutOrNull(limits.warmUpMillis) { steps.warmUp() }
+        } finally {
+            warming.unlock()
+        }
+    }
     return report
 }
