@@ -19,7 +19,9 @@ import java.io.File
 import java.nio.file.Files
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Collections
+import java.util.Locale
 
 class DeliveryRepositoryTest {
 
@@ -111,6 +113,29 @@ class DeliveryRepositoryTest {
         val files = repository.sessions()
         assertEquals(setOf(holiday), files.closed)
         assertEquals(22, files.days.size)
+    }
+
+    /** As NSE does: a day without a session gets the file of the session before it. */
+    private fun dated(day: LocalDate) =
+        "SYMBOL, SERIES, DATE1, PREV_CLOSE, CLOSE_PRICE, DELIV_QTY, DELIV_PER\nX, EQ, ${DateTimeFormatter.ofPattern("dd-MMM-yyyy", Locale.ENGLISH).format(day)}, 99, 100, 10, 40\n"
+
+    @Test fun `another day's file is not taken for the day asked, whether a holiday or not out yet`() = runBlocking {
+        val before = LocalDate.of(2026, 1, 8)
+        answer = { DayFile.of(dated(if (it == holiday) it.minusDays(1) else if (it == today) before else it), it) }
+        val files = repository().sessions()
+        assertEquals(setOf(holiday), files.closed)
+        assertFalse(today in files.days)
+        assertEquals(before, files.days.keys.max())
+        assertEquals(21, files.days.size)
+    }
+
+    @Test fun `a wrong day's file already on the phone is asked for again`() = runBlocking {
+        val file = File(folder.root, "delivery").apply { mkdirs() }.resolve("$today.csv").apply { writeText(dated(today.minusDays(1))) }
+        answer = { DayFile.of(dated(it), it) }
+        val files = repository().sessions()
+        assertTrue(today in asked)
+        assertEquals(22, files.days.size)
+        assertEquals(dated(today), file.readText())
     }
 
     @Test fun `callers share one load, and one giving up does not stop it`(): Unit = runBlocking {
