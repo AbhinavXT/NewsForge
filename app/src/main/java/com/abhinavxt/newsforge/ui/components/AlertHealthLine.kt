@@ -33,6 +33,8 @@ import com.abhinavxt.newsforge.work.MarketWatchWorker
 fun AlertHealthLine(
     modifier: Modifier = Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp),
     onTurnOn: (() -> Unit)? = null,
+    /** As [AlertHealth.of] has it. */
+    live: Boolean = true,
 ) {
     val context = LocalContext.current
     val app = (context.applicationContext as NewsForgeApp).container
@@ -40,7 +42,7 @@ fun AlertHealthLine(
     var taps by remember { mutableIntStateOf(0) }
     val watchOn by app.watchPreferences.enabledState.collectAsStateWithLifecycle()
     val alertsOn by app.alertPreferences.enabledState.collectAsStateWithLifecycle()
-    LifecycleResumeEffect(alertsOn, watchOn, taps) {
+    LifecycleResumeEffect(alertsOn, watchOn, taps, live) {
         health = AlertHealth.of(
             canPost = app.notifier.hasPermission(),
             alertsOn = alertsOn,
@@ -48,6 +50,7 @@ fun AlertHealthLine(
             refused = app.watchPreferences.lastRefusedAt > 0L,
             batteryExempt = BackgroundStart.isExempt(context),
             sessionActive = MarketSchedule.isSessionActive(System.currentTimeMillis()),
+            live = live,
         )
         onPauseOrDispose { }
     }

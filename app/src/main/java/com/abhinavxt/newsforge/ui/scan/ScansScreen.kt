@@ -48,7 +48,7 @@ import com.abhinavxt.newsforge.core.scan.GroupNames
 import com.abhinavxt.newsforge.core.scan.ScanEdit
 import com.abhinavxt.newsforge.core.scan.scanAlertNote
 import com.abhinavxt.newsforge.core.scan.AlertUse
-import com.abhinavxt.newsforge.core.scan.NO_LIVE_ALERTS
+import com.abhinavxt.newsforge.core.scan.noteAtSwitch
 import com.abhinavxt.newsforge.data.ScanPreferences
 import com.abhinavxt.newsforge.ui.components.UndoHost
 import com.abhinavxt.newsforge.ui.components.rememberUndo
@@ -257,13 +257,7 @@ fun ScansScreen(
                         if (state.loading.affects(rule)) {
                             Text("Still loading, so these numbers can change.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                         }
-                        // A ready-made scan is in the summaries only when picked for them, so only what never changes is said of it.
-                        val heard = when {
-                            rule.unreadable != null -> null
-                            rule.custom -> scanAlertNote(rule, alertUse.copy(entry = alerting(rule.id)))
-                            else -> NO_LIVE_ALERTS.takeIf { rule.neverRings }
-                        }
-                        heard?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Chalk500) }
+                        noteAtSwitch(rule, alertUse.copy(entry = alerting(rule.id)))?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Chalk500) }
                         ScanAlertSwitch(rule, state.settings, state.list, state.alert, onSetAlert, onRemoveAlert, onLoadRest)
                         FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (rule.custom) {

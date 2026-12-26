@@ -30,6 +30,7 @@ import com.abhinavxt.newsforge.core.notify.NotificationPolicy
 import com.abhinavxt.newsforge.core.quote.PriceAlerts
 import com.abhinavxt.newsforge.di.AppContainer
 import com.abhinavxt.newsforge.core.rank.MarketClock
+import com.abhinavxt.newsforge.core.scan.ScanAlerts
 import com.abhinavxt.newsforge.core.rank.MarketPhase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
@@ -154,11 +155,11 @@ internal suspend fun Mutex.withAlerts(preferences: com.abhinavxt.newsforge.data.
     if (preferences.current().activeAlerts().isNotEmpty()) withLock { block() }
 }
 
-/** The company pages the followed stocks' company alerts read, once the day has closed. */
+/** The company pages the followed stocks' company alerts read. */
 internal suspend fun loadScanAlertPages(container: AppContainer) {
-    if (!MarketClock.isClosedAndSettled(System.currentTimeMillis())) return
     loadAlertPages(
         container.scanPreferences,
+        container.scanAlertStore,
         { container.repository.watchlistSymbols().keys },
         { _, symbols -> container.factsRepository.refreshPages(symbols) },
     )
@@ -321,22 +322,25 @@ internal fun filesWanted(
 /**
  * Company pages of the followed stocks for the company scans with an alert: asked for once a day, one at a
  * time at the usual pace, for at most [ALERT_PAGES_MS]. That is some 40 of them; the others have their turn
- * the next day, and a page counts for a week.
+ * the next day, and a page counts for a week. After the close of a session, or on any day and at any hour while
+ * one of these alerts has no check of the last finished session, as when it was turned on at a weekend.
  */
 internal suspend fun loadAlertPages(
     preferences: com.abhinavxt.newsforge.data.ScanPreferences,
+    store: com.abhinavxt.newsforge.data.ScanAlertStore,
     followed: suspend () -> Set<String>,
     fill: suspend (List<com.abhinavxt.newsforge.core.scan.ScanRule>, Set<String>) -> Unit,
     now: Long = System.currentTimeMillis(),
 ) {
-    val rules = preferences.current().activeAlerts()
-        .filter { (rule, alert) -> alert.list == ScanUniverse.FOLLOWED && rule.needsAccounts }.map { it.first }
+    val alerts = preferences.current().activeAlerts().filter { (rule, alert) -> alert.list == ScanUniverse.FOLLOWED && rule.needsAccounts }
     val today = com.abhinavxt.newsforge.core.scan.ScanDigest.dayOf(now)
-    if (rules.isEmpty() || preferences.lastAlertPagesDay == today) return
+    if (alerts.isEmpty() || preferences.lastAlertPagesDay == today) return
+    val session = MarketClock.lastFinal(now).first
+    if (!MarketClock.isClosedAndSettled(now) && alerts.all { (rule, alert) -> store.read(alert).let { !ScanAlerts.needsBaseline(it, rule) && it!!.session >= session } }) return
     val symbols = followed()
     if (symbols.isEmpty()) return
     preferences.lastAlertPagesDay = today
-    withTimeoutOrNull(ALERT_PAGES_MS) { fill(rules, symbols) }
+    withTimeoutOrNull(ALERT_PAGES_MS) { fill(alerts.map { it.first }, symbols) }
 }
 
 private const val ALERT_PAGES_MS = 90_000L

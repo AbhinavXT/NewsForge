@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.abhinavxt.newsforge.NewsForgeApp
 import com.abhinavxt.newsforge.core.notify.NotificationPolicy
+import com.abhinavxt.newsforge.core.scan.AlertTiming
 import com.abhinavxt.newsforge.core.scan.ScanAlerts
 import com.abhinavxt.newsforge.core.scan.ScanRule
 import com.abhinavxt.newsforge.data.ScanAlert
@@ -90,13 +91,13 @@ internal fun ScanAlertSwitch(
         Text(ScanAlerts.timingNote(rule, alert.list.alertList) + quietly, style = MaterialTheme.typography.bodySmall, color = Chalk500)
         status?.lines?.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = Chalk500) }
         status?.restMegabytes?.let { TextButton(onClick = onLoadRest) { Text("Load the rest (about $it MB)") } }
-        InTheWay()
+        InTheWay(live = ScanAlerts.timing(rule, alert.list.alertList) == AlertTiming.LIVE)
     }
 }
 
 /** What would keep a scan alert from arriving, with the way out. Read again on coming back to the page. */
 @Composable
-private fun InTheWay() {
+private fun InTheWay(live: Boolean) {
     val context = LocalContext.current
     val app = (context.applicationContext as NewsForgeApp).container
     var blocked by remember { mutableStateOf(false) }
@@ -107,7 +108,7 @@ private fun InTheWay() {
         quiet = alerts.quietUntil.toString().takeIf { NotificationPolicy.isQuiet(System.currentTimeMillis(), alerts) }
         onPauseOrDispose { }
     }
-    AlertHealthLine(Modifier.padding(vertical = 4.dp))
+    AlertHealthLine(Modifier.padding(vertical = 4.dp), live = live)
     if (blocked) {
         Text("Scan alerts are blocked in the phone's settings.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
         TextButton(onClick = {

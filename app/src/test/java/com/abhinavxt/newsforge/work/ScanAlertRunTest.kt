@@ -838,6 +838,34 @@ class ScanAlertRunTest {
         assertEquals(listOf("A", "A", "A"), told.map { it.second })
     }
 
+    @Test fun `a company alert turned on at a weekend has its baseline then and first rings on Monday`() {
+        filesCome = false
+        company()
+        val pages = ArrayList<Int>()
+        fun sync(d: Int, hour: Int) {
+            at(d, hour)
+            runBlocking { loadAlertPages(preferences(), store, { followed }, { _, all -> pages += d; all.forEach { page(it, now) } }, now) }
+            run(d, hour)
+        }
+        for (d in 10..13) file(march(d))
+        turnOn(ScanUniverse.FOLLOWED, rule(formula = "pe > 0 and close > 105"))
+        // Saturday morning, and again: once a day.
+        sync(14, 10)
+        assertEquals(march(13), store.read(dated)!!.session)
+        assertEquals(setOf("A"), store.read(dated)!!.out.keys)
+        sync(14, 18)
+        // The last session has its check, so neither Sunday nor Monday's session loads any.
+        sync(15, 11)
+        sync(16, 11)
+        assertEquals(listOf(14), pages)
+        assertTrue("$told", told.isEmpty())
+        closes["A" to march(16)] = 110.0
+        file(march(16))
+        sync(16, 19)
+        assertEquals("A", told.single().second)
+        assertEquals(listOf(14, 16), pages)
+    }
+
     @Test fun `of more than forty followed stocks the oldest pages come first, and all have their turn in the week`() {
         val research = company()
         val all = (1..100).map { "S$it" }.toSet()

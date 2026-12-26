@@ -5,17 +5,21 @@ import com.abhinavxt.newsforge.core.scan.Formula
 import com.abhinavxt.newsforge.core.scan.PriceLoad
 import com.abhinavxt.newsforge.core.scan.ScanRule
 import com.abhinavxt.newsforge.data.FakePreferences
+import com.abhinavxt.newsforge.data.ScanAlertStore
 import com.abhinavxt.newsforge.data.ScanPreferences
 import com.abhinavxt.newsforge.data.ScanUniverse
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.time.LocalDate
 
 class ScanAlertLoadTest {
 
+    @get:Rule val folder = TemporaryFolder()
     private val preferences = ScanPreferences(FakePreferences())
     private val preset = ScanRule.PRESETS.first().id
     private fun wanted(zerodha: Boolean = false, unmetered: Boolean = true) = filesWanted(preferences.current(), zerodha, unmetered)
@@ -40,7 +44,7 @@ class ScanAlertLoadTest {
         val asked = ArrayList<Set<String>>()
         fun run(day: Int) = runBlocking {
             val now = LocalDate.of(2026, 3, day).atTime(17, 0).atZone(MarketClock.ZONE).toInstant().toEpochMilli()
-            loadAlertPages(preferences, { setOf("BEL") }, { _, symbols -> asked += symbols }, now)
+            loadAlertPages(preferences, ScanAlertStore(folder.root), { setOf("BEL") }, { _, symbols -> asked += symbols }, now)
         }
         preferences.setAlert(preset, ScanUniverse.FOLLOWED)
         run(10)

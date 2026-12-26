@@ -252,6 +252,15 @@ class ScanEditTest {
     }
 
     @Test
+    fun withItsOwnAlertOnOnlyThatAlertsLineStandsAtTheSwitch() {
+        val scans = listOf(saved("rsi(14) < 30"), saved("resultsin <= 7"), saved("roe > 20").copy(custom = false))
+        for (rule in scans) {
+            assertNotNull(rule.name, noteAtSwitch(rule, use))
+            assertNull(rule.name, noteAtSwitch(rule, use.copy(entry = true)))
+        }
+    }
+
+    @Test
     fun withAllNseStocksTheSummariesCoverThemAndLiveAlertsDoNot() {
         val note = scanAlertNote(saved("rsi(14) < 30"), use.copy(index = null, wholeMarket = true))
         assertTrue(note, "08:30 and 17:00 summaries cover all NSE stocks." in note)

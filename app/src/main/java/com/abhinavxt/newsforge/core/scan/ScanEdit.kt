@@ -132,6 +132,14 @@ fun scanAlertNote(rule: ScanRule, use: AlertUse, where: Boolean = true): String 
     return said.joinToString(" ")
 }
 
+/** What stands above the scan's own alert switch; with that on, nothing, as the switch says when it is checked. */
+fun noteAtSwitch(rule: ScanRule, use: AlertUse): String? = when {
+    use.entry || rule.unreadable != null -> null
+    rule.custom -> scanAlertNote(rule, use)
+    // A ready-made scan is in the summaries only when picked for them, so only what never changes is said of it.
+    else -> NO_LIVE_ALERTS.takeIf { rule.neverRings }
+}
+
 /** What is still being fetched while results are on screen. */
 data class Loading(val prices: Boolean = false, val accounts: Boolean = false) {
     /** Whether what [rule] is judged on is among it. */
