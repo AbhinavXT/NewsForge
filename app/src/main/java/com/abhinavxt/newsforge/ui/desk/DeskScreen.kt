@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.imePadding
@@ -67,6 +68,7 @@ import com.abhinavxt.newsforge.core.desk.DeskCommand
 import com.abhinavxt.newsforge.core.desk.DeskCommands
 import com.abhinavxt.newsforge.core.desk.DeskLine
 import com.abhinavxt.newsforge.core.desk.DeskMessage
+import com.abhinavxt.newsforge.core.desk.TestAnswers
 import com.abhinavxt.newsforge.ui.theme.Chalk500
 import com.abhinavxt.newsforge.ui.util.RelativeTime
 
@@ -224,14 +226,21 @@ private fun MessageRow(
             val from = parts[0].length + 2
             val to = from + parts[1].length
             Text(body.subSequence(0, from - 2), style = prose, color = colour, modifier = Modifier.padding(top = 4.dp))
-            // Only lines up with every character the same width, and unwrapped: large text scrolls instead.
-            Text(
-                body.subSequence(from, to),
-                style = prose.copy(fontFamily = Mono, fontSize = 11.sp),
-                color = colour,
-                softWrap = false,
-                modifier = Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()),
-            )
+            // Only lines up with every character the same width, and unwrapped: large text scrolls
+            // instead, with the row labels staying put.
+            val grid = parts[1].lines()
+            val labels = TestAnswers.labelWidth(grid)
+            val cells = prose.copy(fontFamily = Mono, fontSize = 11.sp)
+            Row(Modifier.padding(top = 8.dp).clearAndSetSemantics { contentDescription = parts[1] }) {
+                Text(grid.joinToString("\n") { it.take(labels) }, style = cells, color = colour, softWrap = false)
+                Text(
+                    grid.joinToString("\n") { it.drop(labels) },
+                    style = cells,
+                    color = colour,
+                    softWrap = false,
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                )
+            }
             Text(body.subSequence(to + 2, body.length), style = prose, color = colour, modifier = Modifier.padding(top = 8.dp))
         }
         lost?.let {

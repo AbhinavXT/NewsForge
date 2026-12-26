@@ -161,6 +161,10 @@ class TestAnswersTest {
         // The Desk tells the grid from the words by these two blank lines.
         assertEquals(3, text.split("\n\n").size)
         val grid = text.split("\n\n")[1].lines()
+        // The Desk cuts each line here: the row's setting on one side, its figures on the other.
+        val labels = TestAnswers.labelWidth(grid)
+        assertEquals(heat.ys.map { it.toInt().toString() }, grid.drop(1).map { it.take(labels).trim() })
+        assertTrue(grid.first().take(labels).isBlank())
         assertEquals(heat.ys.size + 1, grid.size)
         // Narrow enough for a phone in the monospaced face the Desk uses for it.
         assertTrue(grid.joinToString("\n"), grid.all { it.length <= 40 })

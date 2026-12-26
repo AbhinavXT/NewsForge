@@ -212,6 +212,12 @@ object TestAnswers {
         return say(lines.joinToString("\n"))
     }
 
+    /** How many characters the row labels of a heatmap's [grid] take, so that they can be held still beside it. */
+    fun labelWidth(grid: List<String>): Int {
+        val row = grid[1]
+        return row.indexOf(' ', row.indexOfFirst { it != ' ' }) + 1
+    }
+
     /** Cells are five characters, so that the usual seven across fit a phone. */
     fun heatmap(symbol: String, ask: Ask, bars: List<Candle>, h: Heatmap): DeskAnswer {
         fun say(text: String) = DeskAnswer(text, listOf(symbol))
