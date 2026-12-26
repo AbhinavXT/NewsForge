@@ -49,6 +49,7 @@ import com.abhinavxt.newsforge.core.strategy.BtTrade
 import com.abhinavxt.newsforge.core.strategy.Exits
 import com.abhinavxt.newsforge.core.scan.Formula
 import com.abhinavxt.newsforge.core.strategy.FormulaStrategy
+import com.abhinavxt.newsforge.core.strategy.HeatCell
 import com.abhinavxt.newsforge.core.strategy.Heatmap
 import com.abhinavxt.newsforge.core.strategy.Strategy
 import com.abhinavxt.newsforge.core.strategy.Watched
@@ -363,7 +364,8 @@ private fun HeatCard(h: Heatmap, chosen: Watched, onRun: (List<Double>, List<Dou
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(plain(y), style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.width(40.dp))
             h.xs.forEach { x ->
-                val score = h.at(x, y)?.score
+                val cell = h.at(x, y)
+                val score = cell?.score
                 val flat = MaterialTheme.colorScheme.surfaceVariant
                 val fill = when {
                     score == null -> flat
@@ -371,12 +373,12 @@ private fun HeatCard(h: Heatmap, chosen: Watched, onRun: (List<Double>, List<Dou
                     else -> lerp(flat, QuoteDown, (-score / worst * 0.6).toFloat())
                 }
                 Box(Modifier.weight(1f).padding(1.dp).height(30.dp).background(fill), contentAlignment = Alignment.Center) {
-                    Text(score?.let { "%.1f".format(Locale.US, it) } ?: "–", style = MaterialTheme.typography.labelSmall)
+                    Text(score?.let { "%.1f".format(Locale.US, it) } ?: cell?.mark ?: "-", style = MaterialTheme.typography.labelSmall)
                 }
             }
         }
     }
-    Text("Across: ${h.xName}. Down: ${h.yName}. Each number is return for the bumps (Sharpe); higher is better.", style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(top = 6.dp))
+    Text("Across: ${h.xName}. Down: ${h.yName}. Each number is return for the bumps (Sharpe); higher is better. ${HeatCell.MARKS}", style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(top = 6.dp))
     var across by remember(h) { mutableStateOf(h.xs.joinToString(", ", transform = ::plain)) }
     var down by remember(h) { mutableStateOf(h.ys.joinToString(", ", transform = ::plain)) }
     val xs = Heatmap.values(across, params[0])

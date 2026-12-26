@@ -103,13 +103,21 @@ class TestAnswersTest {
         assertTrue(walk, "trained" in walk && "unseen" in walk)
 
         val heat = Heatmap.run(bars, rule.strategy, rule.params, Exits())!!
-        val lines = TestAnswers.heatmap("BEL", rule, bars, heat).text.lines()
+        val text = TestAnswers.heatmap("BEL", rule, bars, heat).text
+        val lines = text.lines()
         assertTrue(lines[1], lines[1].startsWith("Yours (5, 20): "))
-        val grid = lines.drop(3).dropLast(1)
+        // The Desk tells the grid from the words by these two blank lines.
+        assertEquals(3, text.split("\n\n").size)
+        val grid = text.split("\n\n")[1].lines()
         assertEquals(heat.ys.size + 1, grid.size)
         // Narrow enough for a phone in the monospaced face the Desk uses for it.
         assertTrue(grid.joinToString("\n"), grid.all { it.length <= 40 })
         assertEquals(1, grid.sumOf { row -> row.count { it == '*' } })
+
+        val pairs = Heatmap.run(bars, rule.strategy, rule.params, Exits(), listOf(5.0, 40.0), listOf(20.0, 30.0))!!
+        val marked = TestAnswers.heatmap("BEL", rule, bars, pairs).text.split("\n\n")
+        assertTrue(marked[1], marked[1].lines()[1].trimEnd().endsWith("x"))
+        assertTrue(marked[2], "x not a valid pair" in marked[2])
 
         val mc = TestAnswers.shuffled("BEL", rule, bars, 12, MonteCarlo.run(List(8) { 5.0 } + List(4) { -6.0 })).text
         assertTrue(mc, "Bad case, 1 in 20: a fall of " in mc && "Chance of ending with a loss" in mc)

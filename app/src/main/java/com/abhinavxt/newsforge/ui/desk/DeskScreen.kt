@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.semantics.contentDescription
@@ -207,18 +208,32 @@ private fun MessageRow(
             )
         }
         val link = TextLinkStyles(SpanStyle(color = MaterialTheme.colorScheme.primary))
-        Text(
-            text = buildAnnotatedString {
-                append(message.body)
-                for (span in DeskSpans.find(message.body, message.symbols)) {
-                    addLink(LinkAnnotation.Clickable(span.symbol, link) { onOpenSymbol(span.symbol) }, span.start, span.end)
-                }
-            },
-            // A grid only lines up with every character the same width.
-            style = MaterialTheme.typography.bodySmall.let { if (isGrid(message.title)) it.copy(fontFamily = Mono, fontSize = 11.sp) else it },
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 4.dp),
-        )
+        val body = buildAnnotatedString {
+            append(message.body)
+            for (span in DeskSpans.find(message.body, message.symbols)) {
+                addLink(LinkAnnotation.Clickable(span.symbol, link) { onOpenSymbol(span.symbol) }, span.start, span.end)
+            }
+        }
+        val prose = MaterialTheme.typography.bodySmall
+        val colour = MaterialTheme.colorScheme.onSurfaceVariant
+        // A heatmap is words, grid, words, with blank lines between.
+        val parts = if (isGrid(message.title)) message.body.split("\n\n") else emptyList()
+        if (parts.size != 3) {
+            Text(body, style = prose, color = colour, modifier = Modifier.padding(top = 4.dp))
+        } else {
+            val from = parts[0].length + 2
+            val to = from + parts[1].length
+            Text(body.subSequence(0, from - 2), style = prose, color = colour, modifier = Modifier.padding(top = 4.dp))
+            // Only lines up with every character the same width, and unwrapped: large text scrolls instead.
+            Text(
+                body.subSequence(from, to),
+                style = prose.copy(fontFamily = Mono, fontSize = 11.sp),
+                color = colour,
+                softWrap = false,
+                modifier = Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()),
+            )
+            Text(body.subSequence(to + 2, body.length), style = prose, color = colour, modifier = Modifier.padding(top = 8.dp))
+        }
         lost?.let {
             Text(
                 text = it,

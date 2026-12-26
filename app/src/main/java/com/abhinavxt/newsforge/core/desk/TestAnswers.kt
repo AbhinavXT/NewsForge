@@ -5,6 +5,7 @@ import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.strategy.Backtester
 import com.abhinavxt.newsforge.core.strategy.Batch
+import com.abhinavxt.newsforge.core.strategy.HeatCell
 import com.abhinavxt.newsforge.core.strategy.Heatmap
 import com.abhinavxt.newsforge.core.strategy.MonteCarlo
 import com.abhinavxt.newsforge.core.strategy.Param
@@ -201,11 +202,12 @@ object TestAnswers {
         val grid = listOf(" ".repeat(width + 1) + h.xs.joinToString("") { number(it).padStart(4) + " " }) + h.ys.map { down ->
             number(down).padStart(width) + " " + h.xs.joinToString("") { across ->
                 val cell = h.at(across, down)!!
-                (cell.score?.let { "%.1f".format(Locale.US, it) } ?: "-").padStart(4) + if (across == x && down == y) "*" else " "
+                (cell.score?.let { "%.1f".format(Locale.US, it) } ?: cell.mark).padStart(4) + if (across == x && down == y) "*" else " "
             }
         }.map { it.trimEnd() }
-        val lines = listOf(head, "Yours (${number(x)}, ${number(y)}): ${h.chosen(x, y)}", "Whole grid: ${h.verdict}") + grid +
-            "Across ${h.xName}, down ${h.yName}; * is yours. Each figure is Sharpe."
+        // The blank lines set the grid apart: the Desk scrolls that part sideways and wraps the rest.
+        val lines = listOf(head, "Yours (${number(x)}, ${number(y)}): ${h.chosen(x, y)}", "Whole grid: ${h.verdict}", "") + grid +
+            listOf("", "Across ${h.xName}, down ${h.yName}; * is yours. Each figure is Sharpe.", HeatCell.MARKS)
         return say(lines.joinToString("\n"))
     }
 

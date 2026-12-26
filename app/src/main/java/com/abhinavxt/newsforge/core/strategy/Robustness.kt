@@ -64,7 +64,15 @@ data class MonteCarlo(
     }
 }
 
-data class HeatCell(val x: Double, val y: Double, val score: Double?, val trades: Int)
+/** [valid] is false for a pair the rule cannot run, such as a fast average longer than the slow one. */
+data class HeatCell(val x: Double, val y: Double, val score: Double?, val trades: Int, val valid: Boolean = true) {
+    /** What is written where there is no figure. */
+    val mark: String get() = if (valid) "-" else "x"
+
+    companion object {
+        const val MARKS = "- no completed trade, x not a valid pair."
+    }
+}
 
 /** One result per pair of settings: a broad warm area is a real edge, one hot cell is luck. */
 data class Heatmap(val xName: String, val yName: String, val xs: List<Double>, val ys: List<Double>, val cells: List<HeatCell>, val verdict: String) {
@@ -131,8 +139,9 @@ data class Heatmap(val xName: String, val yName: String, val xs: List<Double>, v
             val cells = ys.withIndex().flatMap { (row, y) ->
                 step(row, ys.size)
                 xs.map { x ->
-                    val stats = Backtester.run(bars, strategy, listOf(x, y) + params.drop(2), exits)?.stats
-                    HeatCell(x, y, stats?.sharpe.takeIf { stats != null && stats.trades > 0 }, stats?.trades ?: 0)
+                    val tried = listOf(x, y) + params.drop(2)
+                    val stats = Backtester.run(bars, strategy, tried, exits)?.stats
+                    HeatCell(x, y, stats?.sharpe.takeIf { stats != null && stats.trades > 0 }, stats?.trades ?: 0, strategy.problem(tried) == null)
                 }
             }
             return Heatmap(strategy.params[0].name, strategy.params[1].name, xs, ys, cells, verdict(xs, ys, cells))
