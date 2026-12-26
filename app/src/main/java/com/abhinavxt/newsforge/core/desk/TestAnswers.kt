@@ -1,7 +1,9 @@
 package com.abhinavxt.newsforge.core.desk
 
+import com.abhinavxt.newsforge.core.plan.StrategyTrades
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.rank.MarketClock
+import com.abhinavxt.newsforge.core.strategy.Backtester
 import com.abhinavxt.newsforge.core.strategy.Batch
 import com.abhinavxt.newsforge.core.strategy.Heatmap
 import com.abhinavxt.newsforge.core.strategy.MonteCarlo
@@ -87,8 +89,6 @@ object TestAnswers {
     /** A setting as it is typed: "Buy below" is `buy_below`. */
     private fun key(p: Param) = p.name.lowercase(Locale.ROOT).replace(' ', '_').replace('-', '_')
 
-    // ---- Answers ------------------------------------------------------------------------
-
     private fun pct(v: Double, digits: Int = 1) = "%+.${digits}f%%".format(Locale.US, v)
     private fun whole(v: Double) = "%.0f%%".format(Locale.US, v)
     private fun two(v: Double) = "%.2f".format(Locale.US, v)
@@ -130,18 +130,48 @@ object TestAnswers {
     private fun some(who: List<String>) =
         who.take(SHOWN).joinToString(", ") + if (who.size > SHOWN) " and ${who.size - SHOWN} more" else ""
 
-    fun walk(symbol: String, ask: Ask, bars: Int, w: WalkForward?): DeskAnswer {
+    // ---- The tests, on the same bars and charges as the tester's one-stock page ----------
+
+    private val exits = StrategyTrades.tester(StrategyTrades.TESTER_FIELDS)
+
+    fun walkOn(symbol: String, ask: Ask, bars: List<Candle>, step: (Int, Int) -> Unit = { _, _ -> }): DeskAnswer =
+        walk(symbol, ask, bars, WalkForward.run(bars, ask.strategy, ask.params, exits, step))
+
+    fun heatmapOn(symbol: String, ask: Ask, bars: List<Candle>, step: (Int, Int) -> Unit = { _, _ -> }): DeskAnswer {
+        shortHistory(symbol, bars.size)?.let { return it }
+        // A second setting is certain: the parser turns away a rule with one.
+        val x = ask.strategy.params[0]
+        val y = ask.strategy.params[1]
+        val result = Heatmap.run(
+            bars, ask.strategy, ask.params, exits,
+            ask.axes[0] ?: Heatmap.around(x, ask.params[0]),
+            ask.axes[1] ?: Heatmap.around(y, ask.params[1]),
+            step,
+        )!!
+        return heatmap(symbol, ask, bars, result)
+    }
+
+    fun shuffledOn(symbol: String, ask: Ask, bars: List<Candle>): DeskAnswer {
+        shortHistory(symbol, bars.size)?.let { return it }
+        val nets = Backtester.simulate(bars, ask.strategy.positions(bars, ask.params), exits).closed.map { it.accountPercent }
+        return shuffled(symbol, ask, bars, nets.size, MonteCarlo.run(nets))
+    }
+
+    // ---- Answers ------------------------------------------------------------------------
+
+    fun walk(symbol: String, ask: Ask, bars: List<Candle>, w: WalkForward?): DeskAnswer {
         fun say(text: String) = DeskAnswer(text, listOf(symbol))
         val needed = WalkForward.TRAIN + WalkForward.TEST
+        val period = if (bars.isEmpty()) "" else ", ${span(bars)}"
         if (w == null) {
             return say(
-                if (bars < needed) "Walk-forward needs $needed days of $symbol; the phone could get $bars."
-                else "${ask.title} made no trade on $symbol in any training window, so there is nothing to carry forward.",
+                if (bars.size < needed) "Walk-forward needs $needed days of $symbol$period; the phone could get ${bars.size}."
+                else "${ask.title} made no trade on $symbol in any training window$period, so there is nothing to carry forward.",
             )
         }
-        val trained = w.trained ?: return say("${ask.strategy.label} on $symbol: ${w.verdict}")
+        val trained = w.trained ?: return say("${ask.strategy.label} on $symbol$period: ${w.verdict}")
         val lines = listOf(
-            "$symbol, ${ask.strategy.label}: ${w.windows.size} windows of ${WalkForward.TEST} days",
+            "$symbol, ${ask.strategy.label}$period: ${w.windows.size} windows of ${WalkForward.TEST} days",
             w.verdict,
             "Return for the bumps (Sharpe): ${two(trained)} trained, ${two(w.tested!!)} unseen.",
             "Unseen bars made ${pct(w.stats.totalPercent)} against ${pct(w.holdPercent)} holding; ${whole(w.positivePercent!!)} of windows were positive.",

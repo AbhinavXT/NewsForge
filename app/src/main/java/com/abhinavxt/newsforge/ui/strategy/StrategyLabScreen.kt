@@ -102,7 +102,7 @@ fun StrategyLabScreen(vm: StrategyLabViewModel, strategies: StrategyRepository, 
     var strategy by rememberSaveable { mutableStateOf(Strategy.SMA_CROSS) }
     var params by rememberSaveable(strategy) { mutableStateOf(strategy.defaults.map(::plain)) }
     // Stop %, target %, trail in ATRs, most days held, cost each way in %, account risked on each trade in %.
-    var exits by rememberSaveable { mutableStateOf(listOf("", "", "", "", "%.2f".format(Locale.US, StrategyTrades.TESTED.costBps / 100), "")) }
+    var exits by rememberSaveable { mutableStateOf(StrategyTrades.TESTER_FIELDS) }
     var typed by rememberSaveable { mutableStateOf(false) }
     var buyText by rememberSaveable { mutableStateOf("") }
     var sellText by rememberSaveable { mutableStateOf("") }
@@ -124,7 +124,7 @@ fun StrategyLabScreen(vm: StrategyLabViewModel, strategies: StrategyRepository, 
         val out = (sell as? Formula.Parsed.Ok)?.query
         LabRule(Formula.format(b.query) + (out?.let { ", out on ${Formula.format(it)}" } ?: ""), null) { FormulaStrategy.positions(it, b.query, out) }
     }
-    val rules = Exits(stopPercent = exit(0)?.coerceAtMost(99.0), targetPercent = exit(1), trailAtr = exit(2), maxBars = exit(3)?.toInt()?.coerceAtLeast(1), costBps = (exits[4].toDoubleOrNull() ?: 0.0).coerceIn(0.0, 5.0) * 100, riskPercent = exit(5)?.coerceAtMost(100.0), nextOpen = true)
+    val rules = StrategyTrades.tester(exits)
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,

@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.core.desk
 
+import com.abhinavxt.newsforge.core.plan.StrategyTrades
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.strategy.Batch
 import com.abhinavxt.newsforge.core.strategy.Exits
@@ -7,6 +8,8 @@ import com.abhinavxt.newsforge.core.strategy.Heatmap
 import com.abhinavxt.newsforge.core.strategy.MonteCarlo
 import com.abhinavxt.newsforge.core.strategy.Strategy
 import com.abhinavxt.newsforge.core.strategy.WalkForward
+import com.abhinavxt.newsforge.core.strategy.Watched
+import com.abhinavxt.newsforge.ui.strategy.LabRule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -67,19 +70,34 @@ class TestAnswersTest {
     @Test
     fun `too little to go on gives a reason`() {
         val rule = ask("sma cross")
-        assertTrue("needs 310" in TestAnswers.walk("BEL", rule, 200, null).text)
-        assertTrue("made no trade" in TestAnswers.walk("BEL", rule, 400, null).text)
+        assertTrue("needs 310" in TestAnswers.walk("BEL", rule, bars.take(200), null).text)
+        assertTrue("made no trade" in TestAnswers.walk("BEL", rule, bars.take(400), null).text)
         assertTrue("needs ${MonteCarlo.MIN_TRADES}" in TestAnswers.shuffled("BEL", rule, bars, 1, null).text)
         assertTrue("could be read" in TestAnswers.shortHistory("BEL", 0)!!.text)
         val none = Batch.run(mapOf("A" to emptyList()), Exits(), { BooleanArray(it.size) })
         assertTrue("could be tested" in TestAnswers.batch(rule.title, "held", none, 0).text)
     }
 
+    /** The tester runs these three itself, from its boxes as they start; the Desk must get the same from the same bars. */
+    @Test
+    fun `the Desk and the tester agree`() {
+        val rule = ask("sma cross fast=5 slow=20")
+        val exits = StrategyTrades.tester(StrategyTrades.TESTER_FIELDS)
+        val watched = Watched(rule.strategy, rule.params)
+        val test = LabRule(watched).run(bars, exits)!!
+        assertEquals(
+            TestAnswers.shuffled("BEL", rule, bars, test.closed.size, MonteCarlo.run(test.closed.map { it.accountPercent })),
+            TestAnswers.shuffledOn("BEL", rule, bars),
+        )
+        assertEquals(TestAnswers.walk("BEL", rule, bars, WalkForward.run(bars, watched.strategy, watched.params, exits)), TestAnswers.walkOn("BEL", rule, bars))
+        assertEquals(TestAnswers.heatmap("BEL", rule, bars, Heatmap.run(bars, watched.strategy, watched.params, exits)!!), TestAnswers.heatmapOn("BEL", rule, bars))
+    }
+
     @Test
     fun `answers from a run`() {
         val rule = ask("sma cross fast=5 slow=20")
-        val walk = TestAnswers.walk("BEL", rule, bars.size, WalkForward.run(bars, rule.strategy, rule.params, Exits())).text
-        assertTrue(walk, walk.startsWith("BEL, SMA cross: 4 windows"))
+        val walk = TestAnswers.walk("BEL", rule, bars, WalkForward.run(bars, rule.strategy, rule.params, Exits())).text
+        assertTrue(walk, walk.startsWith("BEL, SMA cross, 15 Nov 23 to 24 Mar 25: 4 windows"))
         assertTrue(walk, "trained" in walk && "unseen" in walk)
 
         val heat = Heatmap.run(bars, rule.strategy, rule.params, Exits())!!

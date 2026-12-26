@@ -7,11 +7,7 @@ import com.abhinavxt.newsforge.core.desk.DeskReply
 import com.abhinavxt.newsforge.core.desk.TestAnswers
 import com.abhinavxt.newsforge.core.plan.StrategyTrades
 import com.abhinavxt.newsforge.core.quote.Candle
-import com.abhinavxt.newsforge.core.strategy.Backtester
 import com.abhinavxt.newsforge.core.strategy.Batch
-import com.abhinavxt.newsforge.core.strategy.Heatmap
-import com.abhinavxt.newsforge.core.strategy.MonteCarlo
-import com.abhinavxt.newsforge.core.strategy.WalkForward
 import com.abhinavxt.newsforge.data.BacktestRepository
 import com.abhinavxt.newsforge.data.ScanUniverse
 import com.abhinavxt.newsforge.di.AppContainer
@@ -57,41 +53,28 @@ class TestCommands(private val app: AppContainer) {
         return DeskReply.Say(TestAnswers.batch(ask.rule.title, label, result, symbols.size - tested.size))
     }
 
+    /** The tester's own five years, so that the same test gives the same answer in both places. */
     private suspend fun bars(line: DeskLine.Run): Triple<String, List<Candle>, TestAnswers.Ask> {
         val symbol = lookup.symbol(line.args.firstOrNull(), line.command.usage).symbol
         val ask = TestAnswers.ask(line.args.drop(1), line.command)
         coroutineContext[DeskProgress]?.report("Reading prices")
-        val bars = app.backtestRepository.dailyHistory(listOf(symbol)).getValue(symbol)
+        val bars = app.strategyRepository.longBars(symbol)
         coroutineContext[DeskProgress]?.report("Testing")
         return Triple(symbol, bars, ask)
     }
 
     private suspend fun walkForward(line: DeskLine.Run): DeskReply {
         val (symbol, bars, ask) = bars(line)
-        val result = WalkForward.run(bars, ask.strategy, ask.params, exits, steps("Window"))
-        return DeskReply.Say(TestAnswers.walk(symbol, ask, bars.size, result))
+        return DeskReply.Say(TestAnswers.walkOn(symbol, ask, bars, steps("Window")))
     }
 
     private suspend fun heatmap(line: DeskLine.Run): DeskReply {
         val (symbol, bars, ask) = bars(line)
-        TestAnswers.shortHistory(symbol, bars.size)?.let { return DeskReply.Say(it) }
-        // Two settings are certain: the parser turns away a rule with one.
-        val x = ask.strategy.params[0]
-        val y = ask.strategy.params[1]
-        val result = Heatmap.run(
-            bars, ask.strategy, ask.params, exits,
-            ask.axes[0] ?: Heatmap.around(x, ask.params[0]),
-            ask.axes[1] ?: Heatmap.around(y, ask.params[1]),
-            steps("Row"),
-        )!!
-        return DeskReply.Say(TestAnswers.heatmap(symbol, ask, bars, result))
+        return DeskReply.Say(TestAnswers.heatmapOn(symbol, ask, bars, steps("Row")))
     }
 
     private suspend fun monteCarlo(line: DeskLine.Run): DeskReply {
         val (symbol, bars, ask) = bars(line)
-        TestAnswers.shortHistory(symbol, bars.size)?.let { return DeskReply.Say(it) }
-        val test = Backtester.simulate(bars, ask.strategy.positions(bars, ask.params), exits)
-        val nets = test.closed.map { it.accountPercent }
-        return DeskReply.Say(TestAnswers.shuffled(symbol, ask, bars, nets.size, MonteCarlo.run(nets)))
+        return DeskReply.Say(TestAnswers.shuffledOn(symbol, ask, bars))
     }
 }

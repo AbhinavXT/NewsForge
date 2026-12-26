@@ -5,12 +5,25 @@ import com.abhinavxt.newsforge.core.strategy.Backtester
 import com.abhinavxt.newsforge.core.strategy.Exits
 import com.abhinavxt.newsforge.core.strategy.Flip
 import com.abhinavxt.newsforge.core.strategy.Watched
+import java.util.Locale
 
 /** Trades a watched strategy's flips on paper: in at the open after a buy, out at the open after a sell. */
 object StrategyTrades {
 
     /** How a test is filled and charged, to match the orders below: the next open, on a ₹25,000 delivery trade. */
     val TESTED = Exits(nextOpen = true, costBps = PaperCosts.sideBps(ScanTrades.POSITION))
+
+    /** The tester's boxes as they start: stop %, target %, trail in ATRs, most days, cost % each way, risk % a trade. */
+    val TESTER_FIELDS = listOf("", "", "", "", "%.2f".format(Locale.US, TESTED.costBps / 100), "")
+
+    /** What the boxes ask for. The Desk tests with the untouched ones, so that it answers as the tester does. */
+    fun tester(fields: List<String>): Exits {
+        fun exit(i: Int) = fields[i].toDoubleOrNull()?.takeIf { it > 0 }
+        return Exits(
+            stopPercent = exit(0)?.coerceAtMost(99.0), targetPercent = exit(1), trailAtr = exit(2), maxBars = exit(3)?.toInt()?.coerceAtLeast(1),
+            costBps = (fields[4].toDoubleOrNull() ?: 0.0).coerceIn(0.0, 5.0) * 100, riskPercent = exit(5)?.coerceAtMost(100.0), nextOpen = true,
+        )
+    }
 
     /** [trades] after the evening's [flips]. An order that had not filled when its strategy sold is dropped. */
     fun apply(trades: List<PaperTrade>, startCash: Double, flips: List<Flip>, nowMillis: Long): List<PaperTrade> {
