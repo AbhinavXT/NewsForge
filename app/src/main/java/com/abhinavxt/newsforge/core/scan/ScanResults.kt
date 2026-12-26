@@ -26,6 +26,8 @@ data class ScanResults(
     val leftOut: Map<String, List<LeftOut>> = emptyMap(),
     /** What the delivery and beta figures were worked out from; null when no rule asked for company data. */
     val data: StockData? = null,
+    /** Sessions with prices after the newest delivery file. */
+    val afterFiles: Int = 0,
 ) {
     /** Why [rules] cannot be judged in full, or null. */
     fun missingNote(rules: List<ScanRule>): String? {
@@ -35,7 +37,7 @@ data class ScanResults(
         val sessions = queries.flatMap { it.operands }.filterIsInstance<Formula.Operand.Of>()
             .filter { it.series == Formula.Series.DELIVERY }.maxOfOrNull { it.period ?: 1 }
         return listOfNotNull(
-            sessions?.let(data::deliveryGap),
+            sessions?.let { data.deliveryGap(it, afterFiles) },
             "The Nifty's prices could not be read, so no beta is known.".takeIf { data.nifty.isEmpty() && queries.any { it.uses(Formula.Series.BETA) } },
         ).joinToString(" ").ifEmpty { null }
     }
@@ -60,6 +62,18 @@ data class ScanResults(
                     (!rule.wantsLatest || latest == null || day(fresh.lastMillis) >= latest)
             }
         }
+    }
+
+    /** What the screen says above the list about how much was checked, in one note; null for an empty list, which says it itself by [emptyNote]. */
+    fun checkedNote(rule: ScanRule): String? {
+        if (rule.id !in ran || hits[rule.id].isNullOrEmpty()) return null
+        if (!rule.needsAccounts) return judged(listOf(rule)).takeIf { it < universe }?.let { "Checked $it of $universe stocks. ${unchecked(rule)}" }
+        val checked = if (rule.accountsOnly) withAccounts else minOf(withAccounts, withHistory)
+        val soFar = "Checked $checked of $universe companies so far. " +
+            if (rule.accountsOnly) "Accounts arrive one every couple of seconds while this page is open."
+            else "This one also needs price history, which arrives for a few names at a time."
+        return listOfNotNull(LeftOut.note(leftOut(listOf(rule))), missingNote(listOf(rule)) ?: soFar.takeIf { checked < universe })
+            .joinToString(" ").ifEmpty { null }
     }
 
     /** What an empty list for [rule] means: nothing passed, or not enough could be looked at. */
@@ -117,6 +131,12 @@ data class ScanResults(
 
         fun data(known: Map<String, Map<Formula.Fact, Double>>): StockData? = known.values.firstNotNullOfOrNull { (it as? DatedFacts)?.data }
 
+        /** [missingNote] for scans run without [of]. */
+        fun missingNote(rules: List<ScanRule>, known: Map<String, Map<Formula.Fact, Double>>, bars: Map<String, List<Candle>>, nowMillis: Long = System.currentTimeMillis()): String? {
+            val data = data(known) ?: return null
+            return ScanResults(data = data, afterFiles = data.after(bars.values, nowMillis).size).missingNote(rules)
+        }
+
         private fun day(millis: Long) = Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate()
 
         private fun session(fresh: Map<String, Fresh>, paged: Set<String>): Long? =
@@ -159,6 +179,7 @@ data class ScanResults(
                 ScanEngine.run(symbol, own, asked, newerThanMillis = since, facts = facts, gaps = moved)
             }.groupBy { it.rule.id }
                 .mapValues { (_, list) -> ScanEngine.ranked(list) }
+            val data = data(known)
             return ScanResults(
                 universe = symbols.size,
                 withHistory = bars.count { it.value.size >= MIN_HISTORY },
@@ -169,7 +190,8 @@ data class ScanResults(
                 paged = priced.keys,
                 ran = rules.map { it.id }.toSet(),
                 leftOut = leftOut,
-                data = data(known),
+                data = data,
+                afterFiles = data?.after(bars.values, nowMillis)?.size ?: 0,
             )
         }
     }

@@ -41,9 +41,9 @@ class FactsRepository(
      * Facts for the stocks in [bars], only when a rule asks for any. Accounts come from pages already on the phone; [fill] fetches them.
      * [live] is for bars that end in today's forming one: the Nifty's last price is then read too, when it is on the phone.
      * Without [awaitFiles] only delivery files already read are used, and [fill] loads them; with it they are
-     * waited for at most [filesMillis].
+     * waited for at most [filesMillis]. [soon] as in [DeliveryRepository.sessions].
      */
-    suspend fun of(rules: List<ScanRule>, bars: Map<String, List<Candle>>, gaps: Map<String, EventGaps> = emptyMap(), live: Boolean = false, awaitFiles: Boolean = true, filesMillis: Long = Long.MAX_VALUE): Map<String, Map<Formula.Fact, Double>> {
+    suspend fun of(rules: List<ScanRule>, bars: Map<String, List<Candle>>, gaps: Map<String, EventGaps> = emptyMap(), live: Boolean = false, awaitFiles: Boolean = true, filesMillis: Long = DeliveryRepository.WAIT_MS, soon: Boolean = false): Map<String, Map<Formula.Fact, Double>> {
         val wanted = wanted(rules)
         val accounts = rules.any { it.needsAccounts }
         val asksDelivery = asks(rules, Formula.Series.DELIVERY)
@@ -53,7 +53,7 @@ class FactsRepository(
         val closes = if (ranked || asksBeta) nifty() else emptyMap()
         // A close read before its day was final is not that day's close.
         val final = if (asksBeta) closes.filterKeys { MarketClock.isFinalDaily(MarketClock.closeMillis(it), this.nifty.first) } else emptyMap()
-        val files = if (asksDelivery) files(awaitFiles, filesMillis) else NO_FILES
+        val files = if (asksDelivery) files(awaitFiles, filesMillis, soon) else NO_FILES
         val sessions = files.days
         val index = if (!ranked) emptyMap() else closes + (if (live) niftyLive() else emptyMap())
         val leads = if (index.isEmpty()) emptyMap() else bars.mapNotNull { (s, b) -> RelativeStrength.of(b, index)?.let { s to it.blend } }.toMap()
@@ -92,7 +92,8 @@ class FactsRepository(
     suspend fun fill(rules: List<ScanRule>, symbols: Collection<String>, onEach: () -> Unit) {
         // Reported however it went: results drawn while it ran say the files are still loading.
         if (asks(rules, Formula.Series.DELIVERY)) {
-            files(true)
+            // The whole load, so that the results drawn next have it.
+            files(true, DeliveryRepository.LOAD_MS, soon = true)
             onEach()
         }
         if (rules.none { it.needsAccounts }) return
@@ -101,8 +102,8 @@ class FactsRepository(
 
     private fun asks(rules: List<ScanRule>, series: Formula.Series) = rules.any { it.formula?.uses(series) == true }
 
-    private suspend fun files(fetch: Boolean, waitMillis: Long = Long.MAX_VALUE) = try {
-        delivery?.sessions(fetch, waitMillis) ?: NO_FILES
+    private suspend fun files(fetch: Boolean, waitMillis: Long, soon: Boolean) = try {
+        delivery?.sessions(fetch, waitMillis, soon) ?: NO_FILES
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {

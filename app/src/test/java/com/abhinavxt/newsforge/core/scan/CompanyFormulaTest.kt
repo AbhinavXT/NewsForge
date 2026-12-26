@@ -258,4 +258,61 @@ class CompanyFormulaTest {
         // A day found to be a holiday is not a gap.
         assertEquals(1, over(false, setOf(dates[dates.lastIndex - 2])).judged(listOf(rule)))
     }
+
+    private fun old(newest: LocalDate, prices: LocalDate): Pair<ScanRule, ScanResults> {
+        val own = bars.filter { day(it) <= prices }
+        val published = dates.filter { it <= newest }.takeLast(22).toSet()
+        val data = StockData(delivery = published.map { DeliveryDay(it, 1.0, 40.0, 1.0, 1.0) }, published = published, loading = false)
+        val rule = ScanRule("q", "Q", emptyList(), formula = query("delivery(5) > 50"))
+        val now = MarketClock.closeMillis(prices) + 3_600_000
+        return rule to ScanResults.of(setOf("X"), mapOf("X" to own), emptyMap(), listOf(rule), mapOf("X" to DatedFacts(emptyMap(), emptyMap(), data = data)), now)
+    }
+
+    @Test
+    fun `delivery files more than a session behind the prices are not today's figure`() {
+        val (rule, results) = old(LocalDate.of(2026, 1, 9), LocalDate.of(2026, 1, 19))
+        assertEquals("No match among the 0 of 1 stocks checked. NSE's newest delivery file on the phone is of 9 Jan, too old for these prices.", results.emptyNote(rule))
+        val (_, one) = old(LocalDate.of(2026, 1, 16), LocalDate.of(2026, 1, 19))
+        assertEquals("Nothing matches on 19 Jan.", one.emptyNote(rule))
+        val published = dates.takeLast(22).toSet()
+        val read = DatedFacts(emptyMap(), emptyMap(), data = StockData(delivery = published.map { DeliveryDay(it, 1.0, 40.0, 1.0, 1.0) }, published = published, loading = false))
+        val stale = input(read, own = bars + close(LocalDate.of(2026, 12, 28), 100.0) + close(LocalDate.of(2026, 12, 29), 100.0), now = MarketClock.closeMillis(LocalDate.of(2026, 12, 30)))
+        assertNull(value("delivery(5)", stale))
+        assertTrue(stale.asOf(query("delivery(5) > 1").conditions.single().left)!!.contains("24 Dec"))
+        // The second day's bar is still forming, so only one finished session is without a file.
+        val forming = input(read, own = stale.candles, now = MarketClock.closeMillis(LocalDate.of(2026, 12, 29)) - 3_600_000)
+        assertEquals(40.0, value("delivery(5)", forming)!!, 1e-9)
+    }
+
+    @Test
+    fun `one note at a time says how much was checked`() {
+        val names = (0..9).map { "S$it" }
+        val nine = names.dropLast(1)
+        fun notes(text: String, withBars: List<String>, withPage: List<String>, delivery: Boolean, index: Boolean): String {
+            val rule = ScanRule("q", "Q", emptyList(), formula = query(text))
+            val published = if (delivery) dates.takeLast(22).toSet() else dates.takeLast(22).toSet() - dates[dates.lastIndex - 2]
+            val known = names.associateWith { s ->
+                val today = if (s in withPage) mapOf(Formula.Fact.MARKET_CAP to 1.0, Formula.Fact.ROE to 20.0) else emptyMap()
+                DatedFacts(today, emptyMap(), data = StockData(tcs.takeIf { s in withPage }, published.map { DeliveryDay(it, 1.0, 60.0, 1.0, 1.0) }, published, if (index) nifty else emptyMap(), loading = false))
+            }
+            val results = ScanResults.of(names.toSet(), withBars.associateWith { bars }, emptyMap(), listOf(rule), known, later)
+            val shown = listOfNotNull(results.checkedNote(rule), results.emptyNote(rule).takeIf { results.hits["q"].isNullOrEmpty() })
+            assertTrue("$text: $shown", Regex("[Cc]hecked \\d+ of|the \\d+ of").findAll(shown.joinToString(" ")).count() <= 1)
+            return shown.single()
+        }
+        for ((all, none) in listOf(
+            "close > 0" to "close < 0", "roe > 15" to "roe > 30", "beta(240) > 0" to "beta(240) < 0",
+            "delivery(5) > 50" to "delivery(5) > 70", "roe > 15 and delivery(5) > 50" to "roe > 15 and delivery(5) > 70",
+        )) {
+            val company = "roe" in all
+            val some = notes(all, if (company) names else nine, if (company) nine else names, delivery = true, index = true)
+            assertTrue(some, some.startsWith("Checked 9 of 10 ${if (company) "companies" else "stocks"}"))
+            val empty = notes(none, if (company) names else nine, if (company) nine else names, delivery = true, index = true)
+            assertTrue(empty, empty.startsWith("No match among the 9 of 10 stocks checked."))
+        }
+        val file = "No match among the 0 of 10 stocks checked. NSE's delivery files are incomplete or could not be read."
+        assertEquals(file, notes("delivery(5) > 50", names, names, delivery = false, index = true))
+        assertEquals(file, notes("roe > 15 and delivery(5) > 50", names, nine, delivery = false, index = true))
+        assertEquals("No match among the 0 of 10 stocks checked. The Nifty's prices could not be read, so no beta is known.", notes("beta(240) > 0", names, names, delivery = true, index = false))
+    }
 }

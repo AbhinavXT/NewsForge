@@ -87,6 +87,20 @@ class RecordScreensTest {
         assertEquals(false, judge("ten-year-earnings", page(mapOf("Net Profit" to years.map { -100.0 }), null), facts))
 
     @Test
+    fun `four shrinking losses are not growth`() =
+        assertEquals(false, judge("quarterly-growers", page(mapOf("q:Net Profit" to listOf(-40.0, -30.0, -20.0, -10.0)), null), facts))
+
+    @Test
+    fun `quarter screens do not call an old quarter recent`() {
+        for (id in listOf("quarterly-growers", "fii-buying")) {
+            val note = screen(id).note
+            assertTrue(note, "up to nine months old" in note)
+            assertTrue(note, listOf("last three", "a quarter ago", "since").none { it in note })
+        }
+        assertTrue("must be a profit" in screen("quarterly-growers").note)
+    }
+
+    @Test
     fun `they know today only, need just the accounts and have their own ids`() {
         assertTrue(ScanRule.RECORD_SCREENS.all { it.noStreak && it.onlyToday && it.accountsOnly && it in ScanRule.SCREENS })
         val ids = (ScanRule.SCREENS + ScanRule.BUILT_IN + ScanRule.MOVES).map { it.id }

@@ -65,7 +65,7 @@ object AskContext {
             } }
         }
         val out = ran.mapNotNull { (symbol, own) -> gaps[symbol]?.let { ScanEngine.leftOut(symbol, own, rules, newerThanMillis, facts[symbol].orEmpty(), it).values.firstOrNull() } }
-        return lines + listOfNotNull(LeftOut.note(out), ScanResults(data = ScanResults.data(facts)).missingNote(rules))
+        return lines + listOfNotNull(LeftOut.note(out), ScanResults.missingNote(rules, facts, bars))
     }
 
     /**

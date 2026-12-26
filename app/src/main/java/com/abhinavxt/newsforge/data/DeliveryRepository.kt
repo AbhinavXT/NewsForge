@@ -18,6 +18,7 @@ import java.io.File
 import java.time.Instant
 import java.time.LocalDate
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /** The sessions a file has been read for, each with its rows by symbol. */
 class DeliveryFiles(
@@ -38,7 +39,8 @@ class DeliveryRepository(
 ) {
     private val folder = File(cacheDir, "delivery")
     @Volatile private var days: Map<LocalDate, Map<String, DeliveryDay>> = emptyMap()
-    @Volatile private var closed: Set<LocalDate> = emptySet()
+    /** Days found not to be sessions, and when each is asked for again in case NSE was wrong. */
+    @Volatile private var closed: Map<LocalDate, Wait> = emptyMap()
     @Volatile private var loaded = false
     private var job: Job? = null
 
@@ -46,13 +48,20 @@ class DeliveryRepository(
     private val absent: MutableSet<LocalDate> = ConcurrentHashMap.newKeySet()
     private val waits = ConcurrentHashMap<LocalDate, Wait>()
 
-    private class Wait(val failures: Int, val until: Long)
+    /** After [times] such answers, the last asked for [at]. */
+    private class Wait(val times: Int, val at: Long, val until: Long) {
+        /** A time ahead of the clock means the clock was set back, which must not hold a day up for ever. */
+        fun isOver(now: Long) = now !in at until until
+    }
 
-    /** What is held, after loading what is missing when [fetch]; the wait ends at [waitMillis], the load does not. */
-    suspend fun sessions(fetch: Boolean = true, waitMillis: Long = Long.MAX_VALUE): DeliveryFiles {
-        if (fetch) load(waitMillis)
+    /**
+     * What is held, after loading what is missing when [fetch]; the wait ends at [waitMillis], the load does not.
+     * [soon] is for a reader who is looking: a failed day is asked for again after one minute, however long its wait has grown.
+     */
+    suspend fun sessions(fetch: Boolean = true, waitMillis: Long = WAIT_MS, soon: Boolean = false): DeliveryFiles {
+        if (fetch) load(waitMillis, soon)
         val loading = !loaded
-        return DeliveryFiles(days, closed, loading)
+        return DeliveryFiles(days, closed.keys, loading)
     }
 
     /** One stock's days, oldest first. */
@@ -68,44 +77,87 @@ class DeliveryRepository(
         }
     }
 
-    private suspend fun load(waitMillis: Long) {
+    private suspend fun load(waitMillis: Long, soon: Boolean) {
         val running = synchronized(this) {
-            job?.takeIf { it.isActive } ?: scope.launch(Dispatchers.IO) { try { fill() } finally { loaded = true } }.also { job = it }
+            job?.takeIf { it.isActive } ?: scope.launch(Dispatchers.IO) { try { withTimeoutOrNull(LOAD_MS) { fill(soon) } } finally { loaded = true } }.also { job = it }
         }
         withTimeoutOrNull(waitMillis) { running.join() }
     }
 
-    /** Asks for each wanted day not held and not waiting out a failure. */
-    private suspend fun fill() {
+    /** Asks for each wanted day not held and not waiting out a failure, and again for closed days whose time has come. */
+    private suspend fun fill(soon: Boolean) {
         val today = Instant.ofEpochMilli(clock()).atZone(MarketClock.ZONE).toLocalDate()
-        closed = closed + folder.list().orEmpty().filter { it.endsWith(NONE) }.mapNotNull { dayOf(it) }
+        val weekdays = (0..LOOK_BACK_DAYS).map { today.minusDays(it) }.filter(MarketClock::isTradingDay)
+        fun wanted() = weekdays.filter { it !in closed }.take(DeliveryHistory.SESSIONS + 2)
+        val remembered = remembered()
+        synchronized(this) { closed = remembered + closed }
+        absent.retainAll(weekdays.toSet())
+        waits.keys.retainAll(weekdays.toSet())
         val asked = HashSet<LocalDate>()
-        val gate = Semaphore(4)
-        var wanted: List<LocalDate>
+        val left = AtomicInteger(MAX_REQUESTS)
+        val gone = HashSet<LocalDate>()
         while (true) {
-            wanted = generateSequence(today) { it.minusDays(1) }.filter { MarketClock.isTradingDay(it) && it !in closed }.take(DeliveryHistory.SESSIONS + 2).toList()
             val now = clock()
-            val due = wanted.filter { it !in days && (waits[it]?.until ?: 0L) <= now && asked.add(it) }
+            val wanted = wanted().toSet()
+            val due = weekdays.filter { d ->
+                val wait = waits[d]
+                d !in days && d !in asked && (d in wanted || closed[d]?.isOver(now) == true) &&
+                    (wait == null || wait.isOver(now) || soon && now - wait.at >= FIRST_WAIT_MS)
+            }
             if (due.isEmpty()) break
-            coroutineScope { for (d in due) launch { gate.withPermit { take(d) } } }
+            asked += due
+            coroutineScope { val gate = Semaphore(4); for (d in due) launch { gate.withPermit { take(d, left) } } }
+            // Today's file may just not be out yet.
+            val missing = absent - today
+            if (missing.size > MAX_ABSENT) {
+                // NSE is answering wrongly, so none of these answers says anything about its day.
+                synchronized(this) { closed = closed - missing }
+                for (d in missing) File(folder, "$d$NONE").delete()
+                gone.clear()
+                break
+            }
             // No file, and a later day has one: it was not a session. An older one then takes its place.
-            val newest = days.keys.maxOrNull() ?: continue
-            val gone = absent.filter { it < newest }
-            closed = closed + gone
-            absent.removeAll(gone.toSet())
-            for (d in gone) runCatching { folder.mkdirs(); File(folder, "$d$NONE").createNewFile() }
+            val newest = days.keys.maxOrNull() ?: break
+            val found = missing.filter { it < newest && it in asked && it !in gone }
+            gone += found
+            synchronized(this) {
+                closed = closed + found.associateWith { d ->
+                    val times = (closed[d]?.times ?: 0) + 1
+                    Wait(times, now, now + if (times == 1) DAY_MS else 7 * DAY_MS)
+                }
+            }
         }
-        val oldest = wanted.last()
-        days = days.filterKeys { it >= oldest }
+        // Written once no later round can take them back.
+        for (d in gone) {
+            closed[d]?.let { write("$d$NONE", "${it.times} ${it.at} ${it.until}") }
+            waits -= d
+            absent -= d
+        }
+        val oldest = wanted().lastOrNull() ?: return
+        synchronized(this) {
+            days = days.filterKeys { it >= oldest }
+            closed = closed.filterKeys { it >= oldest }
+        }
         folder.listFiles()?.filter { f -> dayOf(f.name)?.let { it < oldest } != false }?.forEach(File::delete)
     }
 
-    private suspend fun take(d: LocalDate) {
+    /** The closed days on disk; one that cannot be read is due to be asked for again. */
+    private fun remembered(): Map<LocalDate, Wait> = folder.listFiles().orEmpty().filter { it.name.endsWith(NONE) }.mapNotNull { file ->
+        val (times, at, until) = runCatching { file.readText().split(' ').map(String::toLong) }.getOrNull()?.takeIf { it.size == 3 } ?: listOf(0L, 0L, 0L)
+        dayOf(file.name)?.let { it to Wait(times.toInt(), at, until) }
+    }.toMap()
+
+    private suspend fun take(d: LocalDate, left: AtomicInteger) {
         val file = File(folder, "$d.csv")
         if (file.exists()) {
             val held = runCatching { DeliveryHistory.parse(file.readText(), d) }.getOrDefault(emptyMap())
             if (held.isNotEmpty()) return keep(d, held)
         }
+        if (left.getAndDecrement() <= 0) return
+        // Noted before the request: one that is cut off has had its turn.
+        val times = (waits[d]?.times ?: 0) + 1
+        val now = clock()
+        waits[d] = Wait(times, now, now + minOf(FIRST_WAIT_MS shl minOf(times - 1, 6), MAX_WAIT_MS))
         val got = try {
             fetch(d)
         } catch (e: CancellationException) {
@@ -117,25 +169,44 @@ class DeliveryRepository(
         val rows = csv?.let { DeliveryHistory.parse(it, d) }.orEmpty()
         if (csv == null || rows.isEmpty()) {
             if (got == DayFile.Absent) absent += d else absent -= d
-            val failures = (waits[d]?.failures ?: 0) + 1
-            waits[d] = Wait(failures, clock() + minOf(FIRST_WAIT_MS shl minOf(failures - 1, 6), MAX_WAIT_MS))
             return
         }
-        runCatching { folder.mkdirs(); file.writeText(csv) }
+        write(file.name, csv)
         keep(d, rows)
     }
 
+    /** Written whole and renamed into place, so that a full disk or a killed app leaves no half file to be read as a whole one. */
+    private fun write(name: String, text: String) {
+        val part = File(folder, "$name.part")
+        val done = runCatching { folder.mkdirs(); part.writeText(text); part.renameTo(File(folder, name)) }.getOrDefault(false)
+        if (!done) part.delete()
+    }
+
     private fun keep(d: LocalDate, rows: Map<String, DeliveryDay>) {
-        synchronized(this) { days = (days + (d to rows)).toSortedMap() }
+        synchronized(this) {
+            days = (days + (d to rows)).toSortedMap()
+            closed = closed - d
+        }
+        File(folder, "$d$NONE").delete()
         waits -= d
         absent -= d
     }
 
     private fun dayOf(name: String) = runCatching { LocalDate.parse(name.substringBefore('.')) }.getOrNull()
 
-    private companion object {
-        const val NONE = ".none"
-        const val FIRST_WAIT_MS = 60_000L
-        const val MAX_WAIT_MS = 60L * 60 * 1000
+    companion object {
+        /** How long a caller waits unless it says otherwise. */
+        const val WAIT_MS = 60_000L
+        /** The longest a load can take. */
+        const val LOAD_MS = 5 * 60_000L
+        private const val NONE = ".none"
+        private const val FIRST_WAIT_MS = 60_000L
+        private const val MAX_WAIT_MS = 60L * 60 * 1000
+        private const val DAY_MS = 24L * 60 * 60 * 1000
+        /** Requests in one load, and how far back it asks, whatever the answers are. */
+        private const val MAX_REQUESTS = 30
+        private const val LOOK_BACK_DAYS = 45L
+        /** Holidays the app's list may lack in that time; more of them is a fault at NSE. */
+        private const val MAX_ABSENT = 3
     }
 }

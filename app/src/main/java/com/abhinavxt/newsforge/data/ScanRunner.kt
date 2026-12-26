@@ -32,7 +32,7 @@ class ScanRunner(
         val now = clock()
         val priced = if (rules.none { it.accountsOnly }) emptyMap() else facts?.pagePrices(symbols - bars.keys).orEmpty()
         val gaps = gaps(bars)
-        val known = facts?.of(rules, bars + priced, gaps, awaitFiles = awaitFiles).orEmpty()
+        val known = facts?.of(rules, bars + priced, gaps, awaitFiles = awaitFiles, soon = awaitFiles).orEmpty()
         val context = coroutineContext
         return ScanResults.of(symbols, bars, priced, rules, known, now, gaps) { context.ensureActive() }
     }

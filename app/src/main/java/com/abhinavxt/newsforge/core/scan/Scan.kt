@@ -29,11 +29,27 @@ class StockData(
     /** The delivery files have not finished loading a first time. */
     val loading: Boolean = true,
 ) {
-    /** Why delivery over [n] sessions is unknown for every stock, or null. */
-    fun deliveryGap(n: Int): String? = when {
-        PriceMeasures.complete(published, n, closed) -> null
+    /** Finished sessions with prices in [bars] after the newest delivery file; none when there is no file. */
+    fun after(bars: Collection<List<Candle>>, nowMillis: Long): Set<LocalDate> {
+        val from = (published.maxOrNull() ?: return emptySet()).plusDays(1).atStartOfDay(MarketClock.ZONE).toInstant().toEpochMilli()
+        return bars.flatMapTo(HashSet()) { own ->
+            own.takeLastWhile { it.openTimeMillis >= from }.filter { it.volume > 0 && MarketClock.isFinalDaily(it.openTimeMillis, nowMillis) }
+                .map { Instant.ofEpochMilli(it.openTimeMillis).atZone(MarketClock.ZONE).toLocalDate() }.filter(MarketClock::isTradingDay)
+        }
+    }
+
+    /** Why delivery over [n] sessions is unknown for every stock, or null. [after] is the count of sessions from [after]. */
+    fun deliveryGap(n: Int, after: Int): String? = when {
+        after <= MAX_AFTER && PriceMeasures.complete(published, n, closed) -> null
         loading -> "Delivery figures are still loading."
+        after > MAX_AFTER -> "NSE's newest delivery file on the phone is of ${DAY.format(published.max())}, too old for these prices."
         else -> "NSE's delivery files are incomplete or could not be read."
+    }
+
+    companion object {
+        /** The last session's file comes out some hours after its prices. */
+        const val MAX_AFTER = 1
+        private val DAY: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM", Locale.US)
     }
 }
 
@@ -81,7 +97,10 @@ class ScanInput(
         return PriceMeasures.beta(if (unfinished) candles.dropLast(1) else candles, nifty, n, breakDates)
     }
 
-    fun delivery(n: Int): Delivery? = data?.let { PriceMeasures.delivery(it.delivery, it.published, candles, n, it.closed) }
+    private val afterFiles: Int by lazy { data?.after(listOf(candles), nowMillis)?.size ?: 0 }
+
+    /** Unknown when the newest file is more than a session behind the bars. */
+    fun delivery(n: Int): Delivery? = data?.takeIf { afterFiles <= StockData.MAX_AFTER }?.let { PriceMeasures.delivery(it.delivery, it.published, candles, n, it.closed) }
 
     fun cagr(years: Int): Double? = data?.page?.priceCagr?.get(if (years == 1) "1 Year" else "$years Years")
 
@@ -120,7 +139,7 @@ class ScanInput(
             }
         }
         o is Formula.Operand.Of && o.series == Formula.Series.DELIVERY ->
-            delivery(o.period!!)?.let { "delivery to ${DAY.format(it.upTo)}" } ?: data?.deliveryGap(o.period)?.removeSuffix(".")
+            delivery(o.period!!)?.let { "delivery to ${DAY.format(it.upTo)}" } ?: data?.deliveryGap(o.period, afterFiles)?.removeSuffix(".")
         else -> null
     }
 

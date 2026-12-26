@@ -15,6 +15,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.nio.file.Files
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Collections
@@ -100,5 +102,94 @@ class DeliveryRepositoryTest {
             assertEquals(22, waiting.await().days.size)
             assertEquals(22, asked.size)
         }
+    }
+
+    private fun closedFiles() = folder.root.walk().filter { it.name.endsWith(".none") }.toList()
+
+    @Test fun `no answer from NSE makes a load ask without end`(): Unit = runBlocking {
+        val servers = listOf<Pair<Int, (LocalDate) -> DayFile>>(
+            0 to { DayFile.Absent },
+            1 to { if (it == today) file() else DayFile.Absent },
+            0 to { DayFile.Csv("<html><body>Not found</body></html>") },
+        )
+        for ((held, server) in servers) {
+            answer = { server(it) }
+            asked.clear()
+            folder.root.listFiles()?.forEach { it.deleteRecursively() }
+            val repository = repository()
+            val files = withTimeout(5_000) { repository.sessions() }
+            assertEquals(22, asked.size)
+            assertEquals(held, files.days.size)
+            assertEquals(emptySet<LocalDate>(), files.closed)
+            assertEquals(emptyList<File>(), closedFiles())
+            assertFalse(files.loading)
+            repository.sessions()
+            assertEquals(22, asked.size)
+        }
+    }
+
+    @Test fun `more than three days without a file are failures, whichever round finds them`(): Unit = runBlocking {
+        val gone = listOf(LocalDate.of(2026, 1, 6), holiday, LocalDate.of(2025, 12, 17))
+        answer = { if (it in gone) DayFile.Absent else file() }
+        assertEquals(gone.toSet(), repository().sessions().closed)
+        assertEquals(25, asked.size)
+        folder.root.listFiles()?.forEach { it.deleteRecursively() }
+        asked.clear()
+        answer = { if (it in gone || it < LocalDate.of(2025, 12, 11)) DayFile.Absent else file() }
+        val files = withTimeout(5_000) { repository().sessions() }
+        assertEquals(emptySet<LocalDate>(), files.closed)
+        assertEquals(emptyList<File>(), closedFiles())
+        assertTrue("${asked.size}", asked.size <= 30)
+        assertEquals(asked.size, asked.toSet().size)
+    }
+
+    @Test fun `a day remembered as closed is asked again after a day, then after a week`(): Unit = runBlocking {
+        answer = { if (it == holiday) DayFile.Absent else file() }
+        repository().sessions()
+        val start = now
+        suspend fun at(days: Double): Boolean {
+            now = start + (days * 86_400_000).toLong()
+            asked.clear()
+            // As after a restart: the file has to say when.
+            repository().sessions()
+            return holiday in asked
+        }
+        assertFalse(at(0.9))
+        assertTrue(at(1.1))
+        assertFalse(at(7.9))
+        assertTrue(at(8.2))
+        answer = { file() }
+        assertTrue(at(15.3))
+        val files = repository().sessions()
+        assertEquals(emptySet<LocalDate>(), files.closed)
+        assertTrue(holiday in files.days)
+        assertEquals(emptyList<File>(), closedFiles())
+    }
+
+    @Test fun `a cache file is replaced whole, never written in place`(): Unit = runBlocking {
+        val delivery = File(folder.root, "delivery").apply { mkdirs() }
+        val broken = File(delivery, "$today.csv").apply { writeText("cut") }
+        // A second name for the same file sees any write made in place.
+        val witness = File(folder.root, "witness").also { Files.createLink(it.toPath(), broken.toPath()) }
+        repository().sessions()
+        assertEquals("cut", witness.readText())
+        assertTrue(broken.readText().startsWith("SYMBOL"))
+        assertTrue(delivery.list()!!.none { it.endsWith(".part") })
+    }
+
+    @Test fun `a scan the reader opens asks again after a minute, whatever the wait has grown to`(): Unit = runBlocking {
+        answer = { DayFile.Failed }
+        val repository = repository()
+        repeat(10) { repository.sessions(); now += 3_600_000 }
+        repository.sessions()
+        asked.clear()
+        now += 59_000
+        repository.sessions(soon = true)
+        assertEquals(0, asked.size)
+        now += 1_000
+        repository.sessions()
+        assertEquals(0, asked.size)
+        repository.sessions(soon = true)
+        assertEquals(22, asked.size)
     }
 }

@@ -50,7 +50,6 @@ import com.abhinavxt.newsforge.core.scan.Mover
 import com.abhinavxt.newsforge.core.scan.NewsMover
 import com.abhinavxt.newsforge.core.scan.Scan
 import com.abhinavxt.newsforge.core.scan.EventGaps
-import com.abhinavxt.newsforge.core.scan.LeftOut
 import com.abhinavxt.newsforge.core.scan.ScanHit
 import com.abhinavxt.newsforge.core.scan.ScanResults
 import com.abhinavxt.newsforge.core.scan.ScanRule
@@ -215,14 +214,7 @@ fun ScansScreen(
                             results.sessionMillis?.let {
                                 Text("Results for the session of ${ScanResults.date(it)}.", style = MaterialTheme.typography.bodySmall, color = Chalk500)
                             }
-                            val judged = results.judged(listOf(rule))
-                            // An empty list says this itself.
-                            val note = when {
-                                state.selectedHits.isEmpty() -> null
-                                rule.needsAccounts -> listOfNotNull(LeftOut.note(results.leftOut(listOf(rule))), results.missingNote(listOf(rule))).joinToString(" ").ifEmpty { null }
-                                judged < results.universe -> "Checked $judged of ${results.universe} stocks. ${results.unchecked(rule)}"
-                                else -> null
-                            }
+                            val note = results.checkedNote(rule)
                             if (note != null) {
                                 Text(
                                     note,
@@ -232,15 +224,6 @@ fun ScansScreen(
                         }
                         if (rule.neverRings) {
                             Text("No alerts during the session: company and delivery figures do not change in the day.", style = MaterialTheme.typography.bodySmall, color = Chalk500)
-                        }
-                        val checked = if (rule.accountsOnly) results.withAccounts else minOf(results.withAccounts, results.withHistory)
-                        if (rule.needsAccounts && results.loaded && checked < results.universe) {
-                            Text(
-                                "Checked $checked of ${results.universe} companies so far. " +
-                                    if (rule.accountsOnly) "Accounts arrive one every couple of seconds while this page is open."
-                                    else "This one also needs price history, which arrives for a few names at a time.",
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp),
-                            )
                         }
                         if (!rule.custom && rule.formula != null) {
                             Text(
@@ -276,7 +259,7 @@ fun ScansScreen(
             } else if (hits.isEmpty()) {
                 item(key = "hits-empty") {
                     Note(
-                        if (results.withHistory == 0) {
+                        if (results.withHistory == 0 && state.selected?.accountsOnly != true) {
                             "No daily history on the phone yet. Bars are fetched from Zerodha when you are " +
                                 "signed in, otherwise from NSE, a few names per sync."
                         } else {
