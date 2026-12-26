@@ -42,6 +42,19 @@ enum class CompanyLine(val word: String, val unit: Unit, vararg val rows: String
 
     enum class Unit { AMOUNT, PERCENT, DAYS }
 
+    /** False for a use that makes no sense, whatever the page holds. */
+    fun allows(quarterly: Boolean, function: LineFunction, n: Int = 0): Boolean = when {
+        this == ROE -> !quarterly && function == LineFunction.AVERAGE && n in PAGE_AVERAGES
+        quarterly && !hasQuarters -> false
+        !quarterly && isHolding -> false
+        else -> when (function) {
+            LineFunction.VALUE -> true
+            LineFunction.AGO -> n >= 0
+            LineFunction.GROWTH -> n >= 1 && unit == Unit.AMOUNT
+            LineFunction.AVERAGE, LineFunction.MEDIAN -> n >= 1
+        }
+    }
+
     val isHolding: Boolean get() = this == PROMOTER || this == FII || this == DII
 
     /** Whether the quarterly results or holdings carry this line. */
@@ -50,6 +63,8 @@ enum class CompanyLine(val word: String, val unit: Unit, vararg val rows: String
 
     companion object {
         fun of(word: String): CompanyLine? = entries.firstOrNull { it.word == word }
+
+        private val PAGE_AVERAGES = setOf(3, 5, 10)
     }
 }
 
@@ -68,17 +83,7 @@ class CompanyFigures internal constructor(
     private val back: (Int) -> Double?,
     private val pageAverage: (Int) -> Double?,
 ) {
-    fun allows(function: LineFunction, n: Int = 0): Boolean = when {
-        line == CompanyLine.ROE -> !quarterly && function == LineFunction.AVERAGE && n in PAGE_AVERAGES
-        quarterly && !line.hasQuarters -> false
-        !quarterly && line.isHolding -> false
-        else -> when (function) {
-            LineFunction.VALUE -> true
-            LineFunction.AGO -> n >= 0
-            LineFunction.GROWTH -> n >= 1 && line.unit == CompanyLine.Unit.AMOUNT
-            LineFunction.AVERAGE, LineFunction.MEDIAN -> n >= 1
-        }
-    }
+    fun allows(function: LineFunction, n: Int = 0): Boolean = line.allows(quarterly, function, n)
 
     fun value(): Double? = if (allows(LineFunction.VALUE)) back(0) else null
 
@@ -112,10 +117,6 @@ class CompanyFigures internal constructor(
         val out = ArrayList<Double>()
         for (i in 0 until size) out += back(i.toInt()) ?: return null
         return out
-    }
-
-    private companion object {
-        val PAGE_AVERAGES = setOf(3, 5, 10)
     }
 }
 

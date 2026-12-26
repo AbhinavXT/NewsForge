@@ -1,20 +1,37 @@
 package com.abhinavxt.newsforge.core.scan
 
+import com.abhinavxt.newsforge.core.market.DeliveryDay
 import com.abhinavxt.newsforge.core.market.RelativeStrength
+import com.abhinavxt.newsforge.core.rank.MarketClock
+import com.abhinavxt.newsforge.core.research.Fundamentals
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.ta.ChartBars
 import com.abhinavxt.newsforge.core.ta.Indicators
 import com.abhinavxt.newsforge.core.ta.Studies
 import com.abhinavxt.newsforge.core.ta.Timeframe
+import java.time.Instant
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /** Which way a scan leans, so a backtest knows what "right" means for it. */
 enum class ScanSide { BULL, BEAR, NEUTRAL }
+
+/** What a formula works today's figures out from. [published] is empty while the delivery files are not loaded. */
+class StockData(
+    val page: Fundamentals? = null,
+    val delivery: List<DeliveryDay> = emptyList(),
+    val published: Set<LocalDate> = emptySet(),
+    /** Index closes by date. */
+    val nifty: Map<LocalDate, Double> = emptyMap(),
+)
 
 /** A company's facts today, with the lead over the Nifty as it stood on earlier bars, and by bar the first and last one that lead compares. */
 class DatedFacts(
     today: Map<Formula.Fact, Double>,
     val leadByBar: Map<Long, Double>,
     val leadSpans: Map<Long, LongRange> = emptyMap(),
+    val data: StockData = StockData(),
 ) : Map<Formula.Fact, Double> by today
 
 /**
@@ -29,7 +46,65 @@ class ScanInput(
     val facts: Map<Formula.Fact, Double> = emptyMap(),
     /** Bars whose overnight move was not trading, from [EventGaps]: a value comparing prices across one is unknown. */
     val breaks: Set<Int> = emptySet(),
+    /** Tells today's unfinished bar, and accounts gone stale. */
+    private val nowMillis: Long = System.currentTimeMillis(),
 ) {
+    private val data: StockData? get() = (facts as? DatedFacts)?.data
+
+    private val unfinished: Boolean by lazy { candles.isNotEmpty() && !MarketClock.isFinalDaily(candles.last().openTimeMillis, nowMillis) }
+
+    private val breakDates: Set<LocalDate> by lazy { breaks.mapTo(HashSet()) { day(candles[it].openTimeMillis) } }
+
+    private fun day(millis: Long): LocalDate = Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate()
+
+    /** Volatility as it stood on bar [i]; today's unfinished bar reads the one before. */
+    fun volatility(i: Int, n: Int): Double? {
+        val end = if (i == size - 1 && unfinished) i - 1 else i
+        return if (end < n) null else PriceMeasures.volatility(candles.subList(maxOf(0, end - 2 * n), end + 1), n, breakDates)
+    }
+
+    fun beta(n: Int): Double? {
+        val nifty = data?.nifty?.filterKeys { MarketClock.isFinalDaily(MarketClock.closeMillis(it), nowMillis) } ?: return null
+        return PriceMeasures.beta(if (unfinished) candles.dropLast(1) else candles, nifty, n, breakDates)
+    }
+
+    fun delivery(n: Int): Delivery? = data?.let { PriceMeasures.delivery(it.delivery, it.published, candles, n) }
+
+    fun cagr(years: Int): Double? = data?.page?.priceCagr?.get(if (years == 1) "1 Year" else "$years Years")
+
+    private val figures = HashMap<Pair<CompanyLine, Boolean>, CompanyFigures?>()
+
+    private fun figures(line: CompanyLine, quarterly: Boolean): CompanyFigures? = figures.getOrPut(line to quarterly) {
+        data?.page?.let { if (quarterly) CompanyLines.quarterly(it, line) else CompanyLines.yearly(it, line) }
+    }
+
+    /** The newest year ended over 18 months ago, or the newest quarter over 9: too old to be today's. */
+    private fun stale(figures: CompanyFigures): Boolean {
+        val end = figures.newest?.atEndOfMonth() ?: return true
+        return end < day(nowMillis).minusMonths(if (figures.quarterly) 9 else 18)
+    }
+
+    fun company(o: Formula.Operand.Line): Double? {
+        val figures = figures(o.line, o.quarterly)?.takeUnless(::stale) ?: return null
+        return when (o.function) {
+            LineFunction.VALUE -> figures.value()
+            LineFunction.AGO -> figures.ago(o.n)
+            LineFunction.GROWTH -> figures.growth(o.n)
+            LineFunction.AVERAGE -> figures.average(o.n)
+            LineFunction.MEDIAN -> figures.median(o.n)
+        }
+    }
+
+    /** The period a figure is of, for a reader asking why; null for values that are the bar's own. */
+    fun asOf(o: Formula.Operand): String? = when {
+        o is Formula.Operand.Line -> figures(o.line, o.quarterly)?.let { f ->
+            f.newest?.let { (if (stale(f)) "too old, accounts end " else "accounts to ") + PERIOD.format(it) }
+        }
+        o is Formula.Operand.Of && o.series == Formula.Series.DELIVERY ->
+            if (data?.published.isNullOrEmpty()) "delivery figures are still loading" else delivery(o.period!!)?.let { "delivery to ${DAY.format(it.upTo)}" }
+        else -> null
+    }
+
     val size: Int get() = candles.size
 
     /** [fact] on bar [i]. Only the lead has a past; every other fact is today's, whatever the bar. */
@@ -46,7 +121,7 @@ class ScanInput(
     }
 
     /** The same bars taken as they stand. */
-    val unguarded: ScanInput by lazy { if (breaks.isEmpty()) this else ScanInput(candles, facts) }
+    val unguarded: ScanInput by lazy { if (breaks.isEmpty()) this else ScanInput(candles, facts, nowMillis = nowMillis) }
 
     /** Whether a price on bar [from] and one on bar [to] have one of [breaks] between them. */
     fun crosses(from: Int, to: Int): Boolean = breaks.any { it in from + 1..to }
@@ -99,6 +174,11 @@ class ScanInput(
     }
 
     fun barRange(i: Int): Double = candles[i].high - candles[i].low
+
+    private companion object {
+        val PERIOD: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM yyyy", Locale.US)
+        val DAY: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM", Locale.US)
+    }
 
     /** Change from the previous close, per cent; null on the first bar, a zero close or one of [breaks]. */
     fun changePercent(i: Int): Double? {

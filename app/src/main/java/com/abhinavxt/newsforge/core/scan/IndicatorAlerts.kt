@@ -153,11 +153,14 @@ object IndicatorAlerts {
     /** Why [query] cannot be an alert on [frame] bars, or null when it can. */
     fun problem(query: Formula.Query, frame: Timeframe): String? {
         if ((query.facts - Formula.Fact.AGREE).isNotEmpty()) return "Company facts work in scans, not in price alerts"
+        if (query.readsPage) return "Company figures are known for today only, so they work in scans, not in price alerts"
+        if (query.uses(Formula.Series.DELIVERY)) return "Delivery comes from NSE's daily files, which only scans read, not price alerts"
+        if (query.uses(Formula.Series.BETA)) return "Beta needs the Nifty's prices, which price alerts do not read; use it in a scan"
         if (frame == Timeframe.DAY) return null
         if (query.facts.isNotEmpty()) return "“agree” compares the bar sizes itself; pick Daily"
         val values = query.operands.filterIsInstance<Formula.Operand.Of>()
         if (values.any { it.frame != Timeframe.DAY || it.series in DAILY_ONLY }) {
-            return "Weekly, monthly, 52-week and since-a-date values need daily bars"
+            return "Weekly, monthly, 52-week, volatility and since-a-date values need daily bars"
         }
         // The phone keeps a month of five-minute bars and three days, so at least one session, of one-minute ones.
         val kept = (if (frame.source == CandleInterval.MINUTE) 1 else KEPT_SESSIONS) * ((SESSION_MINUTES + frame.minutes - 1) / frame.minutes)
@@ -350,7 +353,7 @@ object IndicatorAlerts {
     private const val KEPT_SESSIONS = 20
     private const val ANCHOR_DAYS = 60
     private val ANCHOR_DAY = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
-    private val DAILY_ONLY = setOf(Formula.Series.FROM_HIGH, Formula.Series.FROM_LOW, Formula.Series.AVWAP)
+    private val DAILY_ONLY = setOf(Formula.Series.FROM_HIGH, Formula.Series.FROM_LOW, Formula.Series.AVWAP, Formula.Series.VOLATILITY)
     private const val SESSION_MINUTES = 375
     private val BAR_TIME = DateTimeFormatter.ofPattern("HH:mm").withZone(MarketClock.ZONE)
     private const val MAX_QUOTE_AGE_MS = 30L * 60 * 1000

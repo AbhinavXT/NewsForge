@@ -120,7 +120,7 @@ object ScanAnswers {
         // An "or" can pass a stock that could not be judged on every part.
         val judged = maxOf(results.judged(rules), hits.size)
         if (judged == 0) {
-            val why = if (strengthUnread) unread else "They lack the recent history or company accounts it needs."
+            val why = results.missingNote(rules) ?: if (strengthUnread) unread else "They lack the recent history or company accounts it needs."
             return DeskAnswer("None of the ${counted(results.universe, "stock")} could be judged on $label. ${leftOut?.let { "$it " }.orEmpty()}$why$known")
         }
         val shown = hits.take(SHOWN)
@@ -128,6 +128,7 @@ object ScanAnswers {
             val change = hit.changePercent?.let { " ${AskContext.pct(it)}" }.orEmpty()
             val age = when {
                 hit.symbol in results.paged -> " (company page, ${date(hit.barMillis)})"
+                rules.any { it.noStreak } -> ""
                 else -> ", ${hit.streak} ${if (hit.streak == 1) "day" else "days"}" +
                     if (newest != null && date(hit.barMillis) != date(newest)) " (to ${date(hit.barMillis)})" else ""
             }

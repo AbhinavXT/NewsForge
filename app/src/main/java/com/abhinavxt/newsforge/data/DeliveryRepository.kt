@@ -25,8 +25,15 @@ class DeliveryRepository(
 ) {
     private val folder = File(cacheDir, "delivery")
     private val lock = Mutex()
+    @Volatile
     private var days: Map<LocalDate, Map<String, DeliveryDay>> = emptyMap()
     private var checkedAt = 0L
+
+    /** The sessions a file has been read for, each with its rows by symbol; loaded first when [fetch]. */
+    suspend fun sessions(fetch: Boolean = true): Map<LocalDate, Map<String, DeliveryDay>> {
+        if (fetch) load()
+        return days
+    }
 
     /** One stock's days, oldest first. */
     suspend fun history(symbol: String): List<DeliveryDay> = load().mapNotNull { it[symbol.trim().uppercase()] }

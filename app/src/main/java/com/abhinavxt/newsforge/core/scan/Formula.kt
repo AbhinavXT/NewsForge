@@ -76,6 +76,11 @@ object Formula {
         RANGE_PCT("rangepct", "The bar's high–low range as % of the close", null),
         UNUSUAL("unusual", "Today's change ÷ the average size of the daily change in the n sessions before today; 3 is three times the usual rise, −3 the same fall", 20),
         FROM_SMA("fromsma", "Close against its n-day simple average, % (negative below)", 50),
+        TURNOVER("turnover", "Value traded, ₹ crore, approximate: avg(turnover, 21) > 50", null),
+        DELIVERY("delivery", "Mean share of traded shares taken home over n sessions, %: delivery(5) > 50", 20),
+        VOLATILITY("volatility", "Yearly volatility from n daily changes, %: volatility(240) < 30", 240),
+        BETA("beta", "Moves against the Nifty's over n sessions: beta(240) < 1", 240),
+        CAGR("cagr", "Price growth a year over 1, 3, 5 or 10 years, %, Screener's rounded figure: cagr(5) > 15", 3),
         ;
 
         companion object {
@@ -138,6 +143,9 @@ object Formula {
 
         /** Mean of [value] over the last [bars] bars, this one included. */
         data class Average(val value: Of, val bars: Int) : Operand
+
+        /** A line of the company's accounts; [n] counts years, or quarters when [quarterly]. */
+        data class Line(val line: CompanyLine, val quarterly: Boolean, val function: LineFunction = LineFunction.VALUE, val n: Int = 0, val factor: Double = 1.0) : Operand
     }
 
     data class Condition(val left: Operand, val op: Op, val right: Operand)
@@ -159,6 +167,14 @@ object Formula {
         /** Every value the formula reads, those inside maths, avg(), bars_since() and streak() included. */
         val operands: List<Operand> get() = (conditions.flatMap { listOf(it.left, it.right) } + listOfNotNull(sort)).flatMap(::inside)
         val facts: Set<Fact> get() = operands.filterIsInstance<Operand.Known>().map { it.fact }.toSet()
+
+        /** Whether it reads the accounts, delivery, beta or cagr: known for today only, with no past. */
+        val todayOnly: Boolean get() = operands.any(::todayOnly)
+
+        /** Whether it reads figures off the company page, other than through a [Fact]. */
+        val readsPage: Boolean get() = uses(Series.CAGR) || operands.any { it is Operand.Line }
+
+        fun uses(series: Series): Boolean = operands.any { it is Operand.Of && it.series == series }
 
         private fun inside(o: Operand): List<Operand> = when (o) {
             is Operand.Count -> leaves(o.node).flatMap { inside(it.left) + inside(it.right) }
@@ -184,6 +200,15 @@ object Formula {
     }
 
     const val MAX_PERIOD = 250
+
+    /** The files hold 22 sessions. */
+    private const val MAX_DELIVERY = 20
+    private val CAGR_YEARS = setOf(1, 3, 5, 10)
+
+    /** Series with a figure for today and none for earlier bars. */
+    private val TODAY_ONLY = setOf(Series.DELIVERY, Series.BETA, Series.CAGR)
+
+    private fun todayOnly(o: Operand): Boolean = o is Operand.Line || o is Operand.Of && o.series in TODAY_ONLY
 
     /** Brackets, nots and terms in a row; each is a level of recursion here and when the formula is read. */
     private const val MAX_DEPTH = 64
@@ -240,7 +265,9 @@ object Formula {
             val inner = text.substring(7, text.lastIndex)
             val bars = inner.substringBefore(',').trim().toIntOrNull()?.takeIf { it in 1..MAX_PERIOD }
             if (bars == null || ',' !in inner) throw Bad("within() needs a number of bars from 1 to $MAX_PERIOD and a condition, like within(5, rsi(14) > 70)")
-            return Node.Within(bars, node(inner.substringAfter(',').trim(), seen, depth + 1))
+            val held = node(inner.substringAfter(',').trim(), seen, depth + 1)
+            if (Query(held).todayOnly) throw Bad("Company figures, delivery, beta and cagr are known for today only, so within() cannot look back at them")
+            return Node.Within(bars, held)
         }
         val n = ++seen[0]
         val parts = conditions(text, depth)
@@ -280,7 +307,10 @@ object Formula {
         return ops.mapIndexed { i, op ->
             val (left, right) = sides[i] to sides[i + 1]
             if (constant(left) && constant(right)) return "one side needs a value such as price or rsi(14)"
-            if ((op == Op.CROSS_ABOVE || op == Op.CROSS_BELOW) && !priced(left) && !priced(right)) return "only a price value can cross"
+            if ((op == Op.CROSS_ABOVE || op == Op.CROSS_BELOW)) {
+                if (!priced(left) && !priced(right)) return "only a price value can cross"
+                if ((inside(left) + inside(right)).any(::todayOnly)) return "company figures, delivery, beta and cagr are known for today only, so nothing can cross them"
+            }
             Condition(left, op, right)
         }
     }
@@ -293,7 +323,9 @@ object Formula {
 
     /** Whether [o] reads a price value, so it has a yesterday to cross from. */
     private fun priced(o: Operand): Boolean =
-        o is Operand.Of || o is Operand.Average || o is Operand.Maths && (priced(o.left) || priced(o.right))
+        o is Operand.Of && o.series !in TODAY_ONLY || o is Operand.Average || o is Operand.Maths && (priced(o.left) || priced(o.right))
+
+    private fun inside(o: Operand): List<Operand> = Query(Node.All(emptyList()), sort = o).operands
 
     /** Where the last of [ops] outside every bracket joins two values, so that a chain reads from the left. */
     private fun operator(text: String, ops: String): Int? {
@@ -324,6 +356,7 @@ object Formula {
             is Operand.Of -> scale(other.factor)?.let { other.copy(factor = it) }
             is Operand.Known -> scale(other.factor)?.let { other.copy(factor = it) }
             is Operand.Count -> scale(other.factor)?.let { other.copy(factor = it) }
+            is Operand.Line -> scale(other.factor)?.let { other.copy(factor = it) }
             is Operand.Const -> scale(other.value)?.let { Operand.Const(it) }
             else -> null
         } ?: Operand.Maths('*', a, b)
@@ -356,15 +389,19 @@ object Formula {
             val inner = operand(raw.substring(word.length + 1, raw.length - 1).trim(), depth + 1)
             if (inner is String) return inner
             if (inner is Operand.Maths || inner is Operand.Average) return "$word() can't hold maths or avg(); use it on each value, like $word(dayhigh) - $word(daylow)"
+            if (inner is Operand.Of && (inner.series in TODAY_ONLY || inner.series == Series.VOLATILITY)) return "$word() can't hold ${inner.series.word}(), which is worked out on days only"
             if (inner !is Operand.Of || inner.frame != Timeframe.DAY || inner.back > 0 || inner.series == Series.AVWAP) return "$word() needs a price value inside, like $word(rsi(14))"
             return inner.copy(frame = frame)
         }
+        company(raw)?.let { return it }
         if (raw.startsWith("ago(") && closing(raw, 3) == raw.lastIndex) {
             val inner = raw.substring(4, raw.lastIndex)
             val back = inner.substringAfterLast(',', "").trim().toIntOrNull()?.takeIf { it in 1..MAX_PERIOD }
             val value = operand(inner.substringBeforeLast(',').trim(), depth + 1)
             if (value is String) return value
             if (value is Operand.Maths || value is Operand.Average) return "ago() can't hold maths or avg(); use it on each value, like ago(dayhigh, 1) - ago(daylow, 1)"
+            if (value is Operand.Line) return "ago() takes the name of a company figure, not another function, like ago(debt, 3)"
+            if (value is Operand.Of && value.series in TODAY_ONLY) return "${value.series.word}() is known for today only, so ago() cannot read it back"
             if (back == null || value !is Operand.Of) return "ago() needs a price value and a number of bars up to $MAX_PERIOD, like ago(close, 20)"
             return value.copy(back = value.back + back)
         }
@@ -374,13 +411,19 @@ object Formula {
             val value = operand(inner.substringBeforeLast(',').trim(), depth + 1)
             if (value is String) return value
             if (value is Operand.Maths || value is Operand.Average) return "avg() takes one price value, not maths or another avg()"
+            if (value is Operand.Line) return "avg() takes the name of a company figure, not another function, like avg(roce, 5)"
+            if (value is Operand.Of && value.series in TODAY_ONLY) return "${value.series.word}() is known for today only, so avg() cannot average it"
             if (bars == null || value !is Operand.Of || value.frame != Timeframe.DAY) return "avg() needs a daily price value and a number of sessions up to $MAX_PERIOD, like avg(close, 20)"
             return Operand.Average(value, bars)
         }
         COUNTS.firstOrNull { raw.startsWith("$it(") && closing(raw, it.length) == raw.lastIndex }?.let { word ->
-            return Operand.Count(node(raw.substring(word.length + 1, raw.lastIndex).trim(), IntArray(1), depth + 1), streak = word == "streak")
+            val held = node(raw.substring(word.length + 1, raw.lastIndex).trim(), IntArray(1), depth + 1)
+            if (Query(held).todayOnly) return "company figures, delivery, beta and cagr are known for today only, so $word() cannot look back at them"
+            return Operand.Count(held, streak = word == "streak")
         }
         Fact.of(raw)?.let { return Operand.Known(it) }
+        CompanyLine.of(raw)?.let { return line(it, false, LineFunction.VALUE, 0) }
+        if (raw == "quarterly") return QUARTERLY_NEEDS
         val m = SERIES.matchEntire(raw) ?: return "“$raw” isn't a value I know"
         val series = Series.of(m.groupValues[1]) ?: return "“${m.groupValues[1]}” isn't a value I know"
         // Digits too many for an Int are still a period, and one to refuse.
@@ -388,8 +431,59 @@ object Formula {
         if (series == Series.AVWAP) return if (given != null && dateOf(given) != null) Operand.Of(series, given) else "avwap() needs a date, like avwap(20260115)"
         if (given != null && series.defaultPeriod == null) return "${series.word} takes no period"
         val period = given ?: series.defaultPeriod
-        if (period != null && (period < 1 || period > MAX_PERIOD)) return "${series.word}'s period must be 1–$MAX_PERIOD"
+        if (series == Series.CAGR && period !in CAGR_YEARS) return "cagr() is on the company page for 1, 3, 5 and 10 years only, like cagr(5)"
+        val min = if (series == Series.VOLATILITY || series == Series.BETA) 2 else 1
+        val max = if (series == Series.DELIVERY) MAX_DELIVERY else MAX_PERIOD
+        if (period != null && (period < min || period > max)) return "${series.word}'s period must be $min–$max"
         return Operand.Of(series, period)
+    }
+
+    private const val QUARTERLY_NEEDS = "quarterly() takes the name of a company figure, like quarterly(profit) or growth(quarterly(sales), 4)"
+    private val LINE_FUNCTIONS = mapOf("growth" to LineFunction.GROWTH, "median" to LineFunction.MEDIAN, "avg" to LineFunction.AVERAGE, "ago" to LineFunction.AGO)
+
+    /**
+     * quarterly(x), or growth(), median(), avg() or ago() of a company figure: the operand, or a String saying
+     * what is wrong. Null when [raw] is none of these, avg() and ago() of a price among them.
+     */
+    private fun company(raw: String): Any? {
+        val open = raw.indexOf('(')
+        if (open < 0 || closing(raw, open) != raw.lastIndex) return null
+        val word = raw.substring(0, open)
+        val inner = raw.substring(open + 1, raw.lastIndex).trim()
+        if (word == "quarterly") return CompanyLine.of(inner)?.let { line(it, true, LineFunction.VALUE, 0) } ?: QUARTERLY_NEEDS
+        val function = LINE_FUNCTIONS[word] ?: return null
+        val name = inner.substringBeforeLast(',').trim()
+        val quarterly = name.startsWith("quarterly(") && closing(name, 9) == name.lastIndex
+        val line = CompanyLine.of(if (quarterly) name.substring(10, name.lastIndex).trim() else name)
+        if (line == null) {
+            if (function == LineFunction.AVERAGE || function == LineFunction.AGO) {
+                return if (quarterly) QUARTERLY_NEEDS else null
+            }
+            Fact.of(name)?.let { return "only today's $name is known, so $word() has nothing to work on" }
+            return "$word() takes the name of a company figure, like $word(sales, 3)" +
+                if (function == LineFunction.GROWTH) "; for a price use ret(n)" else ""
+        }
+        val step = if (quarterly) "quarters" else "years"
+        val n = inner.substringAfterLast(',', "").trim().toIntOrNull()?.takeIf { it in 1..MAX_PERIOD }
+            ?: return "$word() needs a number of $step, like $word($name, ${if (quarterly) 4 else 3})"
+        return line(line, quarterly, function, n)
+    }
+
+    /** The operand, or why [line] cannot be used so. */
+    private fun line(line: CompanyLine, quarterly: Boolean, function: LineFunction, n: Int): Any {
+        if (line.allows(quarterly, function, n)) return Operand.Line(line, quarterly, function, n)
+        val word = line.word
+        return when {
+            line == CompanyLine.ROE -> "roe over years is only the page's own 3, 5 and 10 year averages: avg(roe, 3), avg(roe, 5) or avg(roe, 10)"
+            quarterly && !line.hasQuarters -> "the quarterly results have no $word; use it by year"
+            !quarterly && line.isHolding -> "$word is known by quarter only here, like ago(quarterly($word), 1)"
+            function == LineFunction.GROWTH && line.unit != CompanyLine.Unit.AMOUNT -> {
+                val of = if (quarterly) "quarterly($word)" else word
+                val unit = if (line.unit == CompanyLine.Unit.PERCENT) "a percentage" else "a number of days"
+                "growth() is for amounts and $word is $unit; take the difference, like $of - ago($of, 1)"
+            }
+            else -> "$word cannot be used that way"
+        }
     }
 
     private fun dateOf(number: Int): LocalDate? = try { LocalDate.of(number / 10_000, number / 100 % 100, number % 100) } catch (_: DateTimeException) { null }
@@ -418,6 +512,11 @@ object Formula {
         is Operand.Count -> scaled(o.factor, "${if (o.streak) "streak" else "bars_since"}(${format(o.node)})")
         is Operand.Known -> scaled(o.factor, o.fact.word)
         is Operand.Average -> "avg(${format(o.value)}, ${o.bars})"
+        is Operand.Line -> {
+            val name = if (o.quarterly) "quarterly(${o.line.word})" else o.line.word
+            val function = LINE_FUNCTIONS.entries.firstOrNull { it.value == o.function }?.key
+            scaled(o.factor, if (function == null) name else "$function($name, ${o.n})")
+        }
         is Operand.Maths -> {
             // On the right, an equal rank needs brackets too: a - (b - c), a / (2 * b).
             fun side(x: Operand, right: Boolean) = format(x).let { if (rank(x) < rank(o) || right && rank(x) == rank(o)) "($it)" else it }
@@ -428,7 +527,7 @@ object Formula {
     /** How tightly the written form of [o] holds together: + and -, then * and /, then a single word. */
     private fun rank(o: Operand): Int = when {
         o is Operand.Maths -> if (o.op == '+' || o.op == '-') 1 else 2
-        o is Operand.Of && o.factor != 1.0 || o is Operand.Known && o.factor != 1.0 || o is Operand.Count && o.factor != 1.0 -> 2
+        o is Operand.Of && o.factor != 1.0 || o is Operand.Known && o.factor != 1.0 || o is Operand.Count && o.factor != 1.0 || o is Operand.Line && o.factor != 1.0 -> 2
         else -> 3
     }
 
@@ -455,7 +554,7 @@ object Formula {
         is Operand.Count -> minBars(o.node)
         is Operand.Maths -> maxOf(need(o.left), need(o.right))
         is Operand.Average -> need(o.value) + o.bars - 1
-        is Operand.Known, is Operand.Const -> 1
+        is Operand.Known, is Operand.Const, is Operand.Line -> 1
     }
 
     private fun daily(o: Operand.Of): Int = when (o.series) {
@@ -465,7 +564,8 @@ object Formula {
             Series.CHANGE, Series.GAP -> 2
             Series.HIGHEST, Series.LOWEST, Series.VOL_AVG, Series.VOL_RATIO, Series.RETURN, Series.RSI, Series.MFI, Series.ATR, Series.ATR_PCT ->
                 (o.period ?: 1) + 1
-            Series.AVWAP -> 1
+            Series.AVWAP, Series.TURNOVER, Series.DELIVERY, Series.BETA, Series.CAGR -> 1
+            Series.VOLATILITY -> (o.period ?: 1) + 1
             Series.UNUSUAL -> (o.period ?: 1) + 2
             Series.SUPERTREND, Series.ADX, Series.TRAIL -> (o.period ?: 1) * 2 + 1
             else -> o.period ?: 1
@@ -497,7 +597,10 @@ object Formula {
     /** Each part that must hold, with its values, so a reader can see which one kept a stock out. */
     fun explain(q: Query, s: ScanInput, i: Int): List<Reading> = ((q.root as? Node.All)?.parts ?: listOf(q.root)).map { part ->
         val values = Query(part).conditions.flatMap { listOf(it.left, it.right) }.filter { !constant(it) }.distinct()
-        Reading(format(part), if (i < minBars(part) - 1) null else holds(part, s, i), values.joinToString(", ") { o -> "${format(o)} is ${value(o, s, i)?.let { "%,.2f".format(Locale.US, it) } ?: "not known"}" })
+        Reading(format(part), if (i < minBars(part) - 1) null else holds(part, s, i), values.joinToString(", ") { o ->
+            val value = value(o, s, i)
+            "${format(o)} is ${value?.let { "%,.2f".format(Locale.US, it) } ?: "not known"}" + inside(o).mapNotNull { s.asOf(it) }.distinct().joinToString().let { if (it.isEmpty()) "" else " ($it)" }
+        })
     }
 
     private fun holds(c: Condition, s: ScanInput, i: Int): Boolean? {
@@ -525,6 +628,7 @@ object Formula {
         is Operand.Known -> s.fact(o.fact, i)?.let { it * o.factor }
         is Operand.Maths -> value(o.left, s, i)?.let { l -> value(o.right, s, i)?.let { r -> calculate(o.op, l, r) } }
         is Operand.Average -> average(o, s, i)
+        is Operand.Line -> s.company(o)?.let { it * o.factor }
     }?.takeIf { it.isFinite() }
 
     private fun calculate(op: Char, l: Double, r: Double): Double? = when (op) {
@@ -669,6 +773,12 @@ object Formula {
                 before.average().takeIf { before.size == p && it > 0 }?.let { today / it }
             }
             Series.FROM_SMA -> Studies.sma(s.closes, p).mapIndexed { i, a -> if (a == null || a <= 0) null else (c[i].close - a) / a * 100 }
+            Series.TURNOVER -> c.map(PriceMeasures::turnover)
+            Series.VOLATILITY -> each { i -> s.volatility(i, p) }
+            // Today's figure on every bar, as a company fact is.
+            Series.DELIVERY -> s.delivery(p)?.percent.let { v -> each { v } }
+            Series.BETA -> s.beta(p).let { v -> each { v } }
+            Series.CAGR -> s.cagr(p).let { v -> each { v } }
         }
     }
 
@@ -676,6 +786,39 @@ object Formula {
 
     /** A long weekend between the date written and the first bar is not a gap in the history. */
     private const val ANCHOR_SLACK_MS = 4L * 24 * 60 * 60 * 1000
+
+    /** A company word for the builder's help: what it is and a condition using it. */
+    data class Word(val word: String, val help: String, val example: String)
+
+    val COMPANY_HELP: List<Pair<String, List<Word>>> = listOf(
+        "Accounts, newest full year, ₹ crore" to listOf(
+            Word("sales", "Sales, or a bank's revenue", "sales > 1000"),
+            Word("opprofit", "Operating profit; none for banks", "opprofit > 500"),
+            Word("otherincome", "Other income", "otherincome < 0.2 * pbt"),
+            Word("interest", "Interest paid", "pbt > 3 * interest"),
+            Word("depreciation", "Depreciation", "depreciation < 0.1 * sales"),
+            Word("pbt", "Profit before tax", "pbt > 100"),
+            Word("profit", "Net profit", "mcap < 15 * profit"),
+            Word("eps", "Earnings a share, ₹", "eps > 20"),
+            Word("debt", "Borrowings", "debt < 0.5 * networth"),
+            Word("networth", "Share capital and reserves", "networth > 500"),
+            Word("assets", "Total assets", "sales > assets"),
+            Word("fixedassets", "Fixed assets", "sales > 2 * fixedassets"),
+            Word("cwip", "Capital work in progress", "cwip > 0.2 * fixedassets"),
+            Word("investments", "Investments", "investments > debt"),
+            Word("workingdays", "Working capital days", "workingdays < 60"),
+        ),
+        "Over full years; also roce, opm, ocf, fcf, payout, debtordays, cashcycle" to listOf(
+            Word("growth(x, n)", "Compounded growth a year, %, of an amount. Worked out from reported yearly figures, so growth(profit, 3) can differ from Screener's profitgrowth", "growth(sales, 10) > 10"),
+            Word("avg(x, n)", "Mean of n years; avg(roe, 3), 5 or 10 are the page's own", "avg(roce, 7) > 20"),
+            Word("median(x, n)", "Middle of n years", "median(roce, 10) > 15"),
+            Word("ago(x, n)", "The figure n years earlier", "debt < ago(debt, 3)"),
+        ),
+        "By quarter" to listOf(
+            Word("quarterly(x)", "The newest quarter; the functions above then count quarters", "growth(quarterly(sales), 4) > 15"),
+            Word("quarterly(fii)", "Also promoter and dii: holding, %", "quarterly(fii) > ago(quarterly(fii), 1)"),
+        ),
+    )
 
     /** Ready-to-edit examples for the builder. */
     val EXAMPLES: List<Pair<String, String>> = listOf(

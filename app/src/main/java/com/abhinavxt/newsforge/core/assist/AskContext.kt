@@ -5,6 +5,7 @@ import com.abhinavxt.newsforge.core.scan.EventGaps
 import com.abhinavxt.newsforge.core.scan.Formula
 import com.abhinavxt.newsforge.core.scan.LeftOut
 import com.abhinavxt.newsforge.core.scan.ScanEngine
+import com.abhinavxt.newsforge.core.scan.ScanResults
 import com.abhinavxt.newsforge.core.scan.ScanRule
 import java.time.Instant
 import java.time.ZoneId
@@ -56,10 +57,13 @@ object AskContext {
         val ran = bars.filterValues { it.isNotEmpty() }
         val lines = ran.mapNotNull { (symbol, own) ->
             val hits = ScanEngine.run(symbol, own, rules, newerThanMillis, facts[symbol].orEmpty(), gaps[symbol] ?: EventGaps.NONE)
-            if (hits.isEmpty()) null else "$symbol: " + hits.take(5).joinToString { it.rule.name + (if (it.fresh) " (new" else " (${it.streak} sessions") + (if (it.bonusUnchecked) ", ${EventGaps.UNCHECKED})" else ")") }
+            if (hits.isEmpty()) null else "$symbol: " + hits.take(5).joinToString { it.rule.name + when {
+                it.rule.noStreak -> if (it.bonusUnchecked) " (${EventGaps.UNCHECKED})" else ""
+                else -> (if (it.fresh) " (new" else " (${it.streak} sessions") + (if (it.bonusUnchecked) ", ${EventGaps.UNCHECKED})" else ")")
+            } }
         }
         val out = ran.mapNotNull { (symbol, own) -> gaps[symbol]?.let { ScanEngine.leftOut(symbol, own, rules, newerThanMillis, facts[symbol].orEmpty(), it).values.firstOrNull() } }
-        return lines + listOfNotNull(LeftOut.note(out))
+        return lines + listOfNotNull(LeftOut.note(out), ScanResults(missing = ScanResults.missing(facts)).missingNote(rules))
     }
 
     fun render(s: Snapshot): String = buildString {

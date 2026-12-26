@@ -27,12 +27,12 @@ class ScanRunner(
         return followed + market.members(index)
     }
 
-    /** Accounts come from pages already on the phone; none is fetched here. */
-    suspend fun evaluate(symbols: Set<String>, bars: Map<String, List<Candle>>, rules: List<ScanRule>): ScanResults {
+    /** Accounts come from pages already on the phone; none is fetched here. Delivery files are only with [awaitFiles]. */
+    suspend fun evaluate(symbols: Set<String>, bars: Map<String, List<Candle>>, rules: List<ScanRule>, awaitFiles: Boolean = false): ScanResults {
         val now = clock()
         val priced = if (rules.none { it.accountsOnly }) emptyMap() else facts?.pagePrices(symbols - bars.keys).orEmpty()
         val gaps = gaps(bars)
-        val known = facts?.of(rules, bars + priced, gaps).orEmpty()
+        val known = facts?.of(rules, bars + priced, gaps, awaitFiles = awaitFiles).orEmpty()
         val context = coroutineContext
         return ScanResults.of(symbols, bars, priced, rules, known, now, gaps) { context.ensureActive() }
     }
@@ -42,6 +42,6 @@ class ScanRunner(
 
     suspend fun run(rules: List<ScanRule>): ScanResults = withContext(Dispatchers.Default) {
         val symbols = universe()
-        evaluate(symbols, candles.dailySeries(symbols).first(), rules)
+        evaluate(symbols, candles.dailySeries(symbols).first(), rules, awaitFiles = true)
     }
 }

@@ -146,6 +146,9 @@ private fun bands(c: StudyContext, p: List<Double>): Triple<DoubleArray, DoubleA
 object FormulaStrategy {
     fun problem(query: Formula.Query): String? = when {
         query.facts.isNotEmpty() -> "Company facts are today's, so testing them on old prices would be cheating"
+        query.readsPage -> "Company figures are today's, so testing them on old prices would be cheating"
+        query.uses(Formula.Series.DELIVERY) -> "Only about a month of delivery files is held, too little to test on old prices"
+        query.uses(Formula.Series.BETA) -> "Beta needs the Nifty's prices, which the tester does not read"
         query.sort != null || query.top != null -> "Sorting and “top” rank a list; a test looks at one stock"
         else -> null
     }

@@ -214,7 +214,7 @@ fun ScansScreen(
                             // An empty list says this itself.
                             val note = when {
                                 state.selectedHits.isEmpty() -> null
-                                rule.needsAccounts -> LeftOut.note(results.leftOut(listOf(rule)))
+                                rule.needsAccounts -> listOfNotNull(LeftOut.note(results.leftOut(listOf(rule))), results.missingNote(listOf(rule))).joinToString(" ").ifEmpty { null }
                                 judged < results.universe -> "Checked $judged of ${results.universe} stocks. ${results.unchecked(rule)}"
                                 else -> null
                             }
@@ -733,7 +733,11 @@ private fun PipeBuilder(start: ScanRule?, onDismiss: () -> Unit, onSave: (String
                             if (alertOnly) Text("“agree” works in a stock's indicator alerts, not in scans") else when (parsed) {
                                 is Formula.Parsed.Error -> Text(parsed.message)
                                 is Formula.Parsed.Ok -> Text(
-                                    "Reads as: ${Formula.format(parsed.query)}" + if (parsed.query.facts.isEmpty()) "" else ". Company facts are today's, so there is no track record for it.",
+                                    "Reads as: ${Formula.format(parsed.query)}" + when {
+                                        parsed.query.todayOnly -> ". Company figures, delivery, beta and cagr are today's, so there is no track record for it."
+                                        parsed.query.facts.isNotEmpty() -> ". Company facts are today's, so there is no track record for it."
+                                        else -> ""
+                                    },
                                 )
                                 null -> Text("Join conditions with “and”, “or”, “not”")
                             }
@@ -777,6 +781,15 @@ private fun PipeBuilder(start: ScanRule?, onDismiss: () -> Unit, onSave: (String
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Chalk500,
                                 )
+                            }
+                        }
+                        for ((group, entries) in Formula.COMPANY_HELP) {
+                            Text(group, style = MaterialTheme.typography.labelMedium, color = Chalk500, modifier = Modifier.padding(top = 8.dp))
+                            for (entry in entries) {
+                                Column(Modifier.padding(vertical = 2.dp)) {
+                                    Text("${entry.word}   e.g. ${entry.example}", style = NumStyle)
+                                    Text(entry.help, style = MaterialTheme.typography.bodySmall, color = Chalk500)
+                                }
                             }
                         }
                         Text(

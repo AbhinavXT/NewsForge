@@ -26,16 +26,22 @@ data class ScanRule(
     val note: String = "",
 ) {
     /** Needs the company's accounts, which the phone fetches one at a time. */
-    val needsAccounts: Boolean get() = formula?.facts.orEmpty().any(::fromAccounts)
+    val needsAccounts: Boolean get() = formula?.facts.orEmpty().any(::fromAccounts) || formula?.readsPage == true
 
     /** Reads nothing but the accounts, so a company can be judged before its price history arrives. */
     val accountsOnly: Boolean
-        get() = needsAccounts && steps.isEmpty() && formula!!.operands.all { it is Formula.Operand.Const || it is Formula.Operand.Known && fromAccounts(it.fact) }
+        get() = needsAccounts && steps.isEmpty() && formula!!.operands.all {
+            it is Formula.Operand.Const || it is Formula.Operand.Line || it is Formula.Operand.Known && fromAccounts(it.fact) ||
+                it is Formula.Operand.Of && it.series == Formula.Series.CAGR
+        }
 
     private fun fromAccounts(fact: Formula.Fact) = fact != Formula.Fact.STRENGTH && fact != Formula.Fact.LEAD
 
     /** Asks about the company as it is today, so past days cannot be judged by it. */
-    val onlyToday: Boolean get() = formula?.facts.orEmpty().isNotEmpty()
+    val onlyToday: Boolean get() = formula?.facts.orEmpty().isNotEmpty() || noStreak
+
+    /** Reads company lines, delivery, beta or cagr, so no count of sessions running can be claimed. */
+    val noStreak: Boolean get() = formula?.todayOnly == true
 
     /** A typed condition on prices speaks of the latest session, so an older last bar is not judged by it. */
     val wantsLatest: Boolean get() = formula != null && !needsAccounts
