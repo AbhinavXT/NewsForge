@@ -44,7 +44,7 @@ class FinalBarsTest {
     private fun bar(day: LocalDate, close: Double) =
         Candle(day.atStartOfDay(MarketClock.ZONE).toInstant().toEpochMilli(), 180.0, maxOf(180.0, close) + 1, 179.0, close, 1000.0)
 
-    private class Dao : CandleDao {
+    internal class Dao : CandleDao {
         val rows = MutableStateFlow<Map<Triple<String, String, Long>, CandleEntity>>(emptyMap())
         private fun of(symbol: String, interval: String) = rows.value.values.filter { it.symbol == symbol && it.interval == interval }
         override fun observeSeries(symbol: String, interval: String, since: Long, limit: Int) = rows.map {

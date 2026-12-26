@@ -47,7 +47,16 @@ class CandleRepository(
     private val broker: (suspend (symbol: String, interval: CandleInterval, days: Int) -> List<Candle>?)? = null,
     /** [fallback] for a long history, saying whether every part of it answered; without it, what comes is taken as all there is. */
     private val whole: (suspend (symbol: String, bars: Int) -> FetchedHistory)? = null,
+    private val log: (String) -> Unit = { Log.i(TAG, it) },
 ) {
+    /** When a warm-up last asked for each stock, so that one that gives nothing does not stay at the head of the queue. */
+    private val warmTriedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** Stocks whose first load answered in full, however little there was of them. */
+    private val loadedWhole = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    private enum class Fetch { STORED, EMPTY, REFUSED }
+
     /** What the broker has sent in full since the app started; after that only the newest days are asked for. */
     private val brokerFilled = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
@@ -430,19 +439,26 @@ class CandleRepository(
         }, quiet = true)
     }
 
-    /** Pulls a year of daily bars from [fallback] and stores them; quiet on failure. */
-    private suspend fun fetchFallback(symbol: String, bars: Int) {
-        if (fetchBroker(symbol, CandleInterval.DAY) != null) return
-        val source = fallback ?: return
+    /** Pulls a year of daily bars from the broker or [fallback] and stores them; quiet on failure. */
+    private suspend fun fetchFallback(symbol: String, bars: Int, quiet: Boolean = false): Fetch {
+        if (fetchBroker(symbol, CandleInterval.DAY, quiet) != null) return Fetch.STORED
         val fetched = try {
-            source(symbol, bars)
+            whole?.invoke(symbol, bars) ?: FetchedHistory(fallback?.invoke(symbol, bars).orEmpty(), complete = true)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "fallback history failed: ${e.javaClass.simpleName}")
-            null
+            return Fetch.REFUSED
         }
-        if (!fetched.isNullOrEmpty()) storeBars(listOf(CandleBatch(symbol, CandleInterval.DAY, fetched)))
+        if (fetched.bars.isNotEmpty()) {
+            storeBars(listOf(CandleBatch(symbol, CandleInterval.DAY, fetched.bars)), quiet)
+            if (fetched.complete && bars >= defaultBars(CandleInterval.DAY)) loadedWhole += symbol
+        }
+        return when {
+            !fetched.complete -> Fetch.REFUSED
+            fetched.bars.isEmpty() -> Fetch.EMPTY
+            else -> Fetch.STORED
+        }
     }
 
     /**
@@ -474,8 +490,8 @@ class CandleRepository(
     /**
      * Tops up daily bars for followed companies, ahead of anyone asking.
      *
-     * So the chart is ready before anyone opens it. Only a few symbols per run, oldest
-     * first, so a fresh install fills in over an hour or two rather than asking for
+     * So the chart is ready before anyone opens it. Only a few symbols per run, least
+     * recently tried first and then oldest, so a fresh install fills in over an hour or two rather than asking for
      * fifteen thousand bars at once; a company with history gets a short top-up.
      *
      * @return how many were due.
@@ -497,15 +513,32 @@ class CandleRepository(
                 .filter { (_, newest) ->
                     newest == null || newest <= oldest
                 }
-                // Never-fetched first, then stalest. A watchlist added to yesterday should
-                // fill the new names in before re-topping the ones that are a day old.
-                .sortedBy { it.second ?: Long.MIN_VALUE }
+                // Untried first, so that stocks that never answer cannot hold the queue; then
+                // never-fetched and stalest, so that new names fill in before day-old ones.
+                .sortedWith(compareBy({ warmTriedAt[it.first] ?: Long.MIN_VALUE }, { it.second ?: Long.MIN_VALUE }))
                 .take(max)
+            if (due.isEmpty()) return@withContext 0
 
-            for ((symbol, newest) in due) {
-                request(symbol, interval, if (newest == null) defaultBars(interval) else TOP_UP_BARS)
+            val started = clock()
+            var asked = 0
+            val results = ArrayList<Fetch>()
+            try {
+                for ((symbol, newest) in due) {
+                    // Noted before the request: one that is cut off has had its turn.
+                    warmTriedAt[symbol] = clock()
+                    asked++
+                    // A first load that was cut short is asked for again, not topped up.
+                    val first = newest == null ||
+                        (symbol !in loadedWhole && dao.count(symbol, interval.wireName) < FIRST_LOAD_BARS)
+                    results += fetchFallback(symbol, if (first) defaultBars(interval) else TOP_UP_BARS, quiet = true)
+                }
+            } finally {
+                log(
+                    "warm-up: asked $asked, stored ${results.count { it == Fetch.STORED }}, " +
+                        "empty ${results.count { it == Fetch.EMPTY }}, refused ${results.count { it == Fetch.REFUSED }}, " +
+                        "${(clock() - started) / 1000} seconds, cut off ${asked - results.size}"
+                )
             }
-            if (due.isNotEmpty()) Log.i(TAG, "warmed ${due.size} due symbols")
             due.size
         }
 
@@ -597,6 +630,9 @@ class CandleRepository(
          * Only the last few sessions can have changed; ten covers a long weekend plus a missed sync.
          */
         const val TOP_UP_BARS = 10
+
+        /** Fewer daily bars than this and the first load may not have finished: a whole one brings about a year. */
+        const val FIRST_LOAD_BARS = 200
     }
 }
 
