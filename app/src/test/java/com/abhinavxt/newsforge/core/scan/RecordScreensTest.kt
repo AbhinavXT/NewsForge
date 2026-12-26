@@ -83,6 +83,10 @@ class RecordScreensTest {
     }
 
     @Test
+    fun `a company that lost money over ten years is not cheap`() =
+        assertEquals(false, judge("ten-year-earnings", page(mapOf("Net Profit" to years.map { -100.0 }), null), facts))
+
+    @Test
     fun `they know today only, need just the accounts and have their own ids`() {
         assertTrue(ScanRule.RECORD_SCREENS.all { it.noStreak && it.onlyToday && it.accountsOnly && it in ScanRule.SCREENS })
         val ids = (ScanRule.SCREENS + ScanRule.BUILT_IN + ScanRule.MOVES).map { it.id }
