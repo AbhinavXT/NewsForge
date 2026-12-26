@@ -2,6 +2,7 @@ package com.abhinavxt.newsforge.ui.scan
 
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.data.NotEnoughMemory
+import com.abhinavxt.newsforge.data.ScanUniverse
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -72,7 +73,7 @@ class PageBarsTest {
 
     @Test fun `the bars are let go once nobody watches, and read again for the next`() = runBlocking {
         var reads = 0
-        val page = PageBars(scope, MutableStateFlow(setOf("A")), MutableStateFlow(0), { reads++; null }, { MutableStateFlow(bars(1)) }, { null }, { 0 }, keepMillis = 0)
+        val page = PageBars(scope, MutableStateFlow(Listed(ScanUniverse.ALL, setOf("A"))), MutableStateFlow(0), { reads++; null }, { MutableStateFlow(bars(1)) }, { null }, { 0 }, keepMillis = 0)
         withTimeout(60_000) {
             val watching = scope.launch { page.stocks.collect {} }
             assertEquals(1, page.stocks.first().close)
@@ -86,7 +87,7 @@ class PageBarsTest {
 
     @Test fun `new daily files are read, and too many stocks end in a message`() = runBlocking {
         val version = MutableStateFlow(0)
-        val page = PageBars(scope, MutableStateFlow(setOf("A")), version, { if (version.value > 0) throw NotEnoughMemory() else null }, { MutableStateFlow(bars(1)) }, { null }, { 0 })
+        val page = PageBars(scope, MutableStateFlow(Listed(ScanUniverse.ALL, setOf("A"))), version, { if (version.value > 0) throw NotEnoughMemory() else null }, { MutableStateFlow(bars(1)) }, { null }, { 0 })
         val watching = scope.launch { page.stocks.collect {} }
         withTimeout(60_000) {
             assertNull(page.stocks.first().problem)

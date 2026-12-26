@@ -176,7 +176,18 @@ class SessionFileRepository(
     private fun neighbours(older: LocalDate, newer: LocalDate): Boolean? {
         links[newer]?.takeIf { it.older == older }?.let { return it.follows }
         val kept = marked("$newer$LINK")?.split(' ')?.takeIf { it.size == 2 && it[0] == "$older" }?.get(1)?.toBooleanStrictOrNull()
-        val follows = kept ?: (read(newer) ?: return null).follows(read(older) ?: return null)
+        val follows = kept ?: run {
+            val after = read(newer) ?: return null
+            val before = read(older) ?: return null
+            after.follows(before).also { follows ->
+                // Over a longer hole the market may well have grown.
+                if (follows == false) return@also
+                // shortcut: a day NSE really gives thin is asked for again each time and ends the run; accept it once seen twice if one turns up.
+                val cut = if (after.cutShort(before)) after else before.takeIf { it.cutShort(after) } ?: return@also
+                file(cut.day).delete()
+                return null
+            }
+        }
         links[newer] = Link(older, follows)
         if (kept == null && follows != null) runCatching { File(folder, "$newer$LINK").writeText("$older $follows") }
         return follows
@@ -343,13 +354,12 @@ class SessionFileRepository(
                 if (!want(d)) return
                 if (!has(d)) continue
             }
-            progress(++got, wanted)
+            // Judged before it counts: with a session missing after it, that one is wanted first.
             val after = newer
-            newer = d
-            if (after == null) continue
-            when (neighbours(d, after)) {
+            if (after != null) when (neighbours(d, after).takeIf { has(d) && has(after) }) {
                 true -> absent.removeAll { it > d }
-                null -> if (answered) {
+                // Not by a file just removed as damaged.
+                null -> if (answered && has(d) && has(after)) {
                     for (gone in absent) note("$gone$NONE", clock(), BY_LOAD)
                     absent.clear()
                 }
@@ -360,6 +370,10 @@ class SessionFileRepository(
                     if (has(missing)) progress(++got, wanted) else if (off) note("$missing$NONE", clock(), BY_LOAD)
                 }
             }
+            // Removed as damaged: asked again by a later load.
+            if (!has(d)) continue
+            newer = d
+            if (got < wanted) progress(++got, wanted)
         }
     }
 

@@ -185,4 +185,31 @@ class SessionNeighbourTest {
             assertTrue("seed $seed", files().run().last() == to || to.dayOfWeek >= DayOfWeek.SATURDAY)
         }
     }
+
+    @Test fun `a weekend session just inside the oldest day wanted is asked for`() = runBlocking {
+        special = setOf(LocalDate.of(2026, 9, 5))
+        assertEquals(5, files().load(5))
+        assertEquals(real(end, 5), files().run().takeLast(5))
+    }
+
+    @Test fun `a file cut short is damaged, and asked for again later`() = runBlocking {
+        val cut = LocalDate.of(2026, 9, 8)
+        // A hundred stocks of a hundred and twenty still agree with the days around.
+        answer = { if (it == cut) DayFile.Csv(csv(it).lines().take(101).joinToString("\n")) else healthy(it) }
+        files().load(5)
+        assertEquals(listOf(LocalDate.of(2026, 9, 9), end), files().run())
+        answer = healthy
+        now += 3_600_000
+        asked.clear()
+        assertEquals(5, files().load(5))
+        assertTrue(cut in asked)
+        assertEquals(120, files().read(cut)!!.rows.size)
+    }
+
+    @Test fun `a newest file cut short is not kept`() = runBlocking {
+        answer = { if (it == end) DayFile.Csv(csv(it).lines().take(101).joinToString("\n")) else healthy(it) }
+        files().load(5)
+        assertEquals(real(before(end), 4), files().run().takeLast(4))
+        assertEquals(null, files().read(end))
+    }
 }
