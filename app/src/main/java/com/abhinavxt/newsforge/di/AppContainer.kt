@@ -68,7 +68,7 @@ class AppContainer(context: Context) {
     val appearancePreferences: AppearancePreferences by lazy { AppearancePreferences(appContext) }
 
 
-    val notifier: Notifier by lazy { Notifier(appContext) }
+    val notifier: Notifier by lazy { Notifier(appContext) { alertPreferences.enabled } }
 
     /** Listen mode. App-scoped so speech survives rotation and tab changes. */
     val narrator: Narrator by lazy { Narrator(appContext) }

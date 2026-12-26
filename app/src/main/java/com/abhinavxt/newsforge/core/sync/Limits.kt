@@ -42,17 +42,18 @@ suspend fun quotePass(steps: QuoteSteps, liveMillis: Long = TickBudget.LIVE_QUOT
 /**
  * Rings every hit, however slow the extra detail is: [describe] shares one limit across the hits,
  * and whatever it has not reached rings without. Each [ring] cannot be cancelled halfway, so a hit
- * is never recorded as sent and left unrung.
+ * is never recorded as sent and left unrung. A hit reached while [on] is false is not rung at all.
  */
 suspend fun <T> ringEach(
     hits: List<T>,
     describeMillis: Long = TickBudget.ALERT_CONTEXT_MS,
     describe: suspend (T) -> T,
+    on: () -> Boolean = { true },
     ring: suspend (T) -> Unit,
 ) {
     val ready = hits.toMutableList()
     withTimeoutOrNull(describeMillis) { for (i in hits.indices) ready[i] = describe(hits[i]) }
-    for (hit in ready) withContext(NonCancellable) { ring(hit) }
+    for (hit in ready) if (on()) withContext(NonCancellable) { ring(hit) }
 }
 
 /**

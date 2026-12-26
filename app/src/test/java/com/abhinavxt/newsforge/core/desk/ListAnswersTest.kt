@@ -225,6 +225,7 @@ class ListAnswersTest {
             }
         }
         assertTrue(ListAnswers.listedIndicator(indicator.copy(label = "My own")).named)
+        assertFalse(ListAnswers.listedIndicator(indicator.copy(label = "price < 699", formula = "close < 699")).named)
     }
 
     @Test

@@ -33,7 +33,9 @@ object AlertLine {
     private const val NUMBER = "₹?([\\d,]*\\.?\\d+)"
     /** A number in brackets after a name; avwap's is a date. */
     private val length = Regex("\\b(?!avwap\\b)[a-z][a-z0-9]*\\(\\s*(\\d+)\\s*\\)")
-    private val level = Regex("(>=?|above|<=?|below) *$NUMBER")
+    private val level = Regex("(?:price *)?(>=?|above|<=?|below) *$NUMBER")
+    /** With a timeframe or `repeat`, these words are a formula; a bare `< 699` is not one. */
+    private val priceFormula = Regex("price *[<>].*")
     private val move = Regex("(open )?$NUMBER *%")
     private val volume = Regex("vol $NUMBER *[x×]")
     private val vwap = Regex("vwap( up| down)?")
@@ -67,7 +69,8 @@ object AlertLine {
         }
         val price = price(text)
         if (price != null) {
-            return if (frame == null && !repeat) price else AlertAsk.Bad("Price alerts ring once and have no timeframe.")
+            if (frame == null && !repeat) return price
+            if (price !is AlertAsk.Price || !priceFormula.matches(text)) return AlertAsk.Bad("Price alerts ring once and have no timeframe.")
         }
         val formula = formula(text)
         // Formula reads a length too big for an Int as no length at all, and uses the usual one.

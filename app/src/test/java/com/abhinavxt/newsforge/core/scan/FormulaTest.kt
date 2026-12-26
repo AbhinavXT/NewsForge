@@ -86,7 +86,7 @@ class FormulaTest {
         assertTrue(unknown.message.contains("foo"))
         assertTrue(Formula.parse("") is Formula.Parsed.Error)
         assertTrue(Formula.parse("close") is Formula.Parsed.Error)
-        assertTrue(Formula.parse("3 > 2") is Formula.Parsed.Error)
+        assertEquals("Condition 1: one side needs a value such as price or rsi(14)", (Formula.parse("3 > 2") as Formula.Parsed.Error).message)
         assertTrue((Formula.parse("macd(3) > 0") as Formula.Parsed.Error).message.contains("no period"))
         assertTrue(Formula.parse("sma(0) > 1") is Formula.Parsed.Error)
         assertTrue(Formula.parse("sma(99999999999) > 1") is Formula.Parsed.Error)
@@ -355,5 +355,19 @@ class FormulaTest {
         fun check(minuteBars: Map<String, List<Candle>>) = IndicatorAlerts.check(listOf(alert), emptyMap(), emptyMap(), open + 4 * minute, minute = minuteBars).second
         assertEquals(1, check(mapOf("ABC" to bars)).size)
         assertTrue(check(emptyMap()).isEmpty())
+    }
+
+    @Test
+    fun priceIsTheCloseAndAFigureMayCarryRupeesAndCommas() {
+        for ((typed, stored) in listOf(
+            "price < 699" to "close < 699",
+            "PRICE < ₹699" to "close < 699",
+            "price < 1,699" to "close < 1699",
+            "price < ₹1,23,456.5" to "close < 123456.5",
+            "ago(price, 5) > 2 * price" to "ago(close, 5) > 2 * close",
+            "weekly(price) > 100" to "weekly(close) > 100",
+            "within(3, price < 1,699)" to "within(3, close < 1699)",
+        )) assertEquals(typed, stored, Formula.format(ok(typed)))
+        assertTrue(Formula.parse("price < 16,99") is Formula.Parsed.Error)
     }
 }

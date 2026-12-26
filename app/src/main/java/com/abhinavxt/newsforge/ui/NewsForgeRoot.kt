@@ -190,7 +190,7 @@ fun NewsForgeRoot(
         (knownScreens - now - composedScreens).forEach(screenStates::removeState)
         knownScreens = now
     }
-    var alertsEnabled by rememberSaveable { mutableStateOf(alertPreferences.enabled) }
+    val alertsEnabled by alertPreferences.enabledState.collectAsStateWithLifecycle()
     var loginReminder by rememberSaveable { mutableStateOf(alertPreferences.loginReminder) }
     val watchEnabled by watchPreferences.enabledState.collectAsStateWithLifecycle()
     // Saved as its name rather than the enum: rememberSaveable's default saver only
@@ -1437,7 +1437,6 @@ fun NewsForgeRoot(
                                 alertsEnabled = alertsEnabled,
                                 onToggleAlerts = { enabled ->
                                     alertPreferences.enabled = enabled
-                                    alertsEnabled = enabled
                                 },
                                 loginReminder = loginReminder.takeIf { app.kiteRepository.hasKeys },
                                 onToggleLoginReminder = { enabled ->

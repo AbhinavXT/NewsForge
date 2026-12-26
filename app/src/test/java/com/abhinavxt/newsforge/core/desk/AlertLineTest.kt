@@ -39,6 +39,18 @@ class AlertLineTest {
     }
 
     @Test
+    fun `price by name`() {
+        price("price < 699", PriceAlertKind.BELOW, 699.0)
+        price("price<699", PriceAlertKind.BELOW, 699.0)
+        price("price > ₹1,699", PriceAlertKind.ABOVE, 1699.0)
+        price("Price below 699", PriceAlertKind.BELOW, 699.0)
+        formula("price < 699 5m", "price < 699")
+        formula("price < ₹1,699 repeat", "price < ₹1,699")
+        formula("price < 699 and rsi(14) < 30", "price < 699 and rsi(14) < 30")
+        assertEquals(AlertAsk.Bad("Price alerts ring once and have no timeframe."), parse("< 699 5m"))
+    }
+
+    @Test
     fun `indicator forms`() {
         formula("rsi > 70", "rsi(14) > 70")
         formula("rsi<30", "rsi(14) < 30")
