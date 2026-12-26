@@ -447,6 +447,8 @@ class Notifier(private val context: Context, private val alertsOn: () -> Boolean
             manager.cancel(summaryId)
             return
         }
+        // Clearing an empty group is fine with Alerts off; posting it again is not.
+        if (!canPost()) return
 
         val style = NotificationCompat.InboxStyle().setBigContentTitle(digest.title)
         digest.lines.forEach { style.addLine(it) }

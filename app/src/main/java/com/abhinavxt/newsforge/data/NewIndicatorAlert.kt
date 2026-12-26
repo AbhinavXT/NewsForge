@@ -37,8 +37,9 @@ fun newIndicatorAlert(
         IndicatorAlert(
             id = "ind-$now",
             symbol = symbol,
-            // Unnamed, it reads back as typed: `price < 699`, not `close < 699`.
-            label = label.trim().ifBlank { formula.trim().lowercase(Locale.ROOT) }.take(60),
+            // Unnamed, it reads back as typed: `price < 699`, not `close < 699`. Too long to keep
+            // whole, it takes the formula: a cut-off text would pass for a name.
+            label = label.trim().ifBlank { formula.trim().lowercase(Locale.ROOT).takeIf { it.length <= 60 } ?: canonical }.take(60),
             formula = canonical,
             repeat = repeat,
             // Unknown until the shorter bars arrive; a plain daily alert starts from "no".

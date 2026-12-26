@@ -29,6 +29,11 @@ class AlertPreferences(context: Context) {
     var enabled: Boolean
         get() = state.value
         set(value) {
+            // Turning on releases no backlog: older stories and the night's digest count as done.
+            if (value && !state.value) {
+                armedAt = System.currentTimeMillis()
+                lastDigestFor = armedAt
+            }
             prefs.edit().putBoolean(KEY_ENABLED, value).apply()
             state.value = value
         }

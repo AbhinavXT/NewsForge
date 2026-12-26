@@ -21,6 +21,14 @@ class LimitsTest {
     }
 
     @Test
+    fun aSwitchTurnedOffWhileDescribingRingsNothing() = runBlocking {
+        var on = true
+        val rung = ArrayList<String>()
+        ringEach(listOf("a"), describe = { on = false; it }, on = { on }) { rung += it }
+        assertEquals(emptyList<String>(), rung)
+    }
+
+    @Test
     fun aHungBarSourceLeavesItsStockOutAndGoesLastNextTime() = runBlocking {
         val triedAt = HashMap<String, Long>()
         var now = 0L

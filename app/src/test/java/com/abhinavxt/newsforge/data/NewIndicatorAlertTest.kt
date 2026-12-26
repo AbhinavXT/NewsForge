@@ -1,8 +1,10 @@
 package com.abhinavxt.newsforge.data
 
+import com.abhinavxt.newsforge.core.desk.ListAnswers
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.ta.Timeframe
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -30,6 +32,13 @@ class NewIndicatorAlertTest {
         val alert = make("price < 699").getOrThrow()
         assertEquals("close < 699", alert.formula)
         assertEquals("price < 699", alert.label)
+    }
+
+    @Test
+    fun `an unnamed alert too long to keep as typed is still not named`() {
+        val alert = make("price < 699 and rsi(14) < 30 and volratio(20) > 1.5 and price > sma(50)").getOrThrow()
+        assertEquals(alert.formula.take(60), alert.label)
+        assertFalse(ListAnswers.listedIndicator(alert).named)
     }
 
     @Test

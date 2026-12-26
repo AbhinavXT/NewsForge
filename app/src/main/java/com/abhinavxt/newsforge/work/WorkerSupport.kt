@@ -543,6 +543,8 @@ internal suspend fun checkIndicatorAlerts(container: AppContainer) {
         ready, bars(com.abhinavxt.newsforge.core.quote.CandleInterval.DAY), quotes, System.currentTimeMillis(),
         bars(com.abhinavxt.newsforge.core.quote.CandleInterval.FIVE_MINUTE), bars(com.abhinavxt.newsforge.core.quote.CandleInterval.MINUTE),
     )
+    // Asked again: the switch can go off while the bars are fetched.
+    if (!container.alertPreferences.enabled) return
     repo.applyCheck(next)
     // Posted before the log, which can be cut off: the store above already says it fired.
     container.notifier.postIndicatorAlerts(hits)
@@ -618,6 +620,8 @@ internal suspend fun checkPriceAlerts(container: AppContainer) {
     // Each is marked as it rings, after the slow part, so a job stopped meanwhile leaves it armed.
     ringEach(
         PriceAlerts.check(rules, quotes, now),
+        // Asked again: the switch can go off while the context is fetched.
+        on = { container.alertPreferences.enabled },
         describe = { hit ->
             // RSI, MACD and the averages beside the price, so the buzz says what kind of move it is.
             val bars = tolerate(TAG_QUOTES, "alert context") { container.candleRepository.dailyBars(hit.rule.symbol, 300) }.orEmpty()
