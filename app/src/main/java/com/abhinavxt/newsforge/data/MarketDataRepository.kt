@@ -36,10 +36,15 @@ import java.time.Instant
 /** What asking for one day's file gave. */
 sealed interface DayFile {
     class Csv(val text: String) : DayFile
-    /** The server says there is no such file. */
+    /** There is no file of that day: the server says so, or sends another day's in its place. */
     data object Absent : DayFile
     /** A refusal, a timeout or any other error, which says nothing about the day. */
     data object Failed : DayFile
+
+    companion object {
+        fun of(text: String, day: java.time.LocalDate): DayFile =
+            if ((com.abhinavxt.newsforge.core.market.DeliveryHistory.dateOf(text) ?: day) == day) Csv(text) else Absent
+    }
 }
 
 /**
@@ -320,7 +325,7 @@ class MarketDataRepository(
     suspend fun dailyFile(day: java.time.LocalDate): DayFile {
         var absent = false
         val text = getArchive("$ARCHIVES/products/content/sec_bhavdata_full_${day.format(DDMMYYYY)}.csv") { absent = true }
-        return text?.let { DayFile.Csv(it) } ?: if (absent) DayFile.Absent else DayFile.Failed
+        return text?.let { DayFile.of(it, day) } ?: if (absent) DayFile.Absent else DayFile.Failed
     }
 
     /** The newest full bhavcopy, walking back from today over at most a week of days. */
