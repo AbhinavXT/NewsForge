@@ -22,7 +22,7 @@ import kotlin.coroutines.coroutineContext
 class ScanCommands(private val app: AppContainer) {
     private val lookup by lazy { DeskLookup(app) }
     private val runner by lazy {
-        ScanRunner(app.repository, app.candleRepository, app.marketDataRepository, app.scanPreferences, app.factsRepository)
+        ScanRunner(app.repository, app.candleRepository, app.marketDataRepository, app.scanPreferences, app.factsRepository, app::priceEventsNow)
     }
 
     val handlers: Map<DeskCommand, DeskHandler> = mapOf(
@@ -53,7 +53,7 @@ class ScanCommands(private val app: AppContainer) {
         return say(ScanAnswers.board(board.board.value, side, loggedIn, running, error, System.currentTimeMillis()))
     }
 
-    private fun rules() = app.scanPreferences.current().custom + ScanRule.BUILT_IN + ScanRule.SCREENS
+    private fun rules() = app.scanPreferences.current().custom + ScanRule.BUILT_IN + ScanRule.MOVES + ScanRule.SCREENS
 
     private suspend fun scan(line: DeskLine.Run): DeskReply {
         val all = rules()

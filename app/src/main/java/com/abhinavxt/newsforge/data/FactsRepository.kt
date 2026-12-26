@@ -2,14 +2,18 @@ package com.abhinavxt.newsforge.data
 
 import com.abhinavxt.newsforge.core.market.RelativeStrength
 import com.abhinavxt.newsforge.core.quote.Candle
+import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.research.Fundamentals
 import com.abhinavxt.newsforge.core.research.Valuations
+import com.abhinavxt.newsforge.core.scan.DatedFacts
+import com.abhinavxt.newsforge.core.scan.EventGaps
 import com.abhinavxt.newsforge.core.scan.Formula
 import com.abhinavxt.newsforge.core.scan.ScanRule
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.time.Instant
 import java.time.LocalDate
 
 /** What typed scans know about each company besides its price: accounts, fair value, and strength against the Nifty. */
@@ -30,18 +34,31 @@ class FactsRepository(
         nifty.second
     }
 
-    /** Facts for the stocks in [bars], only when a rule asks for any. Accounts come from pages already on the phone; [fill] fetches them. */
-    suspend fun of(rules: List<ScanRule>, bars: Map<String, List<Candle>>): Map<String, Map<Formula.Fact, Double>> {
+    /**
+     * Facts for the stocks in [bars], only when a rule asks for any. Accounts come from pages already on the phone; [fill] fetches them.
+     * [live] is for bars that end in today's forming one: the Nifty's last price is then read too, when it is on the phone.
+     */
+    suspend fun of(rules: List<ScanRule>, bars: Map<String, List<Candle>>, gaps: Map<String, EventGaps> = emptyMap(), live: Boolean = false): Map<String, Map<Formula.Fact, Double>> {
         val wanted = wanted(rules)
         if (wanted.isEmpty()) return emptyMap()
-        val leads = if (wanted.none { it in STRENGTH }) emptyMap() else nifty().let { index -> bars.mapNotNull { (s, b) -> RelativeStrength.of(b, index)?.let { s to it.blend } }.toMap() }
-        val ranks = RelativeStrength.rank(leads)
+        val index = if (wanted.none { it in STRENGTH }) emptyMap() else nifty() + (if (live) niftyLive() else emptyMap())
+        val leads = if (index.isEmpty()) emptyMap() else bars.mapNotNull { (s, b) -> RelativeStrength.of(b, index)?.let { s to it.blend } }.toMap()
+        val spans = leads.keys.associateWith { RelativeStrength.spans(bars.getValue(it), index, Formula.MAX_PERIOD, live) }
+        // A lead measured across a bonus is no lead: it must not move the others' places.
+        val broken = leads.keys.filterTo(HashSet()) { s ->
+            val own = bars.getValue(s)
+            val span = spans.getValue(s)[own.last().openTimeMillis] ?: return@filterTo false
+            gaps[s]?.known?.keys.orEmpty().any { own[it].openTimeMillis in span.first + 1..span.last }
+        }
+        val ranks = RelativeStrength.rank(leads) + RelativeStrength.rank(leads - broken)
+        // For how many sessions a rule has held: judged by each day's own lead, not today's.
+        val past = if (Formula.Fact.LEAD !in wanted) emptyMap() else bars.mapValues { RelativeStrength.history(it.value, index, Formula.MAX_PERIOD, live) }
         return withContext(Dispatchers.IO) {
             val pages = if (wanted.all { it in STRENGTH }) emptyMap() else bars.keys.mapNotNull { s -> research.cachedFundamentals(s)?.let { s to it } }.toMap()
             val sectors = middlePe(pages.values) { it.broadIndustry }
             val industries = middlePe(pages.values) { it.industry }
             bars.keys.associateWith { s ->
-                buildMap {
+                val today = buildMap {
                     pages[s]?.let { page ->
                         putAll(company(page))
                         sectors[page.broadIndustry]?.let { put(Formula.Fact.SECTOR_PE, it) }
@@ -50,6 +67,7 @@ class FactsRepository(
                     leads[s]?.let { put(Formula.Fact.LEAD, it) }
                     ranks[s]?.let { put(Formula.Fact.STRENGTH, it) }
                 }
+                if (s in past || s in spans) DatedFacts(today, past[s].orEmpty(), spans[s].orEmpty()) else today
             }
         }
     }
@@ -70,6 +88,14 @@ class FactsRepository(
         .filter { group(it) != null }.groupBy(group) { it.pe?.takeIf { pe -> pe > 0 } }
         .mapValues { (_, all) -> all.filterNotNull().sorted() }.filterValues { it.size >= MIN_PEERS }
         .mapValues { (_, pes) -> (pes[(pes.size - 1) / 2] + pes[pes.size / 2]) / 2 }
+
+    /** Today's Nifty as the exchange last gave it; empty when that was too long ago. Nothing is fetched for it. */
+    private fun niftyLive(): Map<LocalDate, Double> {
+        val at = market.indicesAtMillis
+        if (clock() - at !in 0..LIVE_MS) return emptyMap()
+        val last = market.pulse().value?.indices?.firstOrNull { it.name.equals("NIFTY 50", true) }?.last?.takeIf { it > 0 } ?: return emptyMap()
+        return mapOf(Instant.ofEpochMilli(at).atZone(MarketClock.ZONE).toLocalDate() to last)
+    }
 
     private fun wanted(rules: List<ScanRule>) = rules.flatMap { it.formula?.facts.orEmpty() }.toSet()
 
@@ -100,6 +126,7 @@ class FactsRepository(
     private companion object {
         const val MAX_AGE_MS = 6L * 60 * 60 * 1000
         const val MIN_PEERS = 3
+        const val LIVE_MS = 10L * 60 * 1000
         val STRENGTH = setOf(Formula.Fact.STRENGTH, Formula.Fact.LEAD)
     }
 }

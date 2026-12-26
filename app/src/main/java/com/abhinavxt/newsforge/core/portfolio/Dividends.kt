@@ -19,7 +19,8 @@ data class DividendLine(val payout: Payout, val shares: Double) {
 /** Why a price can change overnight with no trading behind it. */
 enum class PriceAction { BONUS, SPLIT, CONSOLIDATION, DEMERGER, RIGHTS }
 
-data class PriceEvent(val symbol: String, val exDate: LocalDate, val action: PriceAction)
+/** [factor] is the new price over the old, 0.8 for a 1:4 bonus; null when the listing does not settle it, as for rights and demergers. */
+data class PriceEvent(val symbol: String, val exDate: LocalDate, val action: PriceAction, val factor: Double? = null)
 
 /** Reads NSE's corporate actions, whose subjects are prose: "Interim Dividend - Rs 6.50 Per Share". */
 object Dividends {
@@ -30,9 +31,10 @@ object Dividends {
     // A bonus paid in these leaves the number of ordinary shares alone.
     private val NOT_SHARES = Regex("ncrps|preference|debenture|\\bncds?\\b", RegexOption.IGNORE_CASE)
     private val SPLIT = Regex("(?:split|sub-?\\s?division)\\D*(\\d+(?:\\.\\d+)?)\\D+?to\\D*(\\d+(?:\\.\\d+)?)", RegexOption.IGNORE_CASE)
+    private val CONSOLIDATION = Regex("consolidation\\D*(\\d+(?:\\.\\d+)?)\\D+?to\\D*(\\d+(?:\\.\\d+)?)", RegexOption.IGNORE_CASE)
     private val IST = ZoneId.of("Asia/Kolkata")
 
-    // The action's name alone is enough here: no ratio is read, so none has to be worded a known way.
+    // The action's name alone lists it: one whose ratio is worded in an unknown way has no factor.
     private val PRICE_ACTIONS = mapOf(
         PriceAction.BONUS to Regex("\\bbonus\\b", RegexOption.IGNORE_CASE),
         PriceAction.SPLIT to Regex("\\bsplit\\b|sub-?\\s?division", RegexOption.IGNORE_CASE),
@@ -46,8 +48,30 @@ object Dividends {
         val symbol = row["symbol"]?.trim()?.uppercase()?.takeIf { it.isNotEmpty() } ?: return@flatMap emptyList()
         val subject = row["subject"] ?: row["purpose"] ?: return@flatMap emptyList()
         val date = exDate(row) ?: return@flatMap emptyList()
-        PRICE_ACTIONS.filterValues { it.containsMatchIn(subject) }.keys.map { PriceEvent(symbol, date, it) }
+        PRICE_ACTIONS.filterValues { it.containsMatchIn(subject) }.keys.map { PriceEvent(symbol, date, it, factor(it, subject)) }
     }.distinct()
+
+    private fun factor(action: PriceAction, subject: String): Double? = when (action) {
+        PriceAction.BONUS -> bonusShares(subject)?.let { 1 / it }
+        PriceAction.SPLIT -> splitShares(subject)?.let { 1 / it }
+        PriceAction.CONSOLIDATION -> CONSOLIDATION.find(subject)?.let { m ->
+            val (from, to) = m.groupValues.drop(1).map { it.toDouble() }
+            (to / from).takeIf { from > 0 && to > from }
+        }
+        PriceAction.DEMERGER, PriceAction.RIGHTS -> null
+    }
+
+    /** Ordinary shares held after a bonus for each one before; null when [subject] names none. */
+    private fun bonusShares(subject: String): Double? =
+        subject.split(ACTIONS).filterNot { NOT_SHARES.containsMatchIn(it) }.firstNotNullOfOrNull { BONUS.find(it) }?.let { m ->
+            val (extra, per) = m.groupValues.drop(1).map { it.toDouble() }
+            ((extra + per) / per).takeIf { per > 0 }
+        }
+
+    private fun splitShares(subject: String): Double? = SPLIT.find(subject)?.let { m ->
+        val (from, to) = m.groupValues.drop(1).map { it.toDouble() }
+        (from / to).takeIf { to > 0 && from > to }
+    }
 
     /** [row]'s ex-date; null when its date or symbol cannot be read. */
     fun rowDate(row: Map<String, String?>): LocalDate? = if (row["symbol"].isNullOrBlank()) null else exDate(row)
@@ -65,14 +89,8 @@ object Dividends {
             val date = exDate(row) ?: continue
             // One row can carry an interim and a special dividend.
             AMOUNT.findAll(subject).sumOf { it.groupValues[1].toDouble() }.takeIf { it > 0 }?.let { payouts += Payout(symbol, date, it) }
-            subject.split(ACTIONS).filterNot { NOT_SHARES.containsMatchIn(it) }.firstNotNullOfOrNull { BONUS.find(it) }?.let { m ->
-                val (extra, per) = m.groupValues.drop(1).map { it.toDouble() }
-                if (per > 0) factors += Triple(date, BONUS, (extra + per) / per)
-            }
-            SPLIT.find(subject)?.let { m ->
-                val (from, to) = m.groupValues.drop(1).map { it.toDouble() }
-                if (to > 0 && from > to) factors += Triple(date, SPLIT, from / to)
-            }
+            bonusShares(subject)?.let { factors += Triple(date, BONUS, it) }
+            splitShares(subject)?.let { factors += Triple(date, SPLIT, it) }
         }
         return ShareEvents(payouts.distinct().sortedBy { it.exDate }, factors.distinct().sortedBy { it.first }.map { it.first to it.third })
     }

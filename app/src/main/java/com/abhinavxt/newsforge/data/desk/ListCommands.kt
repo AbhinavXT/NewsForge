@@ -25,6 +25,7 @@ import com.abhinavxt.newsforge.core.quote.PriceAlerts
 import com.abhinavxt.newsforge.core.scan.IndicatorAlerts
 import com.abhinavxt.newsforge.core.scan.SymbolSignalsBuilder
 import com.abhinavxt.newsforge.core.ta.Timeframe
+import com.abhinavxt.newsforge.core.scan.EventLookup
 import com.abhinavxt.newsforge.data.indicatorHolds
 import com.abhinavxt.newsforge.data.model.WatchlistView
 import com.abhinavxt.newsforge.data.newIndicatorAlert
@@ -135,8 +136,9 @@ class ListCommands(private val app: AppContainer) {
     }
 
     private suspend fun indicatorAlert(symbol: String, ask: AlertAsk.Indicator): DeskReply {
+        val events: EventLookup? = app.priceEventsNow()?.let { it::between }
         fun build(daily: List<Candle>, five: List<Candle>, one: List<Candle>, now: Long) =
-            newIndicatorAlert(symbol, ask.label, ask.formula, ask.repeat, ask.frame, daily, five, one, now)
+            newIndicatorAlert(symbol, ask.label, ask.formula, ask.repeat, ask.frame, daily, five, one, now, events)
         // Refused before anything is fetched.
         build(emptyList(), emptyList(), emptyList(), System.currentTimeMillis()).exceptionOrNull()?.let { return say("${it.message}. $NOT_SET") }
 
@@ -169,7 +171,7 @@ class ListCommands(private val app: AppContainer) {
             }
             // A re-armed alert keeps its stored name, and judges afresh at the next check.
             val label = repo.alerts.value.firstOrNull { it.id == key }?.label ?: alert.label
-            val checked = indicatorHolds(alert.formula, alert.frame, live, five, one, now) != null
+            val checked = indicatorHolds(symbol, alert.formula, alert.frame, live, five, one, now, events = null) != null
             DeskAnswer(ListAnswers.indicatorSet(alert, key, label, step is AlertStep.Rearm, checked), listOf(symbol))
         }
     }

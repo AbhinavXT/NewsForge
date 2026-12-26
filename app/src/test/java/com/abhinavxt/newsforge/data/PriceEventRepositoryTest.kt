@@ -1,6 +1,8 @@
 package com.abhinavxt.newsforge.data
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -57,6 +59,19 @@ class PriceEventRepositoryTest {
         assertEquals(listOf("OLD", "ABC", "SOON"), symbols(repository().events()))
         assertEquals(2, asked.size)
         assertEquals(today.minusYears(2) to today, events.from to events.to)
+    }
+
+    @Test fun `a slow answer gives the held list now and the new one to the next caller`() = runBlocking {
+        val repository = repository()
+        repository.events()
+        today = today.plusDays(1)
+        val slow = CompletableDeferred<Unit>()
+        val late = PriceEventRepository({ from, to -> slow.await(); within(from, to) }, folder.root,
+            { today.atTime(hour, 0).atZone(ZoneId.of("Asia/Kolkata")).toInstant().toEpochMilli() }, minYearRows = 1)
+        val scope = CoroutineScope(Dispatchers.Default)
+        assertEquals(today.minusDays(1), late.eventsWithin(300, scope)!!.to)
+        slow.complete(Unit)
+        assertEquals(today, late.eventsWithin(10_000, scope)!!.to)
     }
 
     @Test fun `no event is told apart from not known`() = runBlocking {
@@ -118,6 +133,19 @@ class PriceEventRepositoryTest {
             assertNotNull(repository().events())
             assertEquals(2, asked.size)
         }
+    }
+
+    @Test fun `the price factor survives a restart, and a file from before it was kept is fetched again`() = runBlocking {
+        market = market + row("RIGHT", LocalDate.of(2026, 3, 2), "Rights 1:9 @ Premium 91")
+        repository().events()
+        fun factors(e: PriceEvents?) = listOf("ABC", "RIGHT").map { s -> e!!.all.single { it.symbol == s }.factor }
+        asked.clear()
+        assertEquals(listOf(0.8, null), factors(repository().events()))
+        assertEquals(0, asked.size)
+        val file = File(folder.root, "price_events.txt")
+        file.writeText(file.readText().replace(Regex("(BONUS|RIGHTS) \\S+ "), "$1 "))
+        assertEquals(listOf(0.8, null), factors(repository().events()))
+        assertEquals(2, asked.size)
     }
 
     @Test fun `callers arriving together share one refresh`() = runBlocking {

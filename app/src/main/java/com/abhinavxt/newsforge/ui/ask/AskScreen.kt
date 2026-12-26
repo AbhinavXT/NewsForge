@@ -42,8 +42,8 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.abhinavxt.newsforge.R
 import com.abhinavxt.newsforge.core.assist.AskContext
 import com.abhinavxt.newsforge.core.research.Technicals
+import com.abhinavxt.newsforge.core.scan.EventGaps
 import com.abhinavxt.newsforge.core.scan.IndicatorAlerts
-import com.abhinavxt.newsforge.core.scan.ScanEngine
 import com.abhinavxt.newsforge.core.scan.ScanRule
 import com.abhinavxt.newsforge.data.AssistantAnswer
 import com.abhinavxt.newsforge.data.AssistantModel
@@ -196,10 +196,9 @@ class AskViewModel(private val app: AppContainer, private val clock: () -> Long 
         val scanSymbols = (followed.keys + held.map { it.symbol }).toSet()
         val bars = guard { app.candleRepository.dailySeries(scanSymbols).first() }.orEmpty()
         val rules = app.scanPreferences.current().custom + ScanRule.BUILT_IN
-        val facts = guard { app.factsRepository.of(rules, bars) }.orEmpty()
-        val scanLines = bars.flatMap { (symbol, b) -> ScanEngine.run(symbol, b, rules, newerThanMillis = now - 5L * 86_400_000, facts = facts[symbol].orEmpty()) }
-            .groupBy { it.symbol }
-            .map { (symbol, hits) -> "$symbol: " + hits.take(5).joinToString { it.rule.name + if (it.fresh) " (new)" else " (${it.streak} sessions)" } }
+        val gaps = EventGaps.all(bars, guard { app.priceEventsNow() }?.let { it::between })
+        val facts = guard { app.factsRepository.of(rules, bars, gaps) }.orEmpty()
+        val scanLines = AskContext.scans(bars, rules, facts, gaps, newerThanMillis = now - 5L * 86_400_000)
 
         val alerts = buildList {
             guard { app.priceAlertRepository.all().first() }.orEmpty().filter { withHoldings || it.rule.symbol in followed }.forEach { a ->

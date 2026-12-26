@@ -107,6 +107,17 @@ object Intraday {
     /** Notified-table key, once per symbol, rule and day. */
     fun scanAlertKey(day: LocalDate, symbol: String, ruleId: String): String = "scanlive:$day:$symbol:$ruleId"
 
+    /**
+     * Whether [rule] matches [live] on the same lead over the Nifty that it was announced for in the
+     * session before: with no live Nifty today, the lead is still yesterday's.
+     */
+    fun rangYesterday(symbol: String, live: List<Candle>, rule: ScanRule, facts: Map<Formula.Fact, Double>, notified: Set<String>): Boolean {
+        if (rule.formula?.facts.orEmpty().none { it == Formula.Fact.LEAD } || live.size < 2) return false
+        val now = live.last().openTimeMillis
+        val behind = (facts as? DatedFacts)?.leadSpans?.get(now)?.let { it.last < now } == true
+        return behind && scanAlertKey(Instant.ofEpochMilli(live[live.size - 2].openTimeMillis).atZone(MarketClock.ZONE).toLocalDate(), symbol, rule.id) in notified
+    }
+
     fun rangeAlertKey(day: LocalDate, symbol: String, up: Boolean): String =
         "orb:$day:$symbol:${if (up) "up" else "down"}"
 }

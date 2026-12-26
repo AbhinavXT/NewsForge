@@ -160,6 +160,8 @@ fun SymbolScreen(
     tradeItems: LazyListScope.() -> Unit = {},
     alertItems: LazyListScope.() -> Unit = {},
     companyItems: LazyListScope.() -> Unit = {},
+    /** The market's bonus, split and similar ex-dates, for the chart; null while not known. */
+    priceEvents: com.abhinavxt.newsforge.data.PriceEvents? = null,
     modifier: Modifier = Modifier,
 ) {
     val pager = key(state.symbol) { rememberPagerState(startTab) { StockTab.entries.size } }
@@ -237,6 +239,7 @@ fun SymbolScreen(
                                             chart = chart,
                                             symbol = state.symbol,
                                             settings = chartSettings,
+                                            priceEvents = priceEvents,
                                             onSetRange = onSetRange,
                                             onOpenChart = onOpenChart,
                                             compareRow = {
@@ -498,6 +501,7 @@ private fun ChartSection(
     settings: com.abhinavxt.newsforge.data.ChartPreferences?,
     onSetRange: (ChartRange) -> Unit,
     onOpenChart: () -> Unit,
+    priceEvents: com.abhinavxt.newsforge.data.PriceEvents? = null,
     compareRow: @Composable () -> Unit = {},
 ) {
     Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
@@ -541,6 +545,10 @@ private fun ChartSection(
                 yearHigh = chart.yearRange?.high,
                 yearLow = chart.yearRange?.low,
                 storyTimes = chart.storyTimes,
+                notes = com.abhinavxt.newsforge.ui.chart.priceNotes(
+                    priceEvents, symbol, history,
+                    if (chart.range.interval.isIntraday) com.abhinavxt.newsforge.core.ta.Timeframe.M5 else com.abhinavxt.newsforge.core.ta.Timeframe.DAY,
+                ),
                 compare = chart.compare?.line.orEmpty(),
                 compareColor = CompareColor,
                 compareLabel = chart.compare?.symbol,

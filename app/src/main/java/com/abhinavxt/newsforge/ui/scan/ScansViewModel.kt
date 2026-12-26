@@ -91,10 +91,11 @@ class ScansViewModel(
     private val tracked: kotlinx.coroutines.flow.Flow<List<com.abhinavxt.newsforge.core.scan.TrackedSignal>> =
         kotlinx.coroutines.flow.flowOf(emptyList()),
     private val facts: com.abhinavxt.newsforge.data.FactsRepository? = null,
+    events: suspend () -> com.abhinavxt.newsforge.data.PriceEvents? = { null },
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
-    private val runner = ScanRunner(news, candles, market, preferences, facts, clock)
+    private val runner = ScanRunner(news, candles, market, preferences, facts, events, clock)
     private val selected = MutableStateFlow(ScanRule.PRESETS.first().id)
     private val options = MutableStateFlow<OptionChainSummary?>(null)
     private val optionsSymbol = MutableStateFlow(ScansUiState.OPTION_SYMBOLS.first())
@@ -113,8 +114,13 @@ class ScansViewModel(
     }
         .debounce(300)
 
-    /** With the ready-made screen the reader chose, if any: the others would each ask for every company's accounts. */
-    private val rules = combine(preferences.settings, selected) { s, id -> s.custom + ScanRule.BUILT_IN + ScanRule.SCREENS.filter { it.id == id } }.distinctUntilChanged()
+    /**
+     * With the ready-made screen the reader chose, if any: the others would each ask for every company's accounts.
+     * The Nifty comparisons likewise wait to be chosen, so that opening the page asks NSE for nothing more.
+     */
+    private val rules = combine(preferences.settings, selected) { s, id ->
+        s.custom + ScanRule.BUILT_IN + ScanRule.MOVES.filter { !it.onlyToday || it.id == id } + ScanRule.SCREENS.filter { it.id == id }
+    }.distinctUntilChanged()
 
     /** Goes up as company pages arrive, so a scan on the accounts fills in while they do. */
     private val pages = MutableStateFlow(0)
@@ -230,7 +236,8 @@ class ScansViewModel(
         // Ranks and sector figures only mean something among the stocks scanned.
         val all = series.first().second + (key to bars)
         return kotlinx.coroutines.withContext(Dispatchers.Default) {
-            ScanEngine.explain(rule, com.abhinavxt.newsforge.core.scan.ScanInput(bars, facts?.of(listOf(rule), all)?.get(key).orEmpty()))
+            val gaps = runner.gaps(all)
+            ScanEngine.explain(rule, com.abhinavxt.newsforge.core.scan.ScanInput(bars, facts?.of(listOf(rule), all, gaps)?.get(key).orEmpty(), gaps[key]?.known?.keys.orEmpty()))
         }
     }
 
@@ -299,8 +306,9 @@ class ScansViewModel(
             preferences: ScanPreferences,
             tracked: kotlinx.coroutines.flow.Flow<List<com.abhinavxt.newsforge.core.scan.TrackedSignal>>,
             facts: com.abhinavxt.newsforge.data.FactsRepository,
+            events: suspend () -> com.abhinavxt.newsforge.data.PriceEvents?,
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { ScansViewModel(news, quotes, volumes, candles, market, preferences, tracked, facts) }
+            initializer { ScansViewModel(news, quotes, volumes, candles, market, preferences, tracked, facts, events) }
         }
     }
 }

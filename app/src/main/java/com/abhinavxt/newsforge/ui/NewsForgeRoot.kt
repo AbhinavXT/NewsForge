@@ -265,6 +265,8 @@ fun NewsForgeRoot(
                 flags = marketDataRepository.tradeFlags(),
                 snapshots = marketDataRepository.snapshots(),
                 webTargets = { researchRepository.brokerTargets(symbol, symbolDirectory.search(symbol, 1).firstOrNull { it.symbol == symbol }?.name) { app.lexicon().match(it) } },
+                events = app::priceEventsNow,
+                listEvents = { app.priceEventRepository.events() },
             ),
         )
     }
@@ -443,6 +445,7 @@ fun NewsForgeRoot(
                         }
                         val earnings by symbolViewModel.earnings.collectAsStateWithLifecycle()
                         val priceAlerts by symbolViewModel.priceAlerts.collectAsStateWithLifecycle()
+                        val priceEvents by symbolViewModel.priceEvents.collectAsStateWithLifecycle()
                         val compareMatches by
                             symbolViewModel.compareMatches.collectAsStateWithLifecycle()
                         val symbolState by symbolViewModel.uiState.collectAsStateWithLifecycle()
@@ -456,6 +459,7 @@ fun NewsForgeRoot(
                             factory = com.abhinavxt.newsforge.ui.symbol.IndicatorAlertsViewModel.factory(
                                 app.indicatorAlertRepository, candleRepository, detail.symbol,
                                 remember(detail.symbol) { quoteRepository.quotes().map { it[detail.symbol] } },
+                                app::priceEventsNow,
                             ),
                         )
                         val indicatorState by indicatorViewModel.state.collectAsStateWithLifecycle()
@@ -496,6 +500,7 @@ fun NewsForgeRoot(
                             onBack = { Nav.pop(nav)?.let { nav = it } },
                             earnings = earnings,
                             priceAlerts = priceAlerts,
+                            priceEvents = priceEvents,
                             compareMatches = compareMatches,
                             onSearchCompare = symbolViewModel::searchCompare,
                             onSetCompare = symbolViewModel::setCompare,
@@ -732,6 +737,7 @@ fun NewsForgeRoot(
                                 preferences = scanPreferences,
                                 tracked = tradingPreferences.tracked,
                                 facts = app.factsRepository,
+                                events = app::priceEventsNow,
                             ),
                         )
                         val scans by scansViewModel.uiState.collectAsStateWithLifecycle()

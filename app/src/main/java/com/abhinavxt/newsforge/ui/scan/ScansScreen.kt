@@ -49,7 +49,10 @@ import com.abhinavxt.newsforge.core.scan.MarketMovers
 import com.abhinavxt.newsforge.core.scan.Mover
 import com.abhinavxt.newsforge.core.scan.NewsMover
 import com.abhinavxt.newsforge.core.scan.Scan
+import com.abhinavxt.newsforge.core.scan.EventGaps
+import com.abhinavxt.newsforge.core.scan.LeftOut
 import com.abhinavxt.newsforge.core.scan.ScanHit
+import com.abhinavxt.newsforge.core.scan.ScanResults
 import com.abhinavxt.newsforge.core.scan.ScanRule
 import com.abhinavxt.newsforge.core.scan.ScanSide
 import com.abhinavxt.newsforge.core.tag.Tone
@@ -102,6 +105,8 @@ fun ScansScreen(
     modifier: Modifier = Modifier,
 ) {
     var building by rememberSaveable { mutableStateOf(false) }
+    // The ready-made scan the builder starts as a copy of.
+    var copyOf by rememberSaveable { mutableStateOf<String?>(null) }
     var moverTab by rememberSaveable { mutableIntStateOf(0) }
     var toneFilter by rememberSaveable { mutableStateOf<Tone?>(null) }
     val results = state.results
@@ -162,7 +167,7 @@ fun ScansScreen(
             item(key = "rules") {
                 ChipStrip {
                     NfChip("+ Build a scan", selected = false, onClick = { building = true }, accent = MaterialTheme.colorScheme.primary)
-                    for (rule in state.rules.filter { it !in ScanRule.SCREENS }) {
+                    for (rule in state.rules.filter { it !in ScanRule.SCREENS && it !in ScanRule.MOVES }) {
                         val count = results.hits[rule.id]?.size ?: 0
                         NfChip(
                             label = rule.name,
@@ -171,6 +176,18 @@ fun ScansScreen(
                             count = count.takeIf { it > 0 },
                             accent = sideColor(rule.side),
                         )
+                    }
+                }
+            }
+            item(key = "moves") {
+                Column {
+                    for ((title, side) in listOf("Rose a lot" to ScanSide.BULL, "Fell a lot" to ScanSide.BEAR)) {
+                        Text(title, style = MaterialTheme.typography.labelMedium, color = Chalk500, modifier = Modifier.padding(start = ScreenGutter + 2.dp, top = 6.dp))
+                        ChipStrip {
+                            for (rule in ScanRule.MOVES.filter { it.side == side }) {
+                                NfChip(rule.name, selected = rule.id == state.selectedId, onClick = { onSelectRule(rule.id) }, count = results.hits[rule.id]?.size, accent = sideColor(side))
+                            }
+                        }
                     }
                 }
             }
@@ -189,6 +206,25 @@ fun ScansScreen(
                     Column(Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 6.dp)) {
                         if (rule.note.isNotEmpty()) Text(rule.note, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = 4.dp))
                         Text(rule.description, style = MaterialTheme.typography.bodySmall, color = Chalk500)
+                        if (rule.id in results.ran) {
+                            results.sessionMillis?.let {
+                                Text("Results for the session of ${ScanResults.date(it)}.", style = MaterialTheme.typography.bodySmall, color = Chalk500)
+                            }
+                            val judged = results.judged(listOf(rule))
+                            // An empty list says this itself.
+                            val note = when {
+                                state.selectedHits.isEmpty() -> null
+                                rule.needsAccounts -> LeftOut.note(results.leftOut(listOf(rule)))
+                                judged < results.universe -> "Checked $judged of ${results.universe} stocks. ${results.unchecked(rule)}"
+                                else -> null
+                            }
+                            if (note != null) {
+                                Text(
+                                    note,
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp),
+                                )
+                            }
+                        }
                         val checked = if (rule.accountsOnly) results.withAccounts else minOf(results.withAccounts, results.withHistory)
                         if (rule.needsAccounts && results.loaded && checked < results.universe) {
                             Text(
@@ -196,6 +232,16 @@ fun ScansScreen(
                                     if (rule.accountsOnly) "Accounts arrive one every couple of seconds while this page is open."
                                     else "This one also needs price history, which arrives for a few names at a time.",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
+                        if (!rule.custom && rule.formula != null) {
+                            Text(
+                                "Change the limits (saves your own copy)",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .padding(top = 6.dp)
+                                    .clickable(role = Role.Button) { copyOf = rule.id; building = true },
                             )
                         }
                         if (rule.custom) {
@@ -216,6 +262,7 @@ fun ScansScreen(
                 }
             }
             val hits = state.selectedHits
+            state.selected?.let { rule -> item(key = "hits-title") { SectionTitle(rule.name, count = hits.size.takeIf { rule.id in results.ran }) } }
             if (!results.loaded) {
                 item(key = "hits-loading") { Note("Reading the bars on the phone…") }
             } else if (hits.isEmpty()) {
@@ -225,7 +272,7 @@ fun ScansScreen(
                             "No daily history on the phone yet. Bars are fetched from Zerodha when you are " +
                                 "signed in, otherwise from NSE, a few names per sync."
                         } else {
-                            "Nothing matches on the latest session."
+                            state.selected?.let(results::emptyNote) ?: "Nothing matches."
                         },
                     )
                 }
@@ -233,6 +280,7 @@ fun ScansScreen(
             items(hits, key = { "hit:${it.symbol}" }) { hit ->
                 HitRow(
                     hit = hit,
+                    session = results.sessionMillis.takeIf { hit.symbol !in results.paged },
                     followed = hit.symbol in state.followed,
                     headline = state.headlines[hit.symbol]?.title,
                     onClick = { onOpenSymbol(hit.symbol) },
@@ -272,10 +320,12 @@ fun ScansScreen(
 
     if (building) {
         PipeBuilder(
-            onDismiss = { building = false },
+            start = state.rules.firstOrNull { it.id == copyOf },
+            onDismiss = { building = false; copyOf = null },
             onSave = { name, steps, formula, bias ->
                 onAddPipe(name, steps, formula, bias)
                 building = false
+                copyOf = null
             },
         )
     }
@@ -536,7 +586,7 @@ private fun BacktestCard(backtest: Backtest?) {
 }
 
 @Composable
-private fun HitRow(hit: ScanHit, followed: Boolean, headline: String?, onClick: () -> Unit) {
+private fun HitRow(hit: ScanHit, session: Long?, followed: Boolean, headline: String?, onClick: () -> Unit) {
     NfCard(
         modifier = Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp),
         onClick = onClick,
@@ -550,12 +600,18 @@ private fun HitRow(hit: ScanHit, followed: Boolean, headline: String?, onClick: 
                 color = if (followed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
             )
             if (!hit.rule.onlyToday) Pill(
-                if (hit.fresh) "New today" else "Day ${hit.streak}" + if (hit.streak >= 99) "+" else "",
+                if (hit.fresh) "New ${ScanResults.date(hit.barMillis)}" else "Day ${hit.streak}" + if (hit.streak >= 99) "+" else "",
                 if (hit.fresh) MaterialTheme.colorScheme.primary else Chalk500,
             )
             Box(Modifier.weight(1f))
             Text("%,.2f".format(Locale.US, hit.close), style = NumStyle)
             hit.changePercent?.let { Delta(it) }
+        }
+        hit.figure?.let { Text(it, style = NumStyle, modifier = Modifier.align(Alignment.End).padding(top = 2.dp)) }
+        // Stocks can be a session ahead of the list, or for the plain scans behind it.
+        val other = session?.let { ScanResults.date(hit.barMillis).takeIf { own -> own != ScanResults.date(session) } }
+        listOfNotNull(other?.let { "Prices of $it" }, EventGaps.UNCHECKED.replaceFirstChar(Char::uppercase).takeIf { hit.bonusUnchecked }).takeIf { it.isNotEmpty() }?.let {
+            Text(it.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 2.dp))
         }
         headline?.let {
             Text(
@@ -633,11 +689,11 @@ private fun OptionsCard(
  * in that order.
  */
 @Composable
-private fun PipeBuilder(onDismiss: () -> Unit, onSave: (String, List<Scan>, String, ScanSide) -> Unit) {
-    var name by remember { mutableStateOf("") }
+private fun PipeBuilder(start: ScanRule?, onDismiss: () -> Unit, onSave: (String, List<Scan>, String, ScanSide) -> Unit) {
+    var name by remember { mutableStateOf(start?.let { "My ${it.name}" }.orEmpty()) }
     var mode by remember { mutableIntStateOf(1) }
-    var formula by remember { mutableStateOf("") }
-    var bias by remember { mutableStateOf(ScanSide.BULL) }
+    var formula by remember { mutableStateOf(start?.formula?.let(Formula::format).orEmpty()) }
+    var bias by remember { mutableStateOf(start?.side ?: ScanSide.BULL) }
     var showHelp by remember { mutableStateOf(false) }
     val steps = remember { mutableStateListOf<Scan>() }
     val parsed = remember(formula) { if (formula.isBlank()) null else Formula.parse(formula) }

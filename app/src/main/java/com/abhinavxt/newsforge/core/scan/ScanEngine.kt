@@ -1,6 +1,8 @@
 package com.abhinavxt.newsforge.core.scan
 
 import com.abhinavxt.newsforge.core.quote.Candle
+import com.abhinavxt.newsforge.core.ta.Timeframe
+import java.util.Locale
 
 /**
  * Something to screen for: one [Scan], or several chained so each narrows the last.
@@ -35,6 +37,9 @@ data class ScanRule(
     /** Asks about the company as it is today, so past days cannot be judged by it. */
     val onlyToday: Boolean get() = formula?.facts.orEmpty().isNotEmpty()
 
+    /** A typed condition on prices speaks of the latest session, so an older last bar is not judged by it. */
+    val wantsLatest: Boolean get() = formula != null && !needsAccounts
+
     val isPipe: Boolean get() = steps.size > 1
 
     /** The first step with an opinion decides; all-neutral reads as neutral. */
@@ -56,6 +61,7 @@ data class ScanRule(
         const val CUSTOM_PREFIX = "custom:"
         const val PIPE_PREFIX = "pipe:"
         const val SCREEN_PREFIX = "screen:"
+        const val MOVE_PREFIX = "move:"
 
         fun single(scan: Scan) = ScanRule(scan.name, scan.label, listOf(scan))
 
@@ -90,6 +96,38 @@ data class ScanRule(
             screen("dip", "Good company on a dip", "A sound business in a long uptrend whose share has fallen back lately.", "roce > 18 and debtequity < 0.5 and close > sma(200) and rsi(14) < 45 sort by roce"),
         )
 
+        private fun move(id: String, name: String, bias: ScanSide, formula: String, note: String) =
+            ScanRule("$MOVE_PREFIX$id", name, emptyList(), formula = (Formula.parse(formula) as Formula.Parsed.Ok).query, bias = bias, note = note)
+
+        private fun rose(id: String, name: String, formula: String, note: String) = move(id, name, ScanSide.BULL, formula, note)
+
+        private fun fell(id: String, name: String, formula: String, note: String) = move(id, name, ScanSide.BEAR, formula, note)
+
+        /**
+         * Stocks that rose or fell a lot, biggest first. Kept out of [BUILT_IN], which the buy score and
+         * rankings count: these say a stock has moved, not that it is set up.
+         */
+        val MOVES: List<ScanRule> = listOf(
+            rose("rose-1d", "Rose in 1 day", "change > 5 sort by change", "Up more than 5% on the latest session."),
+            rose("rose-1w", "Rose in 1 week", "ret(5) > 10 sort by ret(5)", "Up more than 10% over 5 sessions."),
+            rose("rose-1m", "Rose in 1 month", "ret(21) > 20 sort by ret(21)", "Up more than 20% over 21 sessions."),
+            rose("rose-3m", "Rose in 3 months", "ret(63) > 30 sort by ret(63)", "Up more than 30% over 63 sessions."),
+            rose("rose-unusual", "Unusual rise today", "unusual(20) > 3 sort by unusual(20)", "Rose more than 3 times as much as it usually moves in a day."),
+            rose("beat-nifty", "Beating the Nifty", "lead > 15 sort by lead", "More than 15 points ahead of the Nifty, blended over 3, 6 and 12 months, or those of them a young stock has."),
+            rose("above-50d", "Far above 50-day average", "fromsma(50) > 15 sort by fromsma(50)", "More than 15% above its 50-day average."),
+            rose("up-days", "Up days in a row", "streak(change > 0) >= 4 sort by streak(change > 0)", "Closed higher 4 or more sessions running."),
+            fell("fell-1d", "Fell in 1 day", "change < -5 sort by change asc", "Down more than 5% on the latest session."),
+            fell("fell-1w", "Fell in 1 week", "ret(5) < -10 sort by ret(5) asc", "Down more than 10% over 5 sessions."),
+            fell("fell-1m", "Fell in 1 month", "ret(21) < -20 sort by ret(21) asc", "Down more than 20% over 21 sessions."),
+            fell("fell-3m", "Fell in 3 months", "ret(63) < -30 sort by ret(63) asc", "Down more than 30% over 63 sessions."),
+            fell("fell-unusual", "Unusual fall today", "unusual(20) < -3 sort by unusual(20) asc", "Fell more than 3 times as much as it usually moves in a day."),
+            fell("lag-nifty", "Lagging the Nifty", "lead < -15 sort by lead asc", "More than 15 points behind the Nifty, blended over 3, 6 and 12 months, or those of them a young stock has."),
+            fell("below-50d", "Far below 50-day average", "fromsma(50) < -15 sort by fromsma(50) asc", "More than 15% below its 50-day average."),
+            fell("down-days", "Down days in a row", "streak(change < 0) >= 4 sort by streak(change < 0)", "Closed lower 4 or more sessions running."),
+            // The ago() only asks for about a year of history (240 sessions): a "year's high" over less says nothing.
+            fell("off-high", "Far off 52-week high", "from52h < -30 and ago(close, 240) > 0 sort by from52h asc", "More than 30% below its highest price of the past year. A stock with under a year of history is not judged."),
+        )
+
         /** Pipes first — they are the sharper question — then every single scan. */
         val BUILT_IN: List<ScanRule> = PRESETS + Scan.entries.map(::single)
     }
@@ -106,8 +144,32 @@ data class ScanHit(
     val barMillis: Long,
     /** What the rule's "sort by" came to for this stock. */
     val sortValue: Double? = null,
+    /** A fall it rests on may have been a bonus: the list of those does not cover that day. */
+    val bonusUnchecked: Boolean = false,
 ) {
     val fresh: Boolean get() = streak == 1
+
+    /** The figure the list is ordered by, in words; null when there is none or the row already shows it. */
+    val figure: String?
+        get() {
+            val by = rule.formula?.sort ?: return null
+            val v = sortValue ?: return null
+            fun say(format: String, vararg args: Any) = String.format(Locale.US, format, *args)
+            val plain = by is Formula.Operand.Of && by.factor == 1.0 && by.back == 0 && by.frame == Timeframe.DAY
+            return when {
+                by is Formula.Operand.Count && by.streak && by.factor == 1.0 -> say("%.0f sessions running", v)
+                by == Formula.Operand.Known(Formula.Fact.LEAD) -> say("%+.1f points against the Nifty", v)
+                !plain -> say("%s: %,.2f", Formula.format(by), v)
+                else -> when ((by as Formula.Operand.Of).series) {
+                    Formula.Series.CHANGE -> null
+                    Formula.Series.RETURN -> say("%+.1f%% in %d sessions", v, by.period!!)
+                    Formula.Series.UNUSUAL -> say("%+.1f× its usual daily move", v)
+                    Formula.Series.FROM_SMA -> say("%+.1f%% from its %d-day average", v, by.period!!)
+                    Formula.Series.FROM_HIGH -> say("%+.1f%% from its 52-week high", v)
+                    else -> say("%s: %,.2f", Formula.format(by), v)
+                }
+            }
+        }
 }
 
 /** How a rule's past signals went, at one horizon. */
@@ -140,16 +202,22 @@ object ScanEngine {
     const val MAX_STREAK = 99
 
     /** Whether every step of [rule] held on bar [i]. */
-    fun fires(rule: ScanRule, input: ScanInput, i: Int): Boolean {
+    fun fires(rule: ScanRule, input: ScanInput, i: Int): Boolean = judge(rule, input, i) == true
+
+    /** Null when a part that decides it is unknown. */
+    private fun judge(rule: ScanRule, input: ScanInput, i: Int): Boolean? {
         if (rule.isEmpty || i < 0 || i >= input.size) return false
         if (i < rule.minBars - 1) return false
-        return rule.steps.all { it.at(input, i) } && (rule.formula == null || Formula.holds(rule.formula, input, i))
+        var unknown = false
+        for (step in rule.steps) if (input.crosses(i - step.compares, i)) unknown = true else if (!step.at(input, i)) return false
+        val typed = if (rule.formula == null) true else Formula.judge(rule.formula, input, i)
+        return if (typed == false) false else if (unknown) null else typed
     }
 
     /** Each part of [rule] on the newest bar, so a reader can see what kept a stock off the list. */
     fun explain(rule: ScanRule, input: ScanInput): List<Formula.Reading> {
         val i = input.size - 1
-        return rule.steps.map { Formula.Reading(it.label, if (i < it.minBars - 1) null else it.at(input, i), it.blurb) } +
+        return rule.steps.map { Formula.Reading(it.label, if (i < it.minBars - 1 || input.crosses(i - it.compares, i)) null else it.at(input, i), it.blurb) } +
             rule.formula?.let { Formula.explain(it, input, i) }.orEmpty()
     }
 
@@ -177,12 +245,17 @@ object ScanEngine {
         rules: List<ScanRule>,
         newerThanMillis: Long = Long.MIN_VALUE,
         facts: Map<Formula.Fact, Double> = emptyMap(),
+        gaps: EventGaps = EventGaps.NONE,
     ): List<ScanHit> {
         if (candles.isEmpty() || candles.last().openTimeMillis < newerThanMillis) return emptyList()
-        val input = ScanInput(candles, facts)
+        val input = ScanInput(candles, facts, gaps.known.keys)
+        // What would still be known if every doubtful move were a bonus.
+        val sure = if (gaps.doubtful.isEmpty()) input else ScanInput(candles, facts, gaps.known.keys + gaps.doubtful)
         val last = input.size - 1
         return rules.mapNotNull { rule ->
             if (!fires(rule, input, last)) return@mapNotNull null
+            val sort = rule.formula?.sort
+            val sortValue = sort?.let { Formula.value(it, input, last) }
             ScanHit(
                 symbol = symbol,
                 rule = rule,
@@ -190,9 +263,27 @@ object ScanEngine {
                 close = input.close(last),
                 changePercent = input.changePercent(last),
                 barMillis = candles[last].openTimeMillis,
-                sortValue = rule.formula?.sort?.let { Formula.value(it, input, last) },
+                sortValue = sortValue,
+                bonusUnchecked = sure !== input &&
+                    (last in gaps.doubtful || !fires(rule, sure, last) || sortValue != null && Formula.value(sort, sure, last) == null),
             )
         }
+    }
+
+    /** The [rules], by id, that a bonus or the like keeps from being judged on the newest bar; the arguments are those of [run]. */
+    fun leftOut(
+        symbol: String,
+        candles: List<Candle>,
+        rules: List<ScanRule>,
+        newerThanMillis: Long,
+        facts: Map<Formula.Fact, Double>,
+        gaps: EventGaps,
+    ): Map<String, LeftOut> {
+        if (gaps.known.isEmpty() || candles.last().openTimeMillis < newerThanMillis) return emptyMap()
+        val input = ScanInput(candles, facts, gaps.known.keys)
+        val last = input.size - 1
+        val why = LeftOut(symbol, gaps.known.getValue(gaps.known.keys.max()))
+        return rules.filter { judge(it, input, last) == null && judge(it, input.unguarded, last) != null }.associate { it.id to why }
     }
 
     /** One rule's hits in its own order and cut to its "top"; freshest first when it names neither. */
