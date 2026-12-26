@@ -28,6 +28,12 @@ data class ScanResults(
     val data: StockData? = null,
     /** Sessions with prices after the newest delivery file. */
     val afterFiles: Int = 0,
+    /** Sessions of daily files loaded, where the scans are still loading them. */
+    val loadedSessions: Int? = null,
+    /** Every NSE stock was scanned, for which no company page is fetched. */
+    val wholeMarket: Boolean = false,
+    /** Why nothing could be scanned at all. */
+    val problem: String? = null,
 ) {
     /** Why [rules] cannot be judged in full, or null. */
     fun missingNote(rules: List<ScanRule>): String? {
@@ -79,7 +85,7 @@ data class ScanResults(
         missingNote(listOf(rule))?.let { return listOfNotNull(LeftOut.note(leftOut(listOf(rule))), it).joinToString(" ") }
         val checked = judged(listOf(rule))
         if (!rule.needsAccounts) return checked.takeIf { it < universe }?.let { "Checked $it of $universe stocks. ${unchecked(rule)}" }
-        val soFar = "Checked $checked of $universe companies so far. " +
+        val soFar = if (wholeMarket) "Checked $checked of $universe stocks. $NOT_FETCHED" else "Checked $checked of $universe companies so far. " +
             if (rule.accountsOnly) "Accounts arrive one every couple of seconds while this page is open."
             else "This one also needs price history, which arrives for a few names at a time."
         return listOfNotNull(LeftOut.note(leftOut(listOf(rule))), soFar.takeIf { checked + leftOut(listOf(rule)).size < universe })
@@ -88,6 +94,7 @@ data class ScanResults(
 
     /** What an empty list for [rule] means: nothing passed, or not enough could be looked at. */
     fun emptyNote(rule: ScanRule): String {
+        problem?.let { return it }
         if (rule.id !in ran) return "Reading the bars on the phone…"
         if (rule.unreadable != null) return UNREADABLE
         val strength = rule.formula?.facts.orEmpty().any { it in STRENGTH_FACTS }
@@ -95,6 +102,8 @@ data class ScanResults(
             return "The Nifty's prices could not be read, so no stock could be compared with it."
         }
         val judged = judged(listOf(rule))
+        // With too few sessions loaded nothing was looked at, which is not "no match".
+        if (judged == 0 && universe > 0 && loadedSessions != null && rule.minBars > loadedSessions) return "Not checked yet. ${unchecked(rule)}"
         if (judged < universe) return "No match among the $judged of $universe stocks checked. ${unchecked(rule)}"
         return sessionMillis?.let { "Nothing matches on ${date(it)}." } ?: "Nothing matches."
     }
@@ -105,8 +114,10 @@ data class ScanResults(
         missingNote(listOf(rule))?.let { return listOfNotNull(LeftOut.note(out), it).joinToString(" ") }
         val strength = rule.formula?.facts.orEmpty().any { it in STRENGTH_FACTS }
         val need = if (strength) maxOf(rule.minBars, STRENGTH_BARS + 1) else rule.minBars
-        val rest = "The rest could not be checked: " + if (rule.needsAccounts) {
+        val rest = if (rule.needsAccounts && wholeMarket) NOT_FETCHED else "The rest could not be checked: " + if (rule.needsAccounts) {
             "their accounts or price history have not loaded yet. Check again later."
+        } else if (wholeMarket && loadedSessions != null && need <= loadedSessions) {
+            "they have not traded in the last few days, or they have fewer than the $need sessions this scan needs."
         } else {
             "their latest price history has not loaded yet" +
                 (if (need > 1) ", or they have fewer than the $need sessions this scan needs" else "") +
@@ -129,6 +140,8 @@ data class ScanResults(
     companion object {
         /** Bars needed before most scans can judge a name; below this it is "filling in". */
         const val MIN_HISTORY = 60
+
+        private const val NOT_FETCHED = "For the rest the company figures are not on this phone, and they are not loaded for all NSE stocks. Choose a Nifty list to load them for its companies."
 
         const val UNREADABLE = "This scan can't be read, so it matches nothing and never alerts."
 
@@ -174,14 +187,17 @@ data class ScanResults(
         ): ScanResults {
             val onAccounts = rules.filter { it.accountsOnly }
             val since = nowMillis - FRESH_BAR_MS
-            val fresh = (bars + priced).filterValues { own -> own.isNotEmpty() && own.last().openTimeMillis >= since }
-                .mapValues { (symbol, own) ->
-                    val facts = known[symbol].orEmpty().keys
-                    Fresh(own.size, own.last().openTimeMillis, facts.any { it !in STRENGTH_FACTS }, Formula.Fact.LEAD in facts)
-                }
+            // One stock's bars at a time: [bars] may make them as they are asked for.
+            fun all() = bars.entries.asSequence() + priced.entries.asSequence()
+            val fresh = LinkedHashMap<String, Fresh>()
+            for ((symbol, own) in all()) {
+                if (own.isEmpty() || own.last().openTimeMillis < since) continue
+                val facts = known[symbol].orEmpty().keys
+                fresh[symbol] = Fresh(own.size, own.last().openTimeMillis, facts.any { it !in STRENGTH_FACTS }, Formula.Fact.LEAD in facts)
+            }
             val latest = session(fresh, priced.keys)?.let(::day)
             val leftOut = HashMap<String, MutableList<LeftOut>>()
-            val hits = (bars + priced).flatMap { (symbol, own) ->
+            val hits = all().flatMap { (symbol, own) ->
                 checkpoint()
                 val last = fresh[symbol] ?: return@flatMap emptyList()
                 val behind = symbol !in priced && latest != null && day(last.lastMillis) < latest
@@ -190,7 +206,7 @@ data class ScanResults(
                 val moved = gaps[symbol] ?: EventGaps.NONE
                 ScanEngine.leftOut(symbol, own, asked, since, facts, moved).forEach { (id, why) -> leftOut.getOrPut(id) { ArrayList() } += why }
                 ScanEngine.run(symbol, own, asked, newerThanMillis = since, facts = facts, gaps = moved)
-            }.groupBy { it.rule.id }
+            }.toList().groupBy { it.rule.id }
                 .mapValues { (_, list) -> ScanEngine.ranked(list) }
             val data = data(known)
             return ScanResults(

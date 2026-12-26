@@ -744,6 +744,9 @@ fun NewsForgeRoot(
                                 offline = app.offline,
                                 finishEdits = { app.appScope.launch { app.finishScanEdits() } },
                                 eventsArrived = app.priceEventRepository.written,
+                                files = app.scanFiles,
+                                zerodha = { app.kiteRepository.hasHistory },
+                                unmetered = app.unmetered,
                             ),
                         )
                         val scans by scansViewModel.uiState.collectAsStateWithLifecycle()
@@ -769,6 +772,8 @@ fun NewsForgeRoot(
                             onSetPaperTrade = scansViewModel::setPaperTrade,
                             onOpenSymbol = pushSymbol,
                             onBack = { Nav.pop(nav)?.let { nav = it } },
+                            onLoadRest = scansViewModel::loadRest,
+                            onLoadNow = scansViewModel::tryLoadNow,
                         )
                     }
 

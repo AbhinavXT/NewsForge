@@ -249,6 +249,14 @@ class ScanEditTest {
     }
 
     @Test
+    fun withAllNseStocksTheSummariesCoverThemAndLiveAlertsDoNot() {
+        val note = scanAlertNote(saved("rsi(14) < 30"), use.copy(index = null, wholeMarket = true))
+        assertTrue(note, "08:30 and 17:00 summaries cover all NSE stocks." in note)
+        assertTrue(note, "Live alerts, for followed stocks only," in note)
+        assertTrue(note, "paper traded where the stock's own price history is on this phone" in note)
+    }
+
+    @Test
     fun aScanOnAccountsIsNeverPromisedLiveAlerts() {
         val note = scanAlertNote(saved("roe > 20"), use)
         assertTrue(note, NO_LIVE_ALERTS in note)

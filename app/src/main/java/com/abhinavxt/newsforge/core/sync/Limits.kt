@@ -21,6 +21,18 @@ object TickBudget {
     /** For delivery files still arriving; they go on loading after it. */
     const val DELIVERY_MS = 20_000L
 
+    /** For the newest daily files, which the scan digests read. */
+    const val NEW_FILES_MS = 90_000L
+
+    /** For the rest of a year of daily files once the sync is done: the next sync goes on from there. */
+    private const val OLD_FILES_MS = 3L * 60 * 1000
+
+    /** WorkManager stops a worker at ten minutes; this leaves it one. */
+    private const val WORKER_MS = 9L * 60 * 1000
+
+    /** What is left for the year's files after a sync that has run for [elapsed]. */
+    fun oldFilesMillis(elapsed: Long): Long = (WORKER_MS - elapsed).coerceIn(0, OLD_FILES_MS)
+
     /** After the tick, outside its lock. */
     const val WARM_UP_MS = 60_000L
 }

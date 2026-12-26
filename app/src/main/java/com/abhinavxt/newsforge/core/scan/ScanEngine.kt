@@ -351,11 +351,14 @@ object ScanEngine {
         rule: ScanRule,
         series: Map<String, List<Candle>>,
         horizons: List<Int> = HORIZONS,
+        /** Called between stocks, so that a long run can be stopped. */
+        checkpoint: () -> Unit = {},
     ): Backtest {
         val returns = horizons.associateWith { ArrayList<Double>() }
         var signals = 0
         var symbols = 0
         for ((_, candles) in series) {
+            checkpoint()
             if (candles.size < rule.minBars) continue
             val input = ScanInput(candles)
             val found = entries(rule, input)

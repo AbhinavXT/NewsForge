@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.lang.ref.WeakReference
 import java.time.Instant
 import java.time.LocalDate
 
@@ -59,31 +60,48 @@ class FactsRepository(
      * waited for at most [filesMillis]. [soon] as in [DeliveryRepository.sessions].
      * [heldOnly] asks no server: the Nifty and delivery files are only what is already here.
      */
-    suspend fun of(rules: List<ScanRule>, bars: Map<String, List<Candle>>, gaps: Map<String, EventGaps> = emptyMap(), live: Boolean = false, awaitFiles: Boolean = true, filesMillis: Long = DeliveryRepository.WAIT_MS, soon: Boolean = false, heldOnly: Boolean = false): Map<String, Map<Formula.Fact, Double>> {
+    suspend fun of(rules: List<ScanRule>, bars: Map<String, List<Candle>>, gaps: Map<String, EventGaps> = emptyMap(), live: Boolean = false, awaitFiles: Boolean = true, filesMillis: Long = DeliveryRepository.WAIT_MS, soon: Boolean = false, heldOnly: Boolean = false): Map<String, Map<Formula.Fact, Double>> =
+        of(rules, bars, gaps, sources(rules, awaitFiles, filesMillis, soon, heldOnly), live)
+
+    /** What [of] needs besides the bars and the company pages; only getting it may wait for a server. */
+    class Sources internal constructor(internal val closes: Map<LocalDate, Double>, internal val closesAt: Long, internal val files: DeliveryFiles)
+
+    /** The arguments are those of [of]. */
+    suspend fun sources(rules: List<ScanRule>, awaitFiles: Boolean = true, filesMillis: Long = DeliveryRepository.WAIT_MS, soon: Boolean = false, heldOnly: Boolean = false): Sources {
+        val asksNifty = wanted(rules).any { it in STRENGTH } || asks(rules, Formula.Series.BETA)
+        // Not under the lock when only held: a fetch in flight would be waited for.
+        val closes = if (!asksNifty) emptyMap() else if (heldOnly) nifty.second else nifty()
+        val files = if (!asks(rules, Formula.Series.DELIVERY)) NO_FILES else if (heldOnly) delivery?.held() ?: NO_FILES else files(awaitFiles, filesMillis, soon)
+        return Sources(closes, nifty.first, files)
+    }
+
+    /** As the other, asking no server: [sources] has the rest. */
+    suspend fun of(rules: List<ScanRule>, bars: Map<String, List<Candle>>, gaps: Map<String, EventGaps>, sources: Sources, live: Boolean = false): Map<String, Map<Formula.Fact, Double>> {
         val wanted = wanted(rules)
         val accounts = rules.any { it.needsAccounts }
         val asksDelivery = asks(rules, Formula.Series.DELIVERY)
         val asksBeta = asks(rules, Formula.Series.BETA)
         if (wanted.isEmpty() && !accounts && !asksDelivery && !asksBeta) return emptyMap()
         val ranked = wanted.any { it in STRENGTH }
-        // Not under the lock when only held: a fetch in flight would be waited for.
-        val closes = if (!ranked && !asksBeta) emptyMap() else if (heldOnly) nifty.second else nifty()
+        val closes = sources.closes
         // A close read before its day was final is not that day's close.
-        val final = if (asksBeta) closes.filterKeys { MarketClock.isFinalDaily(MarketClock.closeMillis(it), this.nifty.first) } else emptyMap()
-        val files = if (!asksDelivery) NO_FILES else if (heldOnly) delivery?.held() ?: NO_FILES else files(awaitFiles, filesMillis, soon)
+        val final = if (asksBeta) closes.filterKeys { MarketClock.isFinalDaily(MarketClock.closeMillis(it), sources.closesAt) } else emptyMap()
+        val files = sources.files
         val sessions = files.days
         val index = if (!ranked) emptyMap() else closes + (if (live) niftyLive() else emptyMap())
         val leads = if (index.isEmpty()) emptyMap() else bars.mapNotNull { (s, b) -> RelativeStrength.of(b, index)?.let { s to it.blend } }.toMap()
-        val spans = leads.keys.associateWith { RelativeStrength.spans(bars.getValue(it), index, Formula.MAX_PERIOD, live) }
+        // Made again when asked for: held for the whole market they would outweigh its prices.
+        val spans = leads.keys.associateWith { s -> Remade { RelativeStrength.spans(bars.getValue(s), index, Formula.MAX_PERIOD, live) } }
         // A lead measured across a bonus is no lead: it must not move the others' places.
         val broken = leads.keys.filterTo(HashSet()) { s ->
+            val known = gaps[s]?.known?.keys.orEmpty().ifEmpty { return@filterTo false }
             val own = bars.getValue(s)
             val span = spans.getValue(s)[own.last().openTimeMillis] ?: return@filterTo false
-            gaps[s]?.known?.keys.orEmpty().any { own[it].openTimeMillis in span.first + 1..span.last }
+            known.any { own[it].openTimeMillis in span.first + 1..span.last }
         }
         val ranks = RelativeStrength.rank(leads) + RelativeStrength.rank(leads - broken)
         // For how many sessions a rule has held: judged by each day's own lead, not today's.
-        val past = if (Formula.Fact.LEAD !in wanted) emptyMap() else bars.mapValues { RelativeStrength.history(it.value, index, Formula.MAX_PERIOD, live) }
+        val past = if (Formula.Fact.LEAD !in wanted) emptyMap() else bars.keys.associateWith { s -> Remade { RelativeStrength.history(bars.getValue(s), index, Formula.MAX_PERIOD, live) } }
         return withContext(Dispatchers.IO) {
             val pages = if (!accounts) emptyMap() else bars.keys.mapNotNull { s -> research.cachedFundamentals(s)?.let { s to it } }.toMap()
             val sectors = middlePe(pages.values) { it.broadIndustry }
@@ -187,4 +205,14 @@ class FactsRepository(
         const val LIVE_MS = 10L * 60 * 1000
         val STRENGTH = setOf(Formula.Fact.STRENGTH, Formula.Fact.LEAD)
     }
+}
+
+/** A map that is worked out when read, and again if the memory was needed in between. */
+private class Remade<V>(private val make: () -> Map<Long, V>) : AbstractMap<Long, V>() {
+    @Volatile private var last = WeakReference<Map<Long, V>>(null)
+    private fun map() = last.get() ?: make().also { last = WeakReference(it) }
+    override val entries get() = map().entries
+    override val size get() = map().size
+    override fun containsKey(key: Long) = map().containsKey(key)
+    override fun get(key: Long): V? = map()[key]
 }

@@ -36,14 +36,30 @@ import java.time.Instant
 /** What asking for one day's file gave. */
 sealed interface DayFile {
     class Csv(val text: String) : DayFile
-    /** There is no file of that day: the server says so, or sends another day's in its place. */
+    /** There is no file of that day: the server says so. */
     data object Absent : DayFile
-    /** A refusal, a timeout or any other error, which says nothing about the day. */
+    /** Another day's file came in its place, which NSE does for a day without a session. */
+    data object OtherDay : DayFile
+    /** NSE turned the request away; nothing more is asked for a while. */
+    data object Refused : DayFile
+    /** No connection, a timeout or a fault at the server: worth another try soon. */
+    data object NoAnswer : DayFile
+    /** Anything else, such as a page in place of the file, which says nothing about the day. */
     data object Failed : DayFile
 
     companion object {
         fun of(text: String, day: java.time.LocalDate): DayFile =
-            if ((com.abhinavxt.newsforge.core.market.DeliveryHistory.dateOf(text) ?: day) == day) Csv(text) else Absent
+            if ((com.abhinavxt.newsforge.core.market.DeliveryHistory.dateOf(text) ?: day) == day) Csv(text) else OtherDay
+
+        /** Why no text came: the HTTP [status], -1 when the request never completed, null when a page came instead. */
+        fun without(status: Int?): DayFile = when {
+            status == null -> Failed
+            status == 404 -> Absent
+            status == 401 || status == 403 || status == 429 -> Refused
+            // A 200 without a body was cut off on the way.
+            status < 300 || status == 408 || status >= 500 -> NoAnswer
+            else -> Failed
+        }
     }
 }
 
@@ -318,14 +334,17 @@ class MarketDataRepository(
         )
     }
 
+    /** Set by the app to read through the one queue for daily files. */
+    var dayDelivery: suspend (java.time.LocalDate) -> Map<String, Double>? = { day -> dailyPrices(day)?.let { TradeFlagParser.delivery(it) } }
+
     /** NSE's file of every share's prices, volume and delivery on [day]; null when it did not come. */
     suspend fun dailyPrices(day: java.time.LocalDate): String? = (dailyFile(day) as? DayFile.Csv)?.text
 
     /** [dailyPrices], telling a file that does not exist from one that could not be had. */
     suspend fun dailyFile(day: java.time.LocalDate): DayFile {
-        var absent = false
-        val text = getArchive("$ARCHIVES/products/content/sec_bhavdata_full_${day.format(DDMMYYYY)}.csv") { absent = true }
-        return text?.let { DayFile.of(it, day) } ?: if (absent) DayFile.Absent else DayFile.Failed
+        var status: Int? = null
+        val text = getArchive("$ARCHIVES/products/content/sec_bhavdata_full_${day.format(DDMMYYYY)}.csv") { status = it }
+        return text?.let { DayFile.of(it, day) } ?: DayFile.without(status)
     }
 
     /** The newest full bhavcopy, walking back from today over at most a week of days. */
@@ -333,7 +352,7 @@ class MarketDataRepository(
         var day = Instant.ofEpochMilli(clock()).atZone(MarketClock.ZONE).toLocalDate()
         repeat(7) {
             if (MarketClock.isTradingDay(day)) {
-                val parsed = dailyPrices(day)?.let { TradeFlagParser.delivery(it) }
+                val parsed = dayDelivery(day)
                 if (!parsed.isNullOrEmpty()) return parsed to day.toString()
             }
             day = day.minusDays(1)
@@ -464,24 +483,25 @@ class MarketDataRepository(
     }
 
     /** A plain file from NSE's archive host, which needs no session. */
-    private suspend fun getArchive(url: String, notFound: () -> Unit = {}): String? {
-        val bytes = getArchiveBytes(url, notFound) ?: return null
+    private suspend fun getArchive(url: String, failed: (status: Int) -> Unit = {}): String? {
+        val bytes = getArchiveBytes(url, failed) ?: return null
         val text = bytes.decodeToString()
         // A missing file comes back as an HTML page with a 200 often enough to check.
         return text.takeUnless { it.trimStart().startsWith("<") }
     }
 
-    private suspend fun getArchiveBytes(url: String, notFound: () -> Unit = {}): ByteArray? {
+    private suspend fun getArchiveBytes(url: String, failed: (status: Int) -> Unit = {}): ByteArray? {
         val result = try {
             fetcher.fetch(url = url, validators = null)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "archive fetch failed: $url", e)
+            failed(-1)
             return null
         }
         if (result !is FetchResult.Success) {
-            if ((result as? FetchResult.Failure)?.status == 404) notFound()
+            (result as? FetchResult.Failure)?.let { failed(it.status) }
             return null
         }
         return result.bytes

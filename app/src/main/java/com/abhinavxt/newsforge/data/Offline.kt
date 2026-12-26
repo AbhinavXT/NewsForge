@@ -19,3 +19,6 @@ fun offline(context: Context): Flow<Boolean> = callbackFlow {
     manager.registerDefaultNetworkCallback(callback)
     awaitClose { manager.unregisterNetworkCallback(callback) }
 }.distinctUntilChanged()
+
+/** Whether the network in use is not paid for by the byte. */
+fun unmetered(context: Context): Boolean = context.getSystemService(ConnectivityManager::class.java).let { it.activeNetwork != null && !it.isActiveNetworkMetered }

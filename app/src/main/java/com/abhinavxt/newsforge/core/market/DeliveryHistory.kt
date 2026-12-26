@@ -38,22 +38,7 @@ object DeliveryHistory {
     }
 
     /** NSE's full daily price file, ordinary shares only; empty when it is of another day than [day]. */
-    fun parse(csv: String, day: LocalDate): Map<String, DeliveryDay> {
-        val lines = csv.lineSequence().iterator()
-        if (!lines.hasNext()) return emptyMap()
-        val header = lines.next().split(',').map { it.trim() }
-        val at = listOf("SYMBOL", "SERIES", "DELIV_QTY", "DELIV_PER", "CLOSE_PRICE", "PREV_CLOSE").map(header::indexOf)
-        if (at.any { it < 0 } || (dateOf(csv) ?: day) != day) return emptyMap()
-        val out = HashMap<String, DeliveryDay>()
-        for (line in lines) {
-            val f = line.split(',').map { it.trim() }
-            if (f.size < header.size || f[at[1]] !in SERIES) continue
-            val n = at.drop(2).map { f[it].toDoubleOrNull() }
-            if (n.any { it == null }) continue
-            out[f[at[0]]] = DeliveryDay(day, n[0]!!, n[1]!!, n[2]!!, n[3]!!)
-        }
-        return out
-    }
+    fun parse(csv: String, day: LocalDate): Map<String, DeliveryDay> = SessionFile.parse(csv, day)?.delivery().orEmpty()
 
     /** @param days one stock's days, oldest first. */
     fun spike(symbol: String, days: List<DeliveryDay>): DeliverySpike? {
@@ -62,6 +47,4 @@ object DeliveryHistory {
         if (before.size < MIN_DAYS || usual <= 0) return null
         return DeliverySpike(symbol, days.last(), days.last().shares / usual, before.map { it.percent }.average())
     }
-
-    private val SERIES = setOf("EQ", "BE")
 }

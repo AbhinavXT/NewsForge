@@ -6,10 +6,13 @@ import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.scan.Formula
 import com.abhinavxt.newsforge.core.scan.LeftOut
 import com.abhinavxt.newsforge.core.scan.Loading
+import com.abhinavxt.newsforge.core.scan.PriceLoad
 import com.abhinavxt.newsforge.core.scan.ScanResults
 import com.abhinavxt.newsforge.core.scan.ScanRule
 import com.abhinavxt.newsforge.data.FactsRepository
+import com.abhinavxt.newsforge.data.NotEnoughMemory
 import com.abhinavxt.newsforge.data.PriceEvents
+import com.abhinavxt.newsforge.data.ScanUniverse
 import com.abhinavxt.newsforge.data.evaluateScans
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -28,7 +31,14 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
 
 /** The stocks scanned and the daily bars the phone has for them. */
-data class HeldStocks(val symbols: Set<String>, val bars: Map<String, List<Candle>>)
+data class HeldStocks(
+    val symbols: Set<String>,
+    val bars: Map<String, List<Candle>>,
+    /** Why there are no bars, when they could not be read. */
+    val problem: String? = null,
+    /** The list [symbols] are of. */
+    val list: ScanUniverse? = null,
+)
 
 /** How many stocks an unsaved rule would match now. */
 sealed interface PreviewCount {
@@ -72,32 +82,46 @@ class ScanPreview(
     dispatcher: CoroutineDispatcher = Dispatchers.Default,
     changes: Flow<Any?> = flowOf(Unit),
     loading: Flow<Loading> = flowOf(Loading()),
+    /** Sessions of daily files loaded, where the scans are still loading them, as in [ScanResults.loadedSessions]. */
+    private val loadedSessions: () -> Int? = { null },
 ) {
     private val asked = MutableStateFlow<ScanRule?>(null)
+
+    /** True from a new rule until its first count: the page's scans, which nobody sees meanwhile, let it go first. */
+    val counting = MutableStateFlow(false)
 
     private val counted = asked
         .transformLatest { rule ->
             if (rule == null) return@transformLatest emit(PreviewCount.None)
-            emit(PreviewCount.Counting)
-            delay(QUIET_MS)
-            changes.conflate().collect {
-                emit(
-                    try {
-                        count(rule)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        PreviewCount.NotAvailable()
-                    },
-                )
-                delay(RECOUNT_MS)
+            counting.value = true
+            try {
+                emit(PreviewCount.Counting)
+                delay(QUIET_MS)
+                changes.conflate().collect {
+                    emit(
+                        try {
+                            count(rule)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: NotEnoughMemory) {
+                            PreviewCount.NotAvailable(NO_MEMORY)
+                        } catch (_: Exception) {
+                            PreviewCount.NotAvailable()
+                        },
+                    )
+                    counting.value = false
+                    delay(RECOUNT_MS)
+                }
+            } finally {
+                counting.value = false
             }
         }
 
     /** Counted only while somebody collects, so that nothing runs once the screen is gone. */
     val count: StateFlow<PreviewCount> = combine(counted, loading) { count, loading ->
         val rule = asked.value
-        val final = count is PreviewCount.Counted || count is PreviewCount.NotAvailable
+        // More prices do not help where there is no memory for them.
+        val final = count is PreviewCount.Counted || count is PreviewCount.NotAvailable && count.why != NO_MEMORY
         if (final && rule != null && loading.affects(rule)) PreviewCount.StillLoading(count) else count
     }
         .flowOn(dispatcher)
@@ -110,6 +134,7 @@ class ScanPreview(
     private suspend fun count(rule: ScanRule): PreviewCount {
         if (rule.unreadable != null || rule.isEmpty) return PreviewCount.NotAvailable()
         val held = stocks()
+        if (held.problem != null) return PreviewCount.NotAvailable(NO_MEMORY)
         if (held.symbols.isEmpty()) return PreviewCount.NotAvailable("no stocks to check")
         // "sort by" and "top" order and cut the list; they do not say what matches.
         val whole = rule.copy(formula = rule.formula?.copy(sort = null, top = null))
@@ -121,6 +146,7 @@ class ScanPreview(
         if (checked == 0 && needsNifty(whole) && results.fresh.values.none { it.strength } && results.data?.nifty.isNullOrEmpty()) {
             return PreviewCount.NotAvailable(NO_NIFTY)
         }
+        loadedSessions()?.takeIf { checked == 0 }?.let { PriceLoad.shortNote(it, whole.minBars) }?.let { return PreviewCount.NotAvailable("not checked yet. $it") }
         return if (checked == 0) PreviewCount.NotAvailable(missing) else PreviewCount.Counted(matches, checked, results.universe, missing)
     }
 
@@ -154,6 +180,7 @@ class ScanPreview(
 
         /** How long the rule must stay as it is before it is counted. */
         const val QUIET_MS = 400L
+        const val NO_MEMORY = "not enough free memory for so many stocks"
 
         /** Bars arrive one stock at a time; this is how often they are counted again. */
         const val RECOUNT_MS = 2_000L

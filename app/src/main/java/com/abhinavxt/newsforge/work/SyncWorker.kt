@@ -1,6 +1,7 @@
 package com.abhinavxt.newsforge.work
 
 import kotlinx.coroutines.sync.Mutex
+import com.abhinavxt.newsforge.core.sync.TickBudget
 import com.abhinavxt.newsforge.core.sync.syncTurn
 import com.abhinavxt.newsforge.core.rank.PollingPolicy
 
@@ -17,12 +18,14 @@ import androidx.work.workDataOf
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.abhinavxt.newsforge.NewsForgeApp
+import com.abhinavxt.newsforge.core.scan.PriceLoad
 import com.abhinavxt.newsforge.core.sync.SyncOutcome
 import com.abhinavxt.newsforge.core.sync.SyncOutcomes
 import com.abhinavxt.newsforge.core.mute.MuteRules
 import com.abhinavxt.newsforge.core.notify.EventAlertPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.TimeUnit
 
 /**
@@ -68,12 +71,19 @@ class SyncWorker(
     override suspend fun doWork(): Result {
         val container = (applicationContext as NewsForgeApp).container
         val preferences = container.alertPreferences
+        val started = android.os.SystemClock.elapsedRealtime()
         // A killed process starts again for every pause check, and each start queues a sync.
-        return syncTurn.syncTurn(
+        val result = syncTurn.syncTurn(
             periodic, runAttemptCount,
             { preferences.lastSyncSucceededAt }, { preferences.lastSyncSucceededAt = it },
             skipped = Result.success(),
         ) { succeeded -> sync(container, succeeded) }
+        // After the turn, with the success recorded: being stopped in it costs neither the sync nor the one waiting.
+        if (result == Result.success()) {
+            val left = TickBudget.oldFilesMillis(android.os.SystemClock.elapsedRealtime() - started)
+            withTimeoutOrNull(left) { tolerate(TAG, "a year of daily files") { loadDailyFiles(container) } }
+        }
+        return result
     }
 
     private suspend fun sync(container: com.abhinavxt.newsforge.di.AppContainer, succeeded: () -> Unit): Result =
@@ -94,6 +104,8 @@ class SyncWorker(
             tolerate(TAG, "morning brief") { postMorningBrief(container) }
             tolerate(TAG, "zerodha trades") { container.kiteRepository.importAfterClose() }
             tolerate(TAG, "index bars") { addIndexSession(container) }
+            // The newest days before the digests read them; the rest of the year after the sync.
+            withTimeoutOrNull(TickBudget.NEW_FILES_MS) { tolerate(TAG, "daily files") { loadDailyFiles(container, PriceLoad.FIRST); loadDigestFiles(container) } }
             tolerate(TAG, "scan digests") { postScanDigests(container) }
             tolerate(TAG, "evening wrap") { postEveningWrap(container) }
             tolerate(TAG, "thesis checks") { checkTheses(container) }

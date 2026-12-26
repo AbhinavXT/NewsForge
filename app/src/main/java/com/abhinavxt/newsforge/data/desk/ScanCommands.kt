@@ -11,7 +11,9 @@ import com.abhinavxt.newsforge.core.plan.StrategyRecord
 import com.abhinavxt.newsforge.core.scan.Formula
 import com.abhinavxt.newsforge.core.scan.ScanResults
 import com.abhinavxt.newsforge.core.scan.ScanRule
+import com.abhinavxt.newsforge.data.NotEnoughMemory
 import com.abhinavxt.newsforge.data.ScanRunner
+import com.abhinavxt.newsforge.data.ScanUniverse
 import com.abhinavxt.newsforge.di.AppContainer
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
@@ -22,7 +24,7 @@ import kotlin.coroutines.coroutineContext
 class ScanCommands(private val app: AppContainer) {
     private val lookup by lazy { DeskLookup(app) }
     private val runner by lazy {
-        ScanRunner(app.repository, app.candleRepository, app.marketDataRepository, app.scanPreferences, app.factsRepository, app::priceEventsNow)
+        ScanRunner(app.repository, app.candleRepository, app.marketDataRepository, app.scanPreferences, app.factsRepository, app::priceEventsNow, files = app.scanFiles)
     }
 
     val handlers: Map<DeskCommand, DeskHandler> = mapOf(
@@ -72,13 +74,19 @@ class ScanCommands(private val app: AppContainer) {
     }
 
     private suspend fun ran(label: String, rules: List<ScanRule>): DeskAnswer {
-        val results = runner.run(rules)
-        val stored = app.candleRepository.dailySeries(results.fresh.keys, finalOnly = true).first()
+        val (results, stored) = try {
+            runner.run(rules).let { it to runner.bars(it.fresh.keys, finalOnly = true) }
+        } catch (e: NotEnoughMemory) {
+            throw DeskProblem(e.message!!)
+        }
         val strength = rules.any { rule -> rule.formula?.facts.orEmpty().any { it in ScanResults.STRENGTH_FACTS } }
         // Asked again only when no stock got a figure, to tell a missing Nifty from short histories.
         val strengthUnread = strength && results.fresh.isNotEmpty() && results.fresh.values.none { it.strength } &&
             app.factsRepository.nifty().isEmpty()
         val answer = ScanAnswers.scan(label, rules, results, ScanAnswers.unfinished(results, stored), strengthUnread)
+        if (app.scanPreferences.current().universe == ScanUniverse.ALL && !app.scanFiles.hasCompanyList()) {
+            return answer.copy(text = "${answer.text}\nThe list of companies has not been read from NSE yet, so only followed stocks were scanned.")
+        }
         // Without the index's list the run covers the followed stocks only, which must not pass for the index.
         val index = app.scanPreferences.current().universe.index
         if (index == null || app.scanPreferences.members(index).first.isNotEmpty()) return answer

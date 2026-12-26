@@ -105,8 +105,8 @@ data class ScanEdit(
     }
 }
 
-/** The reader's settings that decide whether a saved scan is heard of. [index] is the chosen one, if any. */
-data class AlertUse(val morning: Boolean, val close: Boolean, val live: Boolean, val paper: Boolean, val alerts: Boolean, val index: String?)
+/** The reader's settings that decide whether a saved scan is heard of. [index] is the chosen one, if any; [wholeMarket] when every NSE stock is. */
+data class AlertUse(val morning: Boolean, val close: Boolean, val live: Boolean, val paper: Boolean, val alerts: Boolean, val index: String?, val wholeMarket: Boolean = false)
 
 const val NO_LIVE_ALERTS = "No alerts during the session: company and delivery figures do not change in the day."
 
@@ -114,14 +114,14 @@ const val NO_LIVE_ALERTS = "No alerts during the session: company and delivery f
 fun scanAlertNote(rule: ScanRule, use: AlertUse, where: Boolean = true): String {
     val said = ArrayList<String>()
     val times = listOfNotNull("08:30".takeIf { use.morning }, "17:00".takeIf { use.close })
-    val stocks = "followed stocks" + use.index?.let { " and $it" }.orEmpty()
+    val stocks = if (use.wholeMarket) "all NSE stocks" else "followed stocks" + use.index?.let { " and $it" }.orEmpty()
     if (times.isNotEmpty()) {
         said += "The ${times.joinToString(" and ")} ${if (times.size == 1) "summary covers" else "summaries cover"} $stocks."
     }
     if (rule.neverRings) said += NO_LIVE_ALERTS
     else if (use.live) said += "Live alerts, for followed stocks only, are checked every 10 minutes with the live watch on and about every 15 without."
     // Only scans that expect a rise are bought on paper.
-    if (use.paper && rule.side == ScanSide.BULL) said += "New hits are paper traded."
+    if (use.paper && rule.side == ScanSide.BULL) said += if (use.wholeMarket) "New hits are paper traded where the stock's own price history is on this phone, as it is for followed stocks." else "New hits are paper traded."
     if (times.isEmpty() && !(use.live && !rule.neverRings) && !(use.paper && rule.side == ScanSide.BULL)) {
         said.add(0, "No summary, live alert or paper trade uses this scan as set now.")
     } else if (!use.alerts) {
