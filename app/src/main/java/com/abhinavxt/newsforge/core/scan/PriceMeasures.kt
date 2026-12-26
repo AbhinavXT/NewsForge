@@ -9,7 +9,7 @@ import java.time.LocalDate
 import kotlin.math.ceil
 import kotlin.math.sqrt
 
-/** Mean delivery per cent, and the last published session it runs to. */
+/** Mean delivery per cent, and the newest session in the mean's window. */
 data class Delivery(val percent: Double, val upTo: LocalDate)
 
 /** Price values a scan can ask for. Null is unknown. Bars are daily, oldest first. */
@@ -24,6 +24,7 @@ object PriceMeasures {
      * The mean daily delivery per cent over the [n] trading sessions ending at the newest of [published].
      * A session with no file makes it unknown. A session the stock is absent from is left out of the mean
      * only when [bars] reach both sides of it and show no volume; otherwise it makes it unknown.
+     * A stock that traded on fewer than half of the sessions is unknown.
      *
      * @param days this stock's rows from the published files.
      * @param published the dates a file was read for.
@@ -46,11 +47,13 @@ object PriceMeasures {
                 return null
             }
         }
-        return if (percents.isEmpty()) null else Delivery(percents.average(), upTo)
+        // [upTo] may be a special Saturday session, which the window leaves out.
+        return if (percents.size * 2 < n) null else Delivery(percents.average(), window.first())
     }
 
-    /** One day's traded value in crore rupees: (high + low + close) / 3 × volume / 10^7. No volume is unknown. */
-    fun turnover(bar: Candle): Double? = (bar.typicalPrice * bar.volume / 1e7).takeIf { it.isFinite() && it > 0 }
+    /** One day's traded value in crore rupees: (high + low + close) / 3 × volume / 10^7. No volume or a price not above zero is unknown. */
+    fun turnover(bar: Candle): Double? = (bar.typicalPrice * bar.volume / 1e7)
+        .takeIf { minOf(bar.high, bar.low, bar.close) > 0 && it.isFinite() && it > 0 }
 
     /**
      * Yearly volatility in per cent: s × √252 × 100, where s is the sample standard deviation (divisor n − 1)

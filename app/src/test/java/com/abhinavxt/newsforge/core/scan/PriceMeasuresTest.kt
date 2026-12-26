@@ -61,11 +61,31 @@ class PriceMeasuresTest {
     }
 
     @Test
+    fun `delivery needs trade on half of the sessions`() {
+        val idle = dates.take(5).mapIndexed { i, d -> bar(d, 100.0, if (i == 0 || i == 4) 100.0 else 0.0) }
+        val ends = listOf(rows[0], rows[4])
+        // Two traded days of five is under half; one of two is half.
+        assertNull(PriceMeasures.delivery(ends, published, idle, 5))
+        assertEquals(50.0, PriceMeasures.delivery(ends, published, idle, 2)!!.percent, 1e-9)
+    }
+
+    @Test
+    fun `delivery is dated by the newest session in the mean`() {
+        val saturday = LocalDate.of(2026, 12, 12)
+        val got = PriceMeasures.delivery(rows + row(saturday, 90.0), published + saturday, flatBars, 2)
+        assertEquals(Delivery(45.0, dates[4]), got)
+    }
+
+    @Test
     fun `turnover is typical price times volume in crore`() {
         // (110 + 90 + 100) / 3 = 100, times 5 lakh shares = 5 crore.
         assertEquals(5.0, PriceMeasures.turnover(Candle(0, 100.0, 110.0, 90.0, 100.0, 500_000.0))!!, 1e-9)
         assertNull(PriceMeasures.turnover(bar(dates[0], 100.0, 0.0)))
         assertNull(PriceMeasures.turnover(bar(dates[0], Double.NaN)))
+        assertNull(PriceMeasures.turnover(bar(dates[0], 100.0, Double.POSITIVE_INFINITY)))
+        for ((high, low, close) in listOf(Triple(0.0, 90.0, 100.0), Triple(110.0, -1.0, 100.0), Triple(110.0, 90.0, 0.0))) {
+            assertNull(PriceMeasures.turnover(Candle(0, 100.0, high, low, close, 500_000.0)))
+        }
     }
 
     @Test
