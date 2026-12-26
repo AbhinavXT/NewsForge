@@ -115,7 +115,11 @@ object NseSeries {
     fun sessionsBetween(from: LocalDate, to: LocalDate): Int =
         generateSequence(from.plusDays(1)) { it.plusDays(1) }.takeWhile { it < to }.count(MarketClock::isTradingDay)
 
-    /** A bonus or split also moves the previous close, but leaves no session out; an illiquid stock leaves some out, but keeps the close. */
+    /**
+     * Whether sessions are missing between two rows. NSE gives the previous close as traded, on an ex-date too
+     * (BOSCHLTD, a split and bonus of 20 on 23 Dec 2026: 54735, the close before, over a close of 3270). So it matches over a
+     * split, over days without trades and over a holiday the calendar does not know.
+     */
     fun hole(older: NseHistory.Day, newer: NseHistory.Day): Boolean =
         newer.previousClose != null && kotlin.math.abs(newer.previousClose - older.bar.close) > ROUNDING && sessionsBetween(older.day, newer.day) > 0
 

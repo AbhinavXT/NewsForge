@@ -41,6 +41,7 @@ class TradeToTradeTest {
     private var rows = emptyList<Row>()
     private var quote: (series: String) -> String = { error("no quote") }
     private val asked = ArrayList<String>()
+    private var failAt = 0
     private var failing: (String) -> Boolean = { false }
 
     private val dmy = DateTimeFormatter.ofPattern("dd-MM-yyyy")
@@ -56,7 +57,7 @@ class TradeToTradeTest {
                     val from = date("fromDate")
                     val to = date("toDate")
                     asked += "$series $from $to"
-                    if (failing(series!!)) "{}" else rows.filter { it.series == series && it.day in from..to }.reversed().joinToString(",", "[", "]") {
+                    if (failing(series!!) || asked.size == failAt) "{}" else rows.filter { it.series == series && it.day in from..to }.reversed().joinToString(",", "[", "]") {
                         """{"mtimestamp":"${dMy.format(it.day)}","chSeries":"$series","chOpeningPrice":${it.open},"chTradeHighPrice":${it.open + 9},""" +
                             """"chTradeLowPrice":${it.close - 9},"chClosingPrice":${it.close},"chPreviousClsPrice":${it.previous},"chTotTradedQty":10}"""
                     }
@@ -238,6 +239,23 @@ class TradeToTradeTest {
         for ((a, b) in got.zipWithNext()) assertEquals(a.bar.close, b.previousClose!!, 1e-9)
     }
 
+    @Test
+    fun `NSE leaves the previous close as traded on an ex-date, so a split is read over a holiday not known`() {
+        // BOSCHLTD, split 10 to 2 with a bonus of 3 to 1, ex 23 Dec 2026.
+        val rows = NseJson.rows(fixture("history-split.json").toByteArray())
+        val traded = NseHistory.days(rows)
+        val ex = traded.indexOfFirst { it.day == LocalDate.of(2026, 12, 23) }
+        assertEquals(54735.0, traded[ex].previousClose!!, 0.0)
+        assertEquals(54735.0, traded[ex - 1].bar.close, 0.0)
+        assertEquals(2815.0, com.abhinavxt.newsforge.core.quote.CorporateActions.adjustDays(traded)[ex - 1].close, 1e-6)
+        // As if the session before had been on the 18th, with the 21st and 22nd off.
+        val off = NseHistory.days(rows.filter { it["mtimestamp"] !in setOf("18-Dec-2026", "21-Dec-2026") }.map { if (it["mtimestamp"] == "22-Dec-2026") it + ("mtimestamp" to "18-Dec-2026") else it })
+        assertEquals(2, NseSeries.sessionsBetween(off[1].day, off[2].day))
+        val bars = com.abhinavxt.newsforge.core.quote.CorporateActions.adjustDays(off)
+        assertEquals(2815.0, bars[1].close, 1e-6)
+        assertTrue(bars.all { it.close in 2700.0..3300.0 })
+    }
+
     // Stored histories
 
     private val dao = FinalBarsTest.Dao()
@@ -389,6 +407,54 @@ class TradeToTradeTest {
             assertTrue("$once", once <= 14)
             candles().topUp("ABC")
             assertTrue("${asked.drop(once)}", asked.size - once <= 2)
+        }
+    }
+
+    @Test
+    fun `a repair cut anywhere leaves the old history or the whole new one, and is completed later`() = runBlocking {
+        // The last stay begins where a top-up's reach does, so that nothing in it is held already.
+        for ((from, to) in listOf(60L to 30L, 130L to 40L, 90L to 40L)) for (how in 0..3) for (kind in 0..2) for (at in 1..16) {
+            rows = fallen(from, to)
+            today = friday
+            dao.rows.value = emptyMap()
+            folder.root.listFiles()!!.forEach { it.delete() }
+            misread("ABC", 729, if (from > 90) 200 else 100)
+            asked.clear()
+            val before = closes("ABC")
+            // Today's bar is held already, and is not final before the evening.
+            hour = 20
+            suspend fun run(c: CandleRepository) {
+                when (how) {
+                    0 -> c.warm(listOf("ABC"), max = 4)
+                    1 -> c.topUp("ABC")
+                    2 -> c.warm(listOf("ABC"), max = 4, mend = false)
+                    else -> c.topUp("ABC", full = true)
+                }
+            }
+            val market = market()
+            var reads = 0
+            var writes = 0
+            val cutting = object : com.abhinavxt.newsforge.data.db.CandleDao by dao {
+                override suspend fun upsertAll(candles: List<CandleEntity>) {
+                    if (kind == 2 && ++writes == at) throw kotlinx.coroutines.CancellationException()
+                    dao.upsertAll(candles)
+                }
+            }
+            if (kind == 0) failAt = at
+            runCatching {
+                run(CandleRepository(cutting, clock = { now() }, log = {}, warmFile = folder.root.resolve("warm"), whole = { s, n ->
+                    if (kind == 1 && ++reads == at) throw kotlinx.coroutines.CancellationException()
+                    market.fetched(s, n)
+                }))
+            }
+            failAt = 0
+            val name = "stay $from to $to, way $how, cut $kind at $at"
+            val want = rows.filter { it.day >= friday.minusDays(729) }.map { it.close }
+            assertTrue(name, closes("ABC") == before || closes("ABC").takeLast(want.size) == want)
+            // The app is started again the next day.
+            today = friday.plusDays(1)
+            repeat(2) { run(candles()) }
+            assertEquals(name, want, closes("ABC").takeLast(want.size))
         }
     }
 

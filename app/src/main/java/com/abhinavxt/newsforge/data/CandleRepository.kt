@@ -326,8 +326,7 @@ class CandleRepository(
             return false
         }
         if (fetched.bars.isEmpty()) return false
-        storeExchange(symbol, fetched, deep = true, quiet = true)
-        return fetched.complete
+        return storeExchange(symbol, fetched, deep = true, quiet = true) && fetched.complete
     }
 
     /**
@@ -355,7 +354,7 @@ class CandleRepository(
         val bars = if (full || newest == null || clock() - newest > LONG_GAP_MS) defaultBars(CandleInterval.DAY) else TOP_UP_BARS
         val fetched = exchange(wanted, bars)
         if (fetched.bars.isEmpty()) return@withContext null
-        storeExchange(wanted, fetched, quiet = true)
+        if (!storeExchange(wanted, fetched, quiet = true)) return@withContext null
         fetched.bars.maxOf { it.openTimeMillis }
     }
 
@@ -518,7 +517,7 @@ class CandleRepository(
         }
         if (mending && !fetched.complete) return Fetch.REFUSED
         if (fetched.bars.isNotEmpty()) {
-            storeExchange(symbol, fetched, deep = mending || bars >= DEEP_BARS, quiet, mending)
+            if (!storeExchange(symbol, fetched, deep = mending || bars >= DEEP_BARS, quiet, mending)) return Fetch.REFUSED
             if (bars >= defaultBars(CandleInterval.DAY)) {
                 note(symbol) { if (fetched.complete) it.copy(whole = clock(), cut = 0, mended = if (first) clock() else it.mended) else it.copy(cut = clock()) }
             }
@@ -541,8 +540,12 @@ class CandleRepository(
      * by a split, one was found or withdrawn since, and older bars than came must follow: all of them are asked for,
      * unless [deep] says this is that. Where they differ by less, over more than a session, the held ones are the
      * broker's, who restates smaller events too: only what came after those is taken.
+     * All is written at once or nothing is, so that whatever cuts it short leaves the old history, which the next
+     * top-up again finds to differ.
+     *
+     * @return false when nothing was stored, for want of the rest.
      */
-    private suspend fun storeExchange(symbol: String, fetched: FetchedHistory, deep: Boolean = false, quiet: Boolean = false, onlyNew: Boolean = false) {
+    private suspend fun storeExchange(symbol: String, fetched: FetchedHistory, deep: Boolean = false, quiet: Boolean = false, onlyNew: Boolean = false): Boolean {
         val held = dao.observeSeries(symbol, CandleInterval.DAY.wireName, clock() - DAILY_KEEP_MS, CANDLE_LIMIT).first()
             .map { it.toDomain() }.associateBy { it.openTimeMillis }
         fun times(bar: Candle): Double = held[bar.openTimeMillis]?.takeIf { it.close > 0 && bar.close > 0 && isFinal(bar) }?.let { it.close / bar.close } ?: 1.0
@@ -555,19 +558,24 @@ class CandleRepository(
         val since = from.bars.filter(::differs).maxOfOrNull { it.openTimeMillis }
         val after = from.bars.filter { since == null || it.openTimeMillis > since }
         val common = from.bars.filter { it.openTimeMillis in held }.sortedBy { it.openTimeMillis }
-        if (from.bars.any(::split)) {
-            val oldest = from.bars.minOf { it.openTimeMillis }
-            if (!deep && held.keys.any { it < oldest }) {
-                // Stored first, so that a request cut off loses nothing.
-                store(after)
+        val first = from.bars.minBy { it.openTimeMillis }
+        val before = held.values.filter { it.openTimeMillis < first.openTimeMillis }.maxByOrNull { it.openTimeMillis }
+        // The end of a hole filled, but not what lies before it, whose scale no bar in both then shows.
+        val step = before != null && first.openTimeMillis !in held && before.close > 0 && first.close > 0 &&
+            (NseSeries.sessionsBetween(dayOf(before.openTimeMillis), dayOf(first.openTimeMillis)) > NseSeries.HOLE ||
+                (before.close / first.close).let { maxOf(it, 1 / it) >= CorporateActions.MIN_GAP })
+        if (from.bars.any(::split) || step) {
+            if (!deep && (before != null || !from.complete)) {
                 val now = clock()
-                if (rescaledAt[symbol]?.let { now - it in 0 until DAILY_ASK_GAP_MS } == true) return
-                rescaledAt[symbol] = now
+                if (rescaledAt[symbol]?.let { now - it in 0 until DAILY_ASK_GAP_MS } == true) return false
                 from = exchange(symbol, DEEP_BARS)
-                if (!from.complete || from.bars.isEmpty()) return
+                // Not noted when cut off, which is no answer.
+                rescaledAt[symbol] = now
             }
+            if (!from.complete || from.bars.isEmpty()) return false
         } else if (common.size > 1 && common.take(2).all(::differs)) {
-            return store(after)
+            store(after)
+            return true
         }
         // What the exchange has no more, as before a new name, follows the oldest bar in both.
         val edge = from.bars.filter { it.openTimeMillis in held }.minByOrNull { it.openTimeMillis }?.takeIf(::split)
@@ -575,6 +583,7 @@ class CandleRepository(
             CorporateActions.scaled(held.values.filter { it.openTimeMillis < edge.openTimeMillis }, listOf(edge.openTimeMillis to times(edge)))
         store(older + from.bars.filter { !onlyNew || it.openTimeMillis !in held || differs(it) })
         from.stored()
+        return true
     }
 
     /**
