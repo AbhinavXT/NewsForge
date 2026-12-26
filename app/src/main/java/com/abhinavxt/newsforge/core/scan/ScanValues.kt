@@ -36,6 +36,7 @@ enum class ValueGroup(val title: String) {
     ACCOUNTS("Accounts"),
     CASH("Cash and debt"),
     HOLDING("Shareholding"),
+    RESULTS_DATES("Results dates"),
 }
 
 /** What a figure, or a count, steps in. */
@@ -182,8 +183,12 @@ object ScanValues {
         val accounts = listOf(ValueStep.YEAR, ValueStep.QUARTER).flatMap { step ->
             val quarterly = step == ValueStep.QUARTER
             val shown = if (quarterly) QUARTERS_SHOWN else YEARS_SHOWN
-            listOf(LineFunction.VALUE, LineFunction.AGO, LineFunction.AVERAGE, LineFunction.MEDIAN, LineFunction.GROWTH).mapNotNull { function ->
-                val unit = if (function == LineFunction.GROWTH) ScanUnit.PERCENT else line.unit
+            listOf(LineFunction.VALUE, LineFunction.AGO, LineFunction.AVERAGE, LineFunction.MEDIAN, LineFunction.GROWTH, LineFunction.CHANGE).mapNotNull { function ->
+                val unit = when (function) {
+                    LineFunction.GROWTH -> ScanUnit.PERCENT
+                    LineFunction.CHANGE -> ScanUnit.POINTS
+                    else -> line.unit
+                }
                 if (function == LineFunction.VALUE) {
                     return@mapNotNull ValueVariant(step, function, unit).takeIf { line.allows(quarterly, function) && (quarterly || plain == null) }
                 }
@@ -193,6 +198,7 @@ object ScanValues {
                 val usual = when (function) {
                     LineFunction.AGO -> 1
                     LineFunction.GROWTH -> if (quarterly) 4 else 3
+                    LineFunction.CHANGE -> if (quarterly) 4 else 1
                     else -> 5
                 }
                 if (counts.isEmpty()) null else ValueVariant(step, function, unit, step, if (usual in counts) usual else counts.first(), counts)
@@ -254,6 +260,7 @@ object ScanValues {
             LineFunction.AVERAGE -> "Average ${lower(label)} over ${counted(o.n, step)}"
             LineFunction.MEDIAN -> "Median ${lower(label)} over ${counted(o.n, step)}"
             LineFunction.GROWTH -> "$label growth over ${counted(o.n, step)}"
+            LineFunction.CHANGE -> "Change in ${lower(label)} over ${counted(o.n, step)}"
         }
     }
 
@@ -282,11 +289,14 @@ object ScanValues {
         "promoter" to listOf("promoters"),
         "fii" to listOf("fiis", "foreign investors"),
         "dii" to listOf("diis", "domestic institutions"),
+        "resultsin" to listOf("results next week", "results date", "upcoming results"),
+        "resultsago" to listOf("last results", "results last week"),
     )
 
     private val FUNCTION_WORDS = mapOf(
         "average" to LineFunction.AVERAGE, "avg" to LineFunction.AVERAGE, "mean" to LineFunction.AVERAGE,
         "median" to LineFunction.MEDIAN, "growth" to LineFunction.GROWTH, "ago" to LineFunction.AGO,
+        "change" to LineFunction.CHANGE,
     )
     private val STEP_WORDS = mapOf(
         "weekly" to ValueStep.WEEK, "monthly" to ValueStep.MONTH,

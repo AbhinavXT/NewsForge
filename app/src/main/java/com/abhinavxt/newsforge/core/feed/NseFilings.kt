@@ -290,11 +290,18 @@ object NseFilings {
             id = filingId(kind, ticker, purpose, dateText),
             symbol = ticker,
             type = eventTypeOf(kind, purpose),
-            title = purpose,
+            // Kept in the title, the one worded field a calendar entry has; the id is still of the purpose.
+            title = if (kind == FeedKind.NSE_BOARD_MEETING && calledOff(first(record, "bm_desc", "desc"))) "$purpose (meeting cancelled)" else purpose,
             dateMillis = dateMillis,
             sourceFeedId = feedId,
         )
     }
+
+    /** Only a plain statement that it is off: "will also consider cancellation" and a new date are not. */
+    private fun calledOff(description: String): Boolean = CALLED_OFF.containsMatchIn(description) && !MOVED.containsMatchIn(description)
+
+    private val CALLED_OFF = Regex("meeting.{0,100}\\b(stands|is|has been|was) (cancel+ed|called off)", RegexOption.IGNORE_CASE)
+    private val MOVED = Regex("resched|postpon|adjourn|instead|revised|will now|now be", RegexOption.IGNORE_CASE)
 
     internal fun eventTypeOf(kind: FeedKind, purpose: String): EventType {
         val text = purpose.lowercase(Locale.US)

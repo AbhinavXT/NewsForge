@@ -118,11 +118,13 @@ object ScanAnswers {
         val leftOut = LeftOut.note(results.leftOut(rules))
         val hits = passing(rules, results)
         if (rules.any { it.unreadable != null }) return DeskAnswer("$label: ${ScanResults.UNREADABLE}")
+        val unheld = results.nameNote(rules)
+        val lacked = results.gapNote(rules)
         // An "or" can pass a stock that could not be judged on every part.
         val judged = maxOf(results.judged(rules), hits.size)
         if (judged == 0) {
-            val why = results.missingNote(rules) ?: if (strengthUnread) unread else "They lack the recent history or company accounts it needs."
-            return DeskAnswer("None of the ${counted(results.universe, "stock")} could be judged on $label. ${leftOut?.let { "$it " }.orEmpty()}$why$known")
+            val why = results.missingNote(rules) ?: if (strengthUnread) unread else lacked ?: "They lack the recent history or company accounts it needs."
+            return DeskAnswer("None of the ${counted(results.universe, "stock")} could be judged on $label. ${unheld?.let { "$it " }.orEmpty()}${leftOut?.let { "$it " }.orEmpty()}$why$known")
         }
         val shown = hits.take(SHOWN)
         val rows = shown.map { hit ->
@@ -147,6 +149,8 @@ object ScanAnswers {
             partial,
             "$judged of ${counted(results.universe, "stock")} could be judged.",
             leftOut,
+            lacked,
+            unheld,
             unread.takeIf { strengthUnread },
         ).joinToString(" ") + known
         return DeskAnswer((listOf(head) + rows + listOfNotNull(more, foot)).joinToString("\n"), shown.map { it.symbol })
