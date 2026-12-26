@@ -499,8 +499,9 @@ private fun appVersion(context: Context): String =
 @Composable
 private fun AlertToggle(enabled: Boolean, quiet: QuietHours, onToggle: (Boolean) -> Unit) = SettingToggle(
     title = "Alerts",
-    subtitle = "Watchlist and high-impact stories only" +
-        if (quiet.enabled) ", silent ${quiet.from.format(HH_MM)}–${quiet.until.format(HH_MM)}" else "",
+    subtitle = "News: watchlist and high-impact stories only" +
+        (if (quiet.enabled) ", silent ${quiet.from.format(HH_MM)}–${quiet.until.format(HH_MM)}" else "") +
+        ". Off silences everything, including your own price, indicator and paper alerts, briefs and digests.",
     enabled = enabled,
     onToggle = onToggle,
 )

@@ -244,7 +244,11 @@ internal suspend fun postScanDigests(container: AppContainer) {
         val lines = com.abhinavxt.newsforge.core.scan.ScanDigest.lines(hits)
         val day = com.abhinavxt.newsforge.core.scan.ScanDigest.dayOf(now)
         if (lines.isNotEmpty()) log(container, listOf(DeskNotice("scan#${kind.name}#$day", "Scan", kind.title, lines.joinToString("\n"))))
-        if (lines.isEmpty() || (!morning && !settings.closeDigest) || container.notifier.postScanDigest(kind.title, lines, morning)) {
+        if (
+            lines.isEmpty() || (!morning && !settings.closeDigest) || container.notifier.postScanDigest(kind.title, lines, morning) ||
+            // Alerts off: nothing to send, and everything above must still happen only once.
+            !container.alertPreferences.enabled
+        ) {
             if (morning) preferences.lastMorningDay = day else preferences.lastCloseDay = day
         }
     }
@@ -256,7 +260,7 @@ internal suspend fun postScanDigests(container: AppContainer) {
  */
 internal suspend fun postMorningBrief(container: AppContainer) {
     val briefs = container.morningBriefRepository
-    if (!briefs.notify.value) return
+    if (!briefs.notify.value || !container.alertPreferences.enabled) return
     val now = System.currentTimeMillis()
     val digest = com.abhinavxt.newsforge.core.scan.ScanDigest
     if (!digest.isDue(com.abhinavxt.newsforge.core.scan.ScanDigest.Kind.MORNING, now, briefs.lastSentDay)) return
@@ -269,7 +273,7 @@ internal suspend fun postEveningWrap(container: AppContainer) {
     val briefs = container.morningBriefRepository
     val now = System.currentTimeMillis()
     val digest = com.abhinavxt.newsforge.core.scan.ScanDigest
-    if (!briefs.wrapNotify.value || !digest.isDue(com.abhinavxt.newsforge.core.scan.ScanDigest.Kind.CLOSE, now, briefs.lastWrapDay)) return
+    if (!container.alertPreferences.enabled || !briefs.wrapNotify.value || !digest.isDue(com.abhinavxt.newsforge.core.scan.ScanDigest.Kind.CLOSE, now, briefs.lastWrapDay)) return
     val wrap = briefs.wrap() ?: return
     if (wrap.empty || container.notifier.postEveningWrap(wrap.lines())) briefs.lastWrapDay = digest.dayOf(now)
 }
@@ -511,6 +515,8 @@ private val shareFailedAt = java.util.concurrent.ConcurrentHashMap<String, Long>
  * cannot resurrect a deleted alert.
  */
 internal suspend fun checkIndicatorAlerts(container: AppContainer) {
+    // Nothing is marked fired while Alerts is off, so it can still ring once it is back on.
+    if (!container.alertPreferences.enabled) return
     val repo = container.indicatorAlertRepository
     val alerts = repo.alerts.value.filter { it.armed }
     if (alerts.isEmpty()) return
@@ -602,6 +608,8 @@ internal suspend fun syncLiveQuotes(container: AppContainer) {
  * should be one buzz.
  */
 internal suspend fun checkPriceAlerts(container: AppContainer) {
+    // Left armed while Alerts is off: a level the reader set is not used up unheard.
+    if (!container.alertPreferences.enabled) return
     val alerts = container.priceAlertRepository
     val rules = alerts.armed()
     if (rules.isEmpty()) return

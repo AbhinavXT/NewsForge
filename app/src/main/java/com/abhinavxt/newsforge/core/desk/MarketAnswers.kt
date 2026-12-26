@@ -431,7 +431,7 @@ object MarketAnswers {
         return answer(
             listOf(feeds) + capped(failing, 6) + listOf(
                 "Zerodha: ${h.zerodha ?: "could not be read"}",
-                "Live watch: ${onOff(h.liveWatch)}. News alerts: ${onOff(h.alerts)}.",
+                "Live watch: ${onOff(h.liveWatch)}. Alerts: ${onOff(h.alerts)}.",
                 "Stock list: $stocks.",
                 "Market: $phase.",
             ),

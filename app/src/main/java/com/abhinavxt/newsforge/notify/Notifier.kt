@@ -36,7 +36,7 @@ import com.abhinavxt.newsforge.data.model.ArticleSummary
  * individually — someone who mutes market-wide noise should not thereby mute stories
  * about their own holdings.
  */
-class Notifier(private val context: Context) {
+class Notifier(private val context: Context, private val alertsOn: () -> Boolean) {
 
     fun ensureChannels() {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -299,7 +299,7 @@ class Notifier(private val context: Context) {
     fun post(alerts: List<Alert>): List<Alert> {
         if (alerts.isEmpty()) return emptyList()
         if (!canPost()) {
-            Log.i(TAG, "Notification permission not granted; dropping ${alerts.size} alerts")
+            Log.i(TAG, "Alerts off or not permitted; dropping ${alerts.size} alerts")
             return emptyList()
         }
         ensureChannels()
@@ -506,7 +506,7 @@ class Notifier(private val context: Context) {
     fun postEvents(alerts: List<EventAlert>): List<EventAlert> {
         if (alerts.isEmpty()) return emptyList()
         if (!canPost()) {
-            Log.i(TAG, "Notification permission not granted; dropping ${alerts.size} reminders")
+            Log.i(TAG, "Alerts off or not permitted; dropping ${alerts.size} reminders")
             return emptyList()
         }
         ensureChannels()
@@ -552,7 +552,7 @@ class Notifier(private val context: Context) {
     ): List<com.abhinavxt.newsforge.core.notify.BoardAlerts.Alert> {
         if (alerts.isEmpty()) return emptyList()
         if (!canPost()) {
-            Log.i(TAG, "Notification permission not granted; dropping ${alerts.size} board alerts")
+            Log.i(TAG, "Alerts off or not permitted; dropping ${alerts.size} board alerts")
             return emptyList()
         }
         ensureChannels()
@@ -663,12 +663,13 @@ class Notifier(private val context: Context) {
      * Announces price alerts that have just fired.
      *
      * Their own channel: a level you set yourself is a different kind of interruption from
-     * a story, and someone who silences the news should not thereby silence their stops.
+     * a story, and someone who silences the news channel should not thereby silence their stops.
+     * The main Alerts switch silences these too.
      */
     fun postPriceAlerts(hits: List<PriceAlertHit>): List<PriceAlertHit> {
         if (hits.isEmpty()) return emptyList()
         if (!canPost()) {
-            Log.i(TAG, "Notification permission not granted; dropping ${hits.size} price alerts")
+            Log.i(TAG, "Alerts off or not permitted; dropping ${hits.size} price alerts")
             return emptyList()
         }
         ensureChannels()
@@ -881,7 +882,11 @@ class Notifier(private val context: Context) {
      * On API 33+ posting requires a runtime grant; below that it is implicit. Either way
      * the user can disable the channel, which [NotificationManagerCompat] also reports.
      */
-    fun canPost(): Boolean {
+    /** False with the main Alerts switch off, so no post function sends anything. */
+    fun canPost(): Boolean = alertsOn() && hasPermission()
+
+    /** What the system allows, whatever the app's own switch says. */
+    fun hasPermission(): Boolean {
         val granted = if (android.os.Build.VERSION.SDK_INT >= 33) {
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
                 PackageManager.PERMISSION_GRANTED
