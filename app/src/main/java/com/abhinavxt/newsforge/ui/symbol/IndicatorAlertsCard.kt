@@ -160,7 +160,7 @@ fun IndicatorAlertsCard(
         if (state.rows.isEmpty()) {
             Text(
                 "Get a notification when RSI, MACD, a moving average, volume or any formula you write crosses, " +
-                    "on the live price or on 1-minute to hourly bars.",
+                    "on the live price or on 1-minute to hourly bars. For example: rsi(14) < 30 and price < 699",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -254,6 +254,25 @@ private fun AddIndicatorAlertDialog(anchored: List<Pair<String, String>>, onDism
                         color = Chalk500,
                     )
                 }
+                OutlinedTextField(
+                    value = formula,
+                    onValueChange = { formula = it.take(300) },
+                    label = { Text("Write a condition") },
+                    placeholder = { Text("rsi(14) < 30 and price < 699") },
+                    isError = parsed is Formula.Parsed.Error || problem != null,
+                    supportingText = {
+                        Text(
+                            when (parsed) {
+                                is Formula.Parsed.Error -> parsed.message
+                                is Formula.Parsed.Ok -> problem ?: "Rings when this turns true"
+                                null -> "Chain conditions with and, or, not. Same words as Scans: price, rsi, macd, sma, ema, volratio…"
+                            },
+                        )
+                    },
+                    textStyle = NumStyle,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text("Or pick one", style = MaterialTheme.typography.labelMedium, color = Chalk500)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     for ((name, text) in IndicatorAlerts.PRESETS + anchored) {
                         NfChip(named(name, frame), selected = formula == text, onClick = {
@@ -262,24 +281,6 @@ private fun AddIndicatorAlertDialog(anchored: List<Pair<String, String>>, onDism
                         })
                     }
                 }
-                OutlinedTextField(
-                    value = formula,
-                    onValueChange = { formula = it.take(300) },
-                    label = { Text("Or write a formula") },
-                    placeholder = { Text("rsi(14) crosses above 50 and volratio(20) > 1.5") },
-                    isError = parsed is Formula.Parsed.Error || problem != null,
-                    supportingText = {
-                        Text(
-                            when (parsed) {
-                                is Formula.Parsed.Error -> parsed.message
-                                is Formula.Parsed.Ok -> problem ?: "Rings when this turns true"
-                                null -> "Same language as Scans: rsi, macd, signal, sma, ema, volratio, high, low, bbupper…"
-                            },
-                        )
-                    },
-                    textStyle = NumStyle,
-                    modifier = Modifier.fillMaxWidth(),
-                )
                 OutlinedTextField(
                     value = label,
                     onValueChange = { label = it.take(60) },

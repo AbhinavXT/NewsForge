@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.core.scan
 
+import com.abhinavxt.newsforge.core.desk.deskNumber
 import com.abhinavxt.newsforge.core.ta.ChartBars
 import com.abhinavxt.newsforge.core.ta.ChartStudies
 import com.abhinavxt.newsforge.core.ta.Indicators
@@ -35,7 +36,7 @@ object Formula {
 
     /** A value per bar. [period] is the look-back where the value has one. */
     enum class Series(val word: String, val help: String, val defaultPeriod: Int?) {
-        CLOSE("close", "Closing price", null),
+        CLOSE("close", "Closing price; “price” means the same", null),
         OPEN("open", "Opening price", null),
         HIGH_BAR("dayhigh", "The bar's high", null),
         LOW_BAR("daylow", "The bar's low", null),
@@ -73,7 +74,8 @@ object Formula {
         ;
 
         companion object {
-            fun of(word: String): Series? = entries.firstOrNull { it.word == word }
+            /** `price` is read as [CLOSE], and written back as `close`. */
+            fun of(word: String): Series? = if (word == "price") CLOSE else entries.firstOrNull { it.word == word }
         }
     }
 
@@ -266,7 +268,8 @@ object Formula {
     /** An operand, or a String saying what is wrong with it. */
     private fun operand(raw: String): Any {
         if (raw.isEmpty()) return "a side is empty"
-        raw.toDoubleOrNull()?.let { return Operand.Const(it) }
+        // Also "₹699" and "1,699".
+        deskNumber(raw)?.let { return Operand.Const(it) }
         // "2 * atr(14)" or "atr(14) * 2"
         val star = raw.indices.firstOrNull { i -> raw[i] == '*' && outside(raw, i) } ?: -1
         if (star >= 0) {

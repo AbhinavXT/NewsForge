@@ -6,6 +6,7 @@ import com.abhinavxt.newsforge.core.scan.Formula
 import com.abhinavxt.newsforge.core.scan.IndicatorAlert
 import com.abhinavxt.newsforge.core.scan.IndicatorAlerts
 import com.abhinavxt.newsforge.core.ta.Timeframe
+import java.util.Locale
 
 /** What [formula] says now on [frame] bars; [daily] carries today's live price. */
 fun indicatorHolds(formula: String, frame: Timeframe, daily: List<Candle>, five: List<Candle>, one: List<Candle>, now: Long): Boolean? =
@@ -36,7 +37,8 @@ fun newIndicatorAlert(
         IndicatorAlert(
             id = "ind-$now",
             symbol = symbol,
-            label = label.trim().ifBlank { canonical }.take(60),
+            // Unnamed, it reads back as typed: `price < 699`, not `close < 699`.
+            label = label.trim().ifBlank { formula.trim().lowercase(Locale.ROOT) }.take(60),
             formula = canonical,
             repeat = repeat,
             // Unknown until the shorter bars arrive; a plain daily alert starts from "no".

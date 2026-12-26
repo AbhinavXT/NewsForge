@@ -26,6 +26,13 @@ class NewIndicatorAlertTest {
     }
 
     @Test
+    fun `an unnamed alert reads back as typed`() {
+        val alert = make("price < 699").getOrThrow()
+        assertEquals("close < 699", alert.formula)
+        assertEquals("price < 699", alert.label)
+    }
+
+    @Test
     fun `a formula that cannot be an alert gives its reason`() {
         assertEquals("Company facts work in scans, not in price alerts", make("pe < 20").exceptionOrNull()?.message)
         assertEquals(true, make("nonsense > 1").isFailure)
