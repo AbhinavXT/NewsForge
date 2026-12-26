@@ -231,13 +231,65 @@ class ScanEditTest {
         assertEquals("" to "pe < 1", named.undoExample(new, named).let { it.name to it.draft.text })
     }
 
+    private val use = AlertUse(morning = true, close = true, live = true, paper = true, alerts = true, index = "Nifty 50")
+
     @Test
-    fun theNoteSaysWhatASavedScanJoins() {
-        val all = savedScanNote(morning = true, close = true, live = true, paper = true, rises = true, alerts = true)
-        assertTrue(all, all.startsWith("Saving adds this scan to the 08:30 digest, the 17:00 digest, live scan alerts on followed stocks, paper trades. Change"))
-        val falls = savedScanNote(morning = false, close = true, live = false, paper = true, rises = false, alerts = false)
-        assertTrue(falls, falls.startsWith("Saving adds this scan to the 17:00 digest. Alerts are off, so nothing is notified."))
-        assertTrue(savedScanNote(false, false, false, false, true, true).startsWith("Digests, live scan alerts and paper trades leave this scan alone"))
+    fun theNoteSaysWhenAndForWhichStocksAScanAlerts() {
+        val note = scanAlertNote(saved("rsi(14) < 30"), use)
+        for (part in listOf("08:30 and 17:00 summaries", "followed stocks and Nifty 50", "followed stocks only", "every 10 minutes", "about every 15", "paper traded", "Change this")) {
+            assertTrue("$part in $note", part in note)
+        }
+        assertFalse(note, NO_LIVE_ALERTS in note)
+        val followed = scanAlertNote(saved("rsi(14) < 30", ScanSide.BEAR), use.copy(index = null, close = false, alerts = false), where = false)
+        assertTrue(followed, "08:30 summary covers followed stocks." in followed)
+        assertTrue(followed, "Alerts are off" in followed)
+        assertFalse(followed, "paper" in followed || "Change this" in followed || "Nifty" in followed)
+        val none = scanAlertNote(saved("rsi(14) < 30"), AlertUse(false, false, false, false, true, null))
+        assertTrue(none, none.startsWith("No summary, live alert or paper trade uses this scan"))
+    }
+
+    @Test
+    fun aScanOnAccountsIsNeverPromisedLiveAlerts() {
+        val note = scanAlertNote(saved("roe > 20"), use)
+        assertTrue(note, NO_LIVE_ALERTS in note)
+        assertFalse(note, "every 10" in note)
+    }
+
+    @Test
+    fun aSearchedResultSetsWhatItsNameSays() {
+        val sma = SideEdit.of(value("sma(20)")).copy(period = "200", times = "2")
+        val rsi = sma.with(value("rsi(14)"), named = true)
+        assertEquals("14" to "2", rsi.period to rsi.times)
+        val roce = SideEdit.of(value("avg(roe, 3)")).copy(count = "50").with(value("avg(roce, 5)"), named = true)
+        assertEquals("5", roce.count)
+        // A result whose name has no number says nothing about it.
+        assertEquals("200", sma.with(value("close"), named = true).period)
+        // The browse list shows no number, so what was typed stays.
+        assertEquals("200", sma.with(value("rsi(14)")).period)
+    }
+
+    @Test
+    fun aFormulaTooLongOnceWrittenOutIsRefusedBeforeItIsSaved() {
+        val typed = List(300) { "rsi>$it" }.joinToString(" and ")
+        assertTrue(typed.length <= ScanEdit.MAX_FORMULA)
+        val edit = ScanEdit.new().let { it.copy(draft = it.draft.withText(typed)) }
+        assertTrue(edit.problem, edit.problem.orEmpty().startsWith("Written out in full"))
+        assertNull(edit.rule)
+    }
+
+    @Test
+    fun betaHasNoUnit() {
+        val draft = ScanDraft.of("beta(240) > 1")
+        assertEquals("Beta (240 days) above 1", draft.sentence(draft.rows!!.single(), ScanValues::name))
+    }
+
+    @Test
+    fun aGroupIsNamedInPlainWords() {
+        assertEquals("Condition", ConditionEdit().title)
+        assertEquals("First condition in the group", ConditionEdit(newGroup = true).title)
+        assertEquals("Condition in the group", ConditionEdit(group = 3).title)
+        assertEquals("Any of these must be true", groupTitle(true))
+        assertEquals("All of these must be true", groupTitle(false))
     }
 
     @Test

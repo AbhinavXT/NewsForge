@@ -33,6 +33,9 @@ class FactsRepository(
     private val lock = Mutex()
     private val niftyRead = MutableStateFlow(0)
 
+    /** How many runs of [fill] are fetching company pages. */
+    val filling = MutableStateFlow(0)
+
     /** Moves when accounts, delivery files or the Nifty's prices have arrived on the phone, however they came. */
     val changes: Flow<Int> = combine(niftyRead, research.written, delivery?.written ?: flowOf(0)) { a, b, c -> a + b + c }
     @Volatile private var nifty: Pair<Long, Map<LocalDate, Double>> = 0L to emptyMap()
@@ -111,7 +114,15 @@ class FactsRepository(
             onEach()
         }
         if (rules.none { it.needsAccounts }) return
-        for (s in symbols) if (withContext(Dispatchers.IO) { research.cachedFundamentals(s) } == null && research.fundamentals(s) != null) onEach()
+        val missing = withContext(Dispatchers.IO) { symbols.filter { research.cachedFundamentals(it) == null && !research.hasNoAccounts(it) } }
+        if (missing.isEmpty()) return
+        filling.update { it + 1 }
+        try {
+            // Asked again in turn: another screen may have brought it meanwhile.
+            for (s in missing) if (withContext(Dispatchers.IO) { research.cachedFundamentals(s) } == null && research.fundamentals(s) != null) onEach()
+        } finally {
+            filling.update { it - 1 }
+        }
     }
 
     private fun asks(rules: List<ScanRule>, series: Formula.Series) = rules.any { it.formula?.uses(series) == true }

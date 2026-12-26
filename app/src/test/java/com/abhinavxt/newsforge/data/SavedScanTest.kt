@@ -112,6 +112,18 @@ class SavedScanTest {
         assertEquals(listOf("custom:1", "custom:3"), trading.tracked.value.map { it.ruleId }.sorted())
     }
 
+    @Test fun `an edit made while an alert is noted as sent does not quiet the new conditions`() = kotlinx.coroutines.runBlocking {
+        var current = true
+        val keys = HashSet<String>()
+        com.abhinavxt.newsforge.work.markAnnounced(
+            // The edit lands here: the old keys are dropped, then ours is written.
+            mark = { current = false; keys.clear(); keys += "old" },
+            stillCurrent = { current },
+            forget = { keys.clear() },
+        )
+        assertEquals(emptySet<String>(), keys)
+    }
+
     @Test fun `notes on the session and on what was checked`() {
         val bars = List(5) { Candle(it * 86_400_000L, 10.0, 11.0, 9.0, 10.0, 1e6) }
         val up = rule("1", "close > 1")

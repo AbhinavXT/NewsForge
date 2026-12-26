@@ -13,6 +13,7 @@ import com.abhinavxt.newsforge.core.scan.MarketMovers
 import com.abhinavxt.newsforge.core.scan.NewsMover
 import com.abhinavxt.newsforge.core.scan.NewsMovers
 import com.abhinavxt.newsforge.core.scan.Formula
+import com.abhinavxt.newsforge.core.scan.Loading
 import com.abhinavxt.newsforge.core.scan.Scan
 import com.abhinavxt.newsforge.core.scan.ScanSide
 import com.abhinavxt.newsforge.core.scan.ScanEngine
@@ -67,6 +68,7 @@ data class ScansUiState(
     val nowMillis: Long = System.currentTimeMillis(),
     val offline: Boolean = false,
     val liveRecords: List<com.abhinavxt.newsforge.core.scan.LiveRecord> = emptyList(),
+    val loading: Loading = Loading(),
 ) {
     val selected: ScanRule? get() = rules.firstOrNull { it.id == selectedId }
     val selectedHits: List<ScanHit> get() = results.hits[selectedId].orEmpty()
@@ -99,6 +101,7 @@ class ScansViewModel(
     offline: kotlinx.coroutines.flow.Flow<Boolean> = kotlinx.coroutines.flow.flowOf(false),
     /** Drops the records of scans whose conditions changed, on a scope that outlives this page. */
     private val finishEdits: () -> Unit = {},
+    eventsArrived: kotlinx.coroutines.flow.Flow<Int> = kotlinx.coroutines.flow.flowOf(0),
 ) : ViewModel() {
 
     private val runner = ScanRunner(news, candles, market, preferences, facts, events, clock)
@@ -124,10 +127,16 @@ class ScansViewModel(
         .debounce(300)
         .onEach { (symbols, bars) -> heldStocks.value = HeldStocks(symbols, bars) }
 
+    /** Nothing is on its way without a network, whatever is being tried. */
+    private val loading = combine(candles.warming, facts?.filling ?: kotlinx.coroutines.flow.flowOf(0), offline) { prices, accounts, off ->
+        Loading(prices = !off && prices > 0, accounts = !off && accounts > 0)
+    }.distinctUntilChanged()
+
     private val preview = ScanPreview(
         viewModelScope, facts, heldEvents, ::stocksOnPhone, clock,
         // New bars or a new list of stocks, and what else the facts are read from.
-        changes = combine(heldStocks, facts?.changes ?: kotlinx.coroutines.flow.flowOf(0)) { held, read -> held to read },
+        changes = combine(heldStocks, facts?.changes ?: kotlinx.coroutines.flow.flowOf(0), eventsArrived) { held, read, events -> Triple(held, read, events) },
+        loading = loading,
     )
 
     /** How many stocks the rule last given to [preview] would match. */
@@ -222,8 +231,8 @@ class ScansViewModel(
         combine(options, optionsSymbol, optionsLoading, optionsFailed) { o, sym, loading, failed ->
             listOf(o, sym, loading, failed)
         },
-        ticks(CLOCK_TICK_MS, clock).combine(offline) { now, off -> now to off },
-    ) { base, market, chain, (now, off) ->
+        combine(ticks(CLOCK_TICK_MS, clock), offline, loading) { now, off, loading -> Triple(now, off, loading) },
+    ) { base, market, chain, (now, off, loading) ->
         @Suppress("UNCHECKED_CAST")
         base.copy(
             movers = market[0] as MarketMovers?,
@@ -236,6 +245,7 @@ class ScansViewModel(
             optionsFailed = chain[3] as Boolean,
             nowMillis = now,
             offline = off,
+            loading = loading,
         )
     }
         .catch { emit(ScansUiState()) }
@@ -300,9 +310,7 @@ class ScansViewModel(
 
     fun renamePipe(id: String, name: String) = preferences.renameCustom(id, name)
 
-    fun duplicatePipe(id: String) {
-        preferences.duplicateCustom(id)?.let { selected.value = it.id }
-    }
+    fun duplicatePipe(id: String): ScanRule? = preferences.duplicateCustom(id)?.also { selected.value = it.id }
 
     private fun pipe(id: String, name: String, steps: List<Scan>, formula: String, bias: ScanSide): ScanRule? {
         val query = if (formula.isBlank()) null else (Formula.parse(formula) as? Formula.Parsed.Ok)?.query ?: return null
@@ -362,8 +370,9 @@ class ScansViewModel(
             heldEvents: suspend () -> com.abhinavxt.newsforge.data.PriceEvents?,
             offline: kotlinx.coroutines.flow.Flow<Boolean>,
             finishEdits: () -> Unit,
+            eventsArrived: kotlinx.coroutines.flow.Flow<Int>,
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { ScansViewModel(news, quotes, volumes, candles, market, preferences, tracked, facts, events, heldEvents = heldEvents, offline = offline, finishEdits = finishEdits) }
+            initializer { ScansViewModel(news, quotes, volumes, candles, market, preferences, tracked, facts, events, heldEvents = heldEvents, offline = offline, finishEdits = finishEdits, eventsArrived = eventsArrived) }
         }
     }
 }

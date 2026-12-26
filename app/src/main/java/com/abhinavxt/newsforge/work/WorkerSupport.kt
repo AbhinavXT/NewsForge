@@ -919,8 +919,12 @@ internal suspend fun postLiveSetups(container: AppContainer) {
                     if (hit.bonusUnchecked) ", ${com.abhinavxt.newsforge.core.scan.EventGaps.UNCHECKED}" else ""
                 log(container, listOf(DeskNotice(key, "Set-up", "$symbol: ${hit.rule.name}", detail)))
                 if (!open || budget == 0 || key in notified || !LiveAlertGate.hears(symbol, "$symbol: ${hit.rule.name}", mutes, levels)) continue
-                if (container.notifier.postSetup(key, symbol, "$symbol: ${hit.rule.name}", detail) && container.scanPreferences.isCurrent(hit.rule)) {
-                    container.repository.markNotified(listOf(key))
+                if (container.notifier.postSetup(key, symbol, "$symbol: ${hit.rule.name}", detail)) {
+                    markAnnounced(
+                        mark = { container.repository.markNotified(listOf(key)) },
+                        stillCurrent = { container.scanPreferences.isCurrent(hit.rule) },
+                        forget = { container.repository.forgetScanAlerts(hit.rule.id) },
+                    )
                     budget--
                 }
             }
@@ -928,6 +932,15 @@ internal suspend fun postLiveSetups(container: AppContainer) {
         val read = rules.associateBy { it.id }
         trading.track(tracked) { container.scanPreferences.isCurrent(read.getValue(it.ruleId)) }
     }
+}
+
+/**
+ * Notes an alert as sent. An edit while it was being noted has already dropped the old notes,
+ * so this one would quiet the new conditions: asked after writing, and dropped again.
+ */
+internal suspend fun markAnnounced(mark: suspend () -> Unit, stillCurrent: () -> Boolean, forget: suspend () -> Unit) {
+    mark()
+    if (!stillCurrent()) forget()
 }
 
 /** Records the close's scan hits on the whole universe, for the live record. */

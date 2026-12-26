@@ -69,6 +69,7 @@ import com.abhinavxt.newsforge.core.scan.SideEdit
 import com.abhinavxt.newsforge.core.scan.ValueChoice
 import com.abhinavxt.newsforge.core.scan.ValueStep
 import com.abhinavxt.newsforge.core.scan.ValueVariant
+import com.abhinavxt.newsforge.core.scan.groupTitle
 import com.abhinavxt.newsforge.data.ScanPreferences
 import com.abhinavxt.newsforge.ui.components.IconCircleButton
 import com.abhinavxt.newsforge.ui.components.NfCard
@@ -111,8 +112,8 @@ internal fun ScanBuilderScreen(
     onPreview: (ScanRule?) -> Unit,
     /** Whether the saved scan has announced anything, so that starting its record again is worth saying. */
     hadAlerts: Boolean,
-    /** What saving makes this scan part of, given whether it expects a rise. */
-    joins: (rises: Boolean) -> String,
+    /** When the scan would be heard of once saved. */
+    joins: (ScanRule) -> String,
     onSave: (ScanRule) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
@@ -163,12 +164,12 @@ internal fun ScanBuilderScreen(
     when {
         target != null -> ValuePicker(
             onBack = { picking = null },
-            onPick = { choice ->
+            onPick = { choice, named ->
                 val operand = choice.operand
                 when (target) {
                     SORT -> (edit.draft.setSort(operand, edit.draft.ascending) as? ScanDraft.Edit.Done)?.let { onEdit(edit.copy(draft = it.draft)) }
-                    LEFT -> condition = open?.copy(left = open.left.with(operand))
-                    else -> condition = open?.copy(right = open.right.with(operand))
+                    LEFT -> condition = open?.copy(left = open.left.with(operand, named))
+                    else -> condition = open?.copy(right = open.right.with(operand, named))
                 }
                 picking = null
             },
@@ -202,7 +203,7 @@ internal fun ScanBuilderScreen(
         ) {
             Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(bottom = 32.dp)) {
                 Overview(edit, onEdit, count, tab, { tab = it }, { condition = it }, { picking = SORT }, ::example)
-                edit.rule?.let { Hint(joins(it.side != ScanSide.BEAR)) }
+                edit.rule?.let { Hint(joins(it)) }
             }
         }
     }
@@ -335,7 +336,7 @@ private fun Overview(
         Hint(if (edit.problem == null) draft.error.orEmpty() + ". Change it as text." else "The formula has a mistake. Correct it as text.")
         TonalButton("Edit as text", { onTab(1) }, Gutter)
     } else {
-        SectionTitle("Conditions")
+        SectionTitle(if (rows.isEmpty()) "Conditions" else groupTitle(draft.any))
         if (rows.isNotEmpty()) AllOrAny(draft.any, { change(draft.setAny(it)) })
         for (row in rows) {
             when (row) {
@@ -343,7 +344,7 @@ private fun Overview(
                 is ScanDraft.Locked -> LockedCard(draft, row, Modifier.padding(horizontal = ScreenGutter), { onTab(1) }) { change(draft.remove(row.id)) }
                 is ScanDraft.Group -> NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp), contentPadding = PaddingValues(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (row.any) "ANY OF" else "ALL OF", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f).padding(start = 6.dp))
+                        Text(groupTitle(row.any), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f).padding(start = 6.dp))
                         IconCircleButton(R.drawable.ic_close, "Remove the whole group", { change(draft.remove(row.id)) }, size = 48.dp)
                     }
                     AllOrAny(row.any, { change(draft.setAny(it, row.id)) }, Modifier.fillMaxWidth().padding(top = 6.dp))
@@ -548,7 +549,7 @@ private fun ConditionEditor(
     fun shown(problem: String?, empty: Boolean) = problem.takeUnless { empty }
     val unit = edit.left.choice?.variant?.unit
     Page(
-        title = "Condition",
+        title = edit.title,
         onBack = onBack,
         action = if (edit.row == null) "Add" else "Done",
         actionEnabled = checked.condition != null,
@@ -690,7 +691,7 @@ private fun Count(label: String, allowed: List<Int>, typed: String, onChange: (S
 }
 
 @Composable
-private fun ValuePicker(onBack: () -> Unit, onPick: (ValueChoice) -> Unit, modifier: Modifier = Modifier) {
+private fun ValuePicker(onBack: () -> Unit, onPick: (ValueChoice, Boolean) -> Unit, modifier: Modifier = Modifier) {
     var query by rememberSaveable { mutableStateOf("") }
     val found = ScanValues.search(query)
     Page(title = "Pick a value", onBack = onBack, modifier = modifier) {
@@ -707,10 +708,10 @@ private fun ValuePicker(onBack: () -> Unit, onPick: (ValueChoice) -> Unit, modif
             if (query.isBlank()) {
                 for ((group, choices) in found.groupBy { it.value.group }) {
                     item(key = group.name) { SectionTitle(group.title) }
-                    items(choices, key = { it.value.word }) { ChoiceRow(it, it.value.label, onPick) }
+                    items(choices, key = { it.value.word }) { ChoiceRow(it, it.value.label) { c -> onPick(c, false) } }
                 }
             } else {
-                items(found, key = { it.value.word }) { ChoiceRow(it, it.name, onPick) }
+                items(found, key = { it.value.word }) { ChoiceRow(it, it.name) { c -> onPick(c, true) } }
             }
         }
     }

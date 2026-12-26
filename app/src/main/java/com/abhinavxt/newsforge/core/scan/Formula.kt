@@ -79,7 +79,7 @@ object Formula {
         TURNOVER("turnover", "Value traded", ValueGroup.PRICE, ScanUnit.CRORE, "Value traded, ₹ crore, approximate: avg(turnover, 21) > 50", null),
         DELIVERY("delivery", "Delivery share", ValueGroup.PRICE, ScanUnit.PERCENT, "Mean share of traded shares taken home over n sessions, %: delivery(5) > 50", 20),
         VOLATILITY("volatility", "Volatility", ValueGroup.MARKET, ScanUnit.PERCENT, "Yearly volatility from n daily changes, %: volatility(240) < 30", 240),
-        BETA("beta", "Beta", ValueGroup.MARKET, ScanUnit.TIMES, "Moves against the Nifty's over n sessions: beta(240) < 1", 240),
+        BETA("beta", "Beta", ValueGroup.MARKET, ScanUnit.NONE, "Moves against the Nifty's over n sessions: beta(240) < 1", 240),
         CAGR("cagr", "Price growth a year", ValueGroup.GROWTH, ScanUnit.PERCENT, "Price growth a year over 1, 3, 5 or 10 years, %, Screener.in's rounded figure: cagr(5) > 15", 3),
         ;
 

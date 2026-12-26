@@ -743,6 +743,7 @@ fun NewsForgeRoot(
                                 heldEvents = app.priceEventRepository::held,
                                 offline = app.offline,
                                 finishEdits = { app.appScope.launch { app.finishScanEdits() } },
+                                eventsArrived = app.priceEventRepository.written,
                             ),
                         )
                         val scans by scansViewModel.uiState.collectAsStateWithLifecycle()

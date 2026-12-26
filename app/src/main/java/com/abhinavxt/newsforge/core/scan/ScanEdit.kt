@@ -31,7 +31,9 @@ data class ScanEdit(
         get() {
             val text = draft.text
             if (text.isBlank()) return null
-            if (text.length > MAX_FORMULA) return "The formula is ${text.length} characters long; the limit is $MAX_FORMULA. Remove a condition or shorten it."
+            // What is stored is the formula written out, so that is what must fit: it is what opens again.
+            val written = standard(text).length
+            if (written > MAX_FORMULA) return "Written out in full the formula is $written characters; the limit is $MAX_FORMULA. Remove a condition or shorten it."
             return when (val parsed = Formula.parse(text)) {
                 is Formula.Parsed.Error -> parsed.message
                 // The agreement of the short timeframes is only worked out for alerts.
@@ -103,21 +105,39 @@ data class ScanEdit(
     }
 }
 
-/**
- * What saving a scan makes it part of, going by the reader's settings. [paper] trades are only
- * made for scans that expect a rise.
- */
-fun savedScanNote(morning: Boolean, close: Boolean, live: Boolean, paper: Boolean, rises: Boolean, alerts: Boolean): String {
-    val joins = listOfNotNull(
-        "the 08:30 digest".takeIf { morning },
-        "the 17:00 digest".takeIf { close },
-        "live scan alerts on followed stocks".takeIf { live },
-        "paper trades".takeIf { paper && rises },
-    )
-    val what = if (joins.isEmpty()) "Digests, live scan alerts and paper trades leave this scan alone as set now."
-    else "Saving adds this scan to ${joins.joinToString(", ")}." + if (alerts) "" else " Alerts are off, so nothing is notified."
-    return "$what Change this under Digests on the Scans page, and Live scan alerts on Today."
+/** The reader's settings that decide whether a saved scan is heard of. [index] is the chosen one, if any. */
+data class AlertUse(val morning: Boolean, val close: Boolean, val live: Boolean, val paper: Boolean, val alerts: Boolean, val index: String?)
+
+const val NO_LIVE_ALERTS = "No alerts during the session: company and delivery figures do not change in the day."
+
+/** When a saved scan is heard of, and for which stocks: said in the builder and on the Scans page. */
+fun scanAlertNote(rule: ScanRule, use: AlertUse, where: Boolean = true): String {
+    val said = ArrayList<String>()
+    val times = listOfNotNull("08:30".takeIf { use.morning }, "17:00".takeIf { use.close })
+    val stocks = "followed stocks" + use.index?.let { " and $it" }.orEmpty()
+    if (times.isNotEmpty()) {
+        said += "The ${times.joinToString(" and ")} ${if (times.size == 1) "summary covers" else "summaries cover"} $stocks."
+    }
+    if (rule.neverRings) said += NO_LIVE_ALERTS
+    else if (use.live) said += "Live alerts, for followed stocks only, are checked every 10 minutes with the live watch on and about every 15 without."
+    // Only scans that expect a rise are bought on paper.
+    if (use.paper && rule.side == ScanSide.BULL) said += "New hits are paper traded."
+    if (times.isEmpty() && !(use.live && !rule.neverRings) && !(use.paper && rule.side == ScanSide.BULL)) {
+        said.add(0, "No summary, live alert or paper trade uses this scan as set now.")
+    } else if (!use.alerts) {
+        said += "Alerts are off, so nothing is notified."
+    }
+    if (where) said += "Change this under Digests on the Scans page, and Live scan alerts on Today."
+    return said.joinToString(" ")
 }
+
+/** What is still being fetched while results are on screen. */
+data class Loading(val prices: Boolean = false, val accounts: Boolean = false) {
+    /** Whether what [rule] is judged on is among it. */
+    fun affects(rule: ScanRule): Boolean = prices && !rule.accountsOnly || accounts && rule.needsAccounts
+}
+
+fun groupTitle(any: Boolean): String = if (any) "Any of these must be true" else "All of these must be true"
 
 /**
  * One side of a condition while it is being edited. [value] is the formula text of the pick, or of a
@@ -151,15 +171,15 @@ data class SideEdit(val value: String = "", val count: String = "", val period: 
         return take(of(value.operand(variant, variant.defaultCount, value.defaultPeriod)))
     }
 
-    /** Another value on this side. A number the pick itself asks for, as a search for "ema 50" does, wins over a typed one. */
-    fun with(operand: Formula.Operand): SideEdit {
+    /**
+     * Another value on this side. A search result is [named] with its numbers, as "RSI (14 days)", so
+     * those are set; the list to browse shows none, so what was typed stays.
+     */
+    fun with(operand: Formula.Operand, named: Boolean = false): SideEdit {
         val asked = of(operand)
         val next = take(asked)
-        val choice = asked.choice ?: return next
-        return next.copy(
-            count = if (choice.count != choice.variant.defaultCount) asked.count else next.count,
-            period = if (choice.period != choice.value.defaultPeriod) asked.period else next.period,
-        )
+        if (!named) return next
+        return next.copy(count = asked.count.ifEmpty { next.count }, period = asked.period.ifEmpty { next.period })
     }
 
     /** [next], keeping "times" and whatever was typed here; only an untouched number follows the new pick. */
@@ -228,6 +248,13 @@ data class ConditionEdit(
             val b = rightSide().operand ?: return false
             return ScanDraft.problem(Formula.Condition(a, Formula.Op.CROSS_ABOVE, b)) == null
         }
+
+    /** What the screen editing it is headed: "+ Group" opens on a condition, which needs saying. */
+    val title: String get() = when {
+        newGroup -> "First condition in the group"
+        group != null -> "Condition in the group"
+        else -> "Condition"
+    }
 
     fun apply(draft: ScanDraft, condition: Formula.Condition): ScanDraft.Edit = when {
         row != null -> draft.rewrite(row, condition)

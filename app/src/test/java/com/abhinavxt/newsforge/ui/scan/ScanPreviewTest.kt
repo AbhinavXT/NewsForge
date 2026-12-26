@@ -21,6 +21,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
@@ -86,7 +87,14 @@ class ScanPreviewTest {
 
     private val arrived = kotlinx.coroutines.flow.MutableStateFlow(0)
 
-    private fun preview(held: suspend () -> HeldStocks = { stocks }) = ScanPreview(scope, facts, events::held, held, { now }, changes = arrived)
+    private val loading = kotlinx.coroutines.flow.MutableStateFlow(com.abhinavxt.newsforge.core.scan.Loading())
+
+    /** The screen collecting the count. */
+    private var shown: Job? = null
+
+    private fun preview(held: suspend () -> HeldStocks = { stocks }) =
+        ScanPreview(scope, facts, events::held, held, { now }, changes = arrived, loading = loading)
+            .also { p -> shown = scope.launch { p.count.collect {} } }
 
     private suspend fun ScanPreview.counted(formula: String): PreviewCount {
         ask(null)
@@ -120,6 +128,30 @@ class ScanPreviewTest {
         withTimeout(10_000) { preview.count.first { it is PreviewCount.Counted && it.matches == 3 } }
         assertTrue("counted ${calls.get()} times", calls.get() <= 3)
         assertEquals(emptyList<String>(), network.toList())
+    }
+
+    @Test fun `nothing is counted once the screen is gone, and it is again when it returns`() = runBlocking {
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val preview = preview { calls.incrementAndGet(); stocks }
+        preview.counted("close > 1")
+        shown!!.cancel()
+        kotlinx.coroutines.delay(300)
+        val before = calls.get()
+        arrived.value++
+        kotlinx.coroutines.delay(3_000)
+        assertEquals(before, calls.get())
+        withTimeout(10_000) { preview.count.first { calls.get() > before && it is PreviewCount.Counted } }
+        Unit
+    }
+
+    @Test fun `the count says while something it reads is still loading`() = runBlocking {
+        loading.value = com.abhinavxt.newsforge.core.scan.Loading(accounts = true)
+        val preview = preview()
+        assertEquals("2 match · 2 of 3 checked · Recent prices for 1 not on the phone.", preview.counted("close > 1").line)
+        assertTrue(preview.counted("roe > -1000").line.endsWith("Still loading."))
+        loading.value = com.abhinavxt.newsforge.core.scan.Loading(prices = true)
+        assertTrue(withTimeout(10_000) { preview.count.first { "till loading" !in it.line } }.line.startsWith("2 match"))
+        assertTrue(preview.counted("close > 1").line.endsWith("Still loading."))
     }
 
     @Test fun `top does not cut the count, and a failure is not a zero`() = runBlocking {

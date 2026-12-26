@@ -6,6 +6,7 @@ import com.abhinavxt.newsforge.core.portfolio.PriceEvent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -57,6 +58,9 @@ class PriceEventRepository(
 ) {
     private val file = File(cacheDir, "price_events.txt")
     private val lock = Mutex()
+
+    /** Goes up as a newer list of ex-dates arrives. */
+    val written = kotlinx.coroutines.flow.MutableStateFlow(0)
     private val triesFile = File(cacheDir, "price_events_tries.txt")
     @Volatile
     private var held: PriceEvents? = null
@@ -96,6 +100,7 @@ class PriceEventRepository(
                     save(it)
                     tries = Tries(answeredOn = today)
                     saveTries()
+                    written.update { n -> n + 1 }
                 }
             }
             usable()

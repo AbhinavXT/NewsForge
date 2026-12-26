@@ -5,6 +5,7 @@ package com.abhinavxt.newsforge.ui.scan
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.scan.Formula
 import com.abhinavxt.newsforge.core.scan.LeftOut
+import com.abhinavxt.newsforge.core.scan.Loading
 import com.abhinavxt.newsforge.core.scan.ScanResults
 import com.abhinavxt.newsforge.core.scan.ScanRule
 import com.abhinavxt.newsforge.data.FactsRepository
@@ -19,6 +20,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
@@ -45,6 +47,11 @@ sealed interface PreviewCount {
         override val line get() = listOfNotNull("$matches match", "$checked of $stocks checked", missing).joinToString(" · ")
     }
 
+    /** [so] far: more of what it is counted from is on the way. */
+    data class StillLoading(val so: PreviewCount) : PreviewCount {
+        override val line get() = if (so.line.endsWith(".")) "${so.line} Still loading." else "${so.line} · still loading"
+    }
+
     /** Nothing could be counted, which is not the same as no match. */
     data class NotAvailable(val why: String? = null) : PreviewCount {
         override val line get() = listOfNotNull("Count not available", why).joinToString(" · ")
@@ -64,10 +71,11 @@ class ScanPreview(
     private val clock: () -> Long = System::currentTimeMillis,
     dispatcher: CoroutineDispatcher = Dispatchers.Default,
     changes: Flow<Any?> = flowOf(Unit),
+    loading: Flow<Loading> = flowOf(Loading()),
 ) {
     private val asked = MutableStateFlow<ScanRule?>(null)
 
-    val count: StateFlow<PreviewCount> = asked
+    private val counted = asked
         .transformLatest { rule ->
             if (rule == null) return@transformLatest emit(PreviewCount.None)
             emit(PreviewCount.Counting)
@@ -85,8 +93,15 @@ class ScanPreview(
                 delay(RECOUNT_MS)
             }
         }
+
+    /** Counted only while somebody collects, so that nothing runs once the screen is gone. */
+    val count: StateFlow<PreviewCount> = combine(counted, loading) { count, loading ->
+        val rule = asked.value
+        val final = count is PreviewCount.Counted || count is PreviewCount.NotAvailable
+        if (final && rule != null && loading.affects(rule)) PreviewCount.StillLoading(count) else count
+    }
         .flowOn(dispatcher)
-        .stateIn(scope, SharingStarted.Eagerly, PreviewCount.None)
+        .stateIn(scope, SharingStarted.WhileSubscribed(), PreviewCount.None)
 
     fun ask(rule: ScanRule?) {
         asked.value = rule

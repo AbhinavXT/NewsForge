@@ -45,7 +45,9 @@ import com.abhinavxt.newsforge.core.scan.Mover
 import com.abhinavxt.newsforge.core.scan.NewsMover
 import com.abhinavxt.newsforge.core.scan.Scan
 import com.abhinavxt.newsforge.core.scan.ScanEdit
-import com.abhinavxt.newsforge.core.scan.savedScanNote
+import com.abhinavxt.newsforge.core.scan.scanAlertNote
+import com.abhinavxt.newsforge.core.scan.AlertUse
+import com.abhinavxt.newsforge.core.scan.NO_LIVE_ALERTS
 import com.abhinavxt.newsforge.data.ScanPreferences
 import com.abhinavxt.newsforge.ui.components.UndoHost
 import com.abhinavxt.newsforge.ui.components.rememberUndo
@@ -97,7 +99,7 @@ fun ScansScreen(
     onAddPipe: (String, List<Scan>, String, ScanSide) -> Unit,
     onUpdatePipe: (String, String, List<Scan>, String, ScanSide) -> Unit,
     onRenamePipe: (String, String) -> Unit,
-    onDuplicatePipe: (String) -> Unit,
+    onDuplicatePipe: (String) -> ScanRule?,
     onRemovePipe: (String) -> Unit,
     onRestorePipe: (ScanRule, Int) -> Unit,
     previewCount: PreviewCount,
@@ -122,6 +124,9 @@ fun ScansScreen(
     var moverTab by rememberSaveable { mutableIntStateOf(0) }
     var toneFilter by rememberSaveable { mutableStateOf<Tone?>(null) }
     val results = state.results
+    val alertUse = state.settings.let { s ->
+        AlertUse(s.morningDigest, s.closeDigest, liveScanAlerts, s.paperTrade, alertsEnabled, s.universe.label.takeIf { s.universe.index != null })
+    }
 
     editing?.let { edit ->
         ScanBuilderScreen(
@@ -130,10 +135,7 @@ fun ScansScreen(
             count = previewCount,
             onPreview = onPreview,
             hadAlerts = state.liveRecords.any { it.ruleId == edit.id },
-            joins = { rises ->
-                val s = state.settings
-                savedScanNote(s.morningDigest, s.closeDigest, liveScanAlerts, s.paperTrade, rises, alertsEnabled)
-            },
+            joins = { scanAlertNote(it, alertUse) },
             onSave = { rule ->
                 val id = edit.id
                 if (id == null) onAddPipe(rule.name, rule.steps, edit.draft.text, rule.bias)
@@ -233,20 +235,35 @@ fun ScansScreen(
                                 )
                             }
                         }
-                        if (rule.neverRings) {
-                            Text("No alerts during the session: company and delivery figures do not change in the day.", style = MaterialTheme.typography.bodySmall, color = Chalk500)
+                        if (state.loading.affects(rule)) {
+                            Text("Still loading, so these numbers can change.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                         }
+                        // A ready-made scan is in the summaries only when picked for them, so only what never changes is said of it.
+                        val heard = when {
+                            rule.unreadable != null -> null
+                            rule.custom -> scanAlertNote(rule, alertUse)
+                            else -> NO_LIVE_ALERTS.takeIf { rule.neverRings }
+                        }
+                        heard?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Chalk500) }
                         FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (rule.custom) {
                                 TonalButton("Edit", { editing = ScanEdit.of(rule) })
                                 TonalButton("Rename", { renaming = rule.id; newName = rule.name })
-                                TonalButton("Duplicate", { onDuplicatePipe(rule.id) })
+                                TonalButton("Duplicate", {
+                                    onDuplicatePipe(rule.id)?.let { copy ->
+                                        val note = if (copy.unreadable != null) "" else " " + scanAlertNote(copy, alertUse, where = false)
+                                        undo.offer("Copy saved.$note", stays = true) {
+                                            onRemovePipe(copy.id)
+                                            onSelectRule(rule.id)
+                                        }
+                                    }
+                                })
                                 TonalButton(
                                     "Delete",
                                     {
                                         val position = state.settings.custom.indexOfFirst { it.id == rule.id }
                                         onRemovePipe(rule.id)
-                                        undo.offer("Deleted ${rule.name}") { onRestorePipe(rule, position) }
+                                        undo.offer("Deleted ${rule.name}", stays = true) { onRestorePipe(rule, position) }
                                     },
                                     contentColor = QuoteDown,
                                 )
