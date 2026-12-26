@@ -24,6 +24,7 @@ import com.abhinavxt.newsforge.core.quote.PriceSummary
 import com.abhinavxt.newsforge.core.quote.TargetConsensus
 import com.abhinavxt.newsforge.core.quote.TargetPrices
 import com.abhinavxt.newsforge.core.quote.VolumeCurve
+import com.abhinavxt.newsforge.core.quote.atClose
 import com.abhinavxt.newsforge.core.ta.Indicators
 import com.abhinavxt.newsforge.core.ta.PriceRange
 import com.abhinavxt.newsforge.core.ta.Range
@@ -262,7 +263,11 @@ class SymbolViewModel(
             repository.watchlistWeights(),
             repository.alertLevels(),
         ) { tiers, weights, levels -> Triple(tiers, weights, levels) },
-        quoteRepository.quotes().map { it[symbol] },
+        // After the close the day's final bar is the price, here and on the full chart.
+        combine(
+            quoteRepository.quotes().map { it[symbol] },
+            candleRepository.dailySeries(listOf(symbol), windowMillis = CLOSE_LOOKBACK_MS, finalOnly = true),
+        ) { quote, daily -> atClose(quote, daily[symbol.trim().uppercase()].orEmpty()) },
         quoteRepository.breadth(),
     ) { stories, events, watchlist, quote, breadth ->
         val now = clock()
@@ -661,6 +666,9 @@ class SymbolViewModel(
          * times over a couple of hundred peers.
          */
         private const val MAX_STUDIES = 20
+
+        /** Far enough back for the last two sessions across a long weekend. */
+        private const val CLOSE_LOOKBACK_MS = 14L * 24 * 60 * 60 * 1000
 
         /** Twenty sessions of five-minute bars. */
         private const val MONTH_BARS = 1_500
