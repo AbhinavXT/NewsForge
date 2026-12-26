@@ -96,6 +96,15 @@ class Notifier(private val context: Context, private val alertsOn: () -> Boolean
                 description = "Opening-range breaks and scans a followed stock just entered"
             }
         )
+        manager.createNotificationChannel(
+            NotificationChannel(
+                CHANNEL_SCAN_ALERTS,
+                "Scan alerts",
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply {
+                description = "Stocks newly entering a scan you chose"
+            }
+        )
     }
 
     /**
@@ -124,6 +133,46 @@ class Notifier(private val context: Context, private val alertsOn: () -> Boolean
             true
         } catch (e: SecurityException) {
             Log.w(TAG, "Set-up alert refused", e)
+            false
+        }
+    }
+
+    /** [canPost], and the reader has not blocked the scan alerts' own channel, which the system would swallow silently. */
+    fun canPostScanAlerts(): Boolean = canPost() && !scanAlertsBlocked()
+
+    /** Whether the reader turned the scan alerts' own channel off in the system's settings. */
+    fun scanAlertsBlocked(): Boolean = context.getSystemService(NotificationManager::class.java)
+        ?.getNotificationChannel(CHANNEL_SCAN_ALERTS)?.importance == NotificationManager.IMPORTANCE_NONE
+
+    /**
+     * The stocks that newly entered one scan on one list. A later one of the same [session] replaces it.
+     * Tapping opens Scans on that scan and list.
+     */
+    fun postScanAlert(ruleId: String, list: String, session: Long, title: String, text: String): Boolean {
+        if (!canPostScanAlerts()) return false
+        ensureChannels()
+        val key = "scanalert#$ruleId#$list"
+        val intent = Intent(context, MainActivity::class.java).apply {
+            putExtra(MainActivity.EXTRA_SCAN, ruleId)
+            putExtra(MainActivity.EXTRA_SCAN_LIST, list)
+            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        val notification = NotificationCompat.Builder(context, CHANNEL_SCAN_ALERTS)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setSmallIcon(R.drawable.ic_stat_newsforge)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(PendingIntent.getActivity(context, key.hashCode(), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+            .setGroup(GROUP_SCAN_ALERTS)
+            .build()
+        return try {
+            NotificationManagerCompat.from(context).notify("$key#$session".hashCode(), notification)
+            true
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Scan alert refused", e)
             false
         }
     }
@@ -916,6 +965,8 @@ class Notifier(private val context: Context, private val alertsOn: () -> Boolean
         private const val MAX_STRENGTH_LINES = 6
         const val CHANNEL_SCANS = "scan_digests"
         const val CHANNEL_SETUPS = "live_setups"
+        const val CHANNEL_SCAN_ALERTS = "scan_alerts"
+        private const val GROUP_SCAN_ALERTS = "newsforge_scan_alerts"
         private const val GROUP_SETUPS = "newsforge_setups"
         private const val GROUP_PRICE = "newsforge_price"
         private const val EXTRA_ALERT_CLUSTER = "newsforge.alert.cluster"

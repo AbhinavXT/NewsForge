@@ -23,6 +23,15 @@ import com.abhinavxt.newsforge.core.scan.ScanEngine
 import com.abhinavxt.newsforge.core.scan.ScanHit
 import com.abhinavxt.newsforge.core.scan.ScanResults
 import com.abhinavxt.newsforge.core.scan.ScanRule
+import com.abhinavxt.newsforge.core.scan.AlertTiming
+import com.abhinavxt.newsforge.core.scan.AlertTrouble
+import com.abhinavxt.newsforge.core.scan.ScanAlerts
+import com.abhinavxt.newsforge.data.AlertCoverage
+import com.abhinavxt.newsforge.data.ScanAlert
+import com.abhinavxt.newsforge.data.alertCoverage
+import com.abhinavxt.newsforge.data.alertSymbols
+import com.abhinavxt.newsforge.work.filesWanted
+import com.abhinavxt.newsforge.work.pageFiles
 import com.abhinavxt.newsforge.data.CandleRepository
 import com.abhinavxt.newsforge.data.LoadState
 import com.abhinavxt.newsforge.data.NotEnoughMemory
@@ -48,13 +57,16 @@ import com.abhinavxt.newsforge.ui.board.BoardViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -67,6 +79,7 @@ import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.launch
 
 data class ScansUiState(
@@ -91,7 +104,13 @@ data class ScansUiState(
     val prices: PriceStatus? = null,
     val liveRecords: List<com.abhinavxt.newsforge.core.scan.LiveRecord> = emptyList(),
     val loading: Loading = Loading(),
+    /** The list a tapped alert opened, shown in place of the chosen one. */
+    val visiting: ScanUniverse? = null,
+    /** On the selected scan's alert; null without one. */
+    val alert: AlertStatus? = null,
 ) {
+    /** The list shown. */
+    val list: ScanUniverse get() = visiting ?: settings.universe
     val selected: ScanRule? get() = rules.firstOrNull { it.id == selectedId }
     val selectedHits: List<ScanHit> get() = results.hits[selectedId].orEmpty()
 
@@ -99,6 +118,39 @@ data class ScansUiState(
         val OPTION_SYMBOLS = listOf("NIFTY", "BANKNIFTY", "FINNIFTY")
     }
 }
+
+/** What the switch says of [alert] on [rule]; [restMegabytes] when loading the rest waits for the reader's word. */
+data class AlertStatus(val rule: ScanRule, val alert: ScanAlert, val lines: List<String>, val restMegabytes: Int? = null)
+
+/**
+ * [AlertStatus] from what [coverage] found and the [held] sessions of the files, which serve [alert] unless its
+ * stocks have their own history ([ownHistory]). [loads] when the rest comes without being asked for.
+ */
+fun alertStatus(rule: ScanRule, alert: ScanAlert, coverage: AlertCoverage?, held: Int, ownHistory: Boolean, loads: Boolean, trouble: AlertTrouble?): AlertStatus {
+    val short = if (ownHistory || coverage?.let { it.judged == it.total } == true) null else PriceLoad.shortNote(held, rule.minBars)
+    val rest = PriceLoad.restMegabytes(held).takeIf { short != null && it > 0 }
+    val lines = listOfNotNull(
+        // The page counts a stock without a date as not checked; an alert counts it as out.
+        if (coverage != null && ScanAlerts.usesDates(rule)) UNDATED else coverage?.run { "$judged of $total stocks can be judged now, on the prices of ${ScanResults.date(MarketClock.closeMillis(session))}." }
+            ?: "No stock can be judged yet.",
+        short?.let { if (rest != null && loads) "$it The rest is loading by itself." else it },
+        trouble?.takeIf { it != AlertTrouble.SESSION || ScanAlerts.timing(rule, alert.list.alertList) == AlertTiming.LIVE }
+            ?.let { ScanAlerts.troubleNote(it, alert.list.label) },
+    )
+    return AlertStatus(rule, alert, lines, rest.takeIf { !loads })
+}
+
+/** This, unless it is of another scan, of its conditions before an edit, or of another list. */
+fun AlertStatus.of(settings: ScanSettings, selectedId: String): AlertStatus? = takeIf { rule.id == selectedId && (rule to alert) in settings.activeAlerts() }
+
+/** [first] for each of [what], then its [count], which [changes] never cut short: it is made again once done. */
+internal fun <K, T> counted(what: Flow<K>, first: (K) -> T, changes: (K) -> Flow<*>, count: suspend (K) -> T): Flow<T> =
+    what.flatMapLatest { of ->
+        changes(of).conflate().transform {
+            emit(count(of))
+            delay(RECOUNT_MS)
+        }.onStart { emit(first(of)) }
+    }
 
 /**
  * [restMegabytes] is the size of the year's prices still to load, where mobile data waits to be asked;
@@ -144,7 +196,10 @@ class ScansViewModel(
 
     private val followed = news.watchlist().map { it.toSet() }.distinctUntilChanged()
 
-    private val chosen = preferences.settings.map { it.universe }.distinctUntilChanged()
+    /** The list of a tapped alert, until another is chosen or the page is left; the saved choice stays. */
+    private val visiting = MutableStateFlow<ScanUniverse?>(null)
+
+    private val chosen = combine(preferences.settings, visiting) { s, visit -> visit ?: s.universe }.distinctUntilChanged()
 
     /** Goes up as daily files arrive. */
     private val filesVersion = files?.sessions?.version ?: MutableStateFlow(0)
@@ -161,16 +216,18 @@ class ScansViewModel(
      * when asked. A new stage is scanned as soon as it is in.
      */
     private val fileLoad = combine(chosen, restAsked) { u, rest -> u to rest }.flatMapLatest { (u, rest) ->
-        val state = files?.sessions?.whileWatched(offline) { PriceLoad.wanted(u != ScanUniverse.FOLLOWED, u == ScanUniverse.ALL, zerodha(), unmetered(), rest) }
-        (state ?: flowOf(LoadState())).map { FileLoad(u, rest, it) }
+        // The alerts' lists too, so that one just turned on has its first month at once.
+        val state = files?.sessions?.whileWatched(offline) { filesWanted(preferences.current(), zerodha(), unmetered(), u, rest) }
+        (state ?: flowOf(LoadState())).map { FileLoad(u, rest, it, pageFiles(u, zerodha(), unmetered(), rest)) }
     }
         // One load, whoever watches it.
         .shareIn(viewModelScope, SharingStarted.WhileSubscribed(), replay = 1)
 
-    private data class FileLoad(val universe: ScanUniverse, val restAsked: Boolean, val state: LoadState) {
+    /** [wanted] for the page's own list, without the alerts'. */
+    private data class FileLoad(val universe: ScanUniverse, val restAsked: Boolean, val state: LoadState, val wanted: Int) {
         /** What [ScanResults.loadedSessions] takes. */
-        val sessions: Int? get() = state.held.size.takeIf { state.wanted > 0 }
-        val running: Boolean get() = state.held.size < state.wanted && state.hold == null
+        val sessions: Int? get() = state.held.size.takeIf { wanted > 0 }
+        val running: Boolean get() = state.held.size < wanted && state.hold == null
     }
 
     /** Asks for the rest of the year on mobile data. */
@@ -216,7 +273,7 @@ class ScansViewModel(
 
     /** Never [universe], which may ask NSE for the index's members. */
     private suspend fun stocksOnPhone(): HeldStocks = pageBars.held ?: run {
-        val symbols = scanSymbols(preferences.current().universe, news.watchlistSymbols().keys, { preferences.members(it).first }, files)
+        val symbols = scanSymbols(visiting.value ?: preferences.current().universe, news.watchlistSymbols().keys, { preferences.members(it).first }, files)
         val stored = candles.dailySeries(symbols).first()
         HeldStocks(symbols, files?.read(symbols)?.over(symbols, stored, heldEvents(), clock()) ?: stored)
     }
@@ -304,11 +361,42 @@ class ScansViewModel(
         }.map { bars -> com.abhinavxt.newsforge.core.scan.SignalTracker.records(signals, bars) }
     }.flowOn(Dispatchers.Default)
 
+    /** Worked out again when the alert, the prices, the company pages or the files change. */
+    private val alertStatus = counted(
+        combine(combine(preferences.settings, selected) { s, id -> s.activeAlerts().firstOrNull { it.first.id == id } }, restAsked, ::Pair).distinctUntilChanged(),
+        first = { (found, _) -> found?.let { (rule, alert) -> AlertStatus(rule, alert, listOf(COUNTING)) } },
+        changes = { (found, _) ->
+            // Company pages come every few seconds: only a scan that reads them, or a date, is counted again for it.
+            val read = facts?.changes?.takeIf { found?.first?.onlyToday == true } ?: flowOf(0)
+            combine(filesVersion, candles.warming.map { it > 0 }.distinctUntilChanged(), read) { files, warming, facts -> Triple(files, warming, facts) }
+        },
+    ) { (found, rest) ->
+        val (rule, alert) = found ?: return@counted null
+        var trouble = preferences.trouble(alert)?.kind
+        val coverage = try {
+            val symbols = alertSymbols(alert.list, { news.watchlistSymbols().keys }, market::members, files)
+            alertCoverage(rule, symbols, candles.dailySeries(symbols, finalOnly = true).first(), files, heldEvents(), facts, clock())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: NotEnoughMemory) {
+            trouble = AlertTrouble.MEMORY
+            null
+        } catch (_: Exception) {
+            null
+        }
+        alertStatus(
+            rule, alert, coverage, files?.run()?.size ?: 0, ownHistory = alert.list == ScanUniverse.FOLLOWED,
+            loads = rest || unmetered(), trouble = trouble,
+        )
+    }.flowOn(Dispatchers.Default).onStart { emit(null) }
+
     val uiState: StateFlow<ScansUiState> = combine(
-        combine(preferences.settings, rules, selected, results, backtest) { s, r, id, res, bt ->
-            val record = bt?.takeIf { it.list == s.universe && it.rule == r.firstOrNull { rule -> rule.id == id } }
-            ScansUiState(settings = s, rules = r, selectedId = id, results = res.shown(s.universe, r), backtest = record?.backtest, backtestProblem = record?.problem)
-        }.combine(liveRecords) { base, live -> base.copy(liveRecords = live) },
+        combine(combine(preferences.settings, visiting, ::Pair), rules, selected, results, backtest) { (s, visit), r, id, res, bt ->
+            val list = visit ?: s.universe
+            val record = bt?.takeIf { it.list == list && it.rule == r.firstOrNull { rule -> rule.id == id } }
+            ScansUiState(settings = s, visiting = visit, rules = r, selectedId = id, results = res.shown(list, r), backtest = record?.backtest, backtestProblem = record?.problem)
+        }.combine(liveRecords) { base, live -> base.copy(liveRecords = live) }
+            .combine(alertStatus) { base, alert -> base.copy(alert = alert?.of(base.settings, base.selectedId)) },
         combine(quotes.movers(), newsMovers, headlines, followed) { m, n, h, f -> listOf(m, n, h, f) },
         combine(options, optionsSymbol, optionsLoading, optionsFailed) { o, sym, loading, failed ->
             listOf(o, sym, loading, failed)
@@ -358,8 +446,8 @@ class ScansViewModel(
     }
 
     private suspend fun priceStatus(load: FileLoad, rule: ScanRule?): PriceStatus? {
-        val (universe, asked, state) = load
-        val (wanted, days, hold) = state
+        val (universe, asked, state, wanted) = load
+        val (_, days, hold) = state
         if (universe == ScanUniverse.FOLLOWED) return null
         val lines = ArrayList<String>()
         if (wanted > 0) lines += PriceLoad.note(days.firstOrNull(), days.size, rule?.minBars ?: 0, java.time.LocalDate.now(MarketClock.ZONE))
@@ -368,7 +456,7 @@ class ScansViewModel(
             days.lastOrNull()?.let { lines += "Prices of the rest of the market are of the session of ${ScanResults.date(MarketClock.closeMillis(it))}." }
             if (files != null && !files.hasCompanyList()) lines += "The list of companies has not been read from NSE yet, so only followed stocks are scanned."
         }
-        lines += "Live alerts cover followed stocks only."
+        lines += "Today's live scan alerts cover followed stocks only."
         val rest = PriceLoad.restMegabytes(days.size).takeIf { days.size < PriceLoad.ALL && (wanted == PriceLoad.FIRST || asked && wanted > 0 && hold != null) }
         return PriceStatus(lines.joinToString(" "), rest, restAsked = asked, canTryNow = hold?.refused == false)
     }
@@ -398,7 +486,21 @@ class ScansViewModel(
         }
     }
 
-    fun setUniverse(universe: ScanUniverse) = preferences.setUniverse(universe)
+    fun setUniverse(universe: ScanUniverse) {
+        visiting.value = null
+        preferences.setUniverse(universe)
+    }
+
+    /** Shows [list] in place of the chosen one, or that one again when null. */
+    fun visit(list: ScanUniverse?) {
+        visiting.value = list
+    }
+
+    fun setAlert(ruleId: String, list: ScanUniverse) {
+        preferences.setAlert(ruleId, list)
+    }
+
+    fun removeAlert(ruleId: String) = preferences.removeAlert(ruleId)
 
     fun setMorningDigest(enabled: Boolean) = preferences.setMorningDigest(enabled)
 
@@ -498,3 +600,8 @@ class ScansViewModel(
     }
 }
 
+private const val COUNTING = "Counting how many stocks can be judged."
+private const val UNDATED = "A stock with no results date known counts as outside this scan, so it can ring once a date is announced."
+
+/** Between two counts of an alert's stocks while something keeps arriving. */
+private const val RECOUNT_MS = 2_000L

@@ -37,6 +37,8 @@ class FactsRepository(
     private val market: MarketDataRepository,
     private val delivery: DeliveryRepository? = null,
     private val meetings: Flow<Map<String, List<ResultsMeeting>>> = flowOf(emptyMap()),
+    /** When the calendar that [meetings] is from was last loaded without fail; null for never. */
+    private val calendarAt: suspend () -> Long? = { null },
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val lock = Mutex()
@@ -94,7 +96,7 @@ class FactsRepository(
     }
 
     /** As the other, asking no server: [sources] has the rest. */
-    suspend fun of(rules: List<ScanRule>, bars: Map<String, List<Candle>>, gaps: Map<String, EventGaps>, sources: Sources, live: Boolean = false): Map<String, Map<Formula.Fact, Double>> {
+    suspend fun of(rules: List<ScanRule>, bars: Map<String, List<Candle>>, gaps: Map<String, EventGaps>, sources: Sources, live: Boolean = false, pageMaxAge: Long = ResearchRepository.PAGE_MAX_AGE_MS): Map<String, Map<Formula.Fact, Double>> {
         val wanted = wanted(rules)
         val accounts = rules.any { it.needsAccounts }
         val asksDelivery = asks(rules, Formula.Series.DELIVERY)
@@ -123,7 +125,7 @@ class FactsRepository(
         val results = if (wanted.none { it in Formula.DATE_FACTS }) emptyMap() else meetings.first()
         val now = clock()
         return withContext(Dispatchers.IO) {
-            val pages = if (!accounts) emptyMap() else bars.keys.mapNotNull { s -> research.cachedFundamentals(s)?.let { s to it } }.toMap()
+            val pages = if (!accounts) emptyMap() else bars.keys.mapNotNull { s -> research.cachedFundamentals(s, pageMaxAge)?.let { s to it } }.toMap()
             val sectors = middlePe(pages.values) { it.broadIndustry }
             val industries = middlePe(pages.values) { it.industry }
             bars.keys.associateWith { s ->
@@ -144,6 +146,12 @@ class FactsRepository(
         }
     }
 
+    /**
+     * Whether the results calendar was loaded in the last day, so that a stock without a date in it has none
+     * announced. An empty one was cleared, or its load brought nothing.
+     */
+    suspend fun calendarLoaded(): Boolean = calendarAt()?.let { clock() - it < CALENDAR_MAX_AGE_MS } == true && meetings.first().isNotEmpty()
+
     /** Fetches the company pages the rules need, one at a time as Screener's pace allows. */
     suspend fun fill(rules: List<ScanRule>, symbols: Collection<String>, onEach: () -> Unit) {
         // Reported however it went: results drawn while it ran say the files are still loading.
@@ -162,6 +170,14 @@ class FactsRepository(
         } finally {
             filling.update { it - 1 }
         }
+    }
+
+    /** Fetches the company pages of [symbols] that are over a day old, the oldest first, for as long as the caller lets it. */
+    suspend fun refreshPages(symbols: Collection<String>) {
+        val due = withContext(Dispatchers.IO) {
+            symbols.map { it to research.pageAt(it) }.filter { (_, at) -> clock() - at > ResearchRepository.PAGE_MAX_AGE_MS }.sortedBy { it.second }
+        }
+        for ((symbol) in due) research.fundamentals(symbol)
     }
 
     private fun asks(rules: List<ScanRule>, series: Formula.Series) = rules.any { it.formula?.uses(series) == true }
@@ -227,6 +243,7 @@ class FactsRepository(
     private companion object {
         val NO_FILES = DeliveryFiles(emptyMap(), emptySet(), loading = false)
         const val MAX_AGE_MS = 6L * 60 * 60 * 1000
+        const val CALENDAR_MAX_AGE_MS = 24L * 60 * 60 * 1000
         const val MIN_PEERS = 3
         const val DAY_CHECK_MS = 60_000L
         const val LIVE_MS = 10L * 60 * 1000

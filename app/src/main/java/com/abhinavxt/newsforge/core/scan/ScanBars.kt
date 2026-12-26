@@ -111,7 +111,7 @@ object ScanBars {
      * Each stock's bars made when asked for and not held: the whole market over a year is some 600,000
      * bars. Go through the entries one at a time; a copy of this map would hold them all.
      */
-    private fun made(symbols: Set<String>, make: (String) -> List<Candle>): Map<String, List<Candle>> = object : AbstractMap<String, List<Candle>>() {
+    internal fun made(symbols: Set<String>, make: (String) -> List<Candle>): Map<String, List<Candle>> = object : AbstractMap<String, List<Candle>>() {
         override val keys: Set<String> get() = symbols
         override val size: Int get() = symbols.size
         override fun containsKey(key: String) = key in symbols

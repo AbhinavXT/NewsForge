@@ -77,7 +77,7 @@ class SyncWorker(
             periodic, runAttemptCount,
             { preferences.lastSyncSucceededAt }, { preferences.lastSyncSucceededAt = it },
             skipped = Result.success(),
-        ) { succeeded -> sync(container, succeeded) }
+        ) { succeeded -> sync(container, started, succeeded) }
         // After the turn, with the success recorded: being stopped in it costs neither the sync nor the one waiting.
         if (result == Result.success()) {
             val left = TickBudget.oldFilesMillis(android.os.SystemClock.elapsedRealtime() - started)
@@ -86,7 +86,7 @@ class SyncWorker(
         return result
     }
 
-    private suspend fun sync(container: com.abhinavxt.newsforge.di.AppContainer, succeeded: () -> Unit): Result =
+    private suspend fun sync(container: com.abhinavxt.newsforge.di.AppContainer, started: Long, succeeded: () -> Unit): Result =
         try {
             // Before the refresh: a company listed this week should be taggable in the
             // articles this very sync is about to store, not in tomorrow's.
@@ -106,6 +106,9 @@ class SyncWorker(
             tolerate(TAG, "index bars") { addIndexSession(container) }
             // The newest days before the digests read them; the rest of the year after the sync.
             withTimeoutOrNull(TickBudget.NEW_FILES_MS) { tolerate(TAG, "daily files") { loadDailyFiles(container, PriceLoad.FIRST); loadDigestFiles(container) } }
+            // Again now that the files are in, and before the summary, which leaves out what these ring.
+            tolerate(TAG, "scan alert pages") { loadScanAlertPages(container) }
+            tolerate(TAG, "scan alerts") { checkScanAlertsInTurn(container, android.os.SystemClock.elapsedRealtime() - started) }
             tolerate(TAG, "scan digests") { postScanDigests(container) }
             tolerate(TAG, "evening wrap") { postEveningWrap(container) }
             tolerate(TAG, "thesis checks") { checkTheses(container) }

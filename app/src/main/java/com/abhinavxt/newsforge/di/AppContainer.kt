@@ -102,7 +102,10 @@ class AppContainer(context: Context) {
         )
     }
 
-    val scanPreferences: ScanPreferences by lazy { ScanPreferences(appContext) }
+    val scanAlertStore: com.abhinavxt.newsforge.data.ScanAlertStore by lazy {
+        com.abhinavxt.newsforge.data.ScanAlertStore(java.io.File(appContext.noBackupFilesDir, "scan_alerts"))
+    }
+    val scanPreferences: ScanPreferences by lazy { ScanPreferences(appContext, scanAlertStore) }
 
     val tradingPreferences: com.abhinavxt.newsforge.data.TradingPreferences by lazy {
         com.abhinavxt.newsforge.data.TradingPreferences(appContext)
@@ -158,7 +161,7 @@ class AppContainer(context: Context) {
 
     /** Accounts, fair value and strength against the Nifty, for typed scans. */
     val factsRepository: com.abhinavxt.newsforge.data.FactsRepository by lazy {
-        com.abhinavxt.newsforge.data.FactsRepository(researchRepository, marketDataRepository, deliveryRepository, meetings = repository.resultsMeetings())
+        com.abhinavxt.newsforge.data.FactsRepository(researchRepository, marketDataRepository, deliveryRepository, meetings = repository.resultsMeetings(), calendarAt = repository::resultsMeetingsAt)
     }
 
     /** The chart's indicators and favourites, shared by every stock's chart. */
@@ -353,6 +356,12 @@ class AppContainer(context: Context) {
                         candleRepository.averageDailyVolume(symbol),
                         System.currentTimeMillis(),
                     )
+                }
+            },
+            keepRows = {
+                scanPreferences.current().activeAlerts().any { (rule, alert) ->
+                    alert.list.index != null &&
+                        com.abhinavxt.newsforge.core.scan.ScanAlerts.timing(rule, alert.list.alertList) == com.abhinavxt.newsforge.core.scan.AlertTiming.LIVE
                 }
             },
         )

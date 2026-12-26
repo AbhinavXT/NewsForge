@@ -246,13 +246,25 @@ class ScanEditTest {
         assertFalse(followed, "paper" in followed || "Change this" in followed || "Nifty" in followed)
         val none = scanAlertNote(saved("rsi(14) < 30"), AlertUse(false, false, false, false, true, null))
         assertTrue(none, none.startsWith("No summary, live alert or paper trade uses this scan"))
+        // With the reader's own entry alert on, the note must not say that nothing rings, nor say "off" twice.
+        val entry = scanAlertNote(saved("rsi(14) < 30"), AlertUse(false, false, false, false, false, null, entry = true))
+        assertTrue(entry, entry.startsWith("No summary or paper trade uses this scan") && "Alerts are off" !in entry)
+    }
+
+    @Test
+    fun withItsOwnAlertOnOnlyThatAlertsLineStandsAtTheSwitch() {
+        val scans = listOf(saved("rsi(14) < 30"), saved("resultsin <= 7"), saved("roe > 20").copy(custom = false))
+        for (rule in scans) {
+            assertNotNull(rule.name, noteAtSwitch(rule, use))
+            assertNull(rule.name, noteAtSwitch(rule, use.copy(entry = true)))
+        }
     }
 
     @Test
     fun withAllNseStocksTheSummariesCoverThemAndLiveAlertsDoNot() {
         val note = scanAlertNote(saved("rsi(14) < 30"), use.copy(index = null, wholeMarket = true))
         assertTrue(note, "08:30 and 17:00 summaries cover all NSE stocks." in note)
-        assertTrue(note, "Live alerts, for followed stocks only," in note)
+        assertTrue(note, "Live scan alerts, for followed stocks only," in note)
         assertTrue(note, "paper traded where the stock's own price history is on this phone" in note)
     }
 
