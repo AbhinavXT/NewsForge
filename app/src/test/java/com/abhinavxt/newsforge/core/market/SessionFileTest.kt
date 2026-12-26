@@ -63,4 +63,12 @@ class SessionFileTest {
         val bad = lines[0] + "\nBAD, EQ, 02-Jan-2026, -\n" + lines.drop(1).joinToString("\n")
         assertEquals(file(before).rows, SessionFile.parse(bad, before)!!.rows)
     }
+
+    @Test fun `a file follows another when nearly all its previous closes are the other's closes`() {
+        fun file(stocks: Int, moved: Int = 0) = SessionFile(ex, (0 until stocks).map { SessionRow("S$it", "EQ", 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, if (it < moved) 60.0 else 50.0 + it) })
+        fun older(stocks: Int) = SessionFile(before, (0 until stocks).map { SessionRow("S$it", "EQ", 1.0, 1.0, 1.0, 50.0 + it, 1.0, 1.0, 1.0, 1.0) })
+        assertEquals(true, file(200, moved = 15).follows(older(210)))
+        assertEquals(false, file(200, moved = 60).follows(older(200)))
+        assertNull("too few to say", file(200).follows(older(99)))
+    }
 }

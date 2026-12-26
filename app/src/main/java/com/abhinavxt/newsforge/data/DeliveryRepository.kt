@@ -122,7 +122,7 @@ class DeliveryRepository(
             val wanted = wanted().toSet()
             val due = weekdays.filter { d ->
                 val wait = waits[d]
-                d !in days && d !in asked && (d in wanted || closed[d]?.isOver(now) == true) &&
+                d !in days && d !in asked && (d in wanted || closed[d]?.let { it.isOver(now) || files.has(d) } == true) &&
                     (wait == null || wait.isOver(now) || soon && now - wait.at >= FIRST_WAIT_MS)
             }
             if (due.isEmpty()) break

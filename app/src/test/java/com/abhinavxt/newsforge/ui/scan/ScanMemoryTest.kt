@@ -92,12 +92,16 @@ object ScanMemory {
         val days = generateSequence(today) { it.minusDays(1) }.filter(MarketClock::isTradingDay).take(PriceLoad.ALL).toList().reversed()
         fun rows(day: LocalDate): List<SessionRow> {
             val random = Random(day.toEpochDay())
-            return names.map { SessionRow(it, "EQ", 100 + random.nextDouble(), 110 + random.nextDouble(), 90 + random.nextDouble(), 95 + 10 * random.nextDouble(), 1e6 + random.nextInt(1_000_000), 5e5, 40.0, 100.0) }
+            fun closes(of: LocalDate) = Random(-of.toEpochDay()).let { r -> List(STOCKS) { 95 + 10 * r.nextDouble() } }
+            val before = closes(generateSequence(day.minusDays(1)) { it.minusDays(1) }.first(MarketClock::isTradingDay))
+            return names.zip(closes(day)).mapIndexed { i, (name, close) ->
+                SessionRow(name, "EQ", 100 + random.nextDouble(), 110 + random.nextDouble(), 90 + random.nextDouble(), close, 1e6 + random.nextInt(1_000_000), 5e5, 40.0, before[i])
+            }
         }
         fun csv(day: LocalDate) = buildString {
             append("SYMBOL, SERIES, DATE1, PREV_CLOSE, OPEN_PRICE, HIGH_PRICE, LOW_PRICE, CLOSE_PRICE, TTL_TRD_QNTY, DELIV_QTY, DELIV_PER\n")
             val date = DateTimeFormatter.ofPattern("dd-MMM-yyyy", Locale.ENGLISH).format(day)
-            for (r in rows(day)) append("${r.symbol}, EQ, $date, 100, ${r.open}, ${r.high}, ${r.low}, ${r.close}, ${r.volume}, 500000, 40\n")
+            for (r in rows(day)) append("${r.symbol}, EQ, $date, ${r.previousClose}, ${r.open}, ${r.high}, ${r.low}, ${r.close}, ${r.volume}, 500000, 40\n")
         }
         val sessions = SessionFileRepository(File(root, "sessions"), File(root, "old"), { DayFile.Csv(csv(it)) }, { now }, {})
         for (day in days.drop(40)) sessions.write(SessionFile(day, rows(day)))

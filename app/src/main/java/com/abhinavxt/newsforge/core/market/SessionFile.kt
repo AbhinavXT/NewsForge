@@ -3,6 +3,7 @@ package com.abhinavxt.newsforge.core.market
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import java.time.LocalDate
+import kotlin.math.abs
 
 /** One stock's session as traded; a figure the file does not give is NaN. */
 data class SessionRow(
@@ -39,7 +40,22 @@ class SessionFile(val day: LocalDate, val rows: List<SessionRow>) {
         }
     }
 
+    /**
+     * Whether this is the session right after [before]: the previous closes given here are then the closes
+     * there. NSE's files agree on every stock over one session and on under 1 in 100 over more.
+     * Null when too few stocks are in both to say.
+     */
+    fun follows(before: SessionFile): Boolean? {
+        val closes = before.rows.associate { it.symbol to it.close }
+        val both = rows.mapNotNull { r -> closes[r.symbol]?.let { abs(it - r.previousClose) < HALF_A_PAISA } }
+        return if (both.size < ENOUGH) null else both.count { it } >= both.size * NEARLY_ALL
+    }
+
     companion object {
+        private const val HALF_A_PAISA = 0.005
+        private const val ENOUGH = 100
+        private const val NEARLY_ALL = 0.9
+
         /** When a session's bar opens, as in NSE's history. */
         fun openTime(day: LocalDate): Long = day.atStartOfDay(MarketClock.ZONE).toInstant().toEpochMilli()
 

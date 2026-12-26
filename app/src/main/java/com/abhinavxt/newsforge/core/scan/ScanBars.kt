@@ -12,8 +12,8 @@ import kotlin.math.abs
 import kotlin.math.ln
 
 /**
- * The daily bars the scans read: each stock's from the history held for it or from NSE's daily
- * files, never a mix of the two. Neither is written over the other.
+ * The daily bars the scans read: each stock's from the history held for it, from NSE's daily files,
+ * or one carried on with the other where their closes agree. Neither is written over the other.
  */
 object ScanBars {
 
@@ -59,8 +59,9 @@ object ScanBars {
     }
 
     /**
-     * One stock's bars for a scan. The stored bar of the session right after the files' last is put on
-     * the end of the files, so that stocks read from either end on the same day wherever they can.
+     * One stock's bars for a scan, ending on the files' last session or later. The stored bar of the
+     * session right after it is put on the end of the files. A longer stored history that ends earlier
+     * is carried on with the files' later bars; where the two do not fit together the files are read alone.
      */
     fun of(symbol: String, stored: List<Candle>, files: List<Candle>, events: EventLookup?, now: Long): List<Candle> {
         if (files.isEmpty()) return stored
@@ -69,10 +70,26 @@ object ScanBars {
         val next = stored.lastOrNull()?.takeIf { bar ->
             day(bar) in last.plusDays(1)..today &&
                 // Only onto the session before it: a hole would read as one day's move.
-                generateSequence(last.plusDays(1)) { it.plusDays(1) }.takeWhile { it < day(bar) }.none(MarketClock::isTradingDay)
+                generateSequence(last.plusDays(1)) { it.plusDays(1) }.takeWhile { it < day(bar) }.none(MarketClock::isTradingDay) &&
+                // Restated for a later event, it is on another scale than the files.
+                (events == null || day(bar) == today || events(symbol, day(bar).plusDays(1), today)?.isEmpty() == true)
         }
         val longer = if (next == null) files else files + next
-        return if (fromFiles(stored, longer)) adjusted(symbol, longer, events) else stored
+        return when {
+            fromFiles(stored, longer) -> adjusted(symbol, longer, events)
+            day(stored.last()) >= day(longer.last()) -> stored
+            else -> carriedOn(symbol, stored, files, events) ?: adjusted(symbol, files, events)
+        }
+    }
+
+    /** [stored] with the sessions of [files] after it; null unless both have its last day, at the same close. */
+    private fun carriedOn(symbol: String, stored: List<Candle>, files: List<Candle>, events: EventLookup?): List<Candle>? {
+        val end = day(stored.last())
+        val at = files.indexOfFirst { day(it) == end }
+        if (at < 0 || abs(stored.last().close / files[at].close - 1) > SAME_CLOSE) return null
+        // Stored is restated up to its end already.
+        val later: EventLookup? = events?.let { { s, from, to -> it(s, maxOf(from, end.plusDays(1)), to) } }
+        return adjusted(symbol, stored.dropLast(1) + files.drop(at), later)
     }
 
     /** [of] for each of [symbols] that has bars. */
@@ -111,4 +128,7 @@ object ScanBars {
     private val SIZED = setOf(PriceAction.BONUS, PriceAction.SPLIT, PriceAction.CONSOLIDATION)
 
     private const val MOVED_DAYS = 60L
+
+    /** The last trade, which some stored bars close at, is seldom further from the official close. */
+    private const val SAME_CLOSE = 0.01
 }
