@@ -199,6 +199,7 @@ data class CalendarEventEntity(
     val title: String,
     val dateMillis: Long,
     val sourceFeedId: String,
+    /** When the notice was first stored; [CalendarDao.store] keeps it. */
     val seenAt: Long,
 )
 

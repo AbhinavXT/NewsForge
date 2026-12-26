@@ -191,3 +191,7 @@ within(4, close > 12.5)	within(4, close > 12.5)
 within(5, change < -5)	within(5, change < -5)
 within(5, rsi(14) < 30) and close > ago(close, 1)	within(5, rsi(14) < 30) and close > ago(close, 1)
 within(5, rsi(14) crosses above 30) and close > 1.1 * ago(close, 20)	within(5, rsi(14) crosses above 30) and close > 1.1 * ago(close, 20)
+resultsin <= 7 sort by resultsin asc	resultsin <= 7 sort by resultsin asc
+change(quarterly(fii),4) > 1	change(quarterly(fii), 4) > 1
+Sector( Banks ) and pb<1.5 and roe>12	sector(banks) and pb < 1.5 and roe > 12
+not industry(private  sector bank) or sector(power;banks)	not industry(private sector bank) or sector(power; banks)

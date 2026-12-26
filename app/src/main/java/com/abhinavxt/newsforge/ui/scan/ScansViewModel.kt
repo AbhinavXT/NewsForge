@@ -13,6 +13,7 @@ import com.abhinavxt.newsforge.core.scan.MarketMovers
 import com.abhinavxt.newsforge.core.scan.NewsMover
 import com.abhinavxt.newsforge.core.scan.NewsMovers
 import com.abhinavxt.newsforge.core.scan.Formula
+import com.abhinavxt.newsforge.core.scan.GroupNames
 import com.abhinavxt.newsforge.core.scan.EventGaps
 import com.abhinavxt.newsforge.core.scan.Loading
 import com.abhinavxt.newsforge.core.scan.Scan
@@ -56,6 +57,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flatMapLatest
@@ -207,6 +209,11 @@ class ScansViewModel(
     /** Counts [rule] over what the phone holds; null when nothing is being edited. */
     fun preview(rule: ScanRule?) = preview.ask(rule)
 
+    /** The sectors and industries of the stocks scanned whose company pages are on the phone. */
+    suspend fun heldGroups(): GroupNames = facts?.groups(
+        scanSymbols(preferences.current().universe, news.watchlistSymbols().keys, { preferences.members(it).first }, files),
+    ) ?: GroupNames()
+
     /** Never [universe], which may ask NSE for the index's members. */
     private suspend fun stocksOnPhone(): HeldStocks = pageBars.held ?: run {
         val symbols = scanSymbols(preferences.current().universe, news.watchlistSymbols().keys, { preferences.members(it).first }, files)
@@ -330,6 +337,13 @@ class ScansViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ScansUiState())
 
     init {
+        // Days to and since results move at India's midnight, with nothing new arriving.
+        viewModelScope.launch {
+            ticks(CLOCK_TICK_MS, clock).map { java.time.Instant.ofEpochMilli(it).atZone(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE).toLocalDate() }
+                .distinctUntilChanged().drop(1).collect { pages.value++ }
+        }
+        // Meetings and the other figures the facts are read from, as the preview follows them.
+        viewModelScope.launch { facts?.changes?.drop(1)?.collect { pages.value++ } }
         // Ask for history for names that have none yet, so a newly chosen index starts
         // filling in while the screen is open rather than only on the next sync.
         viewModelScope.launch {

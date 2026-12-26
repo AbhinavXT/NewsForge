@@ -37,11 +37,14 @@ data class ScanRule(
     /** Reads nothing but the accounts, so a company can be judged before its price history arrives. */
     val accountsOnly: Boolean
         get() = needsAccounts && steps.isEmpty() && formula!!.operands.all {
-            it is Formula.Operand.Const || it is Formula.Operand.Line || it is Formula.Operand.Known && fromAccounts(it.fact) ||
+            it is Formula.Operand.Const || it is Formula.Operand.Line || it is Formula.Operand.Known && offTheBars(it.fact) ||
                 it is Formula.Operand.Of && it.series == Formula.Series.CAGR
         }
 
-    private fun fromAccounts(fact: Formula.Fact) = fact != Formula.Fact.STRENGTH && fact != Formula.Fact.LEAD
+    /** Known without price history: all but the comparisons with the Nifty. */
+    private fun offTheBars(fact: Formula.Fact) = fact != Formula.Fact.STRENGTH && fact != Formula.Fact.LEAD
+
+    private fun fromAccounts(fact: Formula.Fact) = offTheBars(fact) && fact !in Formula.DATE_FACTS
 
     /** Asks about the company as it is today, so past days cannot be judged by it. */
     val onlyToday: Boolean get() = formula?.facts.orEmpty().isNotEmpty() || noStreak
@@ -50,9 +53,9 @@ data class ScanRule(
     val noStreak: Boolean get() = formula?.todayOnly == true
 
     /** Every condition reads only figures that are the same on every bar, so it never newly holds during a session. */
-    val neverRings: Boolean get() = steps.isEmpty() && formula?.conditions.orEmpty().isNotEmpty() &&
+    val neverRings: Boolean get() = steps.isEmpty() && (formula?.conditions.orEmpty().isNotEmpty() || formula?.members.orEmpty().isNotEmpty()) &&
         formula!!.conditionOperands.all {
-            it is Formula.Operand.Const || it is Formula.Operand.Line || it is Formula.Operand.Known && fromAccounts(it.fact) ||
+            it is Formula.Operand.Const || it is Formula.Operand.Line || it is Formula.Operand.Known && offTheBars(it.fact) ||
                 it is Formula.Operand.Of && it.series in Formula.TODAY_ONLY
         }
 

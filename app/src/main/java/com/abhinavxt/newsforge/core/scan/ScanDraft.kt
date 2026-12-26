@@ -41,7 +41,10 @@ class ScanDraft private constructor(
         val text: String get() = written(node)
     }
 
-    /** One level of brackets; [rows] are [Test]s and [Locked]s. */
+    /** `sector()` or `industry()`, or with [not], not in it. */
+    data class Member(override val id: Long, val member: Formula.Node.Member, val not: Boolean) : Row
+
+    /** One level of brackets; [rows] are [Test]s, [Member]s and [Locked]s. */
     data class Group(override val id: Long, val any: Boolean, val rows: List<Row>) : Row
 
     /** One side of a condition. */
@@ -90,6 +93,18 @@ class ScanDraft private constructor(
     /** A new group, holding [first]: an empty one would not be there. */
     fun addGroup(any: Boolean, first: Formula.Condition): Edit =
         check(first) { done(rows.orEmpty() + Group(nextId, any, listOf(Test(nextId + 1, it))), nextId = nextId + 2) }
+
+    /** A sector or industry condition: in place of the row [row], or added as [add] or [addGroup] would. */
+    fun put(member: Formula.Node.Member, not: Boolean, row: Long? = null, group: Long? = null, newGroup: Boolean = false, any: Boolean = false): Edit {
+        if (rows == null) return Edit.Refused(TEXT_ONLY)
+        if ((Formula.parse(written(member)) as? Formula.Parsed.Ok)?.query?.root != member) return Edit.Refused("This name cannot be written in a formula")
+        if (row != null) return change(row) { if (it is Group) null else Member(row, member, not) }
+        val new = Member(nextId, member, not)
+        if (newGroup) return done(rows + Group(nextId + 1, any, listOf(new)), nextId = nextId + 2)
+        if (group == null) return done(rows + new, nextId = nextId + 1)
+        if (rows.none { it is Group && it.id == group }) return Edit.Refused(GONE)
+        return done(rows.map { if (it is Group && it.id == group) it.copy(rows = it.rows + new) else it }, nextId = nextId + 1)
+    }
 
     fun replace(id: Long, condition: Formula.Condition): Edit = check(condition) { node ->
         change(id) { if (it is Group) null else Test(id, node) }
@@ -161,9 +176,14 @@ class ScanDraft private constructor(
     }
 
     /** One plain sentence for a screen reader; [name] gives a value's name. */
-    fun sentence(row: Row, name: (Formula.Operand) -> String): String = when (row) {
+    fun sentence(row: Row, name: (Formula.Operand) -> String): String = sentence(row, { _, typed -> typed }, name)
+
+    /** As the other, with a sector's or industry's name written by [cased]. */
+    fun sentence(row: Row, cased: (Boolean, String) -> String, name: (Formula.Operand) -> String): String = when (row) {
+        is Member -> "${row.member.word.replaceFirstChar(Char::uppercase)} is ${if (row.not) "not " else ""}" +
+            row.member.names.joinToString(" or ") { cased(row.member.industry, it) }
         is Locked -> "Advanced condition, edit as text: ${row.text}"
-        is Group -> "${if (row.any) "Any" else "All"} of: ${row.rows.joinToString("; ") { sentence(it, name) }}"
+        is Group -> "${if (row.any) "Any" else "All"} of: ${row.rows.joinToString("; ") { sentence(it, cased, name) }}"
         is Test -> {
             val unit = ScanValues.choice(row.left.operand)?.variant?.unit
             fun say(side: Side): String {
@@ -190,6 +210,7 @@ class ScanDraft private constructor(
         fun line(row: Row): List<String> = when (row) {
             is Test -> listOf("R ${row.id} ${Formula.format(row.written)}")
             is Locked -> listOf("R ${row.id} ${row.text}")
+            is Member -> listOf("R ${row.id} ${written(node(row))}")
             is Group -> listOf("G ${row.id} ${row.any}") + row.rows.flatMap(::line).map { "M" + it.drop(1) }
         }
         val head = "S $nextId $any $ascending ${top ?: 0} ${sort?.let(Formula::format).orEmpty()}"
@@ -330,8 +351,12 @@ class ScanDraft private constructor(
             else -> listOf(node)
         }
 
-        private fun row(id: Long, node: Formula.Node): Row =
-            if (node is Formula.Node.Test) Test(id, node.condition) else Locked(id, node)
+        private fun row(id: Long, node: Formula.Node): Row = when {
+            node is Formula.Node.Test -> Test(id, node.condition)
+            node is Formula.Node.Member -> Member(id, node, false)
+            node is Formula.Node.Not && node.part is Formula.Node.Member -> Member(id, node.part, true)
+            else -> Locked(id, node)
+        }
 
         private fun joined(parts: List<Formula.Node>, any: Boolean): Formula.Node =
             parts.singleOrNull() ?: if (any) Formula.Node.Either(parts) else Formula.Node.All(parts)
@@ -339,6 +364,7 @@ class ScanDraft private constructor(
         private fun node(row: Row): Formula.Node = when (row) {
             is Test -> Formula.Node.Test(row.written)
             is Locked -> row.node
+            is Member -> if (row.not) Formula.Node.Not(row.member) else row.member
             is Group -> joined(row.rows.map(::node), row.any)
         }
 

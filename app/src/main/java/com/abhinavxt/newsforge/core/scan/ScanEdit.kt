@@ -108,7 +108,7 @@ data class ScanEdit(
 /** The reader's settings that decide whether a saved scan is heard of. [index] is the chosen one, if any; [wholeMarket] when every NSE stock is. */
 data class AlertUse(val morning: Boolean, val close: Boolean, val live: Boolean, val paper: Boolean, val alerts: Boolean, val index: String?, val wholeMarket: Boolean = false)
 
-const val NO_LIVE_ALERTS = "No alerts during the session: company and delivery figures do not change in the day."
+const val NO_LIVE_ALERTS = "No alerts during the session: company figures, delivery figures and results dates do not change in the day."
 
 /** When a saved scan is heard of, and for which stocks: said in the builder and on the Scans page. */
 fun scanAlertNote(rule: ScanRule, use: AlertUse, where: Boolean = true): String {
@@ -206,6 +206,29 @@ data class SideEdit(val value: String = "", val count: String = "", val period: 
                 Formula.format(Formula.Operand.Const(ScanDraft.Side(operand).factor)),
             )
         }
+    }
+}
+
+/** A sector or industry condition while it is being edited; [row], [group] and [newGroup] as in [ConditionEdit]. */
+data class MemberEdit(
+    val industry: Boolean,
+    val row: Long? = null,
+    val group: Long? = null,
+    val newGroup: Boolean = false,
+    /** As [Formula.groupName] writes them. */
+    val names: List<String> = emptyList(),
+    val not: Boolean = false,
+) {
+    fun toggle(name: String): MemberEdit = Formula.groupName(name).let { copy(names = if (it in names) names - it else names + it) }
+
+    fun apply(draft: ScanDraft): ScanDraft.Edit = draft.put(Formula.Node.Member(industry, names), not, row, group, newGroup, !draft.any)
+
+    fun save(): List<String> = listOf(industry.toString(), row?.toString().orEmpty(), group?.toString().orEmpty(), newGroup.toString(), not.toString()) + names
+
+    companion object {
+        fun of(row: ScanDraft.Member) = MemberEdit(row.member.industry, row.id, names = row.member.names, not = row.not)
+
+        fun restore(s: List<String>) = MemberEdit(s[0].toBoolean(), s[1].toLongOrNull(), s[2].toLongOrNull(), s[3].toBoolean(), s.drop(5), s[4].toBoolean())
     }
 }
 

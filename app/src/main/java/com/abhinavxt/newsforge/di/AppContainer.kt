@@ -158,7 +158,7 @@ class AppContainer(context: Context) {
 
     /** Accounts, fair value and strength against the Nifty, for typed scans. */
     val factsRepository: com.abhinavxt.newsforge.data.FactsRepository by lazy {
-        com.abhinavxt.newsforge.data.FactsRepository(researchRepository, marketDataRepository, deliveryRepository)
+        com.abhinavxt.newsforge.data.FactsRepository(researchRepository, marketDataRepository, deliveryRepository, meetings = repository.resultsMeetings())
     }
 
     /** The chart's indicators and favourites, shared by every stock's chart. */
