@@ -64,6 +64,9 @@ import com.abhinavxt.newsforge.core.ta.ChartStudies
 import com.abhinavxt.newsforge.core.ta.ChartType
 import com.abhinavxt.newsforge.core.ta.DrawingShape
 import com.abhinavxt.newsforge.core.ta.Placement
+import com.abhinavxt.newsforge.core.ta.PriceNote
+import com.abhinavxt.newsforge.core.ta.PriceNotes
+import com.abhinavxt.newsforge.core.ta.Timeframe
 import com.abhinavxt.newsforge.core.ta.SeriesStyle
 import com.abhinavxt.newsforge.core.ta.StudyContext
 import com.abhinavxt.newsforge.core.ta.StudyDef
@@ -79,7 +82,9 @@ import com.abhinavxt.newsforge.ui.theme.Hairline
 import com.abhinavxt.newsforge.ui.theme.NumStyle
 import com.abhinavxt.newsforge.ui.theme.QuoteDown
 import com.abhinavxt.newsforge.ui.theme.QuoteUp
+import com.abhinavxt.newsforge.data.PriceEvents
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -124,6 +129,16 @@ class FullChart(
     val onMove: (ChartDrawing) -> Unit = {},
     val onTap: (ChartPoint, ChartDrawing?) -> Unit,
 )
+
+/** [symbol]'s bonuses, splits and the like on [bars]; none while [listed] has not arrived or does not know. */
+@Composable
+internal fun priceNotes(listed: PriceEvents?, symbol: String, bars: List<Candle>, frame: Timeframe): List<PriceNote> = remember(listed, symbol, bars, frame) {
+    if (listed == null || bars.isEmpty()) emptyList() else {
+        // A week early, for an ex-date on a holiday just before the first bar's period.
+        val found = listed.between(symbol.trim().uppercase(), PriceNotes.dayOf(bars.first()).minusDays(7), PriceNotes.dayOf(bars.last()))
+        PriceNotes.place(bars, found.orEmpty(), frame)
+    }
+}
 
 /** A pane's vertical extent on the canvas, in pixels. */
 private data class Band(val top: Float, val bottom: Float) {
@@ -174,6 +189,8 @@ fun StudyChart(
     paneHeight: Dp = 112.dp,
     /** Buys, sells and turns to mark on their bars. */
     events: List<ChartEvent> = emptyList(),
+    /** Ex-dates that changed the price, marked on their bars and said in words over the price. */
+    notes: List<PriceNote> = emptyList(),
     /** Set on the full-screen chart; [modifier] must then bound the height. */
     full: FullChart? = null,
     onStudyClick: (StudyInstance) -> Unit = {},
@@ -300,6 +317,9 @@ fun StudyChart(
             }
         }
     }
+
+    val seen = notes.filter { it.index in first..last }
+    var notesH by remember { mutableFloatStateOf(0f) }
 
     val focus = cross?.let { indexAt(it.x) } ?: last.coerceAtLeast(0)
 
@@ -443,8 +463,10 @@ fun StudyChart(
                 val padV = ((hi - lo) * 0.08).takeIf { it > 0 } ?: (hi * 0.01)
                 // Room under the candles for the volume bars, as terminals leave it.
                 val footShare = if (foot != null) 0.2 else 0.0
-                val pTop = manual?.first ?: (hi + padV)
                 val pBottom = manual?.second ?: (lo - padV - (hi - lo + 2 * padV) * footShare / (1 - footShare))
+                // Room over the candles for the words about an ex-date and its mark.
+                val head = if (seen.isEmpty()) 0f else min(notesH + 16.dp.toPx(), priceBand.height * 0.4f)
+                val pTop = manual?.first ?: (pBottom + (hi + padV - pBottom) * priceBand.height / (priceBand.height - head))
                 scale[0] = pTop
                 scale[1] = pBottom
                 fun py(v: Double): Float = (priceBand.top + (pTop - v) / (pTop - pBottom) * priceBand.height).toFloat()
@@ -548,6 +570,15 @@ fun StudyChart(
                         drawPath(Path().apply { moveTo(x, tip); lineTo(x - side, tip + away * side * 1.6f); lineTo(x + side, tip + away * side * 1.6f); close() }, color)
                         val label = measurer.measure(e.label, axisStyle.copy(fontSize = 8.sp, color = color, fontWeight = FontWeight.Bold))
                         drawText(label, topLeft = Offset(x - label.size.width / 2f, tip + away * side * 1.6f - if (e.up) 0f else label.size.height.toFloat()))
+                    }
+                    for (note in seen) {
+                        val x = xAt(note.index.toFloat())
+                        val top = notesH + 2.dp.toPx()
+                        drawLine(text.copy(alpha = 0.45f), Offset(x, top), Offset(x, priceBand.bottom), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 6f)))
+                        val label = measurer.measure(note.mark, axisStyle.copy(fontSize = 9.sp, color = text, fontWeight = FontWeight.Bold))
+                        // Left of the line when the newest bars leave no room to its right.
+                        val left = if (x + 4f + label.size.width > plotW) x - 4f - label.size.width else x + 4f
+                        drawText(label, topLeft = Offset(left, top))
                     }
                     // Last price rule.
                     val lastBar = candles[lastIdx]
@@ -679,6 +710,13 @@ fun StudyChart(
                     val bx = (x - dl.size.width / 2f - 6f).coerceIn(0f, plotW - dl.size.width - 12f)
                     drawRect(text, Offset(bx, dateTop + 2f), Size(dl.size.width + 12f, dateH - 4f))
                     drawText(dl, topLeft = Offset(bx + 6f, dateTop + (dateH - dl.size.height) / 2f))
+                }
+            }
+
+            if (seen.isNotEmpty()) {
+                val today = LocalDate.now(ZONE)
+                Column(Modifier.onSizeChanged { notesH = it.height.toFloat() }.padding(start = 6.dp, end = 66.dp)) {
+                    seen.forEach { Text(it.text(today), style = MaterialTheme.typography.labelSmall, color = text) }
                 }
             }
 
