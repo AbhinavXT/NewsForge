@@ -401,6 +401,7 @@ class SymbolViewModel(
                 symbol, tradeFlags, events + com.abhinavxt.newsforge.core.calendar.MarketDates.upcoming(now), now,
             ) + com.abhinavxt.newsforge.core.market.BuyerWarnings.circuit(snapshot),
             deliveryToday = snapshot?.deliveryPercent,
+            tradeToTrade = snapshot?.series == com.abhinavxt.newsforge.core.quote.NseSeries.BE,
         )
     }
         .flowOn(Dispatchers.Default)

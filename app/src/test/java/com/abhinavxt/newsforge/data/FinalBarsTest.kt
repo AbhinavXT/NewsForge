@@ -56,7 +56,8 @@ class FinalBarsTest {
         override suspend fun upsertAll(candles: List<CandleEntity>) {
             rows.value = rows.value + candles.associateBy { Triple(it.symbol, it.interval, it.openTimeMillis) }
         }
-        override suspend fun openTimesWithVolume(symbol: String, interval: String, since: Long) = emptyList<Long>()
+        override suspend fun openTimesWithVolume(symbol: String, interval: String, since: Long) =
+            of(symbol, interval).filter { it.openTimeMillis >= since && it.volume > 0 }.map { it.openTimeMillis }
         override suspend fun newestOpenTime(symbol: String, interval: String) = of(symbol, interval).maxOfOrNull { it.openTimeMillis }
         override suspend fun count(symbol: String, interval: String) = of(symbol, interval).size
         override suspend fun pruneOlderThan(interval: String, cutoff: Long) = 0
@@ -100,7 +101,7 @@ class FinalBarsTest {
         fun repository(complete: Boolean, asked: MutableList<String>) = CandleRepository(
             Dao(), clock = { now },
             fallback = { _, _ -> null },
-            whole = { s, _ -> asked += s; FetchedHistory(listOf(bar(monday, 182.0)), complete) },
+            whole = { s, bars -> if (bars < CandleRepository.DEEP_BARS) FetchedHistory(emptyList(), true) else FetchedHistory(listOf(bar(monday, 182.0)), complete).also { asked += s } },
         )
         for ((complete, again) in listOf(false to 2, true to 1)) {
             now = at(tuesday, 9, 0)

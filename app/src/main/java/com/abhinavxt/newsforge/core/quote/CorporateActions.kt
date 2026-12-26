@@ -8,19 +8,34 @@ package com.abhinavxt.newsforge.core.quote
  * bands cap a session's move at 20 %, so an overnight gap of [MIN_GAP] or more (the last
  * close over the next open) can only be a corporate action. Everything before it is
  * divided by the gap, and its volume multiplied, the way an adjusted series reads.
+ * Across sessions that are missing a fall can be trading, so none is read as an action there.
  */
 object CorporateActions {
 
     /** Last close over next open at which a gap is taken as an action, not a move. */
     const val MIN_GAP = 1.45
 
-    fun adjust(bars: List<Candle>): List<Candle> {
+    /** Whether two bars are near enough for a gap between them to be overnight, by the calendar alone, which may not know a holiday. */
+    private fun near(older: Candle, newer: Candle): Boolean {
+        fun day(c: Candle) = java.time.Instant.ofEpochMilli(c.openTimeMillis).atZone(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE).toLocalDate()
+        return NseSeries.sessionsBetween(day(older), day(newer)) <= NseSeries.HOLE
+    }
+
+    /** [adjust] by each row's own previous close, which tells a session left out from a holiday or a day without trades. */
+    fun adjustDays(days: List<NseHistory.Day>): List<Candle> {
+        val holes = days.zipWithNext().filter { (a, b) -> NseSeries.hole(a, b) }.mapTo(HashSet()) { it.second.bar.openTimeMillis }
+        return adjust(days.map { it.bar }) { older, newer ->
+            if (days.any { it.previousClose == null }) near(older, newer) else newer.openTimeMillis !in holes
+        }
+    }
+
+    fun adjust(bars: List<Candle>, follows: (older: Candle, newer: Candle) -> Boolean = ::near): List<Candle> {
         if (bars.size < 2) return bars
         val sorted = bars.sortedBy { it.openTimeMillis }
         val gaps = (1..sorted.lastIndex).mapNotNull { i ->
             val prev = sorted[i - 1].close
             val open = sorted[i].open.takeIf { it > 0 } ?: sorted[i].close
-            if (prev > 0 && open > 0 && prev / open >= MIN_GAP) sorted[i].openTimeMillis to prev / open else null
+            if (prev > 0 && open > 0 && prev / open >= MIN_GAP && follows(sorted[i - 1], sorted[i])) sorted[i].openTimeMillis to prev / open else null
         }
         return scaled(sorted, gaps)
     }
@@ -49,7 +64,7 @@ object CorporateActions {
             val open = sorted[i].open.takeIf { it > 0 } ?: sorted[i].close
             if (prev <= 0 || open <= 0) continue
             val ratio = prev / open
-            if (ratio < MIN_GAP) continue
+            if (ratio < MIN_GAP || !near(sorted[i - 1], sorted[i])) continue
             val snapped = COMMON.minByOrNull { kotlin.math.abs(it / ratio - 1) }?.takeIf { kotlin.math.abs(it / ratio - 1) <= 0.08 } ?: ratio
             out += sorted[i].openTimeMillis to snapped
         }

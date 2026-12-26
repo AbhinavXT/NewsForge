@@ -155,4 +155,12 @@ class BuyStrengthTest {
         val owners = requireNotNull(BuyStrengthScorer.score(strong().copy(insiderTrades = listOf(trade))).pillar(Pillar.OWNERSHIP))
         assertEquals(1.0, owners.factors.first { it.label == "Insider trades" }.points, 1e-9)
     }
+
+    @Test
+    fun deliveryCountsForNothingInTradeToTrade() {
+        val quote = snapshot(105.0, 100.0, 102.0)
+        fun scored(series: String) = BuyStrengthScorer.score(strong().copy(snapshot = quote.copy(series = series), deliveryPercent = 100.0)).factors.any { it.label == "Delivery" }
+        assertTrue(scored("EQ"))
+        assertTrue(!scored("BE"))
+    }
 }

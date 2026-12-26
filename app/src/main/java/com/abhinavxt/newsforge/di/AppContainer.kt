@@ -94,11 +94,7 @@ class AppContainer(context: Context) {
             dao = database.candleDao(),
             // The exchange's own history, when the broker has none to give.
             fallback = { symbol, bars -> marketDataRepository.history(symbol, bars) },
-            whole = { symbol, bars ->
-                var complete = true
-                val got = marketDataRepository.history(symbol, bars) { complete = false }
-                com.abhinavxt.newsforge.data.FetchedHistory(got.orEmpty(), complete)
-            },
+            whole = marketDataRepository::fetched,
             // And today's bars from the exchange's price line.
             intradayFallback = { symbol, minutes -> marketDataRepository.intraday(symbol, minutes) },
             broker = { symbol, interval, days -> kiteRepository.history(symbol, interval, days) },
@@ -117,7 +113,7 @@ class AppContainer(context: Context) {
 
     /** Index membership, exchange history and option chains, on the shared NSE session. */
     val marketDataRepository: MarketDataRepository by lazy {
-        MarketDataRepository(fetcher, scanPreferences).also {
+        MarketDataRepository(fetcher, scanPreferences, java.io.File(appContext.noBackupFilesDir, "series.txt")).also {
             // Trade flags read a day's file through the same queue as everyone else.
             it.dayDelivery = { day -> sessionFileRepository.ask(day)?.session?.delivery()?.mapValues { row -> row.value.percent } }
         }
