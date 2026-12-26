@@ -90,6 +90,28 @@ class SavedScanTest {
         assertEquals(listOf("custom:2"), TradingPreferences(FakePreferences(values)).tracked.value.map { it.ruleId })
     }
 
+    @Test fun `old records are forgotten even when the app dies after saving`() = kotlinx.coroutines.runBlocking {
+        val preferences = three()
+        preferences.replaceCustom(rule("2", "close > 5"))
+        preferences.renameCustom("custom:3", "Renamed")
+        // The app is killed here: the next start reads what was stored.
+        val forgotten = ArrayList<String>()
+        runCatching { preferences().finishForgetting { throw java.io.IOException() } }
+        preferences().finishForgetting { forgotten += it }
+        preferences().finishForgetting { forgotten += it }
+        assertEquals(listOf("custom:2"), forgotten)
+    }
+
+    @Test fun `a check still running stores nothing for conditions that were replaced`() {
+        val preferences = three()
+        val trading = TradingPreferences(FakePreferences())
+        val read = preferences.current().custom.associateBy { it.id }
+        preferences.replaceCustom(rule("2", "close > 5"))
+        trading.forgetTracked("custom:2")
+        trading.track(read.keys.map { TrackedSignal("X", it, "n", ScanSide.BULL, 1L, 10.0) }) { preferences.isCurrent(read.getValue(it.ruleId)) }
+        assertEquals(listOf("custom:1", "custom:3"), trading.tracked.value.map { it.ruleId }.sorted())
+    }
+
     @Test fun `notes on the session and on what was checked`() {
         val bars = List(5) { Candle(it * 86_400_000L, 10.0, 11.0, 9.0, 10.0, 1e6) }
         val up = rule("1", "close > 1")

@@ -84,7 +84,9 @@ class ScanPreviewTest {
 
     private fun rule(formula: String) = ScanRule("custom:draft", "Draft", emptyList(), custom = true, formula = (Formula.parse(formula) as Formula.Parsed.Ok).query)
 
-    private fun preview(held: suspend () -> HeldStocks = { stocks }) = ScanPreview(scope, facts, events::held, held, { now })
+    private val arrived = kotlinx.coroutines.flow.MutableStateFlow(0)
+
+    private fun preview(held: suspend () -> HeldStocks = { stocks }) = ScanPreview(scope, facts, events::held, held, { now }, changes = arrived)
 
     private suspend fun ScanPreview.counted(formula: String): PreviewCount {
         ask(null)
@@ -106,6 +108,17 @@ class ScanPreviewTest {
         }
         val delivery = preview.counted("delivery > 40")
         assertEquals(delivery.line, 1, (delivery as PreviewCount.Counted).matches)
+        assertEquals(emptyList<String>(), network.toList())
+    }
+
+    @Test fun `data that arrives is counted, not every piece of it`() = runBlocking {
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val preview = preview { calls.incrementAndGet(); stocks }
+        assertEquals(2, (preview.counted("close > 1") as PreviewCount.Counted).matches)
+        stocks = HeldStocks(stocks.symbols, stocks.bars + ("GONE" to bars(1.0)))
+        repeat(100) { arrived.value++; kotlinx.coroutines.delay(5) }
+        withTimeout(10_000) { preview.count.first { it is PreviewCount.Counted && it.matches == 3 } }
+        assertTrue("counted ${calls.get()} times", calls.get() <= 3)
         assertEquals(emptyList<String>(), network.toList())
     }
 

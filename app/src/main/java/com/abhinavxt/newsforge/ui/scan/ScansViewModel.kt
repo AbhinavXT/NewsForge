@@ -97,8 +97,8 @@ class ScansViewModel(
     private val clock: () -> Long = System::currentTimeMillis,
     heldEvents: suspend () -> com.abhinavxt.newsforge.data.PriceEvents? = { null },
     offline: kotlinx.coroutines.flow.Flow<Boolean> = kotlinx.coroutines.flow.flowOf(false),
-    /** Drops the live record of a scan whose conditions changed. */
-    private val forgetTracked: (String) -> Unit = {},
+    /** Drops the records of scans whose conditions changed, on a scope that outlives this page. */
+    private val finishEdits: () -> Unit = {},
 ) : ViewModel() {
 
     private val runner = ScanRunner(news, candles, market, preferences, facts, events, clock)
@@ -116,15 +116,19 @@ class ScansViewModel(
         .distinctUntilChanged()
 
     /** The bars the page last drew from, for the preview to count over. */
-    @Volatile private var heldStocks: HeldStocks? = null
+    private val heldStocks = MutableStateFlow<HeldStocks?>(null)
 
     private val series = universe.flatMapLatest { symbols ->
         candles.dailySeries(symbols).map { symbols to it }
     }
         .debounce(300)
-        .onEach { (symbols, bars) -> heldStocks = HeldStocks(symbols, bars) }
+        .onEach { (symbols, bars) -> heldStocks.value = HeldStocks(symbols, bars) }
 
-    private val preview = ScanPreview(viewModelScope, facts, heldEvents, ::stocksOnPhone, clock)
+    private val preview = ScanPreview(
+        viewModelScope, facts, heldEvents, ::stocksOnPhone, clock,
+        // New bars or a new list of stocks, and what else the facts are read from.
+        changes = combine(heldStocks, facts?.changes ?: kotlinx.coroutines.flow.flowOf(0)) { held, read -> held to read },
+    )
 
     /** How many stocks the rule last given to [preview] would match. */
     val previewCount: StateFlow<PreviewCount> = preview.count
@@ -133,7 +137,7 @@ class ScansViewModel(
     fun preview(rule: ScanRule?) = preview.ask(rule)
 
     /** Never [universe], which may ask NSE for the index's members. */
-    private suspend fun stocksOnPhone(): HeldStocks = heldStocks ?: run {
+    private suspend fun stocksOnPhone(): HeldStocks = heldStocks.value ?: run {
         val index = preferences.current().universe.index
         val symbols = news.watchlistSymbols().keys + index?.let { preferences.members(it).first }.orEmpty()
         HeldStocks(symbols, candles.dailySeries(symbols).first())
@@ -291,9 +295,7 @@ class ScansViewModel(
      */
     fun updatePipe(id: String, name: String, steps: List<Scan>, formula: String = "", bias: ScanSide = ScanSide.NEUTRAL) {
         val rule = pipe(id, name, steps, formula, bias) ?: return
-        if (preferences.replaceCustom(rule) != true) return
-        forgetTracked(id)
-        viewModelScope.launch { news.forgetScanAlerts(id) }
+        if (preferences.replaceCustom(rule) == true) finishEdits()
     }
 
     fun renamePipe(id: String, name: String) = preferences.renameCustom(id, name)
@@ -359,9 +361,9 @@ class ScansViewModel(
             events: suspend () -> com.abhinavxt.newsforge.data.PriceEvents?,
             heldEvents: suspend () -> com.abhinavxt.newsforge.data.PriceEvents?,
             offline: kotlinx.coroutines.flow.Flow<Boolean>,
-            forgetTracked: (String) -> Unit,
+            finishEdits: () -> Unit,
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { ScansViewModel(news, quotes, volumes, candles, market, preferences, tracked, facts, events, heldEvents = heldEvents, offline = offline, forgetTracked = forgetTracked) }
+            initializer { ScansViewModel(news, quotes, volumes, candles, market, preferences, tracked, facts, events, heldEvents = heldEvents, offline = offline, finishEdits = finishEdits) }
         }
     }
 }

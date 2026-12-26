@@ -742,7 +742,7 @@ fun NewsForgeRoot(
                                 events = app::priceEventsNow,
                                 heldEvents = app.priceEventRepository::held,
                                 offline = app.offline,
-                                forgetTracked = tradingPreferences::forgetTracked,
+                                finishEdits = { app.appScope.launch { app.finishScanEdits() } },
                             ),
                         )
                         val scans by scansViewModel.uiState.collectAsStateWithLifecycle()

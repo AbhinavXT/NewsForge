@@ -16,8 +16,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
@@ -50,7 +53,8 @@ sealed interface PreviewCount {
 
 /**
  * Counts the matches of the latest rule given to [ask], over what the phone holds: no server is asked.
- * [heldEvents] and [stocks] must ask none either.
+ * [heldEvents] and [stocks] must ask none either. It counts again when [changes] says more has arrived,
+ * at most once in [RECOUNT_MS][ScanPreview.RECOUNT_MS], ending on the latest.
  */
 class ScanPreview(
     scope: CoroutineScope,
@@ -59,6 +63,7 @@ class ScanPreview(
     private val stocks: suspend () -> HeldStocks,
     private val clock: () -> Long = System::currentTimeMillis,
     dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    changes: Flow<Any?> = flowOf(Unit),
 ) {
     private val asked = MutableStateFlow<ScanRule?>(null)
 
@@ -67,15 +72,18 @@ class ScanPreview(
             if (rule == null) return@transformLatest emit(PreviewCount.None)
             emit(PreviewCount.Counting)
             delay(QUIET_MS)
-            emit(
-                try {
-                    count(rule)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    PreviewCount.NotAvailable()
-                },
-            )
+            changes.conflate().collect {
+                emit(
+                    try {
+                        count(rule)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        PreviewCount.NotAvailable()
+                    },
+                )
+                delay(RECOUNT_MS)
+            }
         }
         .flowOn(dispatcher)
         .stateIn(scope, SharingStarted.Eagerly, PreviewCount.None)
@@ -131,5 +139,8 @@ class ScanPreview(
 
         /** How long the rule must stay as it is before it is counted. */
         const val QUIET_MS = 400L
+
+        /** Bars arrive one stock at a time; this is how often they are counted again. */
+        const val RECOUNT_MS = 2_000L
     }
 }
