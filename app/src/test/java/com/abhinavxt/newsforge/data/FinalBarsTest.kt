@@ -72,6 +72,29 @@ class FinalBarsTest {
     private suspend fun finals() = candles.dailySeries(listOf("AAA"), finalOnly = true).first()["AAA"].orEmpty().map { it.close }
     private fun stored() = dao.rows.value.values.sortedBy { it.openTimeMillis }.map { it.close }
 
+    @Test
+    fun `a test asks for two years once, a short listing once a day, and tops up after`() = runBlocking {
+        val asked = ArrayList<Int>()
+        var sent = listOf(bar(monday, 182.0))
+        val tested = CandleRepository(dao, clock = { now }, fallback = { _, bars -> sent.also { asked += bars } })
+
+        assertEquals(1, tested.testBars("AAA").size)
+        assertEquals(listOf(CandleRepository.DEEP_BARS), asked)
+        now += 30 * 60 * 1000
+        tested.testBars("AAA")
+        assertEquals(1, asked.size)
+
+        // The next session closes and only it is missing.
+        now = at(tuesday, 18, 0)
+        sent = listOf(bar(monday, 182.0), bar(tuesday, 170.0))
+        assertEquals(2, tested.testBars("AAA").size)
+        assertEquals(listOf(CandleRepository.DEEP_BARS, CandleRepository.TOP_UP_BARS), asked)
+
+        now += 24 * 60 * 60 * 1000
+        tested.testBars("AAA")
+        assertEquals(CandleRepository.DEEP_BARS, asked[2])
+    }
+
     private val sources = object : AutoSources {
         override val hasHistory = false
         override suspend fun symbols(list: StockList) = listOf("AAA")

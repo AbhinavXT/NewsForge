@@ -129,7 +129,7 @@ class CandleRepository(
      * @param upToLastClose also fetch when the last finished session is missing, at most
      *   once an hour per symbol: for alerts, which compare today with the session before.
      */
-    suspend fun dailyBars(symbol: String, wanted: Int = 250, upToLastClose: Boolean = false, quiet: Boolean = false): List<Candle> {
+    suspend fun dailyBars(symbol: String, wanted: Int = 250, upToLastClose: Boolean = false): List<Candle> {
         val key = symbol.trim().uppercase()
         // Up to the last close means finished sessions only: alerts and strategies act on these.
         suspend fun read() = if (upToLastClose) dailySeries(listOf(key), DAILY_KEEP_MS, finalOnly = true).first()[key].orEmpty()
@@ -148,7 +148,7 @@ class CandleRepository(
             if (now - (dailyAskedAt[key] ?: 0L) < DAILY_ASK_GAP_MS) return held
             dailyAskedAt[key] = now
         }
-        request(key, CandleInterval.DAY, quiet = quiet)
+        request(key, CandleInterval.DAY)
         return read().ifEmpty { held }
     }
 
@@ -164,6 +164,32 @@ class CandleRepository(
         if (held.size >= wanted * 9 / 10 && fresh) return held
         withContext(ioDispatcher) { fetchFallback(key, wanted) }
         return series(key, CandleInterval.DAY).first().ifEmpty { held }
+    }
+
+    /** Per symbol, when a test over many stocks last asked for its whole two years. */
+    private val fullAskedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /**
+     * Finished daily bars for a test over many stocks. The two years are asked for when the
+     * phone holds less, and only the newest days after that; a short listing, which can never
+     * hold them, is asked once a day. Not logged by name: the stocks may be ones the reader holds.
+     */
+    suspend fun testBars(symbol: String): List<Candle> = withContext(ioDispatcher) {
+        val key = symbol.trim().uppercase()
+        suspend fun read() = dailySeries(listOf(key), DAILY_KEEP_MS, finalOnly = true).first()[key].orEmpty()
+        val held = read()
+        val now = clock()
+        if (held.size < DEEP_BARS * 9 / 10 && now - (fullAskedAt[key] ?: 0L) >= DAY_MS) {
+            fetchFallback(key, DEEP_BARS, quiet = true)
+            // An ask that brought nothing is tried again sooner than one that brought all there is.
+            fullAskedAt[key] = if (read().size > held.size) now else now - DAY_MS + DAILY_ASK_GAP_MS
+        } else if ((held.lastOrNull()?.openTimeMillis ?: 0L) < MarketClock.lastCloseMillis(now) - DAY_MS &&
+            now - (dailyAskedAt[key] ?: 0L) >= DAILY_ASK_GAP_MS
+        ) {
+            dailyAskedAt[key] = now
+            topUp(key)
+        }
+        read()
     }
 
     /**
@@ -256,8 +282,6 @@ class CandleRepository(
         symbol: String,
         interval: CandleInterval,
         bars: Int = defaultBars(interval),
-        /** Keeps the stock's name out of the log: it may be one the reader holds. */
-        quiet: Boolean = false,
     ): Unit = withContext(ioDispatcher) {
         val wanted = symbol.trim().uppercase()
         val newest = newest(wanted, interval)
@@ -265,8 +289,8 @@ class CandleRepository(
         val fresh = newest != null &&
             clock() - newest < staleAfterMillis(interval) &&
             held >= bars / 2
-        if (fresh || fetchBroker(wanted, interval, quiet) != null) return@withContext
-        if (interval == CandleInterval.DAY) fetchFallback(wanted, bars, quiet) else fetchIntradayFallback(wanted, interval)
+        if (fresh || fetchBroker(wanted, interval) != null) return@withContext
+        if (interval == CandleInterval.DAY) fetchFallback(wanted, bars) else fetchIntradayFallback(wanted, interval)
     }
 
     /**
@@ -440,7 +464,7 @@ class CandleRepository(
             CandleInterval.DAY -> DAILY_STALE_MS
         }
 
-    private companion object {
+    internal companion object {
         const val TAG = "CandleRepository"
         const val MANY = 250
 

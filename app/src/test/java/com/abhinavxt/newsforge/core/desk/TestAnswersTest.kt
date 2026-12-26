@@ -65,6 +65,8 @@ class TestAnswersTest {
         assertTrue(lines[1], lines[1].startsWith("Middle stock ") && "Made money on" in lines[1])
         assertTrue(text, "and 2 more" in lines)
         assertTrue(text, "Skipped 1, no price history: GONE." in lines)
+        val partial = TestAnswers.batch(rule.title, "followed", result, leftOut = 0, unread = 4).text
+        assertTrue(partial, partial.startsWith("Time limit reached: 8 of 12 read."))
     }
 
     @Test

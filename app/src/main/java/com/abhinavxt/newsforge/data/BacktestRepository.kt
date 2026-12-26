@@ -3,7 +3,6 @@ package com.abhinavxt.newsforge.data
 import android.content.Context
 import com.abhinavxt.newsforge.core.model.Category
 import com.abhinavxt.newsforge.core.quote.Candle
-import com.abhinavxt.newsforge.core.quote.CandleInterval
 import com.abhinavxt.newsforge.core.research.BacktestConfig
 import com.abhinavxt.newsforge.core.research.BacktestReport
 import com.abhinavxt.newsforge.core.research.BuyStrengthScorer
@@ -19,6 +18,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,7 +27,9 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 /** What the scorer has learned from the last backtest, kept between runs. */
@@ -142,26 +144,19 @@ class BacktestRepository(
 
     /**
      * Finished daily bars for a strategy test, up to the two years the phone keeps, a few stocks
-     * at a time. A stock whose history could not be read is there with no bars.
+     * at a time. A stock whose history could not be read is there with no bars; one not reached
+     * within [withinMillis] is not there at all.
      */
-    suspend fun dailyHistory(symbols: List<String>, progress: (Int, Int) -> Unit = { _, _ -> }): Map<String, List<Candle>> = coroutineScope {
-        val gate = Semaphore(PARALLEL)
+    suspend fun dailyHistory(
+        symbols: List<String>,
+        withinMillis: Long = Long.MAX_VALUE,
+        progress: (Int, Int) -> Unit = { _, _ -> },
+    ): Map<String, List<Candle>> {
         val fetched = AtomicInteger()
         progress(0, symbols.size)
-        symbols.map { s ->
-            async {
-                val bars = gate.withPermit {
-                    // What a chart left on the phone is too short to test on, so ask for it all, once.
-                    // Stocks that have it are only topped up, which spares NSE.
-                    if (guard { candles.series(s, CandleInterval.DAY).first().size }.let { it == null || it < NEARLY_TWO_YEARS }) {
-                        guard { candles.request(s, CandleInterval.DAY, FULL_HISTORY, quiet = true) }
-                    }
-                    guard { candles.dailyBars(s, upToLastClose = true, quiet = true) }.orEmpty()
-                }
-                progress(fetched.incrementAndGet(), symbols.size)
-                s to bars
-            }
-        }.awaitAll().toMap()
+        return readWithin(symbols, withinMillis, PARALLEL) { s ->
+            guard { candles.testBars(s) }.orEmpty().also { progress(fetched.incrementAndGet(), symbols.size) }
+        }
     }
 
     /** Two years of daily bars for every stock in [universe]. */
@@ -272,9 +267,27 @@ class BacktestRepository(
         private const val NEWS_TRUST = "news_trust"
         private const val RECORD = "record"
         private const val PARALLEL = 3
-        private const val NEARLY_TWO_YEARS = 430
-        /** A request is answered from the phone when it holds half of this. */
-        private const val FULL_HISTORY = NEARLY_TWO_YEARS * 2
+
+        /** [read] for each of [keys], [parallel] at a time, keeping what was done when the time ran out. */
+        internal suspend fun <T : Any> readWithin(keys: List<String>, millis: Long, parallel: Int, read: suspend (String) -> T): Map<String, T> {
+            val done = ConcurrentHashMap<String, T>()
+            val gate = Semaphore(parallel)
+            withTimeoutOrNull(millis) {
+                coroutineScope {
+                    keys.map { key ->
+                        async {
+                            gate.withPermit {
+                                val value = read(key)
+                                // A read cut short by the limit may have swallowed that and returned part.
+                                ensureActive()
+                                done[key] = value
+                            }
+                        }
+                    }.awaitAll()
+                }
+            }
+            return keys.mapNotNull { key -> done[key]?.let { key to it } }.toMap()
+        }
         const val MAX_SYMBOLS = 100
         private const val MIN_OBSERVATIONS = 2_000
 

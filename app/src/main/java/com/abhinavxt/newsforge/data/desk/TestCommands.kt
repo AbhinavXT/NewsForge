@@ -26,6 +26,11 @@ class TestCommands(private val app: AppContainer) {
         DeskCommand.MC to ::monteCarlo,
     )
 
+    private companion object {
+        /** Longer than one request to NSE may hang, and the testing after it. */
+        const val ANSWER_MS = 60_000L
+    }
+
     /** Says how far a loop has got, and leaves it if the command was cancelled or timed out. */
     private suspend fun steps(what: String): (Int, Int) -> Unit {
         val context = coroutineContext
@@ -48,9 +53,10 @@ class TestCommands(private val app: AppContainer) {
         }
         val tested = symbols.take(BacktestRepository.MAX_SYMBOLS)
         val reading = steps("Reading prices")
-        val series = app.backtestRepository.dailyHistory(tested, reading)
+        // Stops reading while there is still time to test what was read, rather than losing it all.
+        val series = app.backtestRepository.dailyHistory(tested, line.command.timeoutMillis - ANSWER_MS, reading)
         val result = Batch.run(series, exits, { ask.rule.strategy.positions(it, ask.rule.params) }, steps("Testing"))
-        return DeskReply.Say(TestAnswers.batch(ask.rule.title, label, result, symbols.size - tested.size))
+        return DeskReply.Say(TestAnswers.batch(ask.rule.title, label, result, symbols.size - tested.size, tested.size - series.size))
     }
 
     /** The tester's own five years, so that the same test gives the same answer in both places. */

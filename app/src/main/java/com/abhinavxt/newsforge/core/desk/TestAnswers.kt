@@ -104,18 +104,23 @@ object TestAnswers {
         else -> DeskAnswer("$symbol has only $bars days of history; a test needs ${Batch.MIN_BARS}.", listOf(symbol))
     }
 
-    fun batch(title: String, universe: String, b: Batch, leftOut: Int): DeskAnswer {
+    /** [unread] are the stocks the time limit was reached before. */
+    fun batch(title: String, universe: String, b: Batch, leftOut: Int, unread: Int = 0): DeskAnswer {
+        val asked = b.rows.size + b.skippedCount + unread
+        val partial = listOfNotNull(
+            "Time limit reached: ${asked - unread} of $asked read. This is for those only; send it again for the rest.".takeIf { unread > 0 },
+        )
         val skipped = b.skipped.map { (why, who) -> "Skipped ${who.size}, $why: ${some(who)}." } +
             listOfNotNull("$leftOut more were left out: one run takes 100.".takeIf { leftOut > 0 })
         if (b.scoredCount == 0) {
             val none = if (b.rows.isEmpty()) "None of these stocks could be tested." else b.verdict
-            return DeskAnswer((listOf("$title on $universe stocks: $none") + skipped).joinToString("\n"), b.skipped.values.flatten())
+            return DeskAnswer((partial + "$title on $universe stocks: $none" + skipped).joinToString("\n"), b.skipped.values.flatten())
         }
         val ranked = b.rows.take(SHOWN).map { r ->
             val each = r.stats.expectancyPercent?.let { "${pct(it, 2)} a trade, ${trades(r.stats.trades)}" } ?: "no completed trade"
             "${r.symbol}: $each, ${pct(r.stats.totalPercent)} in all"
         }
-        val lines = listOf(
+        val lines = partial + listOf(
             "$title on ${b.rows.size} $universe stocks",
             "Middle stock ${pct(b.medianExpectancy!!, 2)} a trade. Made money on ${b.profitable} of ${b.scoredCount} (${whole(b.profitablePercent!!)}).",
             b.verdict,
