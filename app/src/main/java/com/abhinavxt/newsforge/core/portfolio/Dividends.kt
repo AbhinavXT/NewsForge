@@ -25,6 +25,10 @@ data class PriceEvent(val symbol: String, val exDate: LocalDate, val action: Pri
 object Dividends {
     private val AMOUNT = Regex("dividend\\D*?(?:rs|re|inr|₹)\\W*(\\d+(?:\\.\\d+)?)", RegexOption.IGNORE_CASE)
     private val BONUS = Regex("bonus\\D*(\\d+)\\s*:\\s*(\\d+)", RegexOption.IGNORE_CASE)
+    // One row can name several actions; "/-" after a price does not separate them.
+    private val ACTIONS = Regex("/(?!-)|&|\\+|\\band\\b", RegexOption.IGNORE_CASE)
+    // A bonus paid in these leaves the number of ordinary shares alone.
+    private val NOT_SHARES = Regex("ncrps|preference|debenture|\\bncds?\\b", RegexOption.IGNORE_CASE)
     private val SPLIT = Regex("(?:split|sub-?\\s?division)\\D*(\\d+(?:\\.\\d+)?)\\D+?to\\D*(\\d+(?:\\.\\d+)?)", RegexOption.IGNORE_CASE)
     private val IST = ZoneId.of("Asia/Kolkata")
 
@@ -61,7 +65,7 @@ object Dividends {
             val date = exDate(row) ?: continue
             // One row can carry an interim and a special dividend.
             AMOUNT.findAll(subject).sumOf { it.groupValues[1].toDouble() }.takeIf { it > 0 }?.let { payouts += Payout(symbol, date, it) }
-            BONUS.find(subject)?.let { m ->
+            subject.split(ACTIONS).filterNot { NOT_SHARES.containsMatchIn(it) }.firstNotNullOfOrNull { BONUS.find(it) }?.let { m ->
                 val (extra, per) = m.groupValues.drop(1).map { it.toDouble() }
                 if (per > 0) factors += Triple(date, BONUS, (extra + per) / per)
             }
