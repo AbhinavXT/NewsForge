@@ -45,7 +45,7 @@ data class Batch(val rows: List<BatchRow>, val skipped: Map<String, List<String>
 
     val verdict: String
         get() {
-            val mid = medianExpectancy ?: return "No stock completed a trade, so there is no result."
+            val mid = medianExpectancy ?: return "No stock completed a trade with this setting, so there is no result."
             val share = profitablePercent!!
             return when {
                 mid > 0 && share >= 60 -> "Broad: it works across most of these stocks."

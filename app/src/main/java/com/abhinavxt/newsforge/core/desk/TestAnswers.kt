@@ -169,7 +169,11 @@ object TestAnswers {
 
     fun shuffledOn(symbol: String, ask: Ask, bars: List<Candle>): DeskAnswer {
         shortHistory(symbol, bars.size)?.let { return it }
-        val nets = Backtester.simulate(bars, ask.strategy.positions(bars, ask.params), exits).closed.map { it.accountPercent }
+        val test = Backtester.simulate(bars, ask.strategy.positions(bars, ask.params), exits)
+        if (test.closed.isEmpty()) {
+            return DeskAnswer("$symbol, ${ask.title}, ${span(bars)}\nThe strategy completed no trade with this setting.", listOf(symbol))
+        }
+        val nets = test.closed.map { it.accountPercent }
         return shuffled(symbol, ask, bars, nets.size, MonteCarlo.run(nets))
     }
 

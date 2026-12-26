@@ -148,9 +148,11 @@ data class Heatmap(val xName: String, val yName: String, val xs: List<Double>, v
         }
 
         internal fun verdict(xs: List<Double>, ys: List<Double>, cells: List<HeatCell>): String {
-            val best = cells.filter { it.score != null }.maxByOrNull { it.score!! } ?: return "No setting traded."
+            val none = "The strategy completed no trade with these settings."
+            val best = cells.filter { it.score != null }.maxByOrNull { it.score!! } ?: return none
             val top = best.score!!
             val most = cells.maxOf { it.trades }
+            if (most == 0) return none
             if (most < MonteCarlo.MIN_TRADES) return "No setting traded more than ${if (most == 1) "once" else "$most times"}, too few to read a shape from."
             if (top <= 0) return "No setting here made money for its risk."
             val neighbours = ratio(xs, ys, cells, best, top)

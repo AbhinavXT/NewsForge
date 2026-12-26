@@ -132,6 +132,17 @@ class TestAnswersTest {
     }
 
     @Test
+    fun `a setting nothing can reach is said plainly`() {
+        val rule = ask("supertrend factor=1000000", DeskCommand.HEATMAP)
+        val batch = Batch.run(mapOf("A" to bars), Exits(), { rule.strategy.positions(it, rule.params) })
+        for (text in listOf(TestAnswers.shuffledOn("BEL", rule, bars).text, TestAnswers.batch(rule.title, "typed", batch, 0).text)) {
+            assertTrue(text, "completed a trade with this setting" in text || "completed no trade with this setting" in text)
+        }
+        val grid = TestAnswers.heatmapOn("BEL", rule, bars).text
+        assertTrue(grid, "completed no trade with these settings" in grid)
+    }
+
+    @Test
     fun `answers from a run`() {
         val rule = ask("sma cross fast=5 slow=20")
         val walk = TestAnswers.walk("BEL", rule, bars, WalkForward.run(bars, rule.strategy, rule.params, Exits())).text
