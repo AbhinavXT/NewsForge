@@ -54,6 +54,10 @@ data class Fundamentals(
     val quarterlyLines: Map<String, Map<String, Double>> = emptyMap(),
     /** Each holder class's percentage by quarter: "FIIs" to {"Jun 2026" to 9.07, …}. */
     val quarterlyHoldings: Map<String, Map<String, Double>> = emptyMap(),
+    /** Column headings of the profit and loss, quarterly results and holdings tables, blank columns included. */
+    val yearColumns: List<String> = emptyList(),
+    val quarterColumns: List<String> = emptyList(),
+    val holdingColumns: List<String> = emptyList(),
     val fetchedAtMillis: Long,
 ) {
     /** One line of the accounts, whole years only: a half-year balance sheet has no full year beside it to compare. */
@@ -163,6 +167,9 @@ object ScreenerParser {
             statements = statements(doc),
             quarterlyLines = doc.selectFirst("#quarters table")?.let(::byPeriod).orEmpty(),
             quarterlyHoldings = doc.selectFirst("#shareholding table")?.let(::byPeriod).orEmpty(),
+            yearColumns = columns(doc.selectFirst("#profit-loss table.data-table")),
+            quarterColumns = columns(doc.selectFirst("#quarters table")),
+            holdingColumns = columns(doc.selectFirst("#shareholding table")),
             fetchedAtMillis = nowMillis,
         )
     }
@@ -232,9 +239,11 @@ object ScreenerParser {
 
     /** A table's rows by label, then by column heading; blank cells are left out. */
     private fun byPeriod(table: Element): Map<String, Map<String, Double>> {
-        val periods = table.select("thead th").drop(1).map { it.text().trim() }
+        val periods = columns(table)
         return rows(table).mapValues { (_, cells) -> periods.zip(cells).mapNotNull { (p, v) -> v?.let { p to it } }.toMap() }
     }
+
+    private fun columns(table: Element?): List<String> = table?.select("thead th")?.drop(1)?.map { it.text().trim() }.orEmpty()
 
     /** A table's body rows by their label, with the label's "+" expander stripped. */
     private fun rows(table: Element): Map<String, List<Double?>> =

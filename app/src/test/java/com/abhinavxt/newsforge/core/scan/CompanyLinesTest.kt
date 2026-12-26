@@ -7,6 +7,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.YearMonth
 
 class CompanyLinesTest {
 
@@ -146,6 +147,65 @@ class CompanyLinesTest {
         )
         assertEquals(21.0, f.year(CompanyLine.SALES).growth(1)!!, 1e-9)
         assertEquals(11.0, f.year(CompanyLine.OPM).average(2)!!, 0.0)
+    }
+
+    @Test
+    fun aQuarterlyDepreciationRowOfZeroesIsUnknown() {
+        val bank = saved("screener-sbin.html")
+        assertNull(bank.quarter(CompanyLine.DEPRECIATION).value())
+        assertNull(bank.quarter(CompanyLine.DEPRECIATION).average(4))
+        assertEquals(4_830.0, bank.year(CompanyLine.DEPRECIATION).value()!!, 0.0)
+        // One zero quarter among real ones is a figure.
+        val f = page("quarters" to table(listOf("Jun 2026", "Sep 2026"), "Depreciation" to listOf("5", "0")))
+        assertEquals(0.0, f.quarter(CompanyLine.DEPRECIATION).value()!!, 0.0)
+    }
+
+    @Test
+    fun aHalfYearlyReporterHasNoQuarters() {
+        val columns = listOf("Sep 2025", "Mar 2026", "Sep 2026")
+        val f = page(
+            "quarters" to table(columns, "Sales" to listOf("100", "120", "130")),
+            "shareholding" to table(columns, "FIIs" to listOf("1", "2", "3")),
+        )
+        val sales = f.quarter(CompanyLine.SALES)
+        assertNull(sales.value())
+        assertNull(sales.ago(2))
+        assertNull(sales.average(1))
+        // Holdings are a point in time, not a period's total.
+        assertEquals(3.0, f.quarter(CompanyLine.FII).value()!!, 0.0)
+    }
+
+    @Test
+    fun theNewestPeriodNeverSlipsBack() {
+        // As the page marks a long year: no space before the span.
+        val marked = sales(listOf("Mar 2025", "Mar 2026<span>15m</span>"), "100", "150").year(CompanyLine.SALES)
+        assertNull(marked.value())
+        assertEquals(100.0, marked.ago(1)!!, 0.0)
+
+        // Blank in every row.
+        val blank = sales(listOf("Mar 2025", "Mar 2026", "TTM"), "100", "", "150").year(CompanyLine.SALES)
+        assertNull(blank.value())
+        assertEquals(100.0, blank.ago(1)!!, 0.0)
+        val quarter = page("quarters" to table(listOf("Mar 2026", "Jun 2026", "Sep 2026"), "Sales" to listOf("1", "2", "")))
+        assertNull(quarter.quarter(CompanyLine.SALES).value())
+        assertEquals(2.0, quarter.quarter(CompanyLine.SALES).ago(1)!!, 0.0)
+
+        // The balance sheet's column may be unmarked; the year is still not a normal one.
+        val long = page(
+            "profit-loss" to table(listOf("Mar 2025", "Mar 2026<span>15m</span>"), "Sales" to listOf("1", "2")),
+            "balance-sheet" to table(listOf("Mar 2025", "Mar 2026"), "Borrowings" to listOf("7", "8")),
+        )
+        assertNull(long.year(CompanyLine.DEBT).value())
+        assertEquals(7.0, long.year(CompanyLine.DEBT).ago(1)!!, 0.0)
+    }
+
+    @Test
+    fun theNewestMonthsAreTold() {
+        val f = saved("screener-tcs.html")
+        assertEquals(YearMonth.of(2026, 3), f.year(CompanyLine.DEBT).newest)
+        assertEquals(YearMonth.of(2026, 9), f.quarter(CompanyLine.PROFIT).newest)
+        assertEquals(YearMonth.of(2026, 9), f.quarter(CompanyLine.FII).newest)
+        assertNull(page().year(CompanyLine.SALES).newest)
     }
 
     @Test

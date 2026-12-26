@@ -63,6 +63,8 @@ enum class LineFunction { VALUE, AGO, GROWTH, AVERAGE, MEDIAN }
 class CompanyFigures internal constructor(
     val line: CompanyLine,
     val quarterly: Boolean,
+    /** Month of the table's newest year or quarter column, which counts are taken back from; its figure may still be unknown. */
+    val newest: YearMonth?,
     private val back: (Int) -> Double?,
     private val pageAverage: (Int) -> Double?,
 ) {
@@ -120,47 +122,62 @@ class CompanyFigures internal constructor(
 /** Multi-year and quarterly company figures from the page [Fundamentals] was read from. */
 object CompanyLines {
 
-    fun yearly(f: Fundamentals, line: CompanyLine): CompanyFigures {
-        // The profit and loss columns say which years exist: the balance sheet also has a half year.
-        val years = PROFIT_AND_LOSS.flatMap { f.statements[it]?.keys.orEmpty() }
-        return CompanyFigures(line, false, series(f.statements, line, years, 12)) { n -> f.roeHistory["$n Years"] }
-    }
+    // The profit and loss columns say which years exist: the balance sheet also has a half year.
+    fun yearly(f: Fundamentals, line: CompanyLine): CompanyFigures =
+        figures(f.statements, line, false, f.yearColumns) { n -> f.roeHistory["$n Years"] }
 
-    fun quarterly(f: Fundamentals, line: CompanyLine): CompanyFigures {
-        val table = if (line.isHolding) f.quarterlyHoldings else f.quarterlyLines
-        return CompanyFigures(line, true, series(table, line, table.values.flatMap { it.keys }, 3)) { null }
-    }
+    fun quarterly(f: Fundamentals, line: CompanyLine): CompanyFigures =
+        if (line.isHolding) {
+            figures(f.quarterlyHoldings, line, true, f.holdingColumns) { null }
+        } else {
+            figures(f.quarterlyLines, line, true, f.quarterColumns) { null }
+        }
 
-    /** The line's figure [step] months times n before the newest column, matched by month and year. */
-    private fun series(table: Map<String, Map<String, Double>>, line: CompanyLine, columns: List<String>, step: Int): (Int) -> Double? {
+    /** The line's figure n years or quarters before the newest column, matched by month and year. */
+    private fun figures(
+        table: Map<String, Map<String, Double>>,
+        line: CompanyLine,
+        quarterly: Boolean,
+        columns: List<String>,
+        pageAverage: (Int) -> Double?,
+    ): CompanyFigures {
         // A marked column ("Mar 2024 15m") still counts as the newest, but is never read as a whole period.
-        val newest = columns.mapNotNull { month(it.split(SPACE).take(2).joinToString(" ")) }.maxOrNull()
+        val dated = columns.mapNotNull { label -> leadingMonth(label)?.let { it to label } }
+        val newest = dated.maxOfOrNull { it.first }
+        val marked = dated.any { it.first == newest && month(it.second) == null }
+        // A half-yearly reporter's results columns are six months each, not quarters.
+        val halfYearly = quarterly && !line.isHolding && dated.none { it.first == newest?.minusMonths(3) }
         val rows = if (line == CompanyLine.NET_WORTH) {
             line.rows.map { table[it].orEmpty() }
         } else {
             listOf(line.rows.firstNotNullOfOrNull { table[it] }.orEmpty())
         }
+        // A bank's quarterly depreciation is printed as 0 in every column while the year's is not.
+        val unfilled = quarterly && line == CompanyLine.DEPRECIATION && rows.single().values.all { it == 0.0 }
         val parts = rows.map { row -> row.mapNotNull { (label, v) -> month(label)?.let { it to v } }.toMap() }
-        return back@{ n ->
-            if (newest == null || n !in 0..MAX_BACK) return@back null
+        val step = if (quarterly) 3 else 12
+        return CompanyFigures(line, quarterly, newest, back@{ n ->
+            if (newest == null || halfYearly || unfilled || n !in 0..MAX_BACK || (n == 0 && marked)) return@back null
             val at = newest.minusMonths(n.toLong() * step)
             var sum = 0.0
             for (part in parts) sum += part[at] ?: return@back null
             sum
-        }
+        }, pageAverage)
     }
 
     /** "Mar 2026" → March 2026; "TTM" and anything with more to it → null. */
-    private fun month(label: String): YearMonth? {
-        val words = label.trim().split(SPACE)
-        if (words.size != 2) return null
-        val month = MONTHS.indexOf(words[0]) + 1
-        val year = words[1].toIntOrNull() ?: return null
-        return if (month > 0) YearMonth.of(year.coerceIn(1900, 2200), month) else null
+    private fun month(label: String): YearMonth? = LABEL.matchEntire(label.trim())?.let(::yearMonth)
+
+    /** The month a heading starts with, whatever follows: "Mar 202615m" is still March 2026. */
+    private fun leadingMonth(label: String): YearMonth? = LABEL.matchAt(label.trim(), 0)?.let(::yearMonth)
+
+    private fun yearMonth(match: MatchResult): YearMonth? {
+        val (name, year) = match.destructured
+        val month = MONTHS.indexOf(name) + 1
+        return if (month > 0) YearMonth.of(year.toInt(), month) else null
     }
 
-    private val SPACE = Regex("[\\s\u00a0]+")
+    private val LABEL = Regex("([A-Za-z]{3})[\\s\u00a0]+(\\d{4})")
     private val MONTHS = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
-    private val PROFIT_AND_LOSS = listOf("Sales", "Revenue", "Net Profit", "Profit before tax", "EPS in Rs")
     private const val MAX_BACK = 100
 }
