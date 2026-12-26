@@ -9,7 +9,6 @@ import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.scan.Formula
 import com.abhinavxt.newsforge.core.scan.ScanRule
-import com.abhinavxt.newsforge.core.scan.TodayRows
 import com.abhinavxt.newsforge.data.db.PriceSampleDao
 import com.abhinavxt.newsforge.data.db.VolumeSampleDao
 import com.abhinavxt.newsforge.data.net.FeedFetcher
@@ -89,52 +88,40 @@ class ScanAlertBarsTest {
 
     @Test fun `every row is held from the one request, and only the wanted ones are recorded`() {
         val repository = read()
-        assertEquals(setOf("BEL", "ITC"), repository.today().quotes.keys)
+        assertEquals(setOf("BEL", "ITC"), repository.today().keys)
         assertEquals(setOf("BEL"), repository.quotes().value.keys)
         assertEquals(setOf("BEL"), recorded.toSet())
         assertEquals(1, requests)
     }
 
     @Test fun `with nothing wanted the rows are held and nothing is recorded`() {
-        assertEquals(2, read(emptySet()).today().quotes.size)
+        assertEquals(2, read(emptySet()).today().size)
         assertTrue(recorded.isEmpty())
         keep = false
         requests = 0
-        assertTrue(read(emptySet()).today().quotes.isEmpty())
+        assertTrue(read(emptySet()).today().isEmpty())
         assertEquals(0, requests)
-        assertEquals(setOf("BEL"), read().today().quotes.keys)
+        assertEquals(setOf("BEL"), read().today().keys)
     }
 
     @Test fun `rows of yesterday, a holiday, before the open or a stopped feed are not today's bar`() {
         stamp = "2026-03-09 15:59:00"
-        assertTrue(read(emptySet()).today().quotes.isEmpty())
+        assertTrue(read(emptySet()).today().isEmpty())
         stamp = "2026-03-10 09:08:00"
         now = at(9, 10)
-        assertTrue(read(emptySet()).today().quotes.isEmpty())
+        assertTrue(read(emptySet()).today().isEmpty())
         stamp = "2026-03-10 11:00:00"
         now = at(11)
         val repository = read(emptySet())
-        assertEquals(2, repository.today().quotes.size)
+        assertEquals(2, repository.today().size)
         now = at(14)
-        assertTrue(repository.today().quotes.isEmpty())
+        assertTrue(repository.today().isEmpty())
         // The close is past, and the feed stopped at eleven.
         now = at(17)
-        assertTrue(read(emptySet()).today().quotes.isEmpty())
+        assertTrue(read(emptySet()).today().isEmpty())
         MarketClock.holidays = setOf(today)
         now = at(11)
-        assertTrue(read(emptySet()).today().quotes.isEmpty())
-    }
-
-    @Test fun `bars are final only when read after the close has settled`() {
-        stamp = "2026-03-10 15:35:00"
-        now = at(15, 40)
-        val early = read(emptySet())
-        now = at(17)
-        assertTrue(!early.today().finished)
-        stamp = "2026-03-10 16:00:00"
-        val late = read(emptySet()).today()
-        assertTrue(late.finished)
-        assertEquals(2, late.quotes.size)
+        assertTrue(read(emptySet()).today().isEmpty())
     }
 
     private val days = generateSequence(today.minusDays(1)) { it.minusDays(1) }.filter(MarketClock::isTradingDay).take(10).toList().reversed()
@@ -148,7 +135,7 @@ class ScanAlertBarsTest {
     private fun answers(
         formula: String, stored: Map<String, List<Candle>>, rows: Map<String, DeskPayload>, files: ScanFiles? = null,
         events: PriceEvents? = null, finished: Boolean = false, session: LocalDate = today,
-    ) = runBlocking { alertAnswers(rule(formula), setOf("A", "B"), session, finished, stored, files, events, null, at(11), TodayRows(rows, false)) }
+    ) = runBlocking { alertAnswers(rule(formula), setOf("A", "B"), session, finished, stored, files, events, null, at(11), rows) }
 
     @Test fun `today's row is the last bar, a stock without one is unknown, and so is one with a session missing`() {
         val whole = days.map { candle(it, 100.0) }

@@ -1,10 +1,10 @@
 package com.abhinavxt.newsforge.data
 
+import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.scan.Intraday
 import com.abhinavxt.newsforge.core.scan.ScanAlerts
-import com.abhinavxt.newsforge.core.scan.TodayRows
 import com.abhinavxt.newsforge.core.sync.TickBudget
 import com.abhinavxt.newsforge.core.scan.EventGaps
 import com.abhinavxt.newsforge.core.scan.EventLookup
@@ -84,8 +84,9 @@ suspend fun evaluateScans(
 
 /**
  * One alert's [ScanAlerts.answers] for [session], from the history [stored] holds (final bars only),
- * NSE's daily files by the usual rule, and [today]'s bar where [session] is today. A check of a
- * [finished] session takes only final bars. A stock with a session missing before today's bar is unknown.
+ * NSE's daily files by the usual rule, and [today]'s bars where [session] is today. A check of a
+ * [finished] session takes only final bars. A stock with a session missing before [session] is unknown.
+ * [inside] is for [ScanAlerts.answers]. With [heldOnly] no server is asked.
  * @throws NotEnoughMemory when it could not be finished.
  */
 suspend fun alertAnswers(
@@ -98,23 +99,46 @@ suspend fun alertAnswers(
     events: PriceEvents?,
     facts: FactsRepository?,
     now: Long,
-    today: TodayRows? = null,
+    today: Map<String, DeskPayload> = emptyMap(),
+    inside: Set<String> = emptySet(),
+    heldOnly: Boolean = false,
 ): Map<String, Boolean?> = withContext(Dispatchers.Default) {
     fun day(millis: Long) = Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate()
-    val rows = today?.takeIf { session == day(now) && (!finished || it.finished) }?.quotes.orEmpty().filterKeys { it in symbols }
+    val rows = if (finished || session != day(now)) emptyMap() else today.filterKeys { it in symbols }
     val withToday = if (rows.isEmpty()) stored else stored + rows.mapValues { (symbol, quote) -> Intraday.withLiveBar(stored[symbol].orEmpty(), quote, now) }
     val merged = files?.read(symbols)?.over(symbols, withToday, events, now) ?: withToday
     val before = generateSequence(session.minusDays(1)) { it.minusDays(1) }.first(MarketClock::isTradingDay)
     // A hole would read as one day's move.
-    val bars = if (rows.isEmpty()) merged else ScanBars.made(merged.keys) { symbol ->
+    val bars = ScanBars.made(merged.keys) { symbol ->
         val own = merged.getValue(symbol)
-        if (symbol in rows && own.size > 1 && day(own[own.size - 2].openTimeMillis) < before) own.dropLast(1) else own
+        if (own.size > 1 && day(own.last().openTimeMillis) == session && day(own[own.size - 2].openTimeMillis) < before) own.dropLast(1) else own
     }
-    val sources = facts?.sources(listOf(rule), filesMillis = TickBudget.DELIVERY_MS)
+    val sources = facts?.sources(listOf(rule), filesMillis = TickBudget.DELIVERY_MS, heldOnly = heldOnly)
     scanAlone {
         val context = coroutineContext
         val gaps = EventGaps.all(bars, events?.let { it::between })
-        val known = sources?.let { facts.of(listOf(rule), bars, gaps, it, live = !finished) }.orEmpty()
-        ScanAlerts.answers(rule, symbols, bars, session, known, gaps) { context.ensureActive() }
+        val known = sources?.let { facts.of(listOf(rule), bars, gaps, it, live = !finished, pageMaxAge = ResearchRepository.ALERT_PAGE_MAX_AGE_MS) }.orEmpty()
+        ScanAlerts.answers(rule, symbols, bars, session, known, gaps, inside) { context.ensureActive() }
     }
+}
+
+/** How many stocks of an alert's list can be judged on what the phone holds, of the session [session]. */
+data class AlertCoverage(val judged: Int, val total: Int, val session: LocalDate)
+
+/**
+ * [AlertCoverage] of [rule] over [symbols], by the check itself: on the newest session that the files or half
+ * of [stored] have. Null when nothing is held. No server is asked.
+ * @throws NotEnoughMemory when it could not be finished.
+ */
+suspend fun alertCoverage(
+    rule: ScanRule, symbols: Set<String>, stored: Map<String, List<Candle>>, files: ScanFiles?, events: PriceEvents?, facts: FactsRepository?, now: Long,
+): AlertCoverage? {
+    fun day(bar: Candle) = Instant.ofEpochMilli(bar.openTimeMillis).atZone(MarketClock.ZONE).toLocalDate()
+    val ends = symbols.mapNotNull { s -> stored[s]?.lastOrNull()?.let(::day) }.sortedDescending()
+    // The newest that at least half the list reaches.
+    val own = ends.getOrNull((symbols.size - 1) / 2)
+    val session = listOfNotNull(files?.run()?.lastOrNull(), own).maxOrNull() ?: return null
+    val upTo = stored.mapValues { (_, bars) -> bars.dropLastWhile { day(it) > session } }
+    val answers = alertAnswers(rule, symbols, session, finished = true, upTo, files, events, facts, now, heldOnly = true)
+    return AlertCoverage(answers.values.count { it != null }, symbols.size, session)
 }

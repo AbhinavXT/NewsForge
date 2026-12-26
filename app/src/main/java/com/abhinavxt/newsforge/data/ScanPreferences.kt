@@ -3,6 +3,7 @@ package com.abhinavxt.newsforge.data
 import android.content.Context
 import android.content.SharedPreferences
 import com.abhinavxt.newsforge.core.scan.AlertList
+import com.abhinavxt.newsforge.core.scan.AlertTrouble
 import com.abhinavxt.newsforge.core.scan.ScanAlerts
 import com.abhinavxt.newsforge.core.scan.ScanEngine
 import com.abhinavxt.newsforge.core.scan.ScanRule
@@ -46,6 +47,9 @@ enum class ScanUniverse(val label: String, val index: String?) {
 /** Tell the reader when a stock of [list] newly enters the scan [ruleId]; one for each scan. */
 data class ScanAlert(val ruleId: String, val list: ScanUniverse)
 
+/** See [ScanPreferences.trouble]. */
+data class AlertProblem(val kind: AlertTrouble, val session: LocalDate, val times: Int)
+
 data class ScanSettings(
     val universe: ScanUniverse = ScanUniverse.FOLLOWED,
     val custom: List<ScanRule> = emptyList(),
@@ -69,6 +73,9 @@ data class ScanSettings(
         if (others.size < ScanPreferences.MAX_ALERTS) return null
         return "At most ${ScanPreferences.MAX_ALERTS} scans can alert. Alerts are on for ${others.joinToString(", ") { it.first.name }}. Turn one off first, under Scan alerts further down."
     }
+
+    /** The alert a tapped notification names; null for one that is not on. Its list is shown, the chosen one stays. */
+    fun opened(ruleId: String, list: String?): ScanAlert? = alerts.firstOrNull { it.ruleId == ruleId && it.list.name == list }
 
     /** The alerts whose scan is there, each with its scan. */
     fun activeAlerts(): List<Pair<ScanRule, ScanAlert>> = alerts.mapNotNull { a -> rule(a.ruleId)?.let { it to a } }
@@ -177,8 +184,19 @@ class ScanPreferences(private val prefs: SharedPreferences, private val alertSta
 
     private fun rangKey(alert: ScanAlert) = "$KEY_RANG${alert.ruleId}|${alert.list.name}"
 
-    private fun forgetRang(ruleId: String) =
-        ScanUniverse.entries.forEach { prefs.edit().remove(rangKey(ScanAlert(ruleId, it))).apply() }
+    /** What kept [alert] from being checked, in which session and how many times; null when nothing did. */
+    fun trouble(alert: ScanAlert): AlertProblem? = prefs.getString(troubleKey(alert), null)?.split('|')?.let { (kind, day, times) ->
+        AlertTrouble.entries.firstOrNull { it.name == kind }?.let { AlertProblem(it, LocalDate.ofEpochDay(day.toLong()), times.toInt()) }
+    }
+
+    /** Null when it was checked after all. */
+    fun setTrouble(alert: ScanAlert, problem: AlertProblem?) =
+        prefs.edit().putString(troubleKey(alert), problem?.run { "${kind.name}|${session.toEpochDay()}|$times" }).apply()
+
+    private fun troubleKey(alert: ScanAlert) = "$KEY_TROUBLE${alert.ruleId}|${alert.list.name}"
+
+    private fun forgetRang(ruleId: String) = ScanUniverse.entries.map { ScanAlert(ruleId, it) }
+        .forEach { prefs.edit().remove(rangKey(it)).remove(troubleKey(it)).apply() }
 
     /** The day missing company pages were last asked for on behalf of the alerts. */
     var lastAlertPagesDay: Long
@@ -285,6 +303,7 @@ class ScanPreferences(private val prefs: SharedPreferences, private val alertSta
         private const val KEY_ALERT_PAGES_DAY = "last_alert_pages_day"
 
         private const val KEY_RANG = "rang:"
+        private const val KEY_TROUBLE = "trouble:"
         private const val KEY_FORGET = "forget"
         private const val AT = "@"
         private const val KEY_UNIVERSE = "universe"

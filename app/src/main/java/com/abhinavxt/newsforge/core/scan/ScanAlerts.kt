@@ -3,6 +3,7 @@ package com.abhinavxt.newsforge.core.scan
 import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.rank.MarketClock
+import com.abhinavxt.newsforge.core.sync.TickBudget
 import com.abhinavxt.newsforge.core.ta.Timeframe
 import java.time.Instant
 import java.time.LocalDate
@@ -14,17 +15,26 @@ enum class AlertList { FOLLOWED, INDEX, ALL }
 enum class AlertTiming { LIVE, AFTER_CLOSE, DAILY_FILE }
 
 /**
- * What one alert remembers: [out], the stocks checked and not matching at a finished session, each with
- * the last session that was seen, as of [session].
+ * Why an alert could not be checked on this phone: too long for a session's short pass, too long also after
+ * the close, or too little memory.
  */
-data class AlertState(val fingerprint: String, val session: LocalDate, val out: Map<String, LocalDate>) {
+enum class AlertTrouble { SESSION, SLOW, MEMORY }
+
+/**
+ * What one alert remembers: [out], the stocks checked and not matching at a finished session, each with
+ * the last session that was seen, as of [session]. [inside], for a scan with "top" alone, are those within
+ * the cut and when each was last seen there.
+ */
+data class AlertState(
+    val fingerprint: String, val session: LocalDate, val out: Map<String, LocalDate>, val inside: Map<String, LocalDate> = emptyMap(),
+) {
 
     fun encode(): String = buildString {
         appendLine(HEADER)
         appendLine(fingerprint)
         appendLine(session.toEpochDay())
-        appendLine(out.size)
-        out.forEach { (symbol, day) -> appendLine("$symbol=${day.toEpochDay()}") }
+        appendLine("${out.size} ${inside.size}")
+        (out.entries + inside.entries).forEach { (symbol, day) -> appendLine("$symbol=${day.toEpochDay()}") }
     }
 
     companion object {
@@ -35,13 +45,14 @@ data class AlertState(val fingerprint: String, val session: LocalDate, val out: 
             // A file cut short can end on a shorter number that still reads.
             require(text!!.endsWith("\n"))
             val lines = text.removeSuffix("\n").split('\n')
-            require(lines[0] == HEADER && lines.size == 4 + lines[3].toInt())
-            val out = lines.drop(4).associate { line ->
+            val (out, inside) = lines[3].split(' ').map { it.toInt() }
+            require(lines[0] == HEADER && lines.size == 4 + out + inside)
+            val seen = lines.drop(4).map { line ->
                 val at = line.lastIndexOf('=')
                 require(at > 0)
                 line.substring(0, at) to LocalDate.ofEpochDay(line.substring(at + 1).toLong())
             }
-            AlertState(lines[1], LocalDate.ofEpochDay(lines[2].toLong()), out)
+            AlertState(lines[1], LocalDate.ofEpochDay(lines[2].toLong()), seen.take(out).toMap(), seen.drop(out).toMap())
         }.getOrNull()
     }
 }
@@ -57,9 +68,6 @@ data class AlertStep(
     val keys: List<String> = emptyList(),
     val since: LocalDate? = null,
 )
-
-/** The quotes that can stand as today's bar, and whether they are its final one. */
-class TodayRows(val quotes: Map<String, DeskPayload>, val finished: Boolean)
 
 /**
  * The rules of a scan alert: it rings when a stock matches now and was checked and did not match at the
@@ -84,6 +92,9 @@ object ScanAlerts {
     /**
      * [ScanEngine.answer] for every stock of the list, null for one without bars. "top" is applied here,
      * so a match below the cut answers false. Those that match come first, in the scan's order.
+     *
+     * A stock of [inside], from [places], that is not known now keeps its place in the cut: those that
+     * would be within it only without that stock are not known either.
      */
     fun answers(
         rule: ScanRule,
@@ -92,6 +103,7 @@ object ScanAlerts {
         session: LocalDate,
         facts: Map<String, Map<Formula.Fact, Double>> = emptyMap(),
         gaps: Map<String, EventGaps> = emptyMap(),
+        inside: Set<String> = emptySet(),
         /** Called between stocks, so that a long run can be stopped. */
         checkpoint: () -> Unit = {},
     ): Map<String, Boolean?> {
@@ -107,10 +119,21 @@ object ScanAlerts {
             if (said[symbol] == true) hits += ScanEngine.run(symbol, own, listOf(rule), facts = known, gaps = moved)
         }
         val out = LinkedHashMap<String, Boolean?>()
-        ScanEngine.ranked(hits).forEach { out[it.symbol] = true }
-        for (symbol in symbols) if (symbol !in out) out[symbol] = if (said[symbol] == true) false else said[symbol]
+        val ranked = ScanEngine.ranked(hits).map { it.symbol }
+        val taken = symbols.count { it in inside && said[it] == null }
+        val sure = rule.formula?.top?.let { ranked.take((it - taken).coerceAtLeast(0)) } ?: ranked
+        sure.forEach { out[it] = true }
+        val doubtful = ranked.drop(sure.size).toSet()
+        for (symbol in symbols) if (symbol !in out) out[symbol] = if (symbol in doubtful) null else if (said[symbol] == true) false else said[symbol]
         return out
     }
+
+    /**
+     * Who held a place in the "top" at the last finished check, as [answers] takes it. One not seen for
+     * [PLACE_DAYS] has lost it, or a suspended stock would keep a short list closed for good.
+     */
+    fun places(state: AlertState?, session: LocalDate): Set<String> =
+        state?.inside.orEmpty().filterValues { it >= session.minusDays(PLACE_DAYS) }.keys
 
     /**
      * One check. [answers] holds every stock of the list, from [answers]; [session] is the one they are for
@@ -128,8 +151,9 @@ object ScanAlerts {
         // Nothing could be judged, or the list did not load: nothing to learn.
         if (answers.values.all { it == null }) return AlertStep(state)
         val failed = answers.filterValues { it == false }.keys.associateWith { session }
+        val matched = if (rule.formula?.top == null) emptyMap() else answers.filterValues { it == true }.keys.associateWith { session }
         if (state == null || needsBaseline(state, rule)) {
-            return AlertStep(if (finished) AlertState(fingerprint(rule), session, failed) else state)
+            return AlertStep(if (finished) AlertState(fingerprint(rule), session, failed, matched) else state)
         }
         if (session < state.session || !finished && session == state.session) return AlertStep(state)
         fun key(symbol: String) = Intraday.scanAlertKey(session, symbol, rule.id)
@@ -137,7 +161,11 @@ object ScanAlerts {
         val before = generateSequence(session.minusDays(1)) { it.minusDays(1) }.first(MarketClock::isTradingDay)
         val since = ring.minOfOrNull { state.out.getValue(it) }?.takeIf { it < before }
         // A stock that left the list is forgotten; one not known this time stays as it was.
-        val next = if (!finished) state else state.copy(session = session, out = state.out.filterKeys { it in answers && answers[it] != true } + failed)
+        val next = if (!finished) state else state.copy(
+            session = session,
+            out = state.out.filterKeys { it in answers && answers[it] != true } + failed,
+            inside = state.inside.filterKeys { it in answers && answers[it] == null } + matched,
+        )
         return AlertStep(next, ring, ring.map(::key), since)
     }
 
@@ -152,38 +180,40 @@ object ScanAlerts {
 
     /** [timing] in a sentence for the reader. */
     fun timingNote(rule: ScanRule, list: AlertList): String = when (timing(rule, list)) {
-        AlertTiming.LIVE -> "Checked during the session, so it can ring before the close."
-        AlertTiming.AFTER_CLOSE -> "Checked once a session, after the close."
+        AlertTiming.LIVE -> "Checked during the session, so it can ring before the close, and again on the closing prices in the evening."
+        AlertTiming.AFTER_CLOSE -> "Checked once a session, on NSE's closing prices, in the evening or by the next morning."
         AlertTiming.DAILY_FILE -> "Checked when NSE's file for the day arrives, in the evening or later."
         null -> if (rule.isEmpty || rule.unreadable != null) ScanResults.UNREADABLE else "Scans on company figures can alert for followed stocks only."
     }
 
+    /** What keeps an alert on [list], "Nifty 500", from being checked, for the reader. */
+    fun troubleNote(trouble: AlertTrouble, list: String): String = when (trouble) {
+        AlertTrouble.SESSION -> "This phone takes too long to check it while the market is open, so it is checked after the close only."
+        AlertTrouble.SLOW -> "This phone could not finish checking this scan on $list in ${TickBudget.CLOSED_SCAN_ALERTS_MS / 60_000} minutes, so it may never ring. Choose a shorter list."
+        AlertTrouble.MEMORY -> "This phone has too little free memory to check this scan on $list, so it may never ring. Choose a shorter list."
+    }
+
     /**
      * Those of [quotes] that describe today's session: stamped by the exchange today, after the open, and
-     * not left behind by a feed that stopped. [fetchedAtMillis] is when the exchange was last read: only a
-     * reading after the close has settled gives final bars.
+     * not left behind by a feed that stopped. They can stand as today's bar so far.
      */
-    fun today(quotes: Map<String, DeskPayload>, fetchedAtMillis: Long, nowMillis: Long): TodayRows {
+    fun today(quotes: Map<String, DeskPayload>, nowMillis: Long): Map<String, DeskPayload> {
         val day = Instant.ofEpochMilli(nowMillis).atZone(MarketClock.ZONE).toLocalDate()
-        if (!MarketClock.isTradingDay(day)) return TodayRows(emptyMap(), false)
+        if (!MarketClock.isTradingDay(day)) return emptyMap()
         val open = day.atTime(MarketClock.OPEN_TIME).atZone(MarketClock.ZONE).toInstant().toEpochMilli()
-        val close = MarketClock.closeMillis(day)
-        val finished = fetchedAtMillis >= close + MarketClock.SETTLE_MS
-        val from = if (finished) close else maxOf(open, minOf(nowMillis, close) - STALE_MS)
+        val from = maxOf(open, minOf(nowMillis, MarketClock.closeMillis(day)) - STALE_MS)
         val to = day.plusDays(1).atStartOfDay(MarketClock.ZONE).toInstant().toEpochMilli()
-        return TodayRows(
-            quotes.filterValues { q ->
-                // Without a volume a volume condition would answer "no", which later reads as newly entered.
-                q.timeKnown && q.timestampMillis?.let { it >= from && it < to } == true &&
-                    q.volume != null && (q.ltp ?: 0.0) > 0 && (q.dayOpen ?: 0.0) > 0
-            },
-            finished,
-        )
+        return quotes.filterValues { q ->
+            // Without a volume a volume condition would answer "no", which later reads as newly entered.
+            q.timeKnown && q.timestampMillis?.let { it >= from && it < to } == true &&
+                q.volume != null && (q.ltp ?: 0.0) > 0 && (q.dayOpen ?: 0.0) > 0
+        }
     }
 
     /**
      * Title and text of the notification. It takes the place of the day's earlier one, so [earlier], the
      * names that one told of, newest first, are said again. [day] is "today", or the session's date.
+     * Android keeps 1,024 characters, so at most [MAX_NAMES] stocks are named: the Desk log has them all.
      */
     fun notice(
         scan: String, list: String, ring: List<String>, since: LocalDate?, live: Boolean,
@@ -191,12 +221,18 @@ object ScanAlerts {
     ): Pair<String, String> {
         val count = "${ring.size} new" + if (earlier.isEmpty()) "" else ", ${ring.size + earlier.size} $day,"
         val title = "$scan: $count in $list" + since?.let { " since ${ScanResults.date(MarketClock.closeMillis(it))}" }.orEmpty()
-        var text = ring.joinToString(", ")
-        if (live) text += ". So far today; it can drop out before the close."
-        if (earlier.isNotEmpty()) text += (if (live) " " else ". ") + "Earlier $day: ${earlier.joinToString(", ")}"
+        var text = (if (live) "So far today; it can drop out before the close. " else "") + named(ring, MAX_NAMES)
+        if (earlier.isNotEmpty()) text += ". Earlier $day: ${named(earlier, (MAX_NAMES - ring.size).coerceAtLeast(0))}"
         return title to text
     }
 
+    private fun named(symbols: List<String>, room: Int): String {
+        val more = symbols.size - room
+        return if (more <= 0) symbols.joinToString(", ") else if (room == 0) "$more more" else "${symbols.take(room).joinToString(", ")} and $more more"
+    }
+
+    private const val MAX_NAMES = 20
+    private const val PLACE_DAYS = 7L
     private const val STALE_MS = 15L * 60 * 1000
 
     /** Chart shapes that the rest of the day can undo. */

@@ -216,7 +216,7 @@ class ScanAlertsTest {
             ScanAlerts.notice("Volume breakout", "Nifty 500", names, null, live = false),
         )
         assertEquals(
-            "Mine: 1 new in Followed since 5 Jan" to "TCS. So far today; it can drop out before the close.",
+            "Mine: 1 new in Followed since 5 Jan" to "So far today; it can drop out before the close. TCS",
             ScanAlerts.notice("Mine", "Followed", listOf("TCS"), mon, live = true),
         )
     }
@@ -224,13 +224,42 @@ class ScanAlertsTest {
     @Test
     fun aLaterNotificationSaysTheDaysEarlierNamesAgain() {
         assertEquals(
-            "Mine: 2 new, 4 today, in Followed" to "A, B. So far today; it can drop out before the close. Earlier today: C, D",
+            "Mine: 2 new, 4 today, in Followed" to "So far today; it can drop out before the close. A, B. Earlier today: C, D",
             ScanAlerts.notice("Mine", "Followed", listOf("A", "B"), null, live = true, earlier = listOf("C", "D")),
         )
         assertEquals(
             "Mine: 1 new, 2 on 5 Jan, in Followed" to "A. Earlier on 5 Jan: C",
             ScanAlerts.notice("Mine", "Followed", listOf("A"), null, live = false, earlier = listOf("C"), day = "on 5 Jan"),
         )
+    }
+
+    @Test
+    fun atMostTwentyStocksAreNamedAndItFitsWhatAndroidKeeps() {
+        fun names(n: Int, of: String) = (1..n).map { "$of$it" }
+        fun text(ring: Int, earlier: Int) = ScanAlerts.notice("Mine", "All NSE stocks", names(ring, "LONGSYMBOL"), null, live = true, earlier = names(earlier, "E")).second
+        assertTrue(text(300, 0).endsWith("LONGSYMBOL20 and 280 more"))
+        assertTrue(text(18, 5).endsWith("LONGSYMBOL18. Earlier today: E1, E2 and 3 more"))
+        assertTrue(text(20, 5).endsWith("LONGSYMBOL20. Earlier today: 5 more"))
+        assertTrue(text(300, 300).length < 1024)
+    }
+
+    @Test
+    fun anUnknownStockHoldsItsPlaceForAWeekAndNoLonger() {
+        val top = formula("close > 100 sort by close top 2")
+        fun at(day: Int, state: AlertState?, vararg closes: Pair<String, Double>): Map<String, Boolean?> =
+            ScanAlerts.answers(top, setOf("A", "B", "C"), closes.associate { (s, c) -> s to flat(c, day + 1) }, days[day], inside = ScanAlerts.places(state, days[day]))
+        val state = ScanAlerts.step(top, null, at(30, null, "A" to 130.0, "B" to 120.0, "C" to 110.0), days[30], true, emptySet()).state!!
+        assertEquals(setOf("A", "B"), state.inside.keys)
+        assertEquals(state, AlertState.decode(state.encode()))
+        // A is not known: B is still second at worst, C cannot be told.
+        val gone = at(31, state, "B" to 120.0, "C" to 110.0)
+        assertEquals(mapOf("B" to true, "A" to null, "C" to null), gone)
+        var next = ScanAlerts.step(top, state, gone, days[31], true, emptySet()).state!!
+        assertEquals(days[30], next.inside["A"])
+        assertEquals(days[31], next.inside["B"])
+        // Suspended for good, it does not keep the place.
+        for (day in 32..35) next = ScanAlerts.step(top, next, at(day, next, "B" to 120.0, "C" to 110.0), days[day], true, emptySet()).state!!
+        assertEquals(listOf("C"), ScanAlerts.step(top, next, at(36, next, "B" to 120.0, "C" to 110.0), days[36], true, emptySet()).ring)
     }
 
     @Test

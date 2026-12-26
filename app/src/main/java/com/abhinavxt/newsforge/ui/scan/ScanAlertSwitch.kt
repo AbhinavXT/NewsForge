@@ -49,15 +49,18 @@ import com.abhinavxt.newsforge.ui.theme.Chalk500
 
 /** The switch under the selected scan: ring when a stock newly enters it on one list. */
 @Composable
-internal fun ScanAlertSwitch(rule: ScanRule, settings: ScanSettings, onSet: (String, ScanUniverse) -> Unit, onRemove: (String) -> Unit) {
+internal fun ScanAlertSwitch(
+    rule: ScanRule, settings: ScanSettings, shown: ScanUniverse, status: AlertStatus?,
+    onSet: (String, ScanUniverse) -> Unit, onRemove: (String) -> Unit, onLoadRest: () -> Unit,
+) {
     val context = LocalContext.current
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     val alert = settings.alerts.firstOrNull { it.ruleId == rule.id }
     val lists = ScanUniverse.entries.filter { ScanAlerts.timing(rule, it.alertList) != null }
     Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
-        val refusal = if (alert == null) settings.alertRefusal(rule.id, settings.universe) else null
+        val refusal = if (alert == null) settings.alertRefusal(rule.id, shown) else null
         if (refusal != null) {
-            val instead = if (lists.isNotEmpty() && settings.universe !in lists) " Choose ${lists.first().label} above to turn one on." else ""
+            val instead = if (lists.isNotEmpty() && shown !in lists) " Choose ${lists.first().label} above to turn one on." else ""
             Text("No entry alert. $refusal$instead", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
             return@Column
         }
@@ -66,7 +69,7 @@ internal fun ScanAlertSwitch(rule: ScanRule, settings: ScanSettings, onSet: (Str
                 if (!on) {
                     onRemove(rule.id)
                 } else {
-                    onSet(rule.id, settings.universe)
+                    onSet(rule.id, shown)
                     val app = (context.applicationContext as NewsForgeApp).container
                     if (Build.VERSION.SDK_INT >= 33 && !app.notifier.hasPermission()) ask.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
@@ -85,6 +88,8 @@ internal fun ScanAlertSwitch(rule: ScanRule, settings: ScanSettings, onSet: (Str
         }
         val quietly = if (ScanAlerts.timing(rule, alert.list.alertList) != null) " Stocks already in it do not ring." else ""
         Text(ScanAlerts.timingNote(rule, alert.list.alertList) + quietly, style = MaterialTheme.typography.bodySmall, color = Chalk500)
+        status?.lines?.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = Chalk500) }
+        status?.restMegabytes?.let { TextButton(onClick = onLoadRest) { Text("Load the rest (about $it MB)") } }
         InTheWay()
     }
 }

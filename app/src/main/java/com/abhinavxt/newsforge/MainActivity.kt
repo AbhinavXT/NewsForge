@@ -37,7 +37,7 @@ class MainActivity : ComponentActivity() {
     private val pendingDesk = mutableStateOf(false)
     private val pendingBrief = mutableStateOf(false)
     private val pendingLogin = mutableStateOf(false)
-    private val pendingScan = mutableStateOf<String?>(null)
+    private val pendingScan = mutableStateOf<com.abhinavxt.newsforge.data.ScanAlert?>(null)
     private val pendingStoryLink = mutableStateOf<String?>(null)
 
     /**
@@ -196,12 +196,8 @@ class MainActivity : ComponentActivity() {
         intent?.getStringExtra(EXTRA_SCAN)?.let { ruleId ->
             val list = intent.getStringExtra(EXTRA_SCAN_LIST)
             intent.removeExtra(EXTRA_SCAN)
-            // This activity is exported: only an alert the reader turned on may change the chosen list.
-            val preferences = (application as NewsForgeApp).container.scanPreferences
-            preferences.current().alerts.firstOrNull { it.ruleId == ruleId && it.list.name == list }?.let {
-                preferences.setUniverse(it.list)
-                pendingScan.value = it.ruleId
-            }
+            // This activity is exported: only an alert the reader turned on is opened. Its list is shown, not chosen.
+            (application as NewsForgeApp).container.scanPreferences.current().opened(ruleId, list)?.let { pendingScan.value = it }
         }
         intent?.getStringExtra(EXTRA_SYMBOL)?.let { symbol ->
             intent.removeExtra(EXTRA_SYMBOL)

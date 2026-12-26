@@ -365,9 +365,7 @@ class AppContainer(context: Context) {
             keepRows = {
                 scanPreferences.current().activeAlerts().any { (rule, alert) ->
                     alert.list.index != null &&
-                        com.abhinavxt.newsforge.core.scan.ScanAlerts.timing(rule, alert.list.alertList).let {
-                            it != null && it != com.abhinavxt.newsforge.core.scan.AlertTiming.DAILY_FILE
-                        }
+                        com.abhinavxt.newsforge.core.scan.ScanAlerts.timing(rule, alert.list.alertList) == com.abhinavxt.newsforge.core.scan.AlertTiming.LIVE
                 }
             },
         )

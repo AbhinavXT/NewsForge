@@ -10,7 +10,6 @@ import com.abhinavxt.newsforge.core.quote.SectorBreadths
 import com.abhinavxt.newsforge.core.scan.MarketMovers
 import com.abhinavxt.newsforge.core.scan.MarketMoversBuilder
 import com.abhinavxt.newsforge.core.scan.ScanAlerts
-import com.abhinavxt.newsforge.core.scan.TodayRows
 import com.abhinavxt.newsforge.core.tag.Sector
 import com.abhinavxt.newsforge.core.tag.SeedSymbols
 import com.abhinavxt.newsforge.data.net.FeedFetcher
@@ -74,7 +73,7 @@ class QuoteRepository(
     @Volatile private var indexRows: Map<String, DeskPayload> = emptyMap()
 
     /** Today's bars so far, of the index rows held and the quotes; a stock not in it is not known today. */
-    fun today(): TodayRows = ScanAlerts.today(indexRows + state.value, lastFetchedAt, clock())
+    fun today(): Map<String, DeskPayload> = ScanAlerts.today(indexRows + state.value, clock())
 
     /** Quote-page quotes, overlaid on the index list's thinner ones; see [refreshLive]. */
     private val live = java.util.concurrent.ConcurrentHashMap<String, DeskPayload>()
@@ -200,7 +199,7 @@ class QuoteRepository(
     /** Serialises fetches, so three callers arriving together make one request. */
     private val lock = Mutex()
 
-    @Volatile private var lastFetchedAt = 0L
+    private var lastFetchedAt = 0L
 
     /**
      * @param wanted symbols the feed has tagged. Empty means "keep nothing" rather than

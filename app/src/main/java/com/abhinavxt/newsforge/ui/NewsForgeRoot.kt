@@ -178,7 +178,7 @@ fun NewsForgeRoot(
     onStoryLinkConsumed: () -> Unit = {},
     openLogin: Boolean = false,
     onLoginConsumed: () -> Unit = {},
-    openScan: String? = null,
+    openScan: com.abhinavxt.newsforge.data.ScanAlert? = null,
     onScanConsumed: () -> Unit = {},
 ) {
     var nav by rememberSaveable(stateSaver = NavSaver) { mutableStateOf(NavState()) }
@@ -349,6 +349,11 @@ fun NewsForgeRoot(
     // Consumed by the Scans screen itself, which selects the scan.
     LaunchedEffect(openScan) {
         if (openScan != null) nav = Nav.pushOn(nav, Tab.NEWS, Detail.Scans)
+    }
+    // The list of the alert opened last, until Scans is left for good.
+    var visiting by rememberSaveable { mutableStateOf<com.abhinavxt.newsforge.data.ScanUniverse?>(null) }
+    LaunchedEffect(nav) {
+        if (openScan == null && nav.stacks.values.none { Detail.Scans in it }) visiting = null
     }
 
     LaunchedEffect(openBrief) {
@@ -758,17 +763,19 @@ fun NewsForgeRoot(
                         )
                         LaunchedEffect(openScan) {
                             if (openScan != null) {
-                                scansViewModel.select(openScan)
+                                scansViewModel.select(openScan.ruleId)
+                                visiting = openScan.list
                                 onScanConsumed()
                             }
                         }
+                        LaunchedEffect(visiting) { scansViewModel.visit(visiting) }
                         val scans by scansViewModel.uiState.collectAsStateWithLifecycle()
                         val preview by scansViewModel.previewCount.collectAsStateWithLifecycle()
                         com.abhinavxt.newsforge.ui.scan.ScansScreen(
                             state = scans,
                             onSelectRule = scansViewModel::select,
                             onExplain = scansViewModel::explain,
-                            onSetUniverse = scansViewModel::setUniverse,
+                            onSetUniverse = { visiting = null; scansViewModel.setUniverse(it) },
                             onAddPipe = scansViewModel::addPipe,
                             onUpdatePipe = scansViewModel::updatePipe,
                             onRenamePipe = scansViewModel::renamePipe,

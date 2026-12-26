@@ -182,9 +182,12 @@ fun ScansScreen(
             item(key = "universe") {
                 ChipStrip {
                     for (u in ScanUniverse.entries) {
-                        NfChip(u.label, selected = state.settings.universe == u, onClick = { onSetUniverse(u) })
+                        NfChip(u.label, selected = state.list == u, onClick = { onSetUniverse(u) })
                     }
                 }
+            }
+            if (state.list != state.settings.universe) {
+                item(key = "visiting") { Note("${state.list.label} is shown for the alert you opened. ${state.settings.universe.label} is still your chosen list.") }
             }
             state.prices?.let { item(key = "prices") { PriceLoadNote(it, onLoadRest, onLoadNow) } }
             item(key = "build") {
@@ -258,7 +261,7 @@ fun ScansScreen(
                             else -> NO_LIVE_ALERTS.takeIf { rule.neverRings }
                         }
                         heard?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Chalk500) }
-                        ScanAlertSwitch(rule, state.settings, onSetAlert, onRemoveAlert)
+                        ScanAlertSwitch(rule, state.settings, state.list, state.alert, onSetAlert, onRemoveAlert, onLoadRest)
                         FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (rule.custom) {
                                 TonalButton("Edit", { editing = ScanEdit.of(rule) })

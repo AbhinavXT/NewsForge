@@ -22,6 +22,24 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import com.abhinavxt.newsforge.core.scan.PriceLoad
+import com.abhinavxt.newsforge.core.scan.AlertTrouble
+import com.abhinavxt.newsforge.data.FactsRepository
+import com.abhinavxt.newsforge.data.MarketDataRepository
+import com.abhinavxt.newsforge.data.ResearchRepository
+import com.abhinavxt.newsforge.data.alertCoverage
+import com.abhinavxt.newsforge.data.net.FeedFetcher
+import com.abhinavxt.newsforge.data.tag.SymbolDirectory
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import java.util.zip.GZIPOutputStream
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -31,6 +49,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 
@@ -52,7 +71,15 @@ class ScanAlertRunTest {
         now = march(day).atTime(LocalTime.of(hour, minute)).atZone(MarketClock.ZONE).toInstant().toEpochMilli()
     }
 
-    private val names = listOf("A", "B", "C")
+    private var names = listOf("A", "B", "C")
+    private var followed = setOf("A")
+    private var members: List<String>? = null
+    /** Days a stock was not traded, or its bar did not come: neither a price nor a row of a file. */
+    private val missing = HashSet<Pair<String, LocalDate>>()
+    /** How often the bars were read. */
+    private var reads = 0
+    /** NSE's file of a session is there once its bars are final. */
+    private var filesCome = true
     /** Closes other than 100. */
     private val closes = HashMap<Pair<String, LocalDate>, Double>()
     private fun close(symbol: String, day: LocalDate) = closes[symbol to day] ?: 100.0
@@ -62,10 +89,47 @@ class ScanAlertRunTest {
     private val saved = FakePreferences()
     private fun preferences() = ScanPreferences(saved, store)
     private val store by lazy { ScanAlertStore(File(folder.root, "alerts")) }
-    private val sessions by lazy { SessionFileRepository(File(folder.root, "s"), File(folder.root, "o"), { DayFile.Failed }, { now }, {}) }
+    private val sessions by lazy { SessionFileRepository(File(folder.root, "s"), File(folder.root, "o"), { fetch(it) }, { now }, {}) }
     private fun file(day: LocalDate) = assertTrue(
-        sessions.write(SessionFile(day, names.map { SessionRow(it, "EQ", close(it, day), close(it, day), close(it, day), close(it, day), 1000.0, 1.0, 1.0, 100.0) })),
+        sessions.write(SessionFile(day, names.filter { (it to day) !in missing }.map { SessionRow(it, "EQ", close(it, day), close(it, day), close(it, day), close(it, day), 1000.0, 1.0, 1.0, 100.0) })),
     )
+
+    /** NSE, where a test lets the app ask it: each session's file is out at seven in the evening. */
+    private val asked = ArrayList<LocalDate>()
+    private var sent = 0
+    private var fetch: (LocalDate) -> DayFile = { DayFile.Failed }
+    private fun openNse() {
+        filesCome = false
+        fetch = { day ->
+            asked += day
+            if (now < day.atTime(19, 0).atZone(MarketClock.ZONE).toInstant().toEpochMilli()) DayFile.Absent
+            else DayFile.Csv(csv(day)).also { sent++ }
+        }
+    }
+    private fun csv(day: LocalDate) =
+        "SYMBOL, SERIES, DATE1, PREV_CLOSE, OPEN_PRICE, HIGH_PRICE, LOW_PRICE, CLOSE_PRICE, TTL_TRD_QNTY, DELIV_QTY, DELIV_PER\n" +
+            names.filter { (it to day) !in missing }.joinToString("") { s ->
+                val c = close(s, day)
+                "$s, EQ, ${DateTimeFormatter.ofPattern("dd-MMM-yyyy", Locale.ENGLISH).format(day)}, $c, $c, $c, $c, $c, 1000, 10, 40\n"
+            }
+
+    private var zerodha = false
+    private var turn = DayFileTurn()
+    /** Stocks with a history of their own on the phone, and its closes where they are not the official ones. */
+    private var own: (String) -> Boolean = { true }
+    private val lastTrades = HashMap<Pair<String, LocalDate>, Double>()
+    private var facts: FactsRepository? = null
+
+    /** A sync every quarter of an hour of the day, as the worker makes it. Prices of the session are its closes. */
+    private fun day(day: Int, before: () -> Unit = {}) {
+        for (hour in 8..23) for (minute in 0..45 step 15) {
+            names.forEach { prices[it] = close(it, march(day)) }
+            at(day, hour, minute)
+            before()
+            runBlocking { loadDailyFiles(sessions, PriceLoad.FIRST, { preferences().current() }, { zerodha }, { false }, turn, now) }
+            run(day, hour, minute)
+        }
+    }
 
     private val told = ArrayList<Pair<String, String>>()
     private val keys = HashSet<String>()
@@ -90,21 +154,22 @@ class ScanAlertRunTest {
     private fun steps(): ScanAlertSteps {
         val preferences = preferences()
         return ScanAlertSteps(
-            preferences, store, ScanFiles(sessions, memory) { names.toSet() }, facts = null,
-            followed = { setOf("A") },
-            members = { names },
+            preferences, store, ScanFiles(sessions, memory) { names.toSet() }, facts = facts,
+            followed = { followed },
+            members = { members ?: names },
             stored = { symbols ->
+                reads++
                 meanwhile()
                 val final = MarketClock.lastFinal(now).first
                 val days = history + generateSequence(march(10)) { it.plusDays(1) }.takeWhile { it <= final }.filter(MarketClock::isTradingDay)
-                symbols.associateWith { s -> days.map { d -> close(s, d).let { Candle(SessionFile.openTime(d), it, it, it, it, 1000.0) } } }
+                symbols.filter(own).associateWith { s -> days.filter { (s to it) !in missing }.map { d -> (lastTrades[s to d] ?: close(s, d)).let { Candle(SessionFile.openTime(d), it, it, it, it, 1000.0) } } }
             },
             today = {
-                val quotes = names.associateWith { s ->
+                val quotes = names.filter { (it to at(now)) !in missing }.associateWith { s ->
                     val p = prices[s] ?: 100.0
                     DeskPayload(s, DeskPayload.KIND_EXCHANGE, now, ltp = p, dayOpen = p, dayHigh = p, dayLow = p, volume = 900)
                 }
-                ScanAlerts.today(quotes, now, now)
+                ScanAlerts.today(quotes, now)
             },
             events = { null },
             rung = { keys.toSet() },
@@ -119,13 +184,16 @@ class ScanAlertRunTest {
         )
     }
 
+    private fun at(millis: Long) = Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate()
+
     private fun run(day: Int, hour: Int, minute: Int = 0, limit: Long = 30_000) {
         at(day, hour, minute)
+        if (filesCome) MarketClock.lastFinal(now).first.takeIf { it > march(9) && !sessions.has(it) }?.let(::file)
         runBlocking { runner.run(steps(), limit) }
     }
 
     private fun state(id: String = "custom:1", list: ScanUniverse = ScanUniverse.NIFTY_50) = store.read(ScanAlert(id, list))
-    private fun rang() = told.map { it.second.substringBefore('.') }
+    private fun rang() = told.map { it.second.removePrefix("So far today; it can drop out before the close. ").substringBefore('.') }
 
     @Test fun `silent at first, rings on entry once a day, and again only if it was out at a close`() {
         closes += names.filter { it == "C" }.flatMap { c -> history.map { (c to it) to 120.0 } }
@@ -138,7 +206,7 @@ class ScanAlertRunTest {
         assertTrue(told.isEmpty())
         prices["A"] = 110.0
         run(10, 11)
-        assertEquals("Over 105: 1 new in Nifty 50" to "A. So far today; it can drop out before the close.", told.single())
+        assertEquals("Over 105: 1 new in Nifty 50" to "So far today; it can drop out before the close. A", told.single())
         prices["A"] = 100.0
         run(10, 12)
         prices["A"] = 110.0
@@ -168,7 +236,7 @@ class ScanAlertRunTest {
         prices["C"] = 110.0
         run(10, 13)
         assertEquals("Over 105: 1 new, 3 today, in Nifty 50", told.last().first)
-        assertTrue(told.last().second, told.last().second.startsWith("C. So far") && told.last().second.endsWith("Earlier today: B, A"))
+        assertTrue(told.last().second, told.last().second.endsWith(" C. Earlier today: B, A"))
         // The next day starts over, and so does turning it off and on.
         prices.clear()
         prices["A"] = 110.0
@@ -218,6 +286,7 @@ class ScanAlertRunTest {
     }
 
     @Test fun `the whole market waits for the file, into the next morning`() {
+        filesCome = false
         closes["B" to march(10)] = 110.0
         history.forEach(::file)
         turnOn(ScanUniverse.ALL)
@@ -234,6 +303,7 @@ class ScanAlertRunTest {
     }
 
     @Test fun `the index's last trade is not the close - it waits for the file, or the next open`() {
+        filesCome = false
         turnOn()
         run(10, 10)
         // Bars made from the index's quotes say 106.
@@ -381,5 +451,332 @@ class ScanAlertRunTest {
         run(10, 10, 20)
         assertEquals(1, logged.size)
         assertTrue("$failures", failures.isEmpty())
+    }
+
+    @Test fun `the official closes are waited for until half past eight, whoever has prices sooner`() {
+        filesCome = false
+        followed = setOf("A", "B", "C")
+        missing += (history + march(10) + march(11)).map { "C" to it }
+        turnOn(ScanUniverse.FOLLOWED)
+        run(10, 10)
+        // The last trade says 106 and the close 104.
+        closes["A" to march(10)] = 106.0
+        run(10, 16, 15)
+        run(10, 18)
+        assertTrue("$told", told.isEmpty())
+        closes["A" to march(10)] = 104.0
+        file(march(10))
+        run(10, 19)
+        assertTrue("$told", told.isEmpty())
+        assertEquals(march(10), state(list = ScanUniverse.FOLLOWED)!!.session)
+        // No file: the closes held will do in the evening, and a stock without one holds up no other.
+        closes["A" to march(11)] = 106.0
+        run(11, 20, 15)
+        assertTrue(told.isEmpty())
+        run(11, 20, 30)
+        assertEquals("A", told.single().second)
+    }
+
+    @Test fun `a stock with a bar but no row in the day's file is not known`() {
+        turnOn()
+        run(10, 10)
+        filesCome = false
+        missing += "B" to march(10)
+        file(march(10))
+        missing.clear()
+        closes["B" to march(10)] = 110.0
+        run(10, 19)
+        assertTrue("$told", told.isEmpty())
+        assertEquals(march(9), state()!!.out["B"])
+    }
+
+    @Test fun `a better stock without a price keeps its place in the top`() {
+        history.forEach { closes["A" to it] = 120.0 }
+        closes["A" to march(10)] = 120.0
+        turnOn(rule = rule(formula = "close > 105 sort by close top 1"))
+        run(10, 10)
+        missing += "A" to march(10)
+        prices["B"] = 110.0
+        run(10, 11)
+        assertTrue("$told", told.isEmpty())
+        closes["B" to march(10)] = 110.0
+        run(10, 19)
+        assertTrue("$told", told.isEmpty())
+        // Known again and out, once no session is missing before it, it gives the place up.
+        prices["A"] = 100.0
+        for (day in 11..12) { closes["B" to march(day)] = 110.0; closes["A" to march(day)] = 100.0 }
+        run(11, 11)
+        run(11, 19)
+        assertTrue("$told", told.isEmpty())
+        run(12, 11)
+        assertEquals(1, told.size)
+    }
+
+    @Test fun `a long list is cut in the notification and whole in the Desk log`() {
+        names = (10..39).map { "STOCK$it" }
+        followed = emptySet()
+        turnOn()
+        run(10, 10)
+        names.forEach { prices[it] = 110.0 }
+        run(10, 11)
+        val (title, text) = told.single()
+        assertEquals("Over 105: 30 new in Nifty 50", title)
+        assertTrue(text, text.startsWith("So far today; it can drop out before the close. ") && text.endsWith(" and 10 more"))
+        assertEquals(20, names.count { it in text })
+        assertTrue("$logged", names.all { it in logged.single().body })
+    }
+
+    @Test fun `over a missing session two small rises are not one large`() {
+        filesCome = false
+        missing += "B" to march(10)
+        closes["B" to march(11)] = 106.0
+        turnOn(rule = rule(formula = "change > 5"))
+        run(10, 10)
+        file(march(10))
+        run(10, 19)
+        file(march(11))
+        run(11, 19)
+        assertTrue("$told", told.isEmpty())
+        assertEquals(march(11), state()!!.session)
+    }
+
+    @Test fun `a followed stock outside the index does not ring for it`() {
+        names = listOf("A", "B", "C", "Z")
+        members = listOf("A", "B", "C")
+        followed = setOf("A", "Z")
+        turnOn()
+        run(10, 10)
+        prices["Z"] = 110.0
+        run(10, 11)
+        assertTrue("$told", told.isEmpty())
+    }
+
+    @Test fun `an alert that waits for the close reads no bars meanwhile`() {
+        filesCome = false
+        turnOn(rule = rule(formula = "close > 105 and volume < 5000"))
+        run(10, 10)
+        reads = 0
+        for (minute in 0..59) run(10, 11, minute)
+        for (hour in 16..19) for (minute in 0..45 step 15) run(10, hour, minute)
+        assertEquals(0, reads)
+        file(march(10))
+        run(10, 20)
+        assertEquals(1, reads)
+        assertEquals(march(10), state()!!.session)
+    }
+
+    @Test fun `a week on mobile data alone, one stock never traded`() {
+        openNse()
+        own = { false }
+        missing += (history + (10..16).map(::march)).map { "B" to it }
+        // A enters on Wednesday and stays; C on Thursday, is out on Friday and enters again on Monday.
+        for (d in 11..16) closes["A" to march(d)] = 106.0
+        closes["C" to march(12)] = 106.0
+        closes["C" to march(13)] = 104.0
+        closes["C" to march(16)] = 106.0
+        turnOn()
+        day(10)
+        assertEquals(PriceLoad.FIRST + 1, sent)
+        assertEquals(march(10), state()!!.session)
+        for (d in listOf(11, 12, 13, 16)) {
+            asked.clear()
+            sent = 0
+            day(d)
+            assertEquals("one file a day", 1, sent)
+            assertTrue("$asked", asked.size <= 5)
+            assertEquals(march(d), state()!!.session)
+        }
+        assertEquals("$told", listOf("A", "C", "C"), rang())
+        assertTrue("$failures", failures.isEmpty())
+        val seen = runBlocking { alertCoverage(rule(), names.toSet(), emptyMap(), ScanFiles(sessions, memory) { names.toSet() }, null, null, now) }!!
+        assertEquals(Triple(2, 3, march(16)), Triple(seen.judged, seen.total, seen.session))
+        assertEquals(0, runBlocking { alertCoverage(rule(formula = "close > sma(200)"), names.toSet(), emptyMap(), ScanFiles(sessions, memory) { names.toSet() }, null, null, now) }!!.judged)
+    }
+
+    @Test fun `a week with Zerodha is judged on the official closes, one file a day`() {
+        openNse()
+        zerodha = true
+        preferences().setUniverse(ScanUniverse.NIFTY_50)
+        missing += (history + (10..16).map(::march)).map { "B" to it }
+        // The last trades cross the line on Wednesday, the official close only on Friday.
+        lastTrades["A" to march(11)] = 106.0
+        for (d in 13..16) closes["A" to march(d)] = 106.0
+        turnOn(rule = rule(formula = "close > 105 and volume < 5000"))
+        day(10)
+        sent = 0
+        for (d in 11..12) day(d)
+        assertTrue("$told", told.isEmpty())
+        assertEquals(march(12), state()!!.session)
+        day(13)
+        assertEquals(listOf("A"), rang())
+        day(16)
+        assertEquals(1, told.size)
+        assertEquals(4, sent)
+    }
+
+    @Test fun `a week with a stored bar missing rings for no two small days`() {
+        openNse()
+        followed = setOf("A", "C")
+        // C goes up 3% on Wednesday and again on Thursday; no bar of Wednesday came. A does 6% in one day.
+        missing += "C" to march(11)
+        for (d in 12..16) { closes["C" to march(d)] = 106.0; closes["A" to march(d)] = 106.0 }
+        turnOn(ScanUniverse.FOLLOWED, rule(formula = "change > 5 and volume < 5000"))
+        for (d in listOf(10, 11, 12, 13, 16)) day(d)
+        assertEquals(listOf("A"), rang())
+        assertEquals(march(16), state(list = ScanUniverse.FOLLOWED)!!.session)
+    }
+
+    @Test fun `if NSE never answers, stored closes are judged at half past eight every day of the week`() {
+        filesCome = false
+        followed = setOf("A", "B")
+        missing += (history + (10..16).map(::march)).map { "B" to it }
+        turnOn(ScanUniverse.FOLLOWED, rule(formula = "close > 105 and volume < 5000"))
+        for (d in listOf(10, 11, 12, 13, 16)) {
+            closes["A" to march(d)] = if (d % 2 == 0) 104.0 else 106.0
+            day(d) { if (now <= march(d).atTime(20, 30).atZone(MarketClock.ZONE).toInstant().toEpochMilli()) assertTrue(state(list = ScanUniverse.FOLLOWED)?.session != march(d)) }
+            assertEquals(march(d), state(list = ScanUniverse.FOLLOWED)!!.session)
+        }
+        assertEquals(listOf("A", "A"), rang())
+    }
+
+    private var requests = 0
+
+    /** Screener, answering each request two seconds later. The day's time is up after 40 of them. */
+    private fun company(): ResearchRepository {
+        val fetcher = FeedFetcher(
+            OkHttpClient.Builder().addInterceptor { chain ->
+                now += 2_000
+                requests++
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK").body(html.toResponseBody("text/html".toMediaType())).build()
+            }.build(),
+        )
+        // Only search reads it, and it needs a Context that the JVM has none of.
+        val unsafe = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        val directory = unsafe.javaClass.getMethod("allocateInstance", Class::class.java).invoke(unsafe, SymbolDirectory::class.java) as SymbolDirectory
+        val research = ResearchRepository(fetcher, directory, folder.root) { if (requests >= 40) throw CancellationException("time is up") else now }
+        facts = FactsRepository(research, MarketDataRepository(fetcher, preferences()) { now }) { now }
+        return research
+    }
+
+    private val html by lazy { requireNotNull(javaClass.getResourceAsStream("/research/screener-tcs.html")).readBytes() }
+
+    private fun page(symbol: String, at: Long) = File(folder.root, "screener/$symbol.html.gz").apply {
+        parentFile!!.mkdirs()
+        GZIPOutputStream(outputStream()).use { it.write(html) }
+        setLastModified(at)
+    }
+
+    @Test fun `every session of a week is judged on company pages up to seven days old`() {
+        company()
+        followed = setOf("A", "B", "C")
+        at(9, 17)
+        page("A", now)
+        page("B", now - 6L * 24 * 3_600_000)
+        turnOn(ScanUniverse.FOLLOWED, rule(formula = "pe > 1000 or close > 105"))
+        run(10, 10)
+        // C has no page. B's is over a week old by the evening.
+        assertEquals(setOf("A", "B"), state(list = ScanUniverse.FOLLOWED)!!.out.keys)
+        for (d in listOf(10, 11, 12, 13)) {
+            preferences().lastAlertPagesDay = march(d).toEpochDay()
+            closes["A" to march(d)] = if (d % 2 == 0) 104.0 else 106.0
+            run(d, 19)
+            assertEquals(march(d), state(list = ScanUniverse.FOLLOWED)!!.session)
+        }
+        assertEquals(listOf("A", "A"), rang())
+        assertEquals(march(9), state(list = ScanUniverse.FOLLOWED)!!.out["B"])
+        // Nobody else gets the old page.
+        assertNull(company().cachedFundamentals("A"))
+    }
+
+    @Test fun `of more than forty followed stocks the oldest pages come first, and all have their turn in the week`() {
+        val research = company()
+        val all = (1..100).map { "S$it" }.toSet()
+        val asked = ArrayList<Int>()
+        for (d in 10..13) {
+            at(d, 17)
+            requests = 0
+            runBlocking { runCatching { facts!!.refreshPages(all) } }
+            asked += requests
+            requests = 0
+            // Written now, by the real clock.
+            File(folder.root, "screener").listFiles()!!.filter { it.lastModified() > now }.forEach { it.setLastModified(now) }
+            val held = all.count { research.pageAt(it) > 0 }
+            assertEquals(minOf(100, (d - 9) * 40).toDouble(), held.toDouble(), 3.0)
+        }
+        // Once all are held, the first ones are the oldest and are asked for again.
+        assertEquals(march(12), at(research.pageAt("S1")))
+        assertTrue(all.all { at(research.pageAt(it)) >= march(11) })
+        assertTrue("$asked", asked.all { it <= 40 })
+    }
+
+    @Test fun `an alert too slow for a session is checked after the close, all week`() {
+        openNse()
+        runner = ScanAlertRunner(closedMillis = 2_000)
+        turnOn()
+        turnOn(ScanUniverse.FOLLOWED, rule("custom:2"))
+        val slow = ScanAlert("custom:1", ScanUniverse.NIFTY_50)
+        var read = 0
+        meanwhile = { read++; delay(150) }
+        fun session(d: Int) {
+            at(d, 10)
+            names.forEach { prices[it] = close(it, march(d)) }
+            run(d, 10, limit = 100)
+            run(d, 10, 30, limit = 100)
+        }
+        fun evening(d: Int) {
+            file(march(d))
+            run(d, 19, limit = 2_000)
+        }
+        history.takeLast(3).forEach(::file)
+        run(10, 8, limit = 2_000)
+        assertEquals(march(9), state()!!.session)
+        for (d in 10..13) {
+            closes["B" to march(d)] = if (d == 12) 106.0 else 100.0
+            read = 0
+            session(d)
+            // Each of the two was begun once and not again.
+            assertTrue("$read", read <= 2)
+            assertEquals(AlertTrouble.SESSION, preferences().trouble(slow)!!.kind)
+            evening(d)
+            assertEquals(march(d), state()!!.session)
+        }
+        assertEquals("B", told.single().second)
+    }
+
+    @Test fun `an alert this phone cannot finish says so, gives the others their time and is tried again next session`() {
+        runner = ScanAlertRunner(closedMillis = 100)
+        turnOn()
+        val alert = ScanAlert("custom:1", ScanUniverse.NIFTY_50)
+        meanwhile = { delay(300) }
+        run(10, 17, limit = 100)
+        assertEquals(AlertTrouble.SLOW, preferences().trouble(alert)!!.kind)
+        run(10, 17, 15, limit = 100)
+        reads = 0
+        run(10, 17, 30, limit = 100)
+        assertEquals(0, reads)
+        // Less time than a full pass proves nothing.
+        run(11, 17, limit = 50)
+        assertEquals(march(10), preferences().trouble(alert)!!.session)
+        meanwhile = {}
+        run(11, 17, 15, limit = 100)
+        assertEquals(march(11), state()!!.session)
+        assertNull(preferences().trouble(alert))
+    }
+
+    @Test fun `without an alert on, nothing is waited for, loaded or read`() = runBlocking {
+        val busy = Mutex(locked = true)
+        var ran = false
+        busy.withAlerts(preferences()) { ran = true }
+        assertTrue(!ran)
+        openNse()
+        at(10, 20)
+        loadDailyFiles(sessions, PriceLoad.ALL, { preferences().current() }, { false }, { false }, turn, now)
+        // A deleted scan's alert, kept for Undo, counts as none.
+        turnOn()
+        val same = preferences()
+        same.removeCustom("custom:1")
+        busy.withAlerts(same) { ran = true }
+        loadDailyFiles(sessions, PriceLoad.ALL, { same.current() }, { false }, { false }, turn, now)
+        assertTrue(!ran && asked.isEmpty())
     }
 }

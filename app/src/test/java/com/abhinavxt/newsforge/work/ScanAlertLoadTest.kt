@@ -23,23 +23,17 @@ class ScanAlertLoadTest {
     @Test fun `files load for the chosen list and for lists with alerts`() {
         assertEquals(0, wanted())
         preferences.setAlert(preset, ScanUniverse.FOLLOWED)
-        assertEquals(0, wanted())
+        // For the official closes; the older sessions are the stocks' own.
+        assertEquals(PriceLoad.FIRST, wanted())
         preferences.setAlert(preset, ScanUniverse.NIFTY_50)
         assertEquals(PriceLoad.ALL, wanted())
         assertEquals(PriceLoad.FIRST, wanted(unmetered = false))
         // Zerodha warms the chosen list only.
         assertEquals(PriceLoad.ALL, wanted(zerodha = true))
         preferences.setUniverse(ScanUniverse.NIFTY_500)
-        assertEquals(0, wanted(zerodha = true))
+        assertEquals(PriceLoad.FIRST, wanted(zerodha = true))
         preferences.setAlert(preset, ScanUniverse.ALL)
         assertEquals(PriceLoad.ALL, wanted(zerodha = true))
-    }
-
-    @Test fun `off Wi-Fi the newest files come for an alert on the whole market`() {
-        val now = LocalDate.of(2026, 3, 10).atTime(11, 0).atZone(MarketClock.ZONE).toInstant().toEpochMilli()
-        assertFalse(digestFilesWanted(preferences.current(), now, -1))
-        preferences.setAlert(preset, ScanUniverse.ALL)
-        assertTrue(digestFilesWanted(preferences.current(), now, -1))
     }
 
     @Test fun `followed company pages are asked for once a day, for company alerts alone`() {
