@@ -64,6 +64,17 @@ class DeliveryRepository(
         return DeliveryFiles(days, closed.keys, loading)
     }
 
+    private val heldRows = ConcurrentHashMap<LocalDate, Map<String, DeliveryDay>>()
+
+    /** The days in memory or on disk, asking NSE for nothing and leaving what [sessions] gives as it is. */
+    suspend fun held(): DeliveryFiles = withContext(Dispatchers.IO) {
+        for (file in folder.listFiles().orEmpty()) {
+            val d = dayOf(file.name)?.takeIf { file.name.endsWith(".csv") && it !in days && !heldRows.containsKey(it) } ?: continue
+            runCatching { DeliveryHistory.parse(file.readText(), d) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { heldRows[d] = it }
+        }
+        DeliveryFiles((heldRows + days).toSortedMap(), closed.keys + remembered().keys, loading = false)
+    }
+
     /** One stock's days, oldest first. */
     suspend fun history(symbol: String): List<DeliveryDay> = sessions().days.values.mapNotNull { it[symbol.trim().uppercase()] }
 

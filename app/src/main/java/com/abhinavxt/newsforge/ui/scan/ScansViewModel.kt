@@ -46,6 +46,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -64,6 +65,7 @@ data class ScansUiState(
     val optionsLoading: Boolean = false,
     val optionsFailed: Boolean = false,
     val nowMillis: Long = System.currentTimeMillis(),
+    val offline: Boolean = false,
     val liveRecords: List<com.abhinavxt.newsforge.core.scan.LiveRecord> = emptyList(),
 ) {
     val selected: ScanRule? get() = rules.firstOrNull { it.id == selectedId }
@@ -93,6 +95,10 @@ class ScansViewModel(
     private val facts: com.abhinavxt.newsforge.data.FactsRepository? = null,
     events: suspend () -> com.abhinavxt.newsforge.data.PriceEvents? = { null },
     private val clock: () -> Long = System::currentTimeMillis,
+    heldEvents: suspend () -> com.abhinavxt.newsforge.data.PriceEvents? = { null },
+    offline: kotlinx.coroutines.flow.Flow<Boolean> = kotlinx.coroutines.flow.flowOf(false),
+    /** Drops the live record of a scan whose conditions changed. */
+    private val forgetTracked: (String) -> Unit = {},
 ) : ViewModel() {
 
     private val runner = ScanRunner(news, candles, market, preferences, facts, events, clock)
@@ -109,10 +115,29 @@ class ScansViewModel(
         .mapLatest { (u, f) -> f + (u.index?.let { runCatching { market.members(it) }.getOrDefault(emptyList()) }.orEmpty()) }
         .distinctUntilChanged()
 
+    /** The bars the page last drew from, for the preview to count over. */
+    @Volatile private var heldStocks: HeldStocks? = null
+
     private val series = universe.flatMapLatest { symbols ->
         candles.dailySeries(symbols).map { symbols to it }
     }
         .debounce(300)
+        .onEach { (symbols, bars) -> heldStocks = HeldStocks(symbols, bars) }
+
+    private val preview = ScanPreview(viewModelScope, facts, heldEvents, ::stocksOnPhone, clock)
+
+    /** How many stocks the rule last given to [preview] would match. */
+    val previewCount: StateFlow<PreviewCount> = preview.count
+
+    /** Counts [rule] over what the phone holds; null when nothing is being edited. */
+    fun preview(rule: ScanRule?) = preview.ask(rule)
+
+    /** Never [universe], which may ask NSE for the index's members. */
+    private suspend fun stocksOnPhone(): HeldStocks = heldStocks ?: run {
+        val index = preferences.current().universe.index
+        val symbols = news.watchlistSymbols().keys + index?.let { preferences.members(it).first }.orEmpty()
+        HeldStocks(symbols, candles.dailySeries(symbols).first())
+    }
 
     /**
      * With the ready-made screen the reader chose, if any: the others would each ask for every company's accounts.
@@ -193,8 +218,8 @@ class ScansViewModel(
         combine(options, optionsSymbol, optionsLoading, optionsFailed) { o, sym, loading, failed ->
             listOf(o, sym, loading, failed)
         },
-        ticks(CLOCK_TICK_MS, clock),
-    ) { base, market, chain, now ->
+        ticks(CLOCK_TICK_MS, clock).combine(offline) { now, off -> now to off },
+    ) { base, market, chain, (now, off) ->
         @Suppress("UNCHECKED_CAST")
         base.copy(
             movers = market[0] as MarketMovers?,
@@ -206,6 +231,7 @@ class ScansViewModel(
             optionsLoading = chain[2] as Boolean,
             optionsFailed = chain[3] as Boolean,
             nowMillis = now,
+            offline = off,
         )
     }
         .catch { emit(ScansUiState()) }
@@ -254,15 +280,33 @@ class ScansViewModel(
      * A blank name, nothing to test, or a formula that does not parse is ignored.
      */
     fun addPipe(name: String, steps: List<Scan>, formula: String = "", bias: ScanSide = ScanSide.NEUTRAL) {
-        val query = if (formula.isBlank()) null else (Formula.parse(formula) as? Formula.Parsed.Ok)?.query ?: return
-        val clean = name.trim()
-        if (clean.isEmpty() || (steps.isEmpty() && query == null)) return
-        val rule = ScanRule(
-            preferences.nextCustomId(), clean.take(40), steps.distinct(),
-            custom = true, formula = query, bias = bias,
-        )
+        val rule = pipe(preferences.nextCustomId(), name, steps, formula, bias) ?: return
         preferences.addCustom(rule)
         selected.value = rule.id
+    }
+
+    /**
+     * As [addPipe], in place of the saved scan [id]. When what it matches changes, what was tracked
+     * and announced under the old conditions is dropped.
+     */
+    fun updatePipe(id: String, name: String, steps: List<Scan>, formula: String = "", bias: ScanSide = ScanSide.NEUTRAL) {
+        val rule = pipe(id, name, steps, formula, bias) ?: return
+        if (preferences.replaceCustom(rule) != true) return
+        forgetTracked(id)
+        viewModelScope.launch { news.forgetScanAlerts(id) }
+    }
+
+    fun renamePipe(id: String, name: String) = preferences.renameCustom(id, name)
+
+    fun duplicatePipe(id: String) {
+        preferences.duplicateCustom(id)?.let { selected.value = it.id }
+    }
+
+    private fun pipe(id: String, name: String, steps: List<Scan>, formula: String, bias: ScanSide): ScanRule? {
+        val query = if (formula.isBlank()) null else (Formula.parse(formula) as? Formula.Parsed.Ok)?.query ?: return null
+        val clean = name.trim()
+        if (clean.isEmpty() || (steps.isEmpty() && query == null)) return null
+        return ScanRule(id, clean.take(ScanPreferences.MAX_NAME), steps.distinct(), custom = true, formula = query, bias = bias)
     }
 
     fun removePipe(id: String) {
@@ -307,8 +351,11 @@ class ScansViewModel(
             tracked: kotlinx.coroutines.flow.Flow<List<com.abhinavxt.newsforge.core.scan.TrackedSignal>>,
             facts: com.abhinavxt.newsforge.data.FactsRepository,
             events: suspend () -> com.abhinavxt.newsforge.data.PriceEvents?,
+            heldEvents: suspend () -> com.abhinavxt.newsforge.data.PriceEvents?,
+            offline: kotlinx.coroutines.flow.Flow<Boolean>,
+            forgetTracked: (String) -> Unit,
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { ScansViewModel(news, quotes, volumes, candles, market, preferences, tracked, facts, events) }
+            initializer { ScansViewModel(news, quotes, volumes, candles, market, preferences, tracked, facts, events, heldEvents = heldEvents, offline = offline, forgetTracked = forgetTracked) }
         }
     }
 }

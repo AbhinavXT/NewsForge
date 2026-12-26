@@ -449,6 +449,9 @@ interface WatchlistDao {
 
 @Dao
 interface NotifiedDao {
+    @Query("DELETE FROM notified WHERE clusterId LIKE :pattern")
+    suspend fun forget(pattern: String)
+
 
     @Query("SELECT clusterId FROM notified WHERE notifiedAt >= :since")
     suspend fun recent(since: Long): List<String>

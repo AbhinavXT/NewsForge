@@ -2,6 +2,7 @@ package com.abhinavxt.newsforge.data
 
 import com.abhinavxt.newsforge.core.plan.putBack
 import android.content.Context
+import android.content.SharedPreferences
 import com.abhinavxt.newsforge.core.plan.Journal
 import com.abhinavxt.newsforge.core.kite.KiteFill
 import com.abhinavxt.newsforge.core.plan.BrokerTrades
@@ -31,9 +32,9 @@ data class TradingSettings(
  * The trader's own numbers and records: risk per trade, alert switches, the journal and
  * the paper-tracked signals. SharedPreferences, behind flows, like the other settings.
  */
-class TradingPreferences(context: Context) {
+class TradingPreferences(private val prefs: SharedPreferences) {
 
-    private val prefs = context.applicationContext.getSharedPreferences("trading", Context.MODE_PRIVATE)
+    constructor(context: Context) : this(context.applicationContext.getSharedPreferences("trading", Context.MODE_PRIVATE))
 
     private val settingsState = MutableStateFlow(readSettings())
     private val journalState = MutableStateFlow(Journal.decode(prefs.getString(KEY_JOURNAL, null)))
@@ -107,6 +108,14 @@ class TradingPreferences(context: Context) {
     fun track(signals: List<TrackedSignal>) {
         if (signals.isEmpty()) return
         val next = SignalTracker.record(trackedState.value, signals)
+        trackedState.value = next
+        prefs.edit().putString(KEY_TRACKED, SignalTracker.encode(next)).apply()
+    }
+
+    /** Drops the live record of [ruleId]: its conditions changed, so the old signals are another rule's. */
+    @Synchronized
+    fun forgetTracked(ruleId: String) {
+        val next = trackedState.value.filterNot { it.ruleId == ruleId }
         trackedState.value = next
         prefs.edit().putString(KEY_TRACKED, SignalTracker.encode(next)).apply()
     }
