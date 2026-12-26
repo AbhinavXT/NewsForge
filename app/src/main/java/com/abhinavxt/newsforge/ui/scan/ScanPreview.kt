@@ -151,9 +151,8 @@ class ScanPreview(
         val notes = ArrayList<String>()
         LeftOut.note(results.leftOut(listOf(rule)))?.let(notes::add)
         results.missingNote(listOf(rule))?.let(notes::add)
-        results.datesNote(listOf(rule))?.let(notes::add)
-        results.groupsNote(listOf(rule))?.let(notes::add)
-        results.groups.note(rule.formula)?.let(notes::add)
+        results.gapNote(listOf(rule))?.let(notes::add)
+        results.nameNote(listOf(rule))?.let(notes::add)
         if (checked >= results.universe) return notes.joinToString(" ").ifEmpty { null }
         val fresh = results.fresh.values
         if (rule.formula?.facts.orEmpty().any { it in ScanResults.STRENGTH_FACTS } && fresh.none { it.strength }) {

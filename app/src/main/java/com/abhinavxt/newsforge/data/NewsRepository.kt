@@ -275,7 +275,7 @@ class NewsRepository(
     private suspend fun storeCalendar(events: List<UpcomingEvent>) {
         if (events.isEmpty()) return
         val at = clock()
-        calendarDao.upsertAll(
+        calendarDao.store(
             events.map {
                 CalendarEventEntity(
                     id = it.id,

@@ -49,15 +49,68 @@ class DateFiltersTest {
 
     @Test
     fun `a moved or cancelled meeting gives way to the newer notice`() {
-        // Off the list since two days ago, while the new date is still on it.
+        // The later notice was first seen before the old date came.
         assertEquals(9.0 to null, days(meeting(3, seen = -2), meeting(9)))
-        // The old date has passed: it was never held.
-        assertEquals(4.0 to null, days(meeting(-5, seen = -8), meeting(4)))
-        // Held, and last seen on its day; the next one is a quarter later.
-        assertEquals(80.0 to 10.0, days(meeting(-10, seen = -10), meeting(80)))
-        // Both still listed: nothing tells them apart, so the earlier.
+        assertEquals(4.0 to null, days(meeting(-5, seen = -8), meeting(4, seen = -6)))
+        // Brought forward: the newer notice still wins.
+        assertEquals(3.0 to null, days(meeting(9, seen = -2), meeting(3)))
+        // The old date had passed when the next was announced: it was held.
+        assertEquals(4.0 to 5.0, days(meeting(-5, seen = -8), meeting(4)))
+        assertEquals(80.0 to 10.0, days(meeting(-10, seen = -20), meeting(80)))
+        // Seen in the same sync: the earlier.
         assertEquals(3.0 to null, days(meeting(3), meeting(9)))
+        assertEquals(null to null, days(meeting(3), meeting(9), now = at(today.plusDays(4))).copy(second = null))
         assertEquals(null to null, days(meeting(3), meeting(3, title = "Board Meeting to consider results cancelled")))
+    }
+
+    @Test
+    fun `two real meetings are both kept`() {
+        // 46 days apart, both announced ahead.
+        assertEquals(4.0 to null, days(meeting(4, seen = -5), meeting(50)))
+        assertEquals(45.0 to 1.0, days(meeting(4, seen = -5), meeting(50), now = at(today.plusDays(5))))
+        // 41 days apart, the second announced after the first was held.
+        assertEquals(36.0 to 5.0, days(meeting(-5, seen = -20), meeting(36, seen = -4)))
+    }
+
+    @Test
+    fun `the day of the old meeting ends at midnight in India`() {
+        val old = meeting(0, seen = -9)
+        fun later(at: Long) = ResultsMeeting(this.at(today.plusDays(10)), at, "Financial Results")
+        assertEquals(10.0 to null, days(old, later(at(today, 23, 59))))
+        assertEquals(9.0 to 1.0, days(old, later(at(today.plusDays(1), 0, 1)), now = at(today.plusDays(1), 10)))
+    }
+
+    @Test
+    fun `under or, a stock is checked when the whole condition had an answer`() {
+        val either = rule("resultsin <= 7 or close > 1")
+        val bars = mapOf("A" to listOf(bar), "B" to listOf(bar))
+        val results = ScanResults.of(bars.keys, bars, emptyMap(), listOf(either), emptyMap(), now)
+        assertEquals(2, results.judged(listOf(either)))
+        assertEquals("Checked all 2 stocks.", results.checkedNote(either))
+    }
+
+    @Test
+    fun `the reason names what the stock lacks`() {
+        val bars = mapOf("A" to listOf(bar), "B" to listOf(bar), "C" to listOf(bar))
+        // A has a date to come and no meeting behind it; B the reverse; C neither.
+        val known = mapOf("A" to mapOf(Formula.Fact.RESULTS_IN to 3.0), "B" to mapOf(Formula.Fact.RESULTS_AGO to 3.0))
+        fun said(text: String) = rule(text).let { ScanResults.of(bars.keys, bars, emptyMap(), listOf(it), known, now).datesNote(listOf(it)) }
+        assertEquals("2 could not be checked: no results meeting on record.", said("resultsago > 0"))
+        assertEquals(
+            "1 could not be checked: no results meeting on record. 1 could not be checked: no results date announced. " +
+                "1 could not be checked: no results date announced or meeting on record.",
+            said("resultsin <= 7 and resultsago > 0"),
+        )
+        // A passes on the first part, so only B and C are unanswered.
+        assertEquals(
+            "1 could not be checked: no results date announced. 1 could not be checked: no results date announced or meeting on record.",
+            said("resultsin <= 7 or resultsago > 90"),
+        )
+    }
+
+    @Test
+    fun `the help says which meetings count`() {
+        assertTrue("seen announced" in Formula.Fact.RESULTS_AGO.help)
     }
 
     @Test

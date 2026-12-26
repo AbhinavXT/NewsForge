@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.core.scan
 
+import com.abhinavxt.newsforge.core.desk.ScanAnswers
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.research.Fundamentals
 import com.abhinavxt.newsforge.core.research.ScreenerParser
@@ -146,6 +147,34 @@ class SectorScanTest {
         assertFalse(note, "so far" in note)
         assertTrue(results.copy(hits = emptyMap()).emptyNote(rule).startsWith(name))
         assertNull(GroupNames().note(rule.formula))
+    }
+
+    private fun over(text: String) = rule(text).let { rule ->
+        val known = mapOf("SBIN" to DatedFacts(emptyMap(), emptyMap(), data = StockData(sbin)), "TCS" to DatedFacts(mapOf(Formula.Fact.PB to 1.0), emptyMap(), data = StockData(tcs)))
+        rule to ScanResults.of(known.keys, known.keys.associateWith { bars }, emptyMap(), listOf(rule), known, now)
+    }
+
+    @Test
+    fun theDeskSaysWhatTheScansPageSays() {
+        for (text in listOf("sector(banking)", "not sector(banking)")) {
+            val (rule, results) = over(text)
+            val page = results.checkedNote(rule).orEmpty() + if (results.hits[rule.id].isNullOrEmpty()) results.emptyNote(rule) else ""
+            val desk = ScanAnswers.scan("it", listOf(rule), results).text
+            val said = "No company on this phone is in the sector “banking”. Nearest: Banks"
+            assertTrue(page, said in page)
+            assertTrue(desk, said in desk)
+        }
+        val dated = rule("resultsin <= 7")
+        val results = ScanResults.of(setOf("A"), mapOf("A" to bars), emptyMap(), listOf(dated), emptyMap(), now)
+        assertTrue("no results date announced" in ScanAnswers.scan("it", listOf(dated), results).text)
+    }
+
+    @Test
+    fun aWiderGroupsNameGetsAHint() {
+        val (rule, results) = over("sector(financial services)")
+        assertTrue(results.emptyNote(rule), "A wider group, such as Financial Services, is not on the company pages" in results.emptyNote(rule))
+        val (narrow, named) = over("sector(public sector bank)")
+        assertTrue(named.emptyNote(narrow), "industry(public sector bank)" in named.emptyNote(narrow))
     }
 
     private companion object {

@@ -515,6 +515,16 @@ interface CalendarDao {
     @Upsert
     suspend fun upsertAll(events: List<CalendarEventEntity>)
 
+    @Query("SELECT * FROM calendar_event WHERE id IN (:ids)")
+    suspend fun byIds(ids: List<String>): List<CalendarEventEntity>
+
+    /** [upsertAll], keeping each notice's [CalendarEventEntity.seenAt] from when it was first stored. */
+    @Transaction
+    suspend fun store(events: List<CalendarEventEntity>) {
+        val first = events.map { it.id }.chunked(500).flatMap { byIds(it) }.associate { it.id to it.seenAt }
+        upsertAll(events.map { it.copy(seenAt = first[it.id] ?: it.seenAt) })
+    }
+
     @Query("DELETE FROM calendar_event WHERE dateMillis < :cutoff")
     suspend fun pruneOlderThan(cutoff: Long): Int
 }

@@ -116,7 +116,7 @@ object Formula {
         PAYOUT("payout", "Dividend payout", ValueGroup.CASH, ScanUnit.PERCENT, "Share of profit paid as dividends last year, %"),
         AGREE("agree", "Timeframe agreement", ValueGroup.TREND, ScanUnit.POINTS, "How far the 5m, 15m, 1h and daily trends agree, −100 to 100; alerts only"),
         RESULTS_IN("resultsin", "Days to results", ValueGroup.RESULTS_DATES, ScanUnit.DAYS, "Calendar days to the next announced results meeting, 0 on the day: resultsin <= 7"),
-        RESULTS_AGO("resultsago", "Days since the results meeting", ValueGroup.RESULTS_DATES, ScanUnit.DAYS, "Calendar days since the last results meeting, 0 on the day"),
+        RESULTS_AGO("resultsago", "Days since the results meeting", ValueGroup.RESULTS_DATES, ScanUnit.DAYS, "Calendar days since the last results meeting, 0 on the day. Only meetings this phone has seen announced count, so a new installation knows few"),
         STRENGTH("rs", "Strength rank", ValueGroup.MARKET, ScanUnit.POINTS, "Rank by strength against the Nifty among the stocks scanned, 0–100"),
         LEAD("lead", "Lead over the Nifty", ValueGroup.MARKET, ScanUnit.POINTS, "Lead over the Nifty across 3, 6 and 12 months (those the history covers), % points"),
         ;

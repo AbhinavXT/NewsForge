@@ -20,8 +20,17 @@ data class GroupNames(val sectors: Map<String, Int> = emptyMap(), val industries
             val nearest = held.sortedWith(compareBy<String> { far(name, Formula.groupName(it)) }.thenBy { it }).take(NEAREST)
             "No company on this phone is in the ${member.word} “$name”. Nearest: ${nearest.joinToString("; ")}." +
                 if (',' in name) " Separate two names with “;”." else ""
-        }
+        } + listOfNotNull(hint(member, known))
     }.distinct().joinToString(" ").ifEmpty { null }
+
+    /** For a sector name no page has: an industry's, or that of the wider groups the pages leave out. */
+    private fun hint(member: Formula.Node.Member, sectors: Set<String>): String? {
+        val unknown = member.names.filter { it !in sectors }
+        if (member.industry || unknown.isEmpty()) return null
+        val narrower = industries.keys.mapTo(HashSet(), Formula::groupName)
+        return unknown.firstOrNull { it in narrower }?.let { "“$it” is an industry: write industry($it)." }
+            ?: "A wider group, such as Financial Services, is not on the company pages: name its sectors, split by “;”."
+    }
 
     /** Letters to change, after names that hold one another. */
     private fun far(a: String, b: String): Int {

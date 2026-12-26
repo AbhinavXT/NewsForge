@@ -339,6 +339,8 @@ class ScansViewModel(
             ticks(CLOCK_TICK_MS, clock).map { java.time.Instant.ofEpochMilli(it).atZone(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE).toLocalDate() }
                 .distinctUntilChanged().drop(1).collect { pages.value++ }
         }
+        // Meetings and the other figures the facts are read from, as the preview follows them.
+        viewModelScope.launch { facts?.changes?.drop(1)?.collect { pages.value++ } }
         // Ask for history for names that have none yet, so a newly chosen index starts
         // filling in while the screen is open rather than only on the next sync.
         viewModelScope.launch {
