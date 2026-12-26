@@ -20,7 +20,8 @@ data class PriceNote(val index: Int, val exDate: LocalDate, val actions: List<Pr
     fun text(today: LocalDate): String {
         val what = actions.joinToString(" and ") { NAMES.getValue(it) }.replaceFirstChar(Char::uppercase)
         val date = (if (exDate.year == today.year) DAY else DAY_YEAR).format(exDate)
-        return "$what, $date: the price changed because of ${if (actions.size > 1) "them" else "it"}, not only from trading"
+        // Some stored prices are already adjusted and show no jump, so it is only a possible cause.
+        return "$what, $date: a price jump that day may come from this, not from trading"
     }
 
     private companion object {

@@ -59,9 +59,9 @@ class PriceNotesTest {
     fun twoEventsOnOneDayShareANote() {
         val note = PriceNotes.place(daily, listOf(event(12, PriceAction.SPLIT), event(12)), Timeframe.DAY).single()
         assertEquals("Bonus + Split", note.mark)
-        assertEquals("Bonus issue and stock split, 12 Aug: the price changed because of them, not only from trading", note.text(day(20)))
+        assertEquals("Bonus issue and stock split, 12 Aug: a price jump that day may come from this, not from trading", note.text(day(20)))
         assertEquals(
-            "Rights issue, 12 Aug 2025: the price changed because of it, not only from trading",
+            "Rights issue, 12 Aug 2025: a price jump that day may come from this, not from trading",
             PriceNote(0, day(12), listOf(PriceAction.RIGHTS)).text(LocalDate.of(2026, 1, 1)),
         )
     }
