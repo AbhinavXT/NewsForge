@@ -160,7 +160,7 @@ internal class ScanAlertRunner(private val closedMillis: Long = TickBudget.CLOSE
                 val before = state
                 if (closes != Closes.STORED || symbols.count { s -> stored[s]?.lastOrNull()?.let(::dayOf) == session } * 2 >= symbols.size) {
                     // A refused post leaves everything for the next check.
-                    state = judge(alert, rule, symbols, if (closes == Closes.FILE) official(symbols, stored, session) else stored, state, session, finished = true) { return false }
+                    state = judge(alert, rule, symbols, if (closes == Closes.FILE) official(alert.list, symbols, stored, session) else stored, state, session, finished = true) { return false }
                     judged = state !== before
                 }
                 if (judged) idle.remove(alert) else idle[alert] = by to now
@@ -202,12 +202,15 @@ internal class ScanAlertRunner(private val closedMillis: Long = TickBudget.CLOSE
 
         private fun millis(at: java.time.LocalDateTime) = at.atZone(MarketClock.ZONE).toInstant().toEpochMilli()
 
-        /** [stored] with [session]'s bar as NSE's file has it, and without one where the file has none: that stock is not known. */
-        private suspend fun official(symbols: Set<String>, stored: Map<String, List<Candle>>, session: LocalDate): Map<String, List<Candle>> {
+        /**
+         * [stored] with [session]'s bar as NSE's file has it, and without one where the file has none: that stock
+         * is not known. A followed one keeps its own bar, since the files are read without the SME series.
+         */
+        private suspend fun official(list: ScanUniverse, symbols: Set<String>, stored: Map<String, List<Candle>>, session: LocalDate): Map<String, List<Candle>> {
             val file = steps.files.read(symbols)
             return stored.mapValues { (symbol, own) ->
                 val bar = file.bars(symbol).lastOrNull { dayOf(it) == session }
-                own.mapNotNull { if (dayOf(it) == session) bar else it }
+                own.mapNotNull { if (dayOf(it) == session) bar ?: it.takeIf { list == ScanUniverse.FOLLOWED } else it }
             }
         }
 

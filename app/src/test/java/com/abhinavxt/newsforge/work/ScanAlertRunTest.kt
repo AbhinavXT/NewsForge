@@ -23,6 +23,8 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import com.abhinavxt.newsforge.core.scan.PriceLoad
+import com.abhinavxt.newsforge.core.scan.ResultsMeeting
+import com.abhinavxt.newsforge.core.scan.AlertState
 import com.abhinavxt.newsforge.core.scan.AlertTrouble
 import com.abhinavxt.newsforge.data.FactsRepository
 import com.abhinavxt.newsforge.data.MarketDataRepository
@@ -34,6 +36,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.zip.GZIPOutputStream
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.sync.Mutex
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -73,6 +76,8 @@ class ScanAlertRunTest {
 
     private var names = listOf("A", "B", "C")
     private var followed = setOf("A")
+    /** Traded in the SME series, which the files are read without. */
+    private var small = emptySet<String>()
     private var members: List<String>? = null
     /** Days a stock was not traded, or its bar did not come: neither a price nor a row of a file. */
     private val missing = HashSet<Pair<String, LocalDate>>()
@@ -91,7 +96,7 @@ class ScanAlertRunTest {
     private val store by lazy { ScanAlertStore(File(folder.root, "alerts")) }
     private val sessions by lazy { SessionFileRepository(File(folder.root, "s"), File(folder.root, "o"), { fetch(it) }, { now }, {}) }
     private fun file(day: LocalDate) = assertTrue(
-        sessions.write(SessionFile(day, names.filter { (it to day) !in missing }.map { SessionRow(it, "EQ", close(it, day), close(it, day), close(it, day), close(it, day), 1000.0, 1.0, 1.0, 100.0) })),
+        sessions.write(SessionFile(day, names.filter { (it to day) !in missing && it !in small }.map { SessionRow(it, "EQ", close(it, day), close(it, day), close(it, day), close(it, day), 1000.0, 1.0, 1.0, 100.0) })),
     )
 
     /** NSE, where a test lets the app ask it: each session's file is out at seven in the evening. */
@@ -110,7 +115,7 @@ class ScanAlertRunTest {
         "SYMBOL, SERIES, DATE1, PREV_CLOSE, OPEN_PRICE, HIGH_PRICE, LOW_PRICE, CLOSE_PRICE, TTL_TRD_QNTY, DELIV_QTY, DELIV_PER\n" +
             names.filter { (it to day) !in missing }.joinToString("") { s ->
                 val c = close(s, day)
-                "$s, EQ, ${DateTimeFormatter.ofPattern("dd-MMM-yyyy", Locale.ENGLISH).format(day)}, $c, $c, $c, $c, $c, 1000, 10, 40\n"
+                "$s, ${if (s in small) "SM" else "EQ"}, ${DateTimeFormatter.ofPattern("dd-MMM-yyyy", Locale.ENGLISH).format(day)}, $c, $c, $c, $c, $c, 1000, 10, 40\n"
             }
 
     private var zerodha = false
@@ -639,6 +644,12 @@ class ScanAlertRunTest {
         assertEquals(listOf("A", "A"), rang())
     }
 
+    /** The results calendar, and when it was last loaded. */
+    private var meetings = emptyMap<String, List<ResultsMeeting>>()
+    private var calendarAt: () -> Long? = { now }
+    private fun meeting(on: Int, seen: Int = 1) = listOf(ResultsMeeting(millis(march(on), 0), millis(march(seen), 12)))
+    private fun millis(day: LocalDate, hour: Int) = day.atTime(hour, 0).atZone(MarketClock.ZONE).toInstant().toEpochMilli()
+
     private var requests = 0
 
     /** Screener, answering each request two seconds later. The day's time is up after 40 of them. */
@@ -654,7 +665,7 @@ class ScanAlertRunTest {
         val unsafe = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
         val directory = unsafe.javaClass.getMethod("allocateInstance", Class::class.java).invoke(unsafe, SymbolDirectory::class.java) as SymbolDirectory
         val research = ResearchRepository(fetcher, directory, folder.root) { if (requests >= 40) throw CancellationException("time is up") else now }
-        facts = FactsRepository(research, MarketDataRepository(fetcher, preferences()) { now }) { now }
+        facts = FactsRepository(research, MarketDataRepository(fetcher, preferences()) { now }, meetings = flow { emit(meetings) }, calendarAt = { calendarAt() }) { now }
         return research
     }
 
@@ -686,6 +697,145 @@ class ScanAlertRunTest {
         assertEquals(march(9), state(list = ScanUniverse.FOLLOWED)!!.out["B"])
         // Nobody else gets the old page.
         assertNull(company().cachedFundamentals("A"))
+    }
+
+    private val dated = ScanAlert("custom:1", ScanUniverse.FOLLOWED)
+
+    @Test fun `a results date announced within the range rings in the evening, once, on every list`() {
+        company()
+        history.forEach(::file)
+        followed = setOf("A", "B", "C")
+        meetings = mapOf("C" to meeting(12))
+        val lists = listOf(ScanUniverse.FOLLOWED, ScanUniverse.NIFTY_50, ScanUniverse.ALL)
+        // No price changes on any day.
+        lists.forEachIndexed { i, list -> turnOn(list, rule("custom:$i", "resultsin <= 7")) }
+        day(10)
+        assertTrue("$told", told.isEmpty())
+        lists.forEachIndexed { i, list -> assertEquals("$list", setOf("A", "B"), state("custom:$i", list)!!.out.keys) }
+        meetings = meetings + ("A" to meeting(16, seen = 11))
+        day(11) { if (now < millis(march(11), 16)) assertTrue("$told", told.isEmpty()) }
+        val rung = lists.map { "Over 105: 1 new in ${it.label}" to "A" }
+        assertEquals(rung.toSet(), told.toSet())
+        for (d in listOf(12, 13, 16)) day(d)
+        assertEquals(3, told.size)
+    }
+
+    @Test fun `with a price condition too it waits for the close`() {
+        company()
+        meetings = mapOf("A" to meeting(16))
+        turnOn(ScanUniverse.FOLLOWED, rule(formula = "resultsin <= 7 and close > 105"))
+        day(10)
+        closes["A" to march(11)] = 110.0
+        day(11) { if (now < millis(march(11), 16)) assertTrue("$told", told.isEmpty()) }
+        assertEquals("A", told.single().second)
+    }
+
+    @Test fun `days since results count from none known`() {
+        company()
+        turnOn(ScanUniverse.FOLLOWED, rule(formula = "resultsago <= 3"))
+        meetings = mapOf("Z" to meeting(20))
+        day(10)
+        meetings = meetings + ("A" to meeting(11, seen = 11))
+        for (d in 11..13) day(d)
+        assertEquals("A", told.single().second)
+    }
+
+    @Test fun `without the calendar no stock is out, and its first load rings for nobody`() {
+        company()
+        followed = setOf("A", "B")
+        val all = mapOf("A" to meeting(16), "Z" to meeting(20))
+        turnOn(ScanUniverse.FOLLOWED, rule(formula = "resultsin <= 7"))
+        // Never loaded, empty though loaded, and loaded two days ago.
+        calendarAt = { null }
+        meetings = mapOf("Z" to meeting(20))
+        day(10)
+        assertNull(store.read(dated))
+        calendarAt = { now }
+        meetings = emptyMap()
+        day(11)
+        assertNull(store.read(dated))
+        calendarAt = { now - 48 * 3_600_000 }
+        meetings = mapOf("Z" to meeting(20))
+        day(12)
+        assertNull(store.read(dated))
+        calendarAt = { now }
+        meetings = all
+        for (d in listOf(13, 16)) day(d)
+        assertTrue("$told", told.isEmpty())
+        assertEquals(setOf("B"), store.read(dated)!!.out.keys)
+    }
+
+    @Test fun `an emptied calendar that comes back rings for nobody, nor does a state from before`() {
+        company()
+        followed = setOf("A", "B", "C")
+        val all = mapOf("A" to meeting(16), "B" to meeting(17))
+        meetings = all
+        val rule = rule(formula = "resultsin <= 7")
+        turnOn(ScanUniverse.FOLLOWED, rule)
+        // As an earlier version left it: those without a date were not known.
+        store.write(dated, AlertState(ScanAlerts.fingerprint(rule), march(9), emptyMap()))
+        day(10)
+        meetings = emptyMap()
+        day(11)
+        meetings = all
+        for (d in listOf(12, 13)) day(d)
+        assertTrue("$told", told.isEmpty())
+        assertEquals(march(13), store.read(dated)!!.session)
+        assertEquals(setOf("C"), store.read(dated)!!.out.keys)
+    }
+
+    @Test fun `a date that comes within range on a weekend rings after Monday's close, once`() {
+        MarketClock.holidays = setOf(march(17))
+        company()
+        followed = setOf("A", "B")
+        // Eight days off on Friday; B's comes within range on Tuesday, a holiday.
+        meetings = mapOf("A" to meeting(21), "B" to meeting(24))
+        turnOn(ScanUniverse.FOLLOWED, rule(formula = "resultsin <= 7"))
+        for (d in 12..15) day(d)
+        assertTrue("$told", told.isEmpty())
+        day(16) { if (now < millis(march(16), 16)) assertTrue("$told", told.isEmpty()) }
+        assertEquals(listOf("A"), rang())
+        day(17)
+        assertEquals(1, told.size)
+        for (d in 18..20) day(d)
+        assertEquals(listOf("A", "B"), rang())
+    }
+
+    @Test fun `a followed SME stock is judged on its stored close, one of an index is not`() {
+        openNse()
+        small = setOf("B")
+        followed = setOf("A", "B")
+        turnOn(ScanUniverse.FOLLOWED)
+        turnOn(rule = rule("custom:2"))
+        // Without live prices only the finished check can ring.
+        day(10)
+        closes["B" to march(11)] = 110.0
+        missing += "B" to march(11)
+        at(11, 12)
+        run(11, 12)
+        missing.clear()
+        run(11, 20)
+        runBlocking { loadDailyFiles(sessions, PriceLoad.FIRST, { preferences().current() }, { false }, { false }, turn, now) }
+        assertTrue(sessions.has(march(11)))
+        run(11, 20, 15)
+        assertEquals(listOf("Over 105: 1 new in ${ScanUniverse.FOLLOWED.label}" to "B"), told)
+    }
+
+    @Test fun `scans on the sector, the industry and FII holdings ring for followed stocks after the close`() {
+        company()
+        at(9, 17)
+        page("A", now)
+        val scans = listOf("sector(it - software)", "industry(computers - software & consulting)", "change(quarterly(fii), 4) < 1000")
+        scans.forEachIndexed { i, text -> turnOn(ScanUniverse.FOLLOWED, rule("custom:$i", "$text and close > 105")) }
+        run(10, 10)
+        scans.indices.forEach { assertEquals(scans[it], setOf("A"), state("custom:$it", ScanUniverse.FOLLOWED)!!.out.keys) }
+        prices["A"] = 110.0
+        run(10, 11)
+        assertTrue("$told", told.isEmpty())
+        closes["A" to march(10)] = 110.0
+        preferences().lastAlertPagesDay = march(10).toEpochDay()
+        run(10, 19)
+        assertEquals(listOf("A", "A", "A"), told.map { it.second })
     }
 
     @Test fun `of more than forty followed stocks the oldest pages come first, and all have their turn in the week`() {

@@ -104,6 +104,8 @@ object ScanAlerts {
         facts: Map<String, Map<Formula.Fact, Double>> = emptyMap(),
         gaps: Map<String, EventGaps> = emptyMap(),
         inside: Set<String> = emptySet(),
+        /** As [ScanEngine.answer] has it: the results calendar is here, so a stock without a date has none. */
+        undatedOut: Boolean = false,
         /** Called between stocks, so that a long run can be stopped. */
         checkpoint: () -> Unit = {},
     ): Map<String, Boolean?> {
@@ -115,7 +117,7 @@ object ScanAlerts {
             checkpoint()
             val known = facts[symbol].orEmpty()
             val moved = gaps[symbol] ?: EventGaps.NONE
-            said[symbol] = ScanEngine.answer(rule, own, session, known, moved)
+            said[symbol] = ScanEngine.answer(rule, own, session, known, moved, undatedOut)
             if (said[symbol] == true) hits += ScanEngine.run(symbol, own, listOf(rule), facts = known, gaps = moved)
         }
         val out = LinkedHashMap<String, Boolean?>()
@@ -174,9 +176,13 @@ object ScanAlerts {
         rule.isEmpty || rule.unreadable != null -> null
         rule.needsAccounts && list != AlertList.FOLLOWED -> null
         list == AlertList.ALL || rule.formula?.uses(Formula.Series.DELIVERY) == true -> AlertTiming.DAILY_FILE
-        rule.needsAccounts || rule.steps.any { it in SETTLE_AT_CLOSE } || rule.formula?.let(::needsWholeDay) == true -> AlertTiming.AFTER_CLOSE
+        rule.needsAccounts || usesDates(rule) || rule.steps.any { it in SETTLE_AT_CLOSE } || rule.formula?.let(::needsWholeDay) == true -> AlertTiming.AFTER_CLOSE
         else -> AlertTiming.LIVE
     }
+
+    /** Whether a results date decides what [rule] matches; it moves by the day, so the session adds nothing. */
+    fun usesDates(rule: ScanRule): Boolean = rule.formula?.let { if (it.top == null) it.conditionOperands else it.operands }.orEmpty()
+        .any { it is Formula.Operand.Known && it.fact in Formula.DATE_FACTS }
 
     /** [timing] in a sentence for the reader. */
     fun timingNote(rule: ScanRule, list: AlertList): String = when (timing(rule, list)) {
@@ -250,6 +256,7 @@ object ScanAlerts {
         is Formula.Node.Either -> node.parts.any { needsWholeDay(it, negated) }
         is Formula.Node.Not -> needsWholeDay(node.part, !negated)
         is Formula.Node.Within -> needsWholeDay(node.part, negated)
+        is Formula.Node.Member -> false
     }
 
     /** Volume, turnover and MFI are live only where more of the day's trading can only help the condition. */

@@ -252,7 +252,8 @@ object ScanEngine {
     /**
      * Whether [rule] holds for one stock in [session], for an alert: null when that is not known, which
      * covers a missing figure, too short a history, a move that may have been a bonus and prices, a lead
-     * over the Nifty or delivery figures of another session.
+     * over the Nifty or delivery figures of another session. With [undatedOut] a stock that cannot be judged
+     * only because no results date is known for it does not match, so that one announced later is new.
      */
     fun answer(
         rule: ScanRule,
@@ -260,6 +261,7 @@ object ScanEngine {
         session: LocalDate,
         facts: Map<Formula.Fact, Double> = emptyMap(),
         gaps: EventGaps = EventGaps.NONE,
+        undatedOut: Boolean = false,
     ): Boolean? {
         val bar = candles.lastOrNull() ?: return null
         if (rule.isEmpty || rule.unreadable != null || candles.size < rule.minBars) return null
@@ -271,9 +273,36 @@ object ScanEngine {
         if (leadEnd != null && leadEnd < bar.openTimeMillis && rule.formula?.facts.orEmpty().any { it in ScanResults.STRENGTH_FACTS }) return null
         val last = candles.lastIndex
         if (last in gaps.doubtful) return null
-        val said = judge(rule, ScanInput(candles, facts, gaps.known.keys), last)
-        if (gaps.doubtful.isNotEmpty() && said != judge(rule, ScanInput(candles, facts, gaps.known.keys + gaps.doubtful), last)) return null
+        fun judged(breaks: Set<Int>): Boolean? {
+            val input = ScanInput(candles, facts, breaks)
+            return judge(rule, input, last) ?: if (undatedOut && onlyUndated(rule, input, last)) false else null
+        }
+        val said = judged(gaps.known.keys)
+        if (gaps.doubtful.isNotEmpty() && said != judged(gaps.known.keys + gaps.doubtful)) return null
         return said
+    }
+
+    /** Whether all that keeps [rule] from being judged is a results date that is not known. */
+    private fun onlyUndated(rule: ScanRule, input: ScanInput, i: Int): Boolean {
+        val query = rule.formula ?: return false
+        val missing = Formula.DATE_FACTS - input.facts.keys
+        if (query.facts.none { it in missing }) return false
+        return listOf(true, false).all { judge(rule.copy(formula = Formula.Query(assuming(query.root, missing, input, i, it))), input, i) != null }
+    }
+
+    /** [n] with each condition that lacks only facts of [missing] taken to [hold] or not. */
+    private fun assuming(n: Formula.Node, missing: Set<Formula.Fact>, s: ScanInput, i: Int, hold: Boolean): Formula.Node = when (n) {
+        is Formula.Node.Test -> {
+            val (undated, others) = Formula.Query(n).conditionOperands.partition { it is Formula.Operand.Known && it.fact in missing }
+            val zero = Formula.Operand.Const(0.0)
+            if (undated.isEmpty() || others.any { Formula.value(it, s, i) == null }) n
+            else Formula.Node.Test(Formula.Condition(zero, if (hold) Formula.Op.GE else Formula.Op.LT, zero))
+        }
+        is Formula.Node.All -> Formula.Node.All(n.parts.map { assuming(it, missing, s, i, hold) })
+        is Formula.Node.Either -> Formula.Node.Either(n.parts.map { assuming(it, missing, s, i, hold) })
+        is Formula.Node.Not -> Formula.Node.Not(assuming(n.part, missing, s, i, hold))
+        // within() cannot hold a results date.
+        is Formula.Node.Within, is Formula.Node.Member -> n
     }
 
     /** Each part of [rule] on the newest bar, so a reader can see what kept a stock off the list. */

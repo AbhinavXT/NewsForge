@@ -206,6 +206,37 @@ class ScanAlertsTest {
         assertEquals(AlertTiming.AFTER_CLOSE, at("pe < 10", AlertList.FOLLOWED))
         assertNull(at("pe < 10"))
         assertNull(at("pe < 10", AlertList.ALL))
+        // Companies' own words and figures: followed stocks, after the close.
+        for (text in listOf("sector(it)", "not industry(it) and close > 5", "change(quarterly(fii), 4) > 1")) {
+            assertEquals(text, AlertTiming.AFTER_CLOSE, at(text, AlertList.FOLLOWED))
+            assertNull(text, at(text))
+            assertNull(text, at(text, AlertList.ALL))
+        }
+        // Results dates move by the day, so once a day on every list.
+        for (text in listOf("resultsin <= 7", "close > 5 and not resultsago > 3", "close > 5 sort by resultsin top 5")) {
+            assertEquals(text, AlertTiming.AFTER_CLOSE, at(text))
+            assertEquals(text, AlertTiming.AFTER_CLOSE, at(text, AlertList.FOLLOWED))
+            assertEquals(text, AlertTiming.DAILY_FILE, at(text, AlertList.ALL))
+        }
+        assertEquals(AlertTiming.LIVE, at("close > 5 sort by resultsin"))
+    }
+
+    @Test
+    fun withoutAResultsDateAStockIsOutOnlyWhenNothingElseIsMissing() {
+        val bar = listOf(Candle(MarketClock.closeMillis(mon), 100.0, 100.0, 100.0, 100.0, 1.0))
+        fun said(text: String, loaded: Boolean = true, facts: Map<Formula.Fact, Double> = emptyMap()) =
+            ScanEngine.answer(formula(text), bar, mon, facts, undatedOut = loaded)
+        val ago = mapOf(Formula.Fact.RESULTS_AGO to 5.0)
+        for (text in listOf("resultsin <= 7", "not resultsin <= 7", "resultsago < 3", "resultsin <= 7 and close > 5", "resultsin <= 7 or close < 5", "resultsin - resultsago > 1", "resultsin >= 3 and resultsin <= 5")) {
+            assertEquals(text, false, said(text))
+            assertNull(text, said(text, loaded = false))
+        }
+        assertEquals(true, said("resultsin <= 7 or close > 5"))
+        assertEquals(false, said("resultsin <= 7 or resultsago > 9", facts = ago))
+        assertEquals(true, said("resultsin <= 7 or resultsago < 9", facts = ago))
+        // The P/E is missing too.
+        for (text in listOf("resultsin <= 7 and pe < 10", "resultsin >= 3 and resultsin <= 5 and pe < 10", "resultsin <= 7 or pe < 10", "resultsin < pe")) assertNull(text, said(text))
+        assertEquals(false, said("resultsin <= 7 and pe < 10", facts = mapOf(Formula.Fact.PE to 5.0)))
     }
 
     @Test

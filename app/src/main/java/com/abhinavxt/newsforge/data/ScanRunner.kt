@@ -113,12 +113,14 @@ suspend fun alertAnswers(
         val own = merged.getValue(symbol)
         if (own.size > 1 && day(own.last().openTimeMillis) == session && day(own[own.size - 2].openTimeMillis) < before) own.dropLast(1) else own
     }
+    // Before the dates are read: true means that they are in.
+    val undatedOut = ScanAlerts.usesDates(rule) && facts?.calendarLoaded() == true
     val sources = facts?.sources(listOf(rule), filesMillis = TickBudget.DELIVERY_MS, heldOnly = heldOnly)
     scanAlone {
         val context = coroutineContext
         val gaps = EventGaps.all(bars, events?.let { it::between })
         val known = sources?.let { facts.of(listOf(rule), bars, gaps, it, live = !finished, pageMaxAge = ResearchRepository.ALERT_PAGE_MAX_AGE_MS) }.orEmpty()
-        ScanAlerts.answers(rule, symbols, bars, session, known, gaps, inside) { context.ensureActive() }
+        ScanAlerts.answers(rule, symbols, bars, session, known, gaps, inside, undatedOut) { context.ensureActive() }
     }
 }
 

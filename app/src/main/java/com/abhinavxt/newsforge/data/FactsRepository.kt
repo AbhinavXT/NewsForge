@@ -37,6 +37,8 @@ class FactsRepository(
     private val market: MarketDataRepository,
     private val delivery: DeliveryRepository? = null,
     private val meetings: Flow<Map<String, List<ResultsMeeting>>> = flowOf(emptyMap()),
+    /** When the calendar that [meetings] is from was last loaded without fail; null for never. */
+    private val calendarAt: suspend () -> Long? = { null },
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val lock = Mutex()
@@ -144,6 +146,12 @@ class FactsRepository(
         }
     }
 
+    /**
+     * Whether the results calendar was loaded in the last day, so that a stock without a date in it has none
+     * announced. An empty one was cleared, or its load brought nothing.
+     */
+    suspend fun calendarLoaded(): Boolean = calendarAt()?.let { clock() - it < CALENDAR_MAX_AGE_MS } == true && meetings.first().isNotEmpty()
+
     /** Fetches the company pages the rules need, one at a time as Screener's pace allows. */
     suspend fun fill(rules: List<ScanRule>, symbols: Collection<String>, onEach: () -> Unit) {
         // Reported however it went: results drawn while it ran say the files are still loading.
@@ -235,6 +243,7 @@ class FactsRepository(
     private companion object {
         val NO_FILES = DeliveryFiles(emptyMap(), emptySet(), loading = false)
         const val MAX_AGE_MS = 6L * 60 * 60 * 1000
+        const val CALENDAR_MAX_AGE_MS = 24L * 60 * 60 * 1000
         const val MIN_PEERS = 3
         const val DAY_CHECK_MS = 60_000L
         const val LIVE_MS = 10L * 60 * 1000
