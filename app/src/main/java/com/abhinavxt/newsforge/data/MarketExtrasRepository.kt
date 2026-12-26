@@ -274,6 +274,12 @@ class MarketExtrasRepository(
             ?.also { shareEventsCache[key] = clock() to it }
     }
 
+    /** The whole market's corporate actions with an ex-date from [from] to [to]; null when NSE will not answer. */
+    suspend fun corporateActions(from: LocalDate, to: LocalDate): List<Map<String, String?>>? = withContext(Dispatchers.IO) {
+        val url = "$NSE_API/corporates-corporateActions?index=equities&from_date=${from.format(DMY)}&to_date=${to.format(DMY)}"
+        get(url, nse = true)?.let { runCatching { ExtraJson.nseList(it) }.getOrNull() }
+    }
+
     /** A filing's attached PDF, or null when it will not come. */
     suspend fun document(url: String): ByteArray? = withContext(Dispatchers.IO) { get(url, nse = true, accept = "application/pdf,*/*") }
 
