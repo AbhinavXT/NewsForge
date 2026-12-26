@@ -85,6 +85,7 @@ class TestAnswersTest {
     fun `the Desk and the tester agree`() {
         val rule = ask("sma cross fast=5 slow=20")
         val exits = StrategyTrades.tester(StrategyTrades.TESTER_FIELDS)
+        assertEquals(exits, StrategyTrades.TESTER)
         val watched = Watched(rule.strategy, rule.params)
         val test = LabRule(watched).run(bars, exits)!!
         assertEquals(

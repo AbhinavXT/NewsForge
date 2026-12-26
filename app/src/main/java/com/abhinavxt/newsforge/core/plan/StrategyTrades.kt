@@ -25,6 +25,9 @@ object StrategyTrades {
         )
     }
 
+    /** What the tester starts from, and what the Desk tests with. */
+    val TESTER = tester(TESTER_FIELDS)
+
     /** [trades] after the evening's [flips]. An order that had not filled when its strategy sold is dropped. */
     fun apply(trades: List<PaperTrade>, startCash: Double, flips: List<Flip>, nowMillis: Long): List<PaperTrade> {
         val sold = flips.filterNot { it.buy }.map { it.symbol to it.watched.title }.toSet()

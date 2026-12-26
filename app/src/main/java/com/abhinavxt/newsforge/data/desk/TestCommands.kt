@@ -17,7 +17,6 @@ import kotlin.coroutines.coroutineContext
 /** `batch`, `wf`, `heatmap` and `mc`: the strategy lab's tests, filled and charged as it starts out. */
 class TestCommands(private val app: AppContainer) {
     private val lookup by lazy { DeskLookup(app) }
-    private val exits = StrategyTrades.TESTED
 
     val handlers: Map<DeskCommand, DeskHandler> = mapOf(
         DeskCommand.BATCH to ::batch,
@@ -55,7 +54,7 @@ class TestCommands(private val app: AppContainer) {
         val reading = steps("Reading prices")
         // Stops reading while there is still time to test what was read, rather than losing it all.
         val series = app.backtestRepository.dailyHistory(tested, line.command.timeoutMillis - ANSWER_MS, reading)
-        val result = Batch.run(series, exits, { ask.rule.strategy.positions(it, ask.rule.params) }, steps("Testing"))
+        val result = Batch.run(series, StrategyTrades.TESTER, { ask.rule.strategy.positions(it, ask.rule.params) }, steps("Testing"))
         return DeskReply.Say(TestAnswers.batch(ask.rule.title, label, result, symbols.size - tested.size, tested.size - series.size))
     }
 

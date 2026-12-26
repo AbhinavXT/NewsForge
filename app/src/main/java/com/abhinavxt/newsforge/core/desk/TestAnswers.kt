@@ -138,7 +138,7 @@ object TestAnswers {
 
     // ---- The tests, on the same bars and charges as the tester's one-stock page ----------
 
-    private val exits = StrategyTrades.tester(StrategyTrades.TESTER_FIELDS)
+    private val exits = StrategyTrades.TESTER
 
     fun walkOn(symbol: String, ask: Ask, bars: List<Candle>, step: (Int, Int) -> Unit = { _, _ -> }): DeskAnswer =
         walk(symbol, ask, bars, WalkForward.run(bars, ask.strategy, ask.params, exits, step))
