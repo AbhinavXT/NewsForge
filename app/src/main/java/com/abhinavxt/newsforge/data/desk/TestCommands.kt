@@ -12,6 +12,7 @@ import com.abhinavxt.newsforge.data.BacktestRepository
 import com.abhinavxt.newsforge.data.ScanUniverse
 import com.abhinavxt.newsforge.di.AppContainer
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlin.coroutines.coroutineContext
 
 /** `batch`, `wf`, `heatmap` and `mc`: the strategy lab's tests, filled and charged as it starts out. */
@@ -50,12 +51,16 @@ class TestCommands(private val app: AppContainer) {
         if (symbols.isEmpty()) {
             throw DeskProblem(if (label == "held") "You hold no stocks that the app knows of." else "You follow no companies yet. `follow BEL` adds one.")
         }
+        // "followed" takes in what Zerodha says is held, which must not reach the backed-up log.
+        val private = label == "followed" &&
+            TestAnswers.namesHoldings(symbols, lookup.held(), app.repository.watchlistView().first().manual.keys)
         val tested = symbols.take(BacktestRepository.MAX_SYMBOLS)
         val reading = steps("Reading prices")
         // Stops reading while there is still time to test what was read, rather than losing it all.
         val series = app.backtestRepository.dailyHistory(tested, line.command.timeoutMillis - ANSWER_MS, reading)
         val result = Batch.run(series, StrategyTrades.TESTER, { ask.rule.strategy.positions(it, ask.rule.params) }, steps("Testing"))
-        return DeskReply.Say(TestAnswers.batch(ask.rule.title, label, result, symbols.size - tested.size, tested.size - series.size))
+        val answer = TestAnswers.batch(ask.rule.title, label, result, symbols.size - tested.size, tested.size - series.size)
+        return DeskReply.Say(answer.copy(private = private))
     }
 
     /** The tester's own five years, so that the same test gives the same answer in both places. */

@@ -118,6 +118,14 @@ class DeskTerminalTest {
     }
 
     @Test
+    fun `an answer that turns out to be private is not stored`() {
+        handlers[DeskCommand.BATCH] = { DeskReply.Say(DeskAnswer("HELDCO +1%", listOf("HELDCO"), private = true)) }
+        assertTrue(ask("batch supertrend").startsWith("Shown while the app was open"))
+        assertFalse(dao.rows.values.any { "HELDCO" in it.body || "HELDCO" in it.tags })
+        assertEquals("HELDCO +1%", terminal.unstored.value.values.single().text)
+    }
+
+    @Test
     fun `a long command says how far it has got`() = runBlocking {
         val reported = CompletableDeferred<Unit>()
         handlers[DeskCommand.BATCH] = {

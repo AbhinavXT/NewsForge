@@ -159,7 +159,7 @@ class DeskTerminal(
     }
 
     private suspend fun file(key: String, text: String, line: DeskLine, answer: DeskAnswer) {
-        val private = (line as? DeskLine.Run)?.private == true
+        val private = answer.private || (line as? DeskLine.Run)?.private == true
         if (private) kept.update { it + (key to answer) }
         log.answer(key, text, if (private) NOT_KEPT else answer)
     }

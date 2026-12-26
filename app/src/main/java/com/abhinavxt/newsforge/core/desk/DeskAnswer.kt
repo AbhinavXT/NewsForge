@@ -1,7 +1,10 @@
 package com.abhinavxt.newsforge.core.desk
 
-/** [symbols] are the words in [text] that name a stock; [chart] offers that stock's chart. */
-data class DeskAnswer(val text: String, val symbols: List<String> = emptyList(), val chart: String? = null)
+/**
+ * [symbols] are the words in [text] that name a stock; [chart] offers that stock's chart. A
+ * [private] one is shown and not stored, for when only running the command shows that it must be.
+ */
+data class DeskAnswer(val text: String, val symbols: List<String> = emptyList(), val chart: String? = null, val private: Boolean = false)
 
 /** What a handler returns. A change is handed back, not made, so waiting can be cancelled and changing cannot. */
 sealed interface DeskReply {

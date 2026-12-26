@@ -11,6 +11,7 @@ import com.abhinavxt.newsforge.core.strategy.WalkForward
 import com.abhinavxt.newsforge.core.strategy.Watched
 import com.abhinavxt.newsforge.ui.strategy.LabRule
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -94,6 +95,14 @@ class TestAnswersTest {
         )
         assertEquals(TestAnswers.walk("BEL", rule, bars, WalkForward.run(bars, watched.strategy, watched.params, exits)), TestAnswers.walkOn("BEL", rule, bars))
         assertEquals(TestAnswers.heatmap("BEL", rule, bars, Heatmap.run(bars, watched.strategy, watched.params, exits)!!), TestAnswers.heatmapOn("BEL", rule, bars))
+    }
+
+    @Test
+    fun `a followed list with an unfollowed holding in it is private`() {
+        val followed = setOf("BEL")
+        assertTrue(TestAnswers.namesHoldings(listOf("BEL", "HAL"), held = setOf("HAL"), followed = followed))
+        assertFalse(TestAnswers.namesHoldings(listOf("BEL", "HAL"), held = setOf("BEL"), followed = followed))
+        assertFalse(TestAnswers.namesHoldings(listOf("BEL"), held = emptySet(), followed = followed))
     }
 
     @Test

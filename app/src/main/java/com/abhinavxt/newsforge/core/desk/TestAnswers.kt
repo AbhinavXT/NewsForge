@@ -99,6 +99,10 @@ object TestAnswers {
     private fun trades(n: Int) = if (n == 1) "1 trade" else "$n trades"
     private const val COSTS = "Bought and sold at the next open, after charges."
 
+    /** Whether a list of stocks gives away a holding: one that is held and that the reader did not follow by hand. */
+    fun namesHoldings(symbols: List<String>, held: Set<String>, followed: Set<String>): Boolean =
+        symbols.any { it in held && it !in followed }
+
     fun shortHistory(symbol: String, bars: Int): DeskAnswer? = when {
         bars >= Batch.MIN_BARS -> null
         bars == 0 -> DeskAnswer("No price history for $symbol could be read.", listOf(symbol))
