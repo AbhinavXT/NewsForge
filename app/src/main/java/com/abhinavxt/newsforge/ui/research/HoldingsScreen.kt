@@ -225,7 +225,7 @@ class HoldingsViewModel(
         val kept = market.snapshots().value[symbol]
         // One read for this refresh stays good while the slow reading goes on.
         val snapshot = kept?.takeIf { it.fetchedAtMillis >= started || SnapshotFreshness.usable(it.fetchedAtMillis, clock()) }
-            ?: if (read || quick && (kept != null || open || held == null)) guard { market.symbolQuote(symbol) } else null
+            ?: if (read && !market.hasNoQuote(symbol) || quick && (kept != null || open || held == null)) guard { market.symbolQuote(symbol) } else null
         val (quote, technicals, hits) = PriceView.of(symbol, bars, snapshot, held, snapshot?.let { guard { candles.averageDailyVolume(symbol) } }, clock())
         val fundamentals = if (read) guard { research.fundamentals(symbol) } else research.cachedFundamentals(symbol)
         val deep = read && !strengths.hasInsiders(symbol)

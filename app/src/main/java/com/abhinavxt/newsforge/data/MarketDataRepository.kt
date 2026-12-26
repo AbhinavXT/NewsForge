@@ -189,7 +189,7 @@ class MarketDataRepository(
     fun snapshots(): kotlinx.coroutines.flow.StateFlow<Map<String, com.abhinavxt.newsforge.core.quote.SymbolSnapshot>> =
         snapshotState
 
-    /** The day NSE last said it has no quote for a symbol, so it is not asked again until the next. */
+    /** The day NSE last said it has no quote for a symbol. [symbolQuote] still asks: NSE can say so by mistake. */
     private val noQuote = java.util.concurrent.ConcurrentHashMap<String, java.time.LocalDate>()
 
     private fun today() = Instant.ofEpochMilli(clock()).atZone(MarketClock.ZONE).toLocalDate()
@@ -198,11 +198,11 @@ class MarketDataRepository(
 
     /** One stock's live quote from NSE's quote page, kept in [snapshots]. */
     suspend fun symbolQuote(symbol: String): com.abhinavxt.newsforge.core.quote.SymbolSnapshot? = withContext(Dispatchers.IO) {
-        if (hasNoQuote(symbol)) return@withContext null
         val bytes = get(com.abhinavxt.newsforge.core.quote.NseSymbolQuotes.url(symbol), notFound = { noQuote[symbol.trim().uppercase()] = today() })
             ?: return@withContext null
         val snapshot = com.abhinavxt.newsforge.core.quote.NseSymbolQuotes.parse(NseJson.flattenFirst(bytes, "equityResponse"))
             ?.copy(fetchedAtMillis = clock()) ?: return@withContext null
+        noQuote.remove(symbol.trim().uppercase())
         snapshotState.value = snapshotState.value + (snapshot.symbol to snapshot)
         snapshot
     }
