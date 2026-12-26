@@ -3,6 +3,7 @@ package com.abhinavxt.newsforge.data
 import com.abhinavxt.newsforge.core.market.DeliveryDay
 import com.abhinavxt.newsforge.core.market.DeliveryHistory
 import com.abhinavxt.newsforge.core.market.DeliverySpike
+import com.abhinavxt.newsforge.core.market.SessionFile
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -35,8 +36,14 @@ class DeliveryRepository(
     cacheDir: File,
     /** Loads run here, so that a caller giving up does not stop one the others are waiting for. */
     private val scope: CoroutineScope,
+    /** Where the sessions themselves are kept. */
+    private val files: SessionFileRepository,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
+    constructor(fetch: suspend (LocalDate) -> DayFile, cacheDir: File, scope: CoroutineScope, clock: () -> Long = System::currentTimeMillis) :
+        this(fetch, cacheDir, scope, SessionFileRepository(File(cacheDir, "sessions"), File(cacheDir, "delivery"), fetch, clock), clock)
+
+    /** The closed days, and the copies of files that earlier versions kept. */
     private val folder = File(cacheDir, "delivery")
     @Volatile private var days: Map<LocalDate, Map<String, DeliveryDay>> = emptyMap()
     /** Days found not to be sessions, and when each is asked for again in case NSE was wrong. */
@@ -68,9 +75,10 @@ class DeliveryRepository(
 
     /** The days in memory or on disk, asking NSE for nothing and leaving what [sessions] gives as it is. */
     suspend fun held(): DeliveryFiles = withContext(Dispatchers.IO) {
-        for (file in folder.listFiles().orEmpty()) {
-            val d = dayOf(file.name)?.takeIf { file.name.endsWith(".csv") && it !in days && !heldRows.containsKey(it) } ?: continue
-            runCatching { DeliveryHistory.parse(file.readText(), d) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { heldRows[d] = it }
+        files.adopt()
+        for (d in files.days().takeLast(DeliveryHistory.SESSIONS + 2)) {
+            if (d in days || heldRows.containsKey(d)) continue
+            files.read(d)?.delivery()?.takeIf { it.isNotEmpty() }?.let { heldRows[d] = it }
         }
         DeliveryFiles((heldRows + days).toSortedMap(), closed.keys + remembered().keys, loading = false)
     }
@@ -105,6 +113,7 @@ class DeliveryRepository(
         // Not of days an earlier load reached back to in vain: they would count against NSE for ever.
         absent.retainAll(wanted().toSet())
         waits.keys.retainAll(weekdays.toSet())
+        files.adopt()
         val asked = HashSet<LocalDate>()
         val left = AtomicInteger(MAX_REQUESTS)
         val gone = HashSet<LocalDate>()
@@ -118,7 +127,7 @@ class DeliveryRepository(
             }
             if (due.isEmpty()) break
             asked += due
-            val (held, unheld) = due.partition { File(folder, "$it.csv").exists() }
+            val (held, unheld) = due.partition(files::has)
             suspend fun takeAll(them: List<LocalDate>) = coroutineScope { val gate = Semaphore(4); for (d in them) launch { gate.withPermit { take(d, left) } } }
             takeAll(held)
             // Many at once only after one has come: a server that is down is asked for one file, not for a month of them.
@@ -176,11 +185,7 @@ class DeliveryRepository(
     }.toMap()
 
     private suspend fun take(d: LocalDate, left: AtomicInteger) {
-        val file = File(folder, "$d.csv")
-        if (file.exists()) {
-            val held = runCatching { DeliveryHistory.parse(file.readText(), d) }.getOrDefault(emptyMap())
-            if (held.isNotEmpty()) return keep(d, held)
-        }
+        files.read(d)?.delivery()?.takeIf { it.isNotEmpty() }?.let { return keep(d, it) }
         if (left.getAndDecrement() <= 0) return
         // Noted before the request: one that is cut off has had its turn.
         hold(d)
@@ -192,12 +197,15 @@ class DeliveryRepository(
             DayFile.Failed
         }
         val csv = (got as? DayFile.Csv)?.text
-        val rows = csv?.let { DeliveryHistory.parse(it, d) }.orEmpty()
-        if (csv == null || rows.isEmpty()) {
+        val session = csv?.let { SessionFile.parse(it, d) }
+        val rows = session?.delivery().orEmpty()
+        if (csv == null || session == null || rows.isEmpty()) {
             if (got == DayFile.Absent) absent += d else absent -= d
             return
         }
-        write(file.name, csv)
+        files.write(session)
+        // An old copy that could not be converted is replaced, and converted at the next load.
+        if (File(folder, "$d.csv").exists()) write("$d.csv", csv)
         keep(d, rows)
     }
 

@@ -127,8 +127,11 @@ class AppContainer(context: Context) {
     val strategyRepository: com.abhinavxt.newsforge.data.StrategyRepository by lazy {
         com.abhinavxt.newsforge.data.StrategyRepository(appContext, marketDataRepository, candleRepository, broker = { symbol, days -> kiteRepository.history(symbol, com.abhinavxt.newsforge.core.quote.CandleInterval.DAY, days) })
     }
+    val sessionFileRepository: com.abhinavxt.newsforge.data.SessionFileRepository by lazy {
+        com.abhinavxt.newsforge.data.SessionFileRepository(java.io.File(appContext.noBackupFilesDir, "sessions"), java.io.File(appContext.cacheDir, "delivery"), marketDataRepository::dailyFile)
+    }
     val deliveryRepository: com.abhinavxt.newsforge.data.DeliveryRepository by lazy {
-        com.abhinavxt.newsforge.data.DeliveryRepository(marketDataRepository::dailyFile, appContext.cacheDir, appScope)
+        com.abhinavxt.newsforge.data.DeliveryRepository(marketDataRepository::dailyFile, appContext.cacheDir, appScope, sessionFileRepository)
     }
     val fundHoldingsRepository: com.abhinavxt.newsforge.data.FundHoldingsRepository by lazy { com.abhinavxt.newsforge.data.FundHoldingsRepository(appContext) }
 
