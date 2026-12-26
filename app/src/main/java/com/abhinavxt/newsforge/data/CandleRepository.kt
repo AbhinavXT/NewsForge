@@ -248,7 +248,7 @@ class CandleRepository(
         for (interval in CandleInterval.entries) {
             dao.pruneOlderThan(interval.wireName, clock() - keepMillis(interval))
         }
-        if (!quiet) Log.i(TAG, "candles: ${batches.joinToString { "${it.symbol}/${it.interval.wireName}=${it.candles.size}" }}")
+        if (!quiet) Log.i(TAG, "candles: ${batches.size} series, ${batches.sumOf { it.candles.size }} bars")
     }
 
     /**
