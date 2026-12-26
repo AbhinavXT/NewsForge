@@ -106,6 +106,9 @@ class SyncWorker(
             tolerate(TAG, "index bars") { addIndexSession(container) }
             // The newest days before the digests read them; the rest of the year after the sync.
             withTimeoutOrNull(TickBudget.NEW_FILES_MS) { tolerate(TAG, "daily files") { loadDailyFiles(container, PriceLoad.FIRST); loadDigestFiles(container) } }
+            // Again now that the files are in, and before the summary, which leaves out what these ring.
+            tolerate(TAG, "scan alert pages") { loadScanAlertPages(container) }
+            tolerate(TAG, "scan alerts") { checkScanAlertsInTurn(container) }
             tolerate(TAG, "scan digests") { postScanDigests(container) }
             tolerate(TAG, "evening wrap") { postEveningWrap(container) }
             tolerate(TAG, "thesis checks") { checkTheses(container) }

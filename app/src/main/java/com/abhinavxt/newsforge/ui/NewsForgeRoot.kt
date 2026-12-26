@@ -178,6 +178,8 @@ fun NewsForgeRoot(
     onStoryLinkConsumed: () -> Unit = {},
     openLogin: Boolean = false,
     onLoginConsumed: () -> Unit = {},
+    openScan: String? = null,
+    onScanConsumed: () -> Unit = {},
 ) {
     var nav by rememberSaveable(stateSaver = NavSaver) { mutableStateOf(NavState()) }
     // What each screen had saved (scroll, search text), kept while it is covered by another.
@@ -342,6 +344,11 @@ fun NewsForgeRoot(
             else nav = Nav.pushOn(nav, Tab.NEWS, Detail.Reader(it))
             onStoryLinkConsumed()
         }
+    }
+
+    // Consumed by the Scans screen itself, which selects the scan.
+    LaunchedEffect(openScan) {
+        if (openScan != null) nav = Nav.pushOn(nav, Tab.NEWS, Detail.Scans)
     }
 
     LaunchedEffect(openBrief) {
@@ -749,6 +756,12 @@ fun NewsForgeRoot(
                                 unmetered = app.unmetered,
                             ),
                         )
+                        LaunchedEffect(openScan) {
+                            if (openScan != null) {
+                                scansViewModel.select(openScan)
+                                onScanConsumed()
+                            }
+                        }
                         val scans by scansViewModel.uiState.collectAsStateWithLifecycle()
                         val preview by scansViewModel.previewCount.collectAsStateWithLifecycle()
                         com.abhinavxt.newsforge.ui.scan.ScansScreen(
