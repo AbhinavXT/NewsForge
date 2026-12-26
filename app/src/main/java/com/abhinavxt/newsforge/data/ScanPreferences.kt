@@ -22,6 +22,8 @@ enum class ScanUniverse(val label: String, val index: String?) {
     NIFTY_100("Nifty 100", "NIFTY 100"),
     NIFTY_200("Nifty 200", "NIFTY 200"),
     NIFTY_500("Nifty 500", "NIFTY 500"),
+    /** Every company share in NSE's daily file; priced from the files alone. */
+    ALL("All NSE stocks", null),
     ;
 
     companion object {

@@ -521,7 +521,9 @@ class CandleRepository(
         if (wanted.isEmpty()) return kotlinx.coroutines.flow.flowOf(emptyMap())
         return ticks(WINDOW_TICK_MS, clock)
             .flatMapLatest { now ->
-                dao.observeMany(wanted, CandleInterval.DAY.wireName, now - windowMillis)
+                // Older phones take under a thousand names in one query.
+                val parts = wanted.chunked(MANY_NAMES).map { dao.observeMany(it, CandleInterval.DAY.wireName, now - windowMillis) }
+                if (parts.size == 1) parts.single() else combine(parts) { rows -> rows.flatMap { it } }
             }
             .map { rows -> rows.groupBy({ it.symbol }, { it.toDomain() }) }
             .let { stored ->
@@ -621,6 +623,7 @@ class CandleRepository(
     internal companion object {
         const val TAG = "CandleRepository"
         const val MANY = 250
+        private const val MANY_NAMES = 900
 
         /** Past this a ten-bar top-up would leave a hole. */
         const val LONG_GAP_MS = 60L * 24 * 60 * 60 * 1000

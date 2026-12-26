@@ -101,6 +101,7 @@ fun ScansScreen(
     onSetPaperTrade: (Boolean) -> Unit,
     onOpenSymbol: (String) -> Unit,
     onBack: () -> Unit,
+    onLoadRest: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var building by rememberSaveable { mutableStateOf(false) }
@@ -163,6 +164,7 @@ fun ScansScreen(
                     }
                 }
             }
+            state.prices?.let { item(key = "prices") { PriceLoadNote(it, onLoadRest) } }
             item(key = "rules") {
                 ChipStrip {
                     NfChip("+ Build a scan", selected = false, onClick = { building = true }, accent = MaterialTheme.colorScheme.primary)

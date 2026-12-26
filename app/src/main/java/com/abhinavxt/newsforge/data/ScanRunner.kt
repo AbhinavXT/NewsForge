@@ -2,6 +2,7 @@ package com.abhinavxt.newsforge.data
 
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.scan.EventGaps
+import com.abhinavxt.newsforge.core.scan.EventLookup
 import com.abhinavxt.newsforge.core.scan.ScanResults
 import com.abhinavxt.newsforge.core.scan.ScanRule
 import kotlinx.coroutines.Dispatchers
@@ -19,12 +20,15 @@ class ScanRunner(
     private val facts: FactsRepository?,
     private val events: suspend () -> PriceEvents? = { null },
     private val clock: () -> Long = System::currentTimeMillis,
+    private val files: ScanFiles? = null,
 ) {
-    /** Every name the scans cover: the watchlist, plus the chosen index's constituents. */
-    suspend fun universe(): Set<String> {
-        val followed = news.watchlistSymbols().keys
-        val index = preferences.current().universe.index ?: return followed
-        return followed + market.members(index)
+    /** Every name the scans cover: the watchlist, plus the chosen list's stocks. */
+    suspend fun universe(): Set<String> = scanSymbols(preferences.current().universe, news.watchlistSymbols().keys, market::members, files)
+
+    /** The bars a scan of [symbols] reads: the history held, or NSE's daily files where they have more. */
+    suspend fun bars(symbols: Set<String>, finalOnly: Boolean = false): Map<String, List<Candle>> {
+        val stored = candles.dailySeries(symbols, finalOnly = finalOnly).first()
+        return files?.read(symbols)?.over(symbols, stored, events(), clock()) ?: stored
     }
 
     /** Accounts come from pages already on the phone; none is fetched here. Delivery files are only with [awaitFiles]. */
@@ -36,7 +40,7 @@ class ScanRunner(
 
     suspend fun run(rules: List<ScanRule>): ScanResults = withContext(Dispatchers.Default) {
         val symbols = universe()
-        evaluate(symbols, candles.dailySeries(symbols).first(), rules, awaitFiles = true)
+        evaluate(symbols, bars(symbols), rules, awaitFiles = true)
     }
 }
 
@@ -52,8 +56,12 @@ suspend fun evaluateScans(
     heldOnly: Boolean = false,
 ): ScanResults {
     val priced = if (rules.none { it.accountsOnly }) emptyMap() else facts?.pagePrices(symbols - bars.keys).orEmpty()
-    val gaps = EventGaps.all(bars, events()?.let { it::between })
-    val known = facts?.of(rules, bars + priced, gaps, awaitFiles = awaitFiles, soon = awaitFiles, heldOnly = heldOnly).orEmpty()
     val context = coroutineContext
+    val between: EventLookup? = events()?.let { it::between }
+    val gaps = bars.mapValues { (symbol, own) ->
+        context.ensureActive()
+        EventGaps.of(symbol, own, between)
+    }
+    val known = facts?.of(rules, bars + priced, gaps, awaitFiles = awaitFiles, soon = awaitFiles, heldOnly = heldOnly).orEmpty()
     return ScanResults.of(symbols, bars, priced, rules, known, now, gaps) { context.ensureActive() }
 }

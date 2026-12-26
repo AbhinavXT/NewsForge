@@ -19,6 +19,10 @@ import com.abhinavxt.newsforge.core.desk.DeskNotice
 import com.abhinavxt.newsforge.core.desk.Notables
 import com.abhinavxt.newsforge.core.desk.ScreenResult
 import com.abhinavxt.newsforge.data.askLiveQuotes
+import com.abhinavxt.newsforge.data.ScanUniverse
+import com.abhinavxt.newsforge.data.over
+import com.abhinavxt.newsforge.data.scanSymbols
+import com.abhinavxt.newsforge.core.scan.PriceLoad
 import com.abhinavxt.newsforge.core.notify.CompanyAlertLevel
 import com.abhinavxt.newsforge.core.notify.NotificationPolicy
 import com.abhinavxt.newsforge.core.quote.PriceAlerts
@@ -105,6 +109,8 @@ internal suspend fun warmCandles(container: AppContainer) {
     // The scan universe's other names after the followed ones, a few per sync, so an
     // index fills in over a morning without crowding out the names actually followed.
     tolerate(TAG_DESK, "universe warm-up") {
+        // The whole market is priced from NSE's daily files alone, never a stock at a time.
+        if (container.scanPreferences.current().universe == ScanUniverse.ALL) return@tolerate
         val extra = scanUniverse(container) - followed.toSet()
         val kite = container.kiteRepository.hasHistory
         if (extra.isNotEmpty()) container.candleRepository.warm(extra.toList(), max = if (kite) UNIVERSE_WARM_WITH_KITE else UNIVERSE_WARM_PER_SYNC, upToLastClose = kite)
@@ -179,11 +185,22 @@ private const val UNIVERSE_WARM_PER_SYNC = 6
 /** One quick request a stock, about half a minute in all. */
 private const val UNIVERSE_WARM_WITH_KITE = 60
 
-/** Every name the scans cover: the watchlist, plus the chosen index's constituents. */
-internal suspend fun scanUniverse(container: AppContainer): Set<String> {
-    val followed = container.repository.watchlistSymbols().keys
-    val index = container.scanPreferences.current().universe.index ?: return followed
-    return followed + container.marketDataRepository.members(index)
+/** Every name the scans cover: the watchlist, plus the chosen list's stocks. */
+internal suspend fun scanUniverse(container: AppContainer): Set<String> = scanSymbols(
+    container.scanPreferences.current().universe,
+    container.repository.watchlistSymbols().keys,
+    container.marketDataRepository::members,
+    container.scanFiles,
+)
+
+/**
+ * The newest [sessions] of NSE's daily files, on Wi-Fi, for a scan list Zerodha does not serve.
+ * What is already held is not asked for again, so this is also the evening's top-up.
+ */
+internal suspend fun loadDailyFiles(container: AppContainer, unmetered: Boolean, sessions: Int = PriceLoad.ALL) {
+    val universe = container.scanPreferences.current().universe
+    val wanted = PriceLoad.wanted(universe != ScanUniverse.FOLLOWED, universe == ScanUniverse.ALL, container.kiteRepository.hasHistory, unmetered, restAsked = false)
+    if (wanted == PriceLoad.ALL) container.sessionFileRepository.load(sessions)
 }
 
 /** After the close, today's bar for every stock in the scanned index, from one request. */
@@ -225,7 +242,9 @@ internal suspend fun postScanDigests(container: AppContainer) {
         if (!com.abhinavxt.newsforge.core.scan.ScanDigest.isDue(kind, now, last)) continue
 
         val rules = digestRules(settings)
-        val series = container.candleRepository.dailySeries(scanUniverse(container)).first()
+        val symbols = scanUniverse(container)
+        val stored = container.candleRepository.dailySeries(symbols).first()
+        val series = container.scanFiles.read(symbols).over(symbols, stored, container.priceEventsNow(), now)
         val gaps = com.abhinavxt.newsforge.core.scan.EventGaps.all(series, container.priceEventsNow()?.let { it::between })
         val facts = container.factsRepository.of(rules, series, gaps)
         val hits = series.flatMap { (symbol, candles) ->
@@ -233,12 +252,14 @@ internal suspend fun postScanDigests(container: AppContainer) {
                 symbol, candles, rules, newerThanMillis = now - FRESH_BAR_MS, facts = facts[symbol].orEmpty(), gaps = gaps.getValue(symbol),
             )
         }.groupBy { it.rule.id }.values.flatMap(com.abhinavxt.newsforge.core.scan.ScanEngine::ranked)
-        if (!morning) trackDigestHits(container, hits, now)
+        // Tracked and paper traded only where the stock's history is held, as before the daily files.
+        val own = hits.filter { it.symbol in stored }
+        if (!morning) trackDigestHits(container, own, now)
         if (!morning && settings.paperTrade) {
             val book = container.scanPaperRepository
             val (cash, held) = book.book.value
             val free = com.abhinavxt.newsforge.core.plan.PaperBook.stats(cash, held, emptyMap()).cash
-            com.abhinavxt.newsforge.core.plan.ScanTrades.orders(hits, series, held, free, now).forEach(book::open)
+            com.abhinavxt.newsforge.core.plan.ScanTrades.orders(own, stored, held, free, now).forEach(book::open)
         }
         // The feed's screen chips: what this scan picked out.
         tolerate(TAG_DESK, "screens") {

@@ -28,6 +28,8 @@ data class ScanResults(
     val data: StockData? = null,
     /** Sessions with prices after the newest delivery file. */
     val afterFiles: Int = 0,
+    /** Sessions of daily files loaded, where the scans are still loading them. */
+    val loadedSessions: Int? = null,
 ) {
     /** Why [rules] cannot be judged in full, or null. */
     fun missingNote(rules: List<ScanRule>): String? {
@@ -95,6 +97,8 @@ data class ScanResults(
             return "The Nifty's prices could not be read, so no stock could be compared with it."
         }
         val judged = judged(listOf(rule))
+        // With too few sessions loaded nothing was looked at, which is not "no match".
+        if (judged == 0 && universe > 0 && loadedSessions != null && rule.minBars > loadedSessions) return "Not checked yet. ${unchecked(rule)}"
         if (judged < universe) return "No match among the $judged of $universe stocks checked. ${unchecked(rule)}"
         return sessionMillis?.let { "Nothing matches on ${date(it)}." } ?: "Nothing matches."
     }
@@ -174,14 +178,17 @@ data class ScanResults(
         ): ScanResults {
             val onAccounts = rules.filter { it.accountsOnly }
             val since = nowMillis - FRESH_BAR_MS
-            val fresh = (bars + priced).filterValues { own -> own.isNotEmpty() && own.last().openTimeMillis >= since }
-                .mapValues { (symbol, own) ->
-                    val facts = known[symbol].orEmpty().keys
-                    Fresh(own.size, own.last().openTimeMillis, facts.any { it !in STRENGTH_FACTS }, Formula.Fact.LEAD in facts)
-                }
+            // One stock's bars at a time: [bars] may make them as they are asked for.
+            fun all() = bars.entries.asSequence() + priced.entries.asSequence()
+            val fresh = LinkedHashMap<String, Fresh>()
+            for ((symbol, own) in all()) {
+                if (own.isEmpty() || own.last().openTimeMillis < since) continue
+                val facts = known[symbol].orEmpty().keys
+                fresh[symbol] = Fresh(own.size, own.last().openTimeMillis, facts.any { it !in STRENGTH_FACTS }, Formula.Fact.LEAD in facts)
+            }
             val latest = session(fresh, priced.keys)?.let(::day)
             val leftOut = HashMap<String, MutableList<LeftOut>>()
-            val hits = (bars + priced).flatMap { (symbol, own) ->
+            val hits = all().flatMap { (symbol, own) ->
                 checkpoint()
                 val last = fresh[symbol] ?: return@flatMap emptyList()
                 val behind = symbol !in priced && latest != null && day(last.lastMillis) < latest
@@ -190,7 +197,7 @@ data class ScanResults(
                 val moved = gaps[symbol] ?: EventGaps.NONE
                 ScanEngine.leftOut(symbol, own, asked, since, facts, moved).forEach { (id, why) -> leftOut.getOrPut(id) { ArrayList() } += why }
                 ScanEngine.run(symbol, own, asked, newerThanMillis = since, facts = facts, gaps = moved)
-            }.groupBy { it.rule.id }
+            }.toList().groupBy { it.rule.id }
                 .mapValues { (_, list) -> ScanEngine.ranked(list) }
             val data = data(known)
             return ScanResults(

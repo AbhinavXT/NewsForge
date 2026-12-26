@@ -20,6 +20,11 @@ import com.abhinavxt.newsforge.core.scan.ScanHit
 import com.abhinavxt.newsforge.core.scan.ScanResults
 import com.abhinavxt.newsforge.core.scan.ScanRule
 import com.abhinavxt.newsforge.data.CandleRepository
+import com.abhinavxt.newsforge.data.ScanFiles
+import com.abhinavxt.newsforge.data.over
+import com.abhinavxt.newsforge.data.scanSymbols
+import com.abhinavxt.newsforge.core.scan.PriceLoad
+import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.data.MarketDataRepository
 import com.abhinavxt.newsforge.data.NewsRepository
 import com.abhinavxt.newsforge.data.QuoteRepository
@@ -33,6 +38,10 @@ import com.abhinavxt.newsforge.ui.board.BoardHeadline
 import com.abhinavxt.newsforge.ui.board.BoardViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -66,6 +75,8 @@ data class ScansUiState(
     val optionsFailed: Boolean = false,
     val nowMillis: Long = System.currentTimeMillis(),
     val offline: Boolean = false,
+    /** What to say of the daily prices the chosen list is scanned on. */
+    val prices: PriceStatus? = null,
     val liveRecords: List<com.abhinavxt.newsforge.core.scan.LiveRecord> = emptyList(),
 ) {
     val selected: ScanRule? get() = rules.firstOrNull { it.id == selectedId }
@@ -75,6 +86,9 @@ data class ScansUiState(
         val OPTION_SYMBOLS = listOf("NIFTY", "BANKNIFTY", "FINNIFTY")
     }
 }
+
+/** [restMegabytes] is the size of the year's prices still to load, where mobile data waits to be asked. */
+data class PriceStatus(val line: String, val restMegabytes: Int?)
 
 /**
  * The Scans screen: PKScreener's screeners run on the phone, beside the exchange's view
@@ -93,15 +107,18 @@ class ScansViewModel(
     private val tracked: kotlinx.coroutines.flow.Flow<List<com.abhinavxt.newsforge.core.scan.TrackedSignal>> =
         kotlinx.coroutines.flow.flowOf(emptyList()),
     private val facts: com.abhinavxt.newsforge.data.FactsRepository? = null,
-    events: suspend () -> com.abhinavxt.newsforge.data.PriceEvents? = { null },
+    private val events: suspend () -> com.abhinavxt.newsforge.data.PriceEvents? = { null },
     private val clock: () -> Long = System::currentTimeMillis,
-    heldEvents: suspend () -> com.abhinavxt.newsforge.data.PriceEvents? = { null },
+    private val heldEvents: suspend () -> com.abhinavxt.newsforge.data.PriceEvents? = { null },
     offline: kotlinx.coroutines.flow.Flow<Boolean> = kotlinx.coroutines.flow.flowOf(false),
     /** Drops the live record of a scan whose conditions changed. */
     private val forgetTracked: (String) -> Unit = {},
+    private val files: ScanFiles? = null,
+    private val zerodha: () -> Boolean = { false },
+    private val unmetered: () -> Boolean = { false },
 ) : ViewModel() {
 
-    private val runner = ScanRunner(news, candles, market, preferences, facts, events, clock)
+    private val runner = ScanRunner(news, candles, market, preferences, facts, events, clock, files)
     private val selected = MutableStateFlow(ScanRule.PRESETS.first().id)
     private val options = MutableStateFlow<OptionChainSummary?>(null)
     private val optionsSymbol = MutableStateFlow(ScansUiState.OPTION_SYMBOLS.first())
@@ -110,19 +127,62 @@ class ScansViewModel(
 
     private val followed = news.watchlist().map { it.toSet() }.distinctUntilChanged()
 
-    /** Followed names plus the chosen index, the membership fetched (and cached) on change. */
-    private val universe = combine(preferences.settings.map { it.universe }.distinctUntilChanged(), followed) { u, f -> u to f }
-        .mapLatest { (u, f) -> f + (u.index?.let { runCatching { market.members(it) }.getOrDefault(emptyList()) }.orEmpty()) }
+    private val chosen = preferences.settings.map { it.universe }.distinctUntilChanged()
+
+    /** Goes up as daily files arrive. */
+    private val filesVersion = files?.sessions?.version ?: MutableStateFlow(0)
+
+    /** Followed names plus the chosen list: an index's membership is fetched (and cached) on change. */
+    private val universe = combine(chosen, followed, filesVersion) { u, f, _ -> u to f }
+        .mapLatest { (u, f) -> scanSymbols(u, f, { runCatching { market.members(it) }.getOrDefault(emptyList()) }, files) }
         .distinctUntilChanged()
+
+    private val restAsked = MutableStateFlow(false)
+
+    /** Sessions of daily files held, as a load goes on. */
+    private val held = MutableStateFlow(files?.sessions?.days().orEmpty())
+
+    /**
+     * Loads NSE's daily files while the page is watched: a month on mobile data, a year on Wi-Fi or
+     * when asked. A new stage is scanned as soon as it is in.
+     */
+    private val loading = combine(chosen, restAsked) { u, rest -> u to rest }.flatMapLatest { (u, rest) ->
+        flow {
+            val sessions = files?.sessions
+            val listChosen = u != ScanUniverse.FOLLOWED
+            val wanted = PriceLoad.wanted(listChosen, u == ScanUniverse.ALL, zerodha(), unmetered(), rest)
+            emit(Loading(u, wanted))
+            if (sessions == null || wanted == 0) return@flow
+            sessions.adopt()
+            held.value = sessions.days()
+            for (stage in PriceLoad.STAGES.filter { it <= wanted }) {
+                if (sessions.load(stage) { _, _ -> held.value = sessions.days() } < stage) break
+            }
+            held.value = sessions.days()
+        }.flowOn(Dispatchers.IO)
+    }
+
+    private data class Loading(val universe: ScanUniverse, val wanted: Int)
+
+    /** Asks for the rest of the year on mobile data. */
+    fun loadRest() {
+        restAsked.value = true
+    }
 
     /** The bars the page last drew from, for the preview to count over. */
     @Volatile private var heldStocks: HeldStocks? = null
 
-    private val series = universe.flatMapLatest { symbols ->
-        candles.dailySeries(symbols).map { symbols to it }
+    /** Read once per change of the list or the files, not with every change of the stored bars. */
+    private val fileBars = combine(universe, filesVersion) { symbols, _ -> symbols }.mapLatest { it to files?.read(it) }
+
+    private val series = fileBars.flatMapLatest { (symbols, inFiles) ->
+        candles.dailySeries(symbols).distinctUntilChanged()
+            .map { stored -> symbols to (inFiles?.over(symbols, stored, events(), clock()) ?: stored) }
     }
         .debounce(300)
         .onEach { (symbols, bars) -> heldStocks = HeldStocks(symbols, bars) }
+        .flowOn(Dispatchers.Default)
+        .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), replay = 1)
 
     private val preview = ScanPreview(viewModelScope, facts, heldEvents, ::stocksOnPhone, clock)
 
@@ -134,9 +194,9 @@ class ScansViewModel(
 
     /** Never [universe], which may ask NSE for the index's members. */
     private suspend fun stocksOnPhone(): HeldStocks = heldStocks ?: run {
-        val index = preferences.current().universe.index
-        val symbols = news.watchlistSymbols().keys + index?.let { preferences.members(it).first }.orEmpty()
-        HeldStocks(symbols, candles.dailySeries(symbols).first())
+        val symbols = scanSymbols(preferences.current().universe, news.watchlistSymbols().keys, { preferences.members(it).first }, files)
+        val stored = candles.dailySeries(symbols).first()
+        HeldStocks(symbols, files?.read(symbols)?.over(symbols, stored, heldEvents(), clock()) ?: stored)
     }
 
     /**
@@ -152,21 +212,25 @@ class ScansViewModel(
 
     init {
         viewModelScope.launch {
-            combine(universe, rules) { symbols, all -> symbols to all }.collectLatest { (symbols, all) ->
-                runCatching { facts?.fill(all, symbols) { pages.value++ } }.onFailure { if (it is CancellationException) throw it }
+            combine(universe, rules, chosen) { symbols, all, u -> Triple(symbols, all, u) }.collectLatest { (symbols, all, u) ->
+                // For the whole market no company page is fetched; those already on the phone are read.
+                runCatching { facts?.fill(all, if (u == ScanUniverse.ALL) emptySet() else symbols) { pages.value++ } }.onFailure { if (it is CancellationException) throw it }
             }
         }
     }
 
-    private val results = combine(series, rules, pages.debounce(1_000)) { (symbols, bars), all, _ ->
-        runner.evaluate(symbols, bars, all)
-    }.flowOn(Dispatchers.Default)
+    private val results = combine(series, rules, pages.debounce(1_000)) { stocks, all, _ -> stocks to all }
+        .mapLatest { (stocks, all) -> runner.evaluate(stocks.first, stocks.second, all) }
+        .flowOn(Dispatchers.Default)
 
     /** The selected rule's track record over everything held — recomputed only when either changes. */
     private val backtest = combine(series.map { it.second }, rules, selected) { bars, all, id ->
         Triple(bars, all.firstOrNull { it.id == id }, id)
     }
-        .mapLatest { (bars, rule, _) -> rule?.let { ScanEngine.backtest(it, bars) } }
+        .mapLatest { (bars, rule, _) ->
+            val context = currentCoroutineContext()
+            rule?.let { ScanEngine.backtest(it, bars) { context.ensureActive() } }
+        }
         .flowOn(Dispatchers.Default)
 
     private val newsMovers = combine(
@@ -196,7 +260,8 @@ class ScansViewModel(
         .map { r -> r.hits.values.flatten().map { it.symbol }.distinct().sorted() }
         .distinctUntilChanged()
         .flatMapLatest { symbols ->
-            if (symbols.isEmpty()) kotlinx.coroutines.flow.flowOf(emptyList()) else news.stories(symbols)
+            // Older phones take under a thousand names in one query.
+            if (symbols.isEmpty()) kotlinx.coroutines.flow.flowOf(emptyList()) else news.stories(symbols.take(MAX_HEADLINES))
         }
         .map { BoardViewModel.newestPerSymbol(it) }
 
@@ -219,7 +284,8 @@ class ScansViewModel(
             listOf(o, sym, loading, failed)
         },
         ticks(CLOCK_TICK_MS, clock).combine(offline) { now, off -> now to off },
-    ) { base, market, chain, (now, off) ->
+        combine(loading, held) { l, days -> l to days },
+    ) { base, market, chain, (now, off), (load, days) ->
         @Suppress("UNCHECKED_CAST")
         base.copy(
             movers = market[0] as MarketMovers?,
@@ -232,6 +298,8 @@ class ScansViewModel(
             optionsFailed = chain[3] as Boolean,
             nowMillis = now,
             offline = off,
+            results = if (load.wanted > 0) base.results.copy(loadedSessions = days.size) else base.results,
+            prices = priceStatus(load.universe, load.wanted, days, base.selected),
         )
     }
         .catch { emit(ScansUiState()) }
@@ -242,13 +310,27 @@ class ScansViewModel(
         // filling in while the screen is open rather than only on the next sync.
         viewModelScope.launch {
             universe.collect { symbols ->
-                runCatching { candles.warm(symbols.toList(), max = WARM_ON_OPEN) }
+                val wholeMarket = preferences.current().universe == ScanUniverse.ALL
+                runCatching { candles.warm((if (wholeMarket) news.watchlistSymbols().keys else symbols).toList(), max = WARM_ON_OPEN) }
             }
         }
         // The market lists come from the quote fetch; make sure one has happened.
         viewModelScope.launch {
             runCatching { quotes.refresh(news.pricedSymbols()) }
         }
+    }
+
+    private suspend fun priceStatus(universe: ScanUniverse, wanted: Int, days: List<java.time.LocalDate>, rule: ScanRule?): PriceStatus? {
+        if (universe == ScanUniverse.FOLLOWED) return null
+        val lines = ArrayList<String>()
+        if (wanted > 0) lines += PriceLoad.note(days.firstOrNull(), days.size, rule?.minBars ?: 0)
+        if (universe == ScanUniverse.ALL) {
+            days.lastOrNull()?.let { lines += "Prices of the rest of the market are of the session of ${ScanResults.date(MarketClock.closeMillis(it))}." }
+            if (files != null && !files.hasCompanyList()) lines += "The list of companies has not been read from NSE yet, so only followed stocks are scanned."
+        }
+        lines += "Live alerts cover followed stocks only."
+        val rest = PriceLoad.restMegabytes(days.size).takeIf { wanted == PriceLoad.FIRST && days.size < PriceLoad.ALL }
+        return PriceStatus(lines.joinToString(" "), rest)
     }
 
     fun select(id: String) {
@@ -258,9 +340,11 @@ class ScansViewModel(
     /** Each part of [rule] on [symbol]'s newest bar; null when the phone has no prices for it. */
     suspend fun explain(rule: ScanRule, symbol: String): List<com.abhinavxt.newsforge.core.scan.Formula.Reading>? {
         val key = symbol.trim().uppercase()
-        val bars = candles.dailyBars(key).ifEmpty { if (rule.accountsOnly) facts?.pagePrices(listOf(key))?.get(key).orEmpty() else emptyList() }.ifEmpty { return null }
+        val scanned = series.first().second
+        // The bars the scan read, where it read any: nothing is fetched for a stock of the list.
+        val bars = (scanned[key] ?: candles.dailyBars(key)).ifEmpty { if (rule.accountsOnly) facts?.pagePrices(listOf(key))?.get(key).orEmpty() else emptyList() }.ifEmpty { return null }
         // Ranks and sector figures only mean something among the stocks scanned.
-        val all = series.first().second + (key to bars)
+        val all = scanned + (key to bars)
         return kotlinx.coroutines.withContext(Dispatchers.Default) {
             val gaps = runner.gaps(all)
             ScanEngine.explain(rule, com.abhinavxt.newsforge.core.scan.ScanInput(bars, facts?.of(listOf(rule), all, gaps)?.get(key).orEmpty(), gaps[key]?.known?.keys.orEmpty()))
@@ -340,6 +424,7 @@ class ScansViewModel(
     companion object {
         private const val CLOCK_TICK_MS = 60_000L
         private const val WARM_ON_OPEN = 8
+        private const val MAX_HEADLINES = 900
 
         fun factory(
             news: NewsRepository,
@@ -354,8 +439,11 @@ class ScansViewModel(
             heldEvents: suspend () -> com.abhinavxt.newsforge.data.PriceEvents?,
             offline: kotlinx.coroutines.flow.Flow<Boolean>,
             forgetTracked: (String) -> Unit,
+            files: ScanFiles,
+            zerodha: () -> Boolean,
+            unmetered: () -> Boolean,
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { ScansViewModel(news, quotes, volumes, candles, market, preferences, tracked, facts, events, heldEvents = heldEvents, offline = offline, forgetTracked = forgetTracked) }
+            initializer { ScansViewModel(news, quotes, volumes, candles, market, preferences, tracked, facts, events, heldEvents = heldEvents, offline = offline, forgetTracked = forgetTracked, files = files, zerodha = zerodha, unmetered = unmetered) }
         }
     }
 }

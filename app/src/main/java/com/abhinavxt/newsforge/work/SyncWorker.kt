@@ -17,6 +17,7 @@ import androidx.work.workDataOf
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.abhinavxt.newsforge.NewsForgeApp
+import com.abhinavxt.newsforge.core.scan.PriceLoad
 import com.abhinavxt.newsforge.core.sync.SyncOutcome
 import com.abhinavxt.newsforge.core.sync.SyncOutcomes
 import com.abhinavxt.newsforge.core.mute.MuteRules
@@ -94,6 +95,9 @@ class SyncWorker(
             tolerate(TAG, "morning brief") { postMorningBrief(container) }
             tolerate(TAG, "zerodha trades") { container.kiteRepository.importAfterClose() }
             tolerate(TAG, "index bars") { addIndexSession(container) }
+            val unmetered = com.abhinavxt.newsforge.data.unmetered(applicationContext)
+            // The newest days before the digests read them; the rest of the year at the end.
+            tolerate(TAG, "daily files") { loadDailyFiles(container, unmetered, PriceLoad.FIRST) }
             tolerate(TAG, "scan digests") { postScanDigests(container) }
             tolerate(TAG, "evening wrap") { postEveningWrap(container) }
             tolerate(TAG, "thesis checks") { checkTheses(container) }
@@ -120,6 +124,7 @@ class SyncWorker(
                     if (left == 0) container.strengthRepository.reviewDaily()?.let { container.backtestRepository.learn(it) }
                 }
             }
+            tolerate(TAG, "a year of daily files") { loadDailyFiles(container, unmetered) }
             tolerate(TAG, "widget") { com.abhinavxt.newsforge.widget.MarketWidget.refreshAll(applicationContext) }
             Log.i(
                 TAG,

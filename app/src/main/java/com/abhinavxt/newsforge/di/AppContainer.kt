@@ -114,7 +114,10 @@ class AppContainer(context: Context) {
 
     /** Index membership, exchange history and option chains, on the shared NSE session. */
     val marketDataRepository: MarketDataRepository by lazy {
-        MarketDataRepository(fetcher, scanPreferences)
+        MarketDataRepository(fetcher, scanPreferences).also {
+            // Trade flags read a day's file through the same queue as everyone else.
+            it.dayDelivery = { day -> sessionFileRepository.ask(day)?.session?.delivery()?.mapValues { row -> row.value.percent } }
+        }
     }
 
     val symbolDirectory: SymbolDirectory by lazy { SymbolDirectory(appContext) }
@@ -130,6 +133,14 @@ class AppContainer(context: Context) {
     val sessionFileRepository: com.abhinavxt.newsforge.data.SessionFileRepository by lazy {
         com.abhinavxt.newsforge.data.SessionFileRepository(java.io.File(appContext.noBackupFilesDir, "sessions"), java.io.File(appContext.cacheDir, "delivery"), marketDataRepository::dailyFile)
     }
+    /** NSE's daily files as the scans read them. */
+    val scanFiles: com.abhinavxt.newsforge.data.ScanFiles by lazy {
+        com.abhinavxt.newsforge.data.ScanFiles(sessionFileRepository) {
+            // The hand-written seed names alone are not a company list.
+            SymbolLexiconProvider.entries(appContext).takeIf { it.size > com.abhinavxt.newsforge.core.tag.SeedSymbols.ENTRIES.size * 2 }?.mapTo(HashSet()) { it.symbol }
+        }
+    }
+
     val deliveryRepository: com.abhinavxt.newsforge.data.DeliveryRepository by lazy {
         com.abhinavxt.newsforge.data.DeliveryRepository(marketDataRepository::dailyFile, appContext.cacheDir, appScope, sessionFileRepository)
     }
@@ -180,6 +191,8 @@ class AppContainer(context: Context) {
 
     /** Whether the phone has no network at all. */
     val offline: kotlinx.coroutines.flow.Flow<Boolean> by lazy { com.abhinavxt.newsforge.data.offline(appContext) }
+
+    val unmetered: () -> Boolean = { com.abhinavxt.newsforge.data.unmetered(appContext) }
 
     /** Who owns more than 1% of each company. Not backed up: it can be read again. */
     val shareholderRepository: com.abhinavxt.newsforge.data.ShareholderRepository by lazy {
