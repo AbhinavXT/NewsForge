@@ -137,7 +137,8 @@ private fun PreviousCard(companies: Int, onRead: () -> Unit) {
         Text("Sold-out holdings may be missing", style = MaterialTheme.typography.titleSmall)
         Text(
             "Anyone who sold out in the latest quarter shows only if the quarter before is read. " +
-                "For $companies ${if (companies == 1) "company" else "companies"} it has not been: about ${maxOf(1, companies / FILINGS_PER_MB)} MB.",
+                "For $companies ${if (companies == 1) "company" else "companies"} it has not been: about " +
+                "${maxOf(1, companies / FILINGS_PER_MB)} MB and ${maxOf(1, (companies * SECONDS_PER_COMPANY + 59) / 60)} min.",
             style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(top = 2.dp),
         )
         TonalButton("Read the quarter before", onRead, Modifier.fillMaxWidth().padding(top = 8.dp))
@@ -205,4 +206,6 @@ internal fun LazyListScope.namedHolderItems(quarters: List<QuarterHolders>, onNe
 private const val FIRST = 8
 /** A filing is about 50 KB, so this many to a megabyte. */
 private const val FILINGS_PER_MB = 20
+/** A list and a filing each, one request a second. */
+private const val SECONDS_PER_COMPANY = 2
 private val QUARTER: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM yyyy", Locale.US)

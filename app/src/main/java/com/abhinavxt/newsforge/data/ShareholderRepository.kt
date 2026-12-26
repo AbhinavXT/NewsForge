@@ -68,8 +68,19 @@ class ShareholderRepository(
         load()
         val due = Shareholders.due(Instant.ofEpochMilli(clock()).atZone(IST).toLocalDate())
         val quarters = bookState.value[symbol].orEmpty().map { it.quarter }
-        if (due in quarters && Shareholders.before(due) in quarters || !asked.add(symbol)) return
-        if (!refresh(symbol)) asked.remove(symbol)
+        if (due in quarters && Shareholders.before(due) in quarters) return
+        askOnce(symbol)
+    }
+
+    /** [refresh] unless asked already. One that failed or was stopped half way is not counted as asked. */
+    private suspend fun askOnce(symbol: String) {
+        if (!asked.add(symbol)) return
+        var answered = false
+        try {
+            answered = refresh(symbol)
+        } finally {
+            if (!answered) asked.remove(symbol)
+        }
     }
 
     /** Reads [symbol]'s newest two quarters if they are not held. False when NSE did not answer. */
@@ -124,7 +135,7 @@ class ShareholderRepository(
             if (read(filing)) {
                 failures = 0
                 // Held ones too: the last run may have been stopped between a filing and the one before it.
-                if (wantsPrevious(filing) && asked.add(filing.symbol) && !refresh(filing.symbol)) asked.remove(filing.symbol)
+                if (wantsPrevious(filing)) askOnce(filing.symbol)
                 if (isNew) scanState.update { it.copy(done = it.done + 1) }
             } else if (++failures >= MAX_FAILURES) {
                 return STOPPED
