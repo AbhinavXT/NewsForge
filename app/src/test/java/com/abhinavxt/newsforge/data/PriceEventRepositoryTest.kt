@@ -223,4 +223,57 @@ class PriceEventRepositoryTest {
             nextDay()
         }
     }
+
+    @Test fun `an answer that ends before today covers only up to its last ex-date`() = runBlocking {
+        answer = { from, to -> within(from, minOf(to, today.minusDays(5))) }
+        val repository = repository()
+        val events = repository.events()!!
+        assertEquals(today.minusDays(5), events.to)
+        assertNull(events.between("NONE", today, today))
+        repository.events()
+        assertEquals(2, asked.size)
+    }
+
+    @Test fun `newly listed dates do not hide rows lost since the last answer`() = runBlocking {
+        val repository = repository()
+        repository.events()
+        val first = today
+        today = today.plusDays(50)
+        market = filler(2, today)
+        answer = { from, to -> within(from, to).filterIndexed { i, r -> date(r) > first || i % 3 != 0 } }
+        assertEquals(first, repository.events()!!.to)
+    }
+
+    @Test fun `refused answers that disagree do not become the new base`() = runBlocking {
+        repository().events()
+        val first = today
+        answer = { from, to -> within(from, to).filterIndexed { i, _ -> i % 2 == 0 } }
+        repeat(3) {
+            nextDay()
+            repository().events()
+        }
+        nextDay()
+        answer = { from, to -> within(from, to).filterIndexed { i, _ -> i % 4 == 0 } }
+        assertEquals(first, repository().events()!!.to)
+    }
+
+    @Test fun `an answer dated ahead of a corrected clock claims no day up to now`() = runBlocking {
+        val real = today
+        today = real.plusDays(10)
+        repository().events()
+        today = real
+        answer = { _, _ -> null }
+        val events = repository().events()!!
+        assertEquals(events.from, events.to)
+        assertNull(events.between("NONE", real, real))
+    }
+
+    @Test fun `a first answer whose second half fails is four requests a day, not eight`() = runBlocking {
+        answer = { from, to -> if (from < today.minusYears(1)) within(from, to) else null }
+        for (h in 0..23) {
+            hour = h
+            repository().events()
+        }
+        assertEquals(4, asked.size)
+    }
 }

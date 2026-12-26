@@ -13,10 +13,11 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
+import kotlin.math.abs
 
 /**
- * The whole market's price-changing ex-dates, as known for [from] to [to]. [to] is the day of
- * the last good answer: later ex-dates may be listed, but more can still be announced.
+ * The whole market's price-changing ex-dates, as known for [from] to [to]. [to] is the last day
+ * the answers reached, never after today: later ex-dates may be listed, but more can still be announced.
  */
 class PriceEvents(
     val from: LocalDate,
@@ -40,8 +41,8 @@ class PriceEvents(
 
 /**
  * Keeps [PriceEvents] in [cacheDir]: two one-year requests the first time, then at most one
- * answered request a day for the recent weeks and the days ahead. A refused answer changes
- * nothing, and an event once known is kept until it is two years old, even if NSE stops listing it.
+ * answered request a day for the recent weeks and the days ahead, and never more than four
+ * requests a day without a good answer. A refused answer changes nothing, and an event once known is kept until it is two years old, even if NSE stops listing it.
  */
 class PriceEventRepository(
     /** NSE's rows for ex-dates from the first day to the second; null when it will not answer. */
@@ -61,10 +62,14 @@ class PriceEventRepository(
     /** Kept on disk, so that restarts do not reset the request budget. */
     private data class Tries(
         val day: LocalDate = LocalDate.MIN,
-        val failed: Int = 0,
+        /** Requests made on [day] since the last good answer. */
+        val asked: Int = 0,
         val failedAt: Long = 0,
+        val answeredOn: LocalDate = LocalDate.MIN,
         val refusedDays: Int = 0,
         val refusedOn: LocalDate = LocalDate.MIN,
+        /** Rows the first refused answer of this run had for the days already covered. */
+        val refusedRows: Int = 0,
     )
 
     /** The last good answer, refreshed first when it is from an earlier day; null when there has never been one. */
@@ -77,20 +82,20 @@ class PriceEventRepository(
             }
             val now = clock()
             val today = Instant.ofEpochMilli(now).atZone(IST).toLocalDate()
-            val failed = if (tries.day == today) tries.failed else 0
-            val waiting = tries.failed > 0 && now - tries.failedAt in 0 until RETRY_MS
-            if (held?.to != today && failed < MAX_TRIES && !waiting) {
-                // Counted as failed before asking, so that a process killed mid-request has still spent it.
-                tries = tries.copy(day = today, failed = failed + 1, failedAt = now)
-                saveTries()
+            if (tries.day != today) tries = tries.copy(day = today, asked = 0)
+            val waiting = now - tries.failedAt in 0 until RETRY_MS
+            if ((held == null || tries.answeredOn != today) && tries.asked < MAX_TRIES && !waiting) {
+                // Failed until answered, so that a process killed mid-request still waits.
+                tries = tries.copy(failedAt = now)
                 refresh(held, today)?.let {
                     held = it
                     save(it)
-                    tries = Tries()
+                    tries = Tries(answeredOn = today)
                     saveTries()
                 }
             }
-            held
+            // Dated ahead of the clock: when it was read is unknown, so it covers no day up to now.
+            held?.let { if (it.to > today) PriceEvents(it.from, it.from, it.all, it.rows) else it }
         }
     }
 
@@ -110,13 +115,19 @@ class PriceEventRepository(
         val counts = rows.mapNotNull { Dividends.rowDate(it) }.groupingBy { it }.eachCount()
         if (last != null) {
             // Days gone by since then count too: what was announced for them should still be listed.
-            val shared = maxOf(start, last.from)..today
-            val before = last.rows.filterKeys { it in shared }.values.sum()
-            val after = counts.filterKeys { it in shared }.values.sum()
-            val earlierDays = tries.refusedDays - if (tries.refusedOn == today) 1 else 0
-            // Clearly fewer rows for the same days is a partial answer, until NSE has said so for days.
-            if (after * 100L < before * MIN_PERCENT && earlierDays < REFUSAL_DAYS) {
-                tries = tries.copy(refusedDays = earlierDays + 1, refusedOn = today)
+            val shared = last.rows.keys.filter { it in maxOf(start, last.from)..today }
+            val covered = shared.filter { it <= last.to }
+            fun now(days: List<LocalDate>) = days.sumOf { counts[it] ?: 0 }
+            // Month by month, and apart from the days since: rows listed anew must not hide lost ones.
+            val short = (covered.groupBy { YearMonth.from(it) }.values + listOf(shared))
+                .any { days -> now(days) * 100L < days.sumOf { last.rows.getValue(it) } * MIN_PERCENT }
+            val n = now(covered)
+            val agrees = abs(n - tries.refusedRows) * 100L <= tries.refusedRows * (100L - MIN_PERCENT)
+            val earlierDays = if (agrees) tries.refusedDays - if (tries.refusedOn == today) 1 else 0 else 0
+            // Clearly fewer rows for the same days is a partial answer, until NSE has said the same for days.
+            if (short && earlierDays < REFUSAL_DAYS) {
+                val first = if (earlierDays == 0) n else tries.refusedRows
+                tries = tries.copy(refusedDays = earlierDays + 1, refusedOn = today, refusedRows = first)
                 saveTries()
                 return null
             }
@@ -126,7 +137,8 @@ class PriceEventRepository(
         val events = (last?.all.orEmpty() + Dividends.priceEvents(rows))
             .filter { it.exDate >= since }.distinct().sortedBy { it.exDate }
         val kept = last?.rows.orEmpty().filterKeys { it >= since && it < start }
-        return PriceEvents(since, today, events, kept + counts)
+        // Up to today only if the answer reaches it; otherwise the days after its last ex-date were not seen.
+        return PriceEvents(since, minOf(today, counts.keys.max()), events, kept + counts)
     }
 
     /**
@@ -135,6 +147,9 @@ class PriceEventRepository(
      * cannot see rows thinned out evenly, or a few days missing inside a month or at its start.
      */
     private suspend fun ask(start: LocalDate, end: LocalDate, pastEnd: LocalDate, minRows: Int): List<Map<String, String?>>? {
+        if (tries.asked >= MAX_TRIES) return null
+        tries = tries.copy(asked = tries.asked + 1)
+        saveTries()
         val rows = fetch(start, end)?.takeIf { it.size >= minRows } ?: return null
         val dates = rows.mapNotNull { Dividends.rowDate(it) }
         if ((rows.size - dates.size) * 100L > rows.size * (100L - MIN_PERCENT)) return null
@@ -176,15 +191,18 @@ class PriceEventRepository(
     )
 
     private fun loadTries(): Tries = try {
-        val (day, failed, failedAt, refusedDays, refusedOn) = triesFile.readText().split(' ')
-        Tries(LocalDate.parse(day), failed.toInt(), failedAt.toLong(), refusedDays.toInt(), LocalDate.parse(refusedOn))
+        val f = triesFile.readText().split(' ')
+        Tries(
+            LocalDate.parse(f[0]), f[1].toInt(), f[2].toLong(), LocalDate.parse(f[3]),
+            f[4].toInt(), LocalDate.parse(f[5]), f[6].toInt(),
+        )
     } catch (_: IOException) {
         Tries()
     } catch (_: RuntimeException) {
         Tries()
     }
 
-    private fun saveTries() = with(tries) { write(triesFile, "$day $failed $failedAt $refusedDays $refusedOn") }
+    private fun saveTries() = with(tries) { write(triesFile, "$day $asked $failedAt $answeredOn $refusedDays $refusedOn $refusedRows") }
 
     private fun write(to: File, text: String) {
         try {
