@@ -168,7 +168,11 @@ data class Heatmap(val xName: String, val yName: String, val xs: List<Double>, v
 data class WalkWindow(val fromMillis: Long, val toMillis: Long, val params: List<Double>, val trainedSharpe: Double, val testedPercent: Double, val testedSharpe: Double? = null)
 
 /** Settings picked on the past, then judged only on the bars that followed. */
-data class WalkForward(val windows: List<WalkWindow>, val equity: List<Double>, val stats: BtStats, val holdPercent: Double, val stability: String) {
+data class WalkForward(
+    val windows: List<WalkWindow>, val equity: List<Double>, val stats: BtStats, val holdPercent: Double, val stability: String,
+    /** Windows where no setting completed a trade in training: spent out of the market, and not in [windows]. */
+    val untrained: Int = 0,
+) {
 
     private val scored: List<WalkWindow> get() = windows.filter { it.testedSharpe != null }
 
@@ -210,15 +214,33 @@ data class WalkForward(val windows: List<WalkWindow>, val equity: List<Double>, 
             val tries = tries(strategy, params)
             val windows = ArrayList<WalkWindow>()
             val returns = ArrayList<Double>()
+            var untrained = 0
+            /** The share of the account in the market as the last window closed; null when out. */
+            var held: Double? = null
+            val cost = exits.costBps / 10_000
+            /** The first bar of a window's run whose entry charge falls inside the window. */
+            val first = TRAIN - 1 + if (exits.nextOpen) 1 else 0
+            fun charged(r: Double, share: Double) = (1 + r) * (1 - cost * share) - 1
             var start = 0
             while (start + TRAIN + TEST <= bars.size) {
                 step(start / TEST, (bars.size - TRAIN) / TEST)
                 val split = start + TRAIN
                 val train = bars.subList(start, split)
                 val best = tries.mapNotNull { p -> Backtester.run(train, strategy, p, exits)?.stats?.takeIf { it.trades > 0 }?.sharpe?.let { p to it } }.maxByOrNull { it.second }
-                if (best == null) returns += List(TEST) { 0.0 } else {
+                if (best == null) {
+                    untrained++
+                    returns += List(TEST) { i -> held?.takeIf { i == 0 }?.let { charged(0.0, it) } ?: 0.0 }
+                    held = null
+                } else {
                     // Run across the training bars too, so averages are warm; keep only what came after.
-                    val tested = Backtester.run(bars.subList(start, split + TEST), strategy, best.first, exits)!!.returns.takeLast(TEST)
+                    val run = Backtester.run(bars.subList(start, split + TEST), strategy, best.first, exits)!!
+                    val tested = run.returns.takeLast(TEST).toMutableList()
+                    // Each window is its own run, so a trade across the boundary has to be paid for here.
+                    val across = run.trades.firstOrNull { t -> t.entryIndex <= first && run.bars.indexOfFirst { it.openTimeMillis == t.exitMillis } >= first }
+                    val before = held
+                    if (before == null && across != null && across.entryIndex < first) tested[0] = charged(tested[0], across.share)
+                    if (before != null && across == null) tested[0] = charged(tested[0], before)
+                    held = run.trades.lastOrNull()?.takeIf { it.open }?.share
                     returns += tested
                     val worth = tested.runningFold(1.0) { a, r -> a * (1 + r) }
                     windows += WalkWindow(bars[split].openTimeMillis, bars[split + TEST - 1].openTimeMillis, best.first, best.second, (worth.last() - 1) * 100, Backtester.stats(worth, tested, emptyList()).sharpe)
@@ -228,7 +250,7 @@ data class WalkForward(val windows: List<WalkWindow>, val equity: List<Double>, 
             if (windows.isEmpty()) return null
             val equity = returns.runningFold(1.0) { a, r -> a * (1 + r) }
             val hold = (bars[TRAIN + returns.size - 1].close / bars[TRAIN - 1].close - 1) * 100
-            return WalkForward(windows, equity, Backtester.stats(equity, returns, emptyList()), hold, stability(windows.map { it.params }))
+            return WalkForward(windows, equity, Backtester.stats(equity, returns, emptyList()), hold, stability(windows.map { it.params }), untrained)
         }
 
         /** The settings searched around [params]. */

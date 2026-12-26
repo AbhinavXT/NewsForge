@@ -124,6 +124,17 @@ class TickerForgeReferenceTest {
         Heatmap("x", "y", axis, axis, axis.flatMap { y -> axis.map { x -> HeatCell(x, y, score(x, y), trades) } }, "")
 
     @Test
+    fun `a position carried into an unseen window pays to get in`() {
+        // One crash early on gives training a completed trade; the rule is in from then to the end.
+        val bars = List(WalkForward.TRAIN + WalkForward.TEST) {
+            val c = (100.0 + it) * if (it in 100..102) 0.5 else 1.0
+            Candle(it * 86_400_000L, c, c + 1, c - 1, c, 1000.0)
+        }
+        fun growth(bps: Double) = 1 + WalkForward.run(bars, Strategy.PRICE_SMA, listOf(50.0), Exits(costBps = bps, nextOpen = true))!!.stats.totalPercent / 100
+        assertEquals(0.99, growth(100.0) / growth(0.0), 1e-9)
+    }
+
+    @Test
     fun `plateau or lucky peak`() {
         val peak = grid({ x, y -> if (x == 2.0 && y == 2.0) 2.0 else 0.1 })
         val flat = grid({ _, _ -> 1.0 })

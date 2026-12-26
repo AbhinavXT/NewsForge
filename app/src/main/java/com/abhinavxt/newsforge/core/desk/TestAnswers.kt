@@ -176,11 +176,14 @@ object TestAnswers {
         }
         val trained = w.trained ?: return say("${ask.strategy.label} on $symbol$period: ${w.verdict}")
         val lines = listOf(
-            "$symbol, ${ask.strategy.label}$period: ${w.windows.size} windows of ${WalkForward.TEST} days",
+            "$symbol, ${ask.strategy.label}$period: ${w.windows.size + w.untrained} windows of ${WalkForward.TEST} days",
             w.verdict,
             "Return for the bumps (Sharpe): ${two(trained)} trained, ${two(w.tested!!)} unseen.",
             "Unseen bars made ${pct(w.stats.totalPercent)} against ${pct(w.holdPercent)} holding; ${whole(w.positivePercent!!)} of windows were positive.",
             w.stability,
+        ) + listOfNotNull(
+            "${w.untrained} windows had no trained pick, as nothing completed a trade in training; they count as out of the market."
+                .takeIf { w.untrained > 0 },
         ) + w.windows.takeLast(SHOWN).map { x ->
             "${day(x.fromMillis)}: ${x.params.take(2).joinToString("/", transform = ::number)} made ${pct(x.testedPercent)}"
         } + COSTS

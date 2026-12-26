@@ -271,6 +271,7 @@ private fun LazyListScope.resultItems(r: LabResult, onHeat: (List<Double>, List<
                 KeyValue("Holding over the same time", pc(w.holdPercent))
                 w.tested?.let { KeyValue("Sharpe, trained then unseen", "%.2f then %.2f".format(Locale.US, w.trained, it)) }
                 Text(w.verdict, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
+                if (w.untrained > 0) Text("${w.untrained} more windows had no trained pick, as nothing completed a trade in training; they count as out of the market.", style = MaterialTheme.typography.bodySmall, color = Chalk500)
                 Text(w.stability, style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(top = 4.dp))
             }
         }
