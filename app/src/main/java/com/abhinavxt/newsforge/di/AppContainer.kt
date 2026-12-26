@@ -114,7 +114,7 @@ class AppContainer(context: Context) {
 
     /** Index membership, exchange history and option chains, on the shared NSE session. */
     val marketDataRepository: MarketDataRepository by lazy {
-        MarketDataRepository(fetcher, scanPreferences).also {
+        MarketDataRepository(fetcher, scanPreferences, java.io.File(appContext.noBackupFilesDir, "series.txt")).also {
             // Trade flags read a day's file through the same queue as everyone else.
             it.dayDelivery = { day -> sessionFileRepository.ask(day)?.session?.delivery()?.mapValues { row -> row.value.percent } }
         }

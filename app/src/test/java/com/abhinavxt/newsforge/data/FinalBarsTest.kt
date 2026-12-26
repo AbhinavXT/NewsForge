@@ -56,7 +56,8 @@ class FinalBarsTest {
         override suspend fun upsertAll(candles: List<CandleEntity>) {
             rows.value = rows.value + candles.associateBy { Triple(it.symbol, it.interval, it.openTimeMillis) }
         }
-        override suspend fun openTimesWithVolume(symbol: String, interval: String, since: Long) = emptyList<Long>()
+        override suspend fun openTimesWithVolume(symbol: String, interval: String, since: Long) =
+            of(symbol, interval).filter { it.openTimeMillis >= since && it.volume > 0 }.map { it.openTimeMillis }
         override suspend fun newestOpenTime(symbol: String, interval: String) = of(symbol, interval).maxOfOrNull { it.openTimeMillis }
         override suspend fun count(symbol: String, interval: String) = of(symbol, interval).size
         override suspend fun pruneOlderThan(interval: String, cutoff: Long) = 0

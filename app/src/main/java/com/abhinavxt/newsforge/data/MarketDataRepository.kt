@@ -20,6 +20,7 @@ import com.abhinavxt.newsforge.core.market.Vix
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.quote.ExchangeQuotes
 import com.abhinavxt.newsforge.core.quote.NseHistory
+import com.abhinavxt.newsforge.core.quote.NseSeries
 import com.abhinavxt.newsforge.core.quote.OptionChainSummary
 import com.abhinavxt.newsforge.core.quote.OptionChains
 import com.abhinavxt.newsforge.core.rank.MarketClock
@@ -73,6 +74,8 @@ sealed interface DayFile {
 class MarketDataRepository(
     private val fetcher: FeedFetcher,
     private val preferences: ScanPreferences,
+    /** Where [SeriesNotes] are kept; null keeps them in memory only. */
+    seriesFile: java.io.File? = null,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
 
@@ -109,31 +112,34 @@ class MarketDataRepository(
         /** Called when part of what was asked for did not answer, so that what returns is short of it. */
         cut: () -> Unit = {},
     ): List<Candle>? = withContext(Dispatchers.IO) {
-        val today = Instant.ofEpochMilli(clock()).atZone(MarketClock.ZONE).toLocalDate()
-        // Windows on the current route, newest first; one that fails ends the walk, since
-        // the next one back would fail the same way. The old route is the last resort.
-        val rows = ArrayList<Map<String, String?>>()
+        val today = today()
+        val key = symbol.trim().uppercase()
         // Past a year (the backtest asks for two), one more ~62-session window per step.
         val windows = when {
             bars <= TOP_UP_LIMIT -> 1
             bars <= 300 -> NseHistory.YEAR_WINDOWS
             else -> (bars / 60 + 1).coerceAtMost(NseHistory.MAX_WINDOWS)
         }
-        for (end in NseHistory.windowEnds(today, windows)) {
-            val page = get(NseHistory.nextApiUrlFor(symbol, end))?.let { runCatching { NseJson.rows(it) }.getOrNull() }
-            if (page == null) {
-                cut()
-                break
-            }
-            if (page.isEmpty()) break
-            rows += page
+        val topUp = windows == 1
+        val start = seriesNow(key)
+        // Windows on the current route, newest first; one that fails ends the walk, since
+        // the next one back would fail the same way. The old route is the last resort.
+        val days = try {
+            NseSeries.walk(
+                today, windows, start,
+                mayAsk = { before -> seriesNotes.mayAsk(key, before, topUp, fromBe = start == NseSeries.BE) },
+                asked = { before, found -> seriesNotes.asked(key, before, found, topUp) },
+                cut = cut,
+            ) { series, to, back ->
+                get(NseHistory.nextApiUrlFor(symbol, to, back, series))?.let { runCatching { NseHistory.days(NseJson.rows(it)) }.getOrNull() }
+            }.also { days -> days.lastOrNull()?.let { seriesNotes.newest(key, it.series) } }
+        } finally {
+            seriesNotes.save()
         }
-        if (rows.isEmpty()) {
-            get(NseHistory.urlFor(symbol, today))?.let { bytes ->
-                runCatching { NseJson.rows(bytes) }.getOrNull()?.let { rows += it }
-            }
-        }
-        NseHistory.parse(rows).takeIf { it.isNotEmpty() }
+        if (days.isNotEmpty()) return@withContext days.map { it.bar }
+        get(NseHistory.urlFor(symbol, today))?.let { bytes ->
+            runCatching { NseHistory.parse(NseJson.rows(bytes)) }.getOrNull()
+        }?.takeIf { it.isNotEmpty() }
     }
 
     /**
@@ -234,20 +240,47 @@ class MarketDataRepository(
 
     fun hasNoQuote(symbol: String): Boolean = noQuote[symbol.trim().uppercase()] == today()
 
-    /** One stock's live quote from NSE's quote page, kept in [snapshots]. */
+    private val seriesNotes = SeriesNotes(seriesFile, ::today)
+
+    /** The day a stock was last asked a quote of, and the series that had one; null when neither had. */
+    private val quotedSeries = java.util.concurrent.ConcurrentHashMap<String, Pair<java.time.LocalDate, String?>>()
+
+    /**
+     * One stock's live quote from NSE's quote page, kept in [snapshots]. NSE answers EQ for a stock in BE with
+     * everything empty; BE is then asked, once a day, and goes first for the rest of the day when it has the quote.
+     */
     suspend fun symbolQuote(symbol: String): com.abhinavxt.newsforge.core.quote.SymbolSnapshot? = withContext(Dispatchers.IO) {
-        val bytes = get(com.abhinavxt.newsforge.core.quote.NseSymbolQuotes.url(symbol), notFound = { noQuote[symbol.trim().uppercase()] = today() })
-            ?: return@withContext null
-        val snapshot = com.abhinavxt.newsforge.core.quote.NseSymbolQuotes.parse(NseJson.flattenFirst(bytes, "equityResponse"))
+        val key = symbol.trim().uppercase()
+        val known = quotedSeries[key]?.takeIf { it.first == today() }
+        val first = known?.second ?: NseSeries.EQ
+        var fields = quoteFields(key, first) ?: return@withContext null
+        if (fields.isNotEmpty() && fields["symbol"] == null && (known == null || known.second != null)) {
+            val second = NseSeries.other(first)
+            fields = quoteFields(key, second) ?: return@withContext null
+            if (fields.isNotEmpty()) quotedSeries[key] = today() to second.takeIf { fields["symbol"] != null }
+        } else if (fields["symbol"] != null) {
+            quotedSeries[key] = today() to first
+        }
+        val snapshot = com.abhinavxt.newsforge.core.quote.NseSymbolQuotes.parse(fields)
             ?.copy(fetchedAtMillis = clock()) ?: return@withContext null
-        noQuote.remove(symbol.trim().uppercase())
+        noQuote.remove(key)
         snapshotState.value = snapshotState.value + (snapshot.symbol to snapshot)
         snapshot
     }
 
+    private suspend fun quoteFields(key: String, series: String): Map<String, String?>? =
+        get(com.abhinavxt.newsforge.core.quote.NseSymbolQuotes.url(key, series), notFound = { noQuote[key] = today() })
+            ?.let { NseJson.flattenFirst(it, "equityResponse") }
+
+    /** The series a stock trades in as far as the phone knows, without a request. */
+    private fun seriesNow(symbol: String): String {
+        val key = symbol.trim().uppercase()
+        return quotedSeries[key]?.takeIf { it.first == today() }?.second ?: if (seriesNotes.inBe(key)) NseSeries.BE else NseSeries.EQ
+    }
+
     /** Today's bars of [minutes] from NSE's price line; empty when it has none. */
     suspend fun intraday(symbol: String, minutes: Int): List<Candle> = withContext(Dispatchers.IO) {
-        val bytes = get(com.abhinavxt.newsforge.core.quote.NseIntradayBars.url(symbol)) ?: return@withContext emptyList()
+        val bytes = get(com.abhinavxt.newsforge.core.quote.NseIntradayBars.url(symbol, seriesNow(symbol))) ?: return@withContext emptyList()
         com.abhinavxt.newsforge.core.quote.NseIntradayBars.bars(NseJson.graphPoints(bytes), minutes)
     }
 

@@ -55,6 +55,8 @@ data class PlannerLevels(
     /** Today's delivery so far, from the exchange's quote page. */
     val deliveryToday: Double? = null,
     val warnings: List<BuyerWarning> = emptyList(),
+    /** In NSE's series BE. */
+    val tradeToTrade: Boolean = false,
 )
 
 /**
@@ -113,6 +115,10 @@ fun TradePlannerCard(
     NfCard(modifier = modifier.padding(horizontal = ScreenGutter, vertical = 6.dp), contentPadding = PaddingValues(14.dp)) {
         Eyebrow("Trade planner · risk ₹%,.0f".format(Locale.US, riskRupees))
         if (levels.warnings.isNotEmpty()) WarningPills(levels.warnings, Modifier.padding(top = 8.dp))
+        if (levels.tradeToTrade) Text(
+            "Trade-to-trade: shares bought must be taken into delivery; no intraday trading.",
+            style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(top = 8.dp),
+        )
         listOfNotNull(
             levels.deliveryToday?.let { "Today %.0f%% delivered so far".format(Locale.US, it) },
             levels.deliveryPercent?.let { "last session %.0f%%".format(Locale.US, it) },

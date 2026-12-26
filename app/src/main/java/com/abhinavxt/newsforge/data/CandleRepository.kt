@@ -8,6 +8,7 @@ import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.quote.CandleBatch
 import com.abhinavxt.newsforge.core.quote.CandleInterval
 import com.abhinavxt.newsforge.core.quote.CorporateActions
+import com.abhinavxt.newsforge.core.quote.NseSeries
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.data.db.CANDLE_LIMIT
 import com.abhinavxt.newsforge.data.db.CandleDao
@@ -56,9 +57,12 @@ class CandleRepository(
     /**
      * Per stock, 0 for never: when a warm-up last asked for it, so that one that gives nothing
      * does not stay at the head of the queue; when its first load last answered in full, however
-     * little there was of it; and when it last did not.
+     * little there was of it; when it last did not; and when its stored bars were looked through for
+     * missing sessions, which is done once.
      */
-    private data class Warm(val tried: Long = 0, val whole: Long = 0, val cut: Long = 0)
+    private data class Warm(val tried: Long = 0, val whole: Long = 0, val cut: Long = 0, val mended: Long = 0) {
+        val times get() = listOf(tried, whole, cut, mended)
+    }
 
     /** First touched on [ioDispatcher]. */
     private val warmed by lazy { java.util.concurrent.ConcurrentHashMap(loadWarmed()) }
@@ -73,8 +77,10 @@ class CandleRepository(
     /** A missing or damaged file is an empty one. */
     private fun loadWarmed(): Map<String, Warm> = try {
         warmFile?.readLines().orEmpty().associate { line ->
-            val (tried, whole, cut, symbol) = line.split(' ', limit = 4)
-            symbol to Warm(tried.toLong(), whole.toLong(), cut.toLong())
+            val words = line.split(' ')
+            // Files written before [Warm.mended] have three times a line.
+            val (tried, whole, cut, mended) = words.dropLast(1).map { it.toLong() } + 0L
+            words.last() to Warm(tried, whole, cut, mended)
         }
     } catch (_: IOException) {
         emptyMap()
@@ -86,11 +92,11 @@ class CandleRepository(
     @Synchronized
     private fun saveWarmed() {
         val from = clock() - WARM_KEEP_MS
-        warmed.values.removeIf { w -> listOf(w.tried, w.whole, w.cut).none { past(it) && it >= from } }
+        warmed.values.removeIf { w -> w.times.none { past(it) && it >= from } }
         val file = warmFile ?: return
         try {
             val part = File(file.path + ".part")
-            part.writeText(warmed.entries.joinToString("\n") { (symbol, w) -> "${w.tried} ${w.whole} ${w.cut} $symbol" })
+            part.writeText(warmed.entries.joinToString("\n") { (symbol, w) -> "${w.times.joinToString(" ")} $symbol" })
             if (!part.renameTo(file)) part.delete()
         } catch (_: IOException) {
             // Held in memory all the same.
@@ -415,7 +421,11 @@ class CandleRepository(
         val fresh = newest != null &&
             clock() - newest < staleAfterMillis(interval) &&
             held >= bars / 2
-        if (fresh || fetchBroker(wanted, interval) != null) return@withContext
+        if (fresh) {
+            if (interval == CandleInterval.DAY) mend(wanted)
+            return@withContext
+        }
+        if (fetchBroker(wanted, interval) != null) return@withContext
         if (interval == CandleInterval.DAY) fetchFallback(wanted, bars) else fetchIntradayFallback(wanted, interval)
     }
 
@@ -485,8 +495,9 @@ class CandleRepository(
     }
 
     /** Pulls a year of daily bars from the broker or [fallback] and stores them; quiet on failure. */
-    private suspend fun fetchFallback(symbol: String, bars: Int, quiet: Boolean = false): Fetch {
-        if (fetchBroker(symbol, CandleInterval.DAY, quiet) != null) return Fetch.STORED
+    private suspend fun fetchFallback(symbol: String, bars: Int, quiet: Boolean = false, full: Boolean = false): Fetch {
+        if (fetchBroker(symbol, CandleInterval.DAY, quiet, full) != null) return Fetch.STORED
+        val first = dao.count(symbol, CandleInterval.DAY.wireName) == 0
         val fetched = try {
             whole?.invoke(symbol, bars) ?: FetchedHistory(fallback?.invoke(symbol, bars).orEmpty(), complete = true)
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -498,13 +509,61 @@ class CandleRepository(
         if (fetched.bars.isNotEmpty()) {
             storeBars(listOf(CandleBatch(symbol, CandleInterval.DAY, fetched.bars)), quiet)
             if (bars >= defaultBars(CandleInterval.DAY)) {
-                note(symbol) { if (fetched.complete) it.copy(whole = clock(), cut = 0) else it.copy(cut = clock()) }
+                note(symbol) { if (fetched.complete) it.copy(whole = clock(), cut = 0, mended = if (first) clock() else it.mended) else it.copy(cut = clock()) }
             }
         }
         return when {
             !fetched.complete -> Fetch.REFUSED
             fetched.bars.isEmpty() -> Fetch.EMPTY
             else -> Fetch.STORED
+        }
+    }
+
+    /**
+     * Asks once more for the history of a stock whose stored bars leave sessions out: versions that knew only
+     * NSE's series EQ stored none of those a stock spent in BE, and nothing from before them. All of it back to the
+     * hole, so that every bar is on one scale. Null when there was nothing to ask; one not answered is tried again in a day.
+     */
+    private suspend fun mend(symbol: String): Fetch? {
+        var mine = false
+        warmed.compute(symbol) { _, held ->
+            val was = held ?: Warm()
+            mine = !past(was.mended) && !(past(was.cut) && clock() - was.cut < DAY_MS)
+            if (mine) was.copy(mended = clock()) else was
+        }
+        if (!mine) return null
+        val bars = missingFrom(symbol) ?: return null
+        var got = Fetch.REFUSED
+        try {
+            got = fetchFallback(symbol, bars, quiet = true, full = true)
+        } finally {
+            if (got == Fetch.REFUSED) note(symbol) { it.copy(mended = 0, cut = clock()) }
+            saveWarmed()
+        }
+        return got
+    }
+
+    /** [mend] for the first of [symbols] that needs it; the others looked at are then known to be whole. */
+    private suspend fun mendOne(symbols: List<String>) {
+        val unseen = symbols.filter { warmed[it]?.mended?.takeIf(::past) == null }
+        if (unseen.isNotEmpty() && unseen.none { mend(it) != null }) saveWarmed()
+    }
+
+    /** How many bars to ask for to reach the oldest hole in what is stored; null without one. */
+    private suspend fun missingFrom(symbol: String): Int? {
+        val today = dayOf(clock())
+        val days = dao.openTimesWithVolume(symbol, CandleInterval.DAY.wireName, clock() - DAILY_KEEP_MS).sorted().map(::dayOf)
+        val year = today.minusDays(YEAR_DAYS)
+        val from = when {
+            days.isEmpty() -> return null
+            // A first load brings a year. One ended early by a stay in BE looks like a new listing.
+            NseSeries.sessionsBetween(year, days.first()) > NseSeries.HOLE -> year
+            else -> days.zipWithNext().firstOrNull { (a, b) -> NseSeries.sessionsBetween(a, b) > NseSeries.HOLE }?.first ?: return null
+        }
+        return when {
+            from > today.minusDays(com.abhinavxt.newsforge.core.quote.NseHistory.WINDOW_DAYS) -> TOP_UP_BARS
+            from >= year -> defaultBars(CandleInterval.DAY)
+            else -> DEEP_BARS
         }
     }
 
@@ -541,7 +600,8 @@ class CandleRepository(
      *
      * So the chart is ready before anyone opens it. Only a few symbols per run, least
      * recently tried first and then oldest, so a fresh install fills in over an hour or two rather than asking for
-     * fifteen thousand bars at once; a company with history gets a short top-up.
+     * fifteen thousand bars at once; a company with history gets a short top-up. A run with room
+     * left also mends one stored history that has a hole.
      *
      * @return how many were due.
      */
@@ -554,10 +614,8 @@ class CandleRepository(
         withContext(ioDispatcher) {
             val interval = CandleInterval.DAY
             val oldest = if (upToLastClose) MarketClock.lastCloseMillis(clock()) - DAY_MS else clock() - staleAfterMillis(interval)
-            val due = symbols
-                .map { it.trim().uppercase() }
-                .filter { it.isNotEmpty() }
-                .distinct()
+            val names = symbols.map { it.trim().uppercase() }.filter { it.isNotEmpty() }.distinct()
+            val due = names
                 .map { it to newest(it, interval) }
                 .filter { (_, newest) ->
                     newest == null || newest <= oldest
@@ -566,7 +624,10 @@ class CandleRepository(
                 // never-fetched and stalest, so that new names fill in before day-old ones.
                 .sortedWith(compareBy({ warmed[it.first]?.tried?.takeIf(::past) ?: Long.MIN_VALUE }, { it.second ?: Long.MIN_VALUE }))
                 .take(max)
-            if (due.isEmpty()) return@withContext 0
+            if (due.isEmpty()) {
+                mendOne(names)
+                return@withContext 0
+            }
 
             val started = clock()
             var asked = 0
@@ -594,6 +655,7 @@ class CandleRepository(
                         "${(clock() - started) / 1000} seconds, cut off ${asked - results.size}"
                 )
             }
+            if (due.size < max) mendOne(names - due.map { it.first }.toSet())
             due.size
         }
 
@@ -689,6 +751,9 @@ class CandleRepository(
 
         /** What a warm-up knows of a stock is forgotten after this long without asking for it. */
         private const val WARM_KEEP_MS = 30L * DAY_MS
+
+        /** What a first load reaches back, in NSE's windows. */
+        private const val YEAR_DAYS = 363L
 
         /** Fewer daily bars than this and the first load may not have finished: a whole one brings about a year. */
         const val FIRST_LOAD_BARS = 200
