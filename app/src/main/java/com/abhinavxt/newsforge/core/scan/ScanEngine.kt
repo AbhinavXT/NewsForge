@@ -56,6 +56,7 @@ data class ScanRule(
         const val CUSTOM_PREFIX = "custom:"
         const val PIPE_PREFIX = "pipe:"
         const val SCREEN_PREFIX = "screen:"
+        const val MOVE_PREFIX = "move:"
 
         fun single(scan: Scan) = ScanRule(scan.name, scan.label, listOf(scan))
 
@@ -88,6 +89,38 @@ data class ScanRule(
             screen("owner-run", "Owner-run and growing", "Promoters hold more than half, and sales and profit grow over 15% a year.", "promoter > 50 and salesgrowth > 15 and profitgrowth > 15 and debtequity < 1 sort by profitgrowth"),
             screen("leaders", "Strong business, strong share", "Good returns and growth, and the share is beating most others.", "roce > 18 and profitgrowth > 10 and rs > 75 and close > sma(200) sort by rs"),
             screen("dip", "Good company on a dip", "A sound business in a long uptrend whose share has fallen back lately.", "roce > 18 and debtequity < 0.5 and close > sma(200) and rsi(14) < 45 sort by roce"),
+        )
+
+        private fun move(id: String, name: String, bias: ScanSide, formula: String, note: String) =
+            ScanRule("$MOVE_PREFIX$id", name, emptyList(), formula = (Formula.parse(formula) as Formula.Parsed.Ok).query, bias = bias, note = note)
+
+        private fun rose(id: String, name: String, formula: String, note: String) = move(id, name, ScanSide.BULL, formula, note)
+
+        private fun fell(id: String, name: String, formula: String, note: String) = move(id, name, ScanSide.BEAR, formula, note)
+
+        /**
+         * Stocks that rose or fell a lot, biggest first. Kept out of [BUILT_IN], which the buy score and
+         * rankings count: these say a stock has moved, not that it is set up.
+         */
+        val MOVES: List<ScanRule> = listOf(
+            rose("rose-1d", "Rose in 1 day", "change > 5 sort by change", "Up more than 5% on the latest session."),
+            rose("rose-1w", "Rose in 1 week", "ret(5) > 10 sort by ret(5)", "Up more than 10% over 5 sessions."),
+            rose("rose-1m", "Rose in 1 month", "ret(21) > 20 sort by ret(21)", "Up more than 20% over 21 sessions."),
+            rose("rose-3m", "Rose in 3 months", "ret(63) > 30 sort by ret(63)", "Up more than 30% over 63 sessions."),
+            rose("rose-unusual", "Unusual rise today", "unusual(20) > 3 sort by unusual(20)", "Rose more than 3 times as much as it usually moves in a day."),
+            rose("beat-nifty", "Beating the Nifty", "lead > 15 sort by lead", "More than 15 points ahead of the Nifty, blended over 3, 6 and 12 months."),
+            rose("above-50d", "Far above 50-day average", "fromsma(50) > 15 sort by fromsma(50)", "More than 15% above its 50-day average."),
+            rose("up-days", "Up days in a row", "streak(change > 0) >= 4 sort by streak(change > 0)", "Closed higher 4 or more sessions running."),
+            fell("fell-1d", "Fell in 1 day", "change < -5 sort by change asc", "Down more than 5% on the latest session."),
+            fell("fell-1w", "Fell in 1 week", "ret(5) < -10 sort by ret(5) asc", "Down more than 10% over 5 sessions."),
+            fell("fell-1m", "Fell in 1 month", "ret(21) < -20 sort by ret(21) asc", "Down more than 20% over 21 sessions."),
+            fell("fell-3m", "Fell in 3 months", "ret(63) < -30 sort by ret(63) asc", "Down more than 30% over 63 sessions."),
+            fell("fell-unusual", "Unusual fall today", "unusual(20) < -3 sort by unusual(20) asc", "Fell more than 3 times as much as it usually moves in a day."),
+            fell("lag-nifty", "Lagging the Nifty", "lead < -15 sort by lead asc", "More than 15 points behind the Nifty, blended over 3, 6 and 12 months."),
+            fell("below-50d", "Far below 50-day average", "fromsma(50) < -15 sort by fromsma(50) asc", "More than 15% below its 50-day average."),
+            fell("down-days", "Down days in a row", "streak(change < 0) >= 4 sort by streak(change < 0)", "Closed lower 4 or more sessions running."),
+            // The ago() only asks for three months of history: a "year's high" over a few days says nothing.
+            fell("off-high", "Far off 52-week high", "from52h < -30 and ago(close, 63) > 0 sort by from52h asc", "More than 30% below its highest price of the past year."),
         )
 
         /** Pipes first — they are the sharper question — then every single scan. */

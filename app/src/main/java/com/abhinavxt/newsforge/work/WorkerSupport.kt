@@ -336,7 +336,7 @@ private const val DAY_MS = 24L * 60 * 60 * 1000
 
 /** The rules a digest reports: the reader's choice, else the presets, plus their own pipes. */
 internal fun digestRules(settings: com.abhinavxt.newsforge.data.ScanSettings): List<com.abhinavxt.newsforge.core.scan.ScanRule> {
-    val all = settings.custom + com.abhinavxt.newsforge.core.scan.ScanRule.BUILT_IN
+    val all = settings.custom + com.abhinavxt.newsforge.core.scan.ScanRule.BUILT_IN + com.abhinavxt.newsforge.core.scan.ScanRule.MOVES
     val chosen = if (settings.digestRules.isEmpty()) {
         com.abhinavxt.newsforge.core.scan.ScanRule.PRESETS
     } else {

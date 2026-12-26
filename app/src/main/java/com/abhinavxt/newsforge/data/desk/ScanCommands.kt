@@ -53,7 +53,7 @@ class ScanCommands(private val app: AppContainer) {
         return say(ScanAnswers.board(board.board.value, side, loggedIn, running, error, System.currentTimeMillis()))
     }
 
-    private fun rules() = app.scanPreferences.current().custom + ScanRule.BUILT_IN + ScanRule.SCREENS
+    private fun rules() = app.scanPreferences.current().custom + ScanRule.BUILT_IN + ScanRule.MOVES + ScanRule.SCREENS
 
     private suspend fun scan(line: DeskLine.Run): DeskReply {
         val all = rules()

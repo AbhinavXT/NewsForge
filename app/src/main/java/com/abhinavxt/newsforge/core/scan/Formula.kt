@@ -11,6 +11,7 @@ import com.abhinavxt.newsforge.core.rank.MarketClock
 import java.time.DateTimeException
 import java.time.LocalDate
 import java.util.Locale
+import kotlin.math.abs
 import com.abhinavxt.newsforge.core.ta.Series as TaSeries
 
 /**
@@ -71,6 +72,8 @@ object Formula {
         /** Its number is a date, so the anchor cannot move once written. */
         AVWAP("avwap", "Average price paid since a date, written avwap(20260115)", null),
         RANGE_PCT("rangepct", "The bar's high–low range as % of the close", null),
+        UNUSUAL("unusual", "Today's change ÷ the average size of the daily change in the n sessions before today; 3 is three times the usual rise, −3 the same fall", 20),
+        FROM_SMA("fromsma", "Close against its n-day simple average, % (negative below)", 50),
         ;
 
         companion object {
@@ -373,6 +376,7 @@ object Formula {
             Series.HIGHEST, Series.LOWEST, Series.VOL_AVG, Series.VOL_RATIO, Series.RETURN, Series.RSI, Series.MFI, Series.ATR, Series.ATR_PCT ->
                 (o.period ?: 1) + 1
             Series.AVWAP -> 1
+            Series.UNUSUAL -> (o.period ?: 1) + 2
             Series.SUPERTREND, Series.ADX, Series.TRAIL -> (o.period ?: 1) * 2 + 1
             else -> o.period ?: 1
     }
@@ -505,6 +509,14 @@ object Formula {
                 }
             }
             Series.RANGE_PCT -> each { i -> if (c[i].close <= 0) null else (c[i].high - c[i].low) / c[i].close * 100 }
+            Series.UNUSUAL -> each { i ->
+                val today = s.changePercent(i)
+                if (i <= p || today == null) return@each null
+                val before = (i - p until i).mapNotNull { s.changePercent(it)?.let(::abs) }
+                // A stock that has not moved has no usual move to be measured against.
+                before.average().takeIf { before.size == p && it > 0 }?.let { today / it }
+            }
+            Series.FROM_SMA -> Studies.sma(s.closes, p).mapIndexed { i, a -> if (a == null || a <= 0) null else (c[i].close - a) / a * 100 }
         }
     }
 

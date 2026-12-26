@@ -113,8 +113,13 @@ class ScansViewModel(
     }
         .debounce(300)
 
-    /** With the ready-made screen the reader chose, if any: the others would each ask for every company's accounts. */
-    private val rules = combine(preferences.settings, selected) { s, id -> s.custom + ScanRule.BUILT_IN + ScanRule.SCREENS.filter { it.id == id } }.distinctUntilChanged()
+    /**
+     * With the ready-made screen the reader chose, if any: the others would each ask for every company's accounts.
+     * The Nifty comparisons likewise wait to be chosen, so that opening the page asks NSE for nothing more.
+     */
+    private val rules = combine(preferences.settings, selected) { s, id ->
+        s.custom + ScanRule.BUILT_IN + ScanRule.MOVES.filter { !it.onlyToday || it.id == id } + ScanRule.SCREENS.filter { it.id == id }
+    }.distinctUntilChanged()
 
     /** Goes up as company pages arrive, so a scan on the accounts fills in while they do. */
     private val pages = MutableStateFlow(0)

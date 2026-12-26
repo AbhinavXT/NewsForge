@@ -102,6 +102,8 @@ fun ScansScreen(
     modifier: Modifier = Modifier,
 ) {
     var building by rememberSaveable { mutableStateOf(false) }
+    // The ready-made scan the builder starts as a copy of.
+    var copyOf by rememberSaveable { mutableStateOf<String?>(null) }
     var moverTab by rememberSaveable { mutableIntStateOf(0) }
     var toneFilter by rememberSaveable { mutableStateOf<Tone?>(null) }
     val results = state.results
@@ -162,7 +164,7 @@ fun ScansScreen(
             item(key = "rules") {
                 ChipStrip {
                     NfChip("+ Build a scan", selected = false, onClick = { building = true }, accent = MaterialTheme.colorScheme.primary)
-                    for (rule in state.rules.filter { it !in ScanRule.SCREENS }) {
+                    for (rule in state.rules.filter { it !in ScanRule.SCREENS && it !in ScanRule.MOVES }) {
                         val count = results.hits[rule.id]?.size ?: 0
                         NfChip(
                             label = rule.name,
@@ -171,6 +173,18 @@ fun ScansScreen(
                             count = count.takeIf { it > 0 },
                             accent = sideColor(rule.side),
                         )
+                    }
+                }
+            }
+            item(key = "moves") {
+                Column {
+                    for ((title, side) in listOf("Rose a lot" to ScanSide.BULL, "Fell a lot" to ScanSide.BEAR)) {
+                        Text(title, style = MaterialTheme.typography.labelMedium, color = Chalk500, modifier = Modifier.padding(start = ScreenGutter + 2.dp, top = 6.dp))
+                        ChipStrip {
+                            for (rule in ScanRule.MOVES.filter { it.side == side }) {
+                                NfChip(rule.name, selected = rule.id == state.selectedId, onClick = { onSelectRule(rule.id) }, count = results.hits[rule.id]?.size, accent = sideColor(side))
+                            }
+                        }
                     }
                 }
             }
@@ -196,6 +210,16 @@ fun ScansScreen(
                                     if (rule.accountsOnly) "Accounts arrive one every couple of seconds while this page is open."
                                     else "This one also needs price history, which arrives for a few names at a time.",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
+                        if (!rule.custom && rule.formula != null) {
+                            Text(
+                                "Change the limits (saves your own copy)",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .padding(top = 6.dp)
+                                    .clickable(role = Role.Button) { copyOf = rule.id; building = true },
                             )
                         }
                         if (rule.custom) {
@@ -272,10 +296,12 @@ fun ScansScreen(
 
     if (building) {
         PipeBuilder(
-            onDismiss = { building = false },
+            start = state.rules.firstOrNull { it.id == copyOf },
+            onDismiss = { building = false; copyOf = null },
             onSave = { name, steps, formula, bias ->
                 onAddPipe(name, steps, formula, bias)
                 building = false
+                copyOf = null
             },
         )
     }
@@ -633,11 +659,11 @@ private fun OptionsCard(
  * in that order.
  */
 @Composable
-private fun PipeBuilder(onDismiss: () -> Unit, onSave: (String, List<Scan>, String, ScanSide) -> Unit) {
-    var name by remember { mutableStateOf("") }
+private fun PipeBuilder(start: ScanRule?, onDismiss: () -> Unit, onSave: (String, List<Scan>, String, ScanSide) -> Unit) {
+    var name by remember { mutableStateOf(start?.let { "My ${it.name}" }.orEmpty()) }
     var mode by remember { mutableIntStateOf(1) }
-    var formula by remember { mutableStateOf("") }
-    var bias by remember { mutableStateOf(ScanSide.BULL) }
+    var formula by remember { mutableStateOf(start?.formula?.let(Formula::format).orEmpty()) }
+    var bias by remember { mutableStateOf(start?.side ?: ScanSide.BULL) }
     var showHelp by remember { mutableStateOf(false) }
     val steps = remember { mutableStateListOf<Scan>() }
     val parsed = remember(formula) { if (formula.isBlank()) null else Formula.parse(formula) }

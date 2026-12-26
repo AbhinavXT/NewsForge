@@ -55,6 +55,7 @@ object ScanAnswers {
                 line("Yours", rules.filter { it.custom }),
                 line("Combined", ScanRule.PRESETS),
                 line("Single", rules.filter { it.id in singles }),
+                line("Big moves", ScanRule.MOVES),
                 line("On the accounts", ScanRule.SCREENS),
             ).joinToString("\n"),
         )
