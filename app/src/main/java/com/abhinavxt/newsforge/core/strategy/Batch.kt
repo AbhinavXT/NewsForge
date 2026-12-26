@@ -5,14 +5,18 @@ import java.util.Locale
 
 data class BatchRow(val symbol: String, val stats: BtStats, val holdPercent: Double, val owns: Boolean)
 
-enum class BatchSort(val label: String, private val value: (BatchRow) -> Double?) {
-    EXPECTANCY("Per trade", { it.stats.expectancyPercent }),
-    TOTAL("Total", { it.stats.totalPercent }),
-    AGAINST_HOLDING("Against holding", { it.stats.totalPercent - it.holdPercent }),
-    DRAWDOWN("Smallest fall", { it.stats.drawdownPercent }),
-    TRADES("Trades", { it.stats.trades.toDouble() }),
-    SYMBOL("Name", { null }),
+/** [caption] says what the figure beside each stock is when the list is in this order. */
+enum class BatchSort(val label: String, val caption: String, private val value: (BatchRow) -> Double?) {
+    EXPECTANCY("Per trade", "a trade", { it.stats.expectancyPercent }),
+    TOTAL("Total", "in all", { it.stats.totalPercent }),
+    AGAINST_HOLDING("Against holding", "over holding", { it.stats.totalPercent - it.holdPercent }),
+    DRAWDOWN("Smallest fall", "worst fall", { it.stats.drawdownPercent }),
+    TRADES("Trades", "trades", { it.stats.trades.toDouble() }),
+    SYMBOL("Name", "in all", { null }),
     ;
+
+    /** What is shown beside [row], and for every order but by name, what orders it. */
+    fun figure(row: BatchRow): Double? = if (this == SYMBOL) row.stats.totalPercent else value(row)
 
     /** Highest first, the ones with no figure last. */
     fun sort(rows: List<BatchRow>): List<BatchRow> =
@@ -62,8 +66,8 @@ data class Batch(val rows: List<BatchRow>, val skipped: Map<String, List<String>
                 "Only ${scored.size} ${if (scored.size == 1) "stock" else "stocks"} with trades, too few to judge how widely it works.".takeIf { scored.size < MIN_FOR_BREADTH },
                 "The middle stock made only %.0f %s.".format(Locale.US, trades, if (trades == 1.0) "trade" else "trades").takeIf { trades < 20 },
                 when {
-                    top > 0 && mid <= 0 -> "${best.symbol} tops the list while the middle stock loses: an exception, not a find."
-                    mid > 0 && top / mid >= OUTLIER -> "${best.symbol} is far above the middle: an outlier, not a preview."
+                    top > 0 && mid <= 0 -> "${best.symbol} does best per trade while the middle stock loses: an exception, not a find."
+                    mid > 0 && top / mid >= OUTLIER -> "${best.symbol}'s average trade is far above the middle: an outlier, not a preview."
                     else -> null
                 },
             )

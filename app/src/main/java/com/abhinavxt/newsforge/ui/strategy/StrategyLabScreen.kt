@@ -419,12 +419,23 @@ private fun LazyListScope.batchItems(b: BatchResult, sort: BatchSort, onSort: (B
                     Text(row.symbol, style = NumStyle, fontWeight = FontWeight.Bold)
                     Text(
                         (row.stats.expectancyPercent?.let { "${pc(it, 2)} a trade" } ?: "no completed trade") +
-                            " · %d trades · holding %s · worst fall %.0f%%".format(Locale.US, row.stats.trades, pc(row.holdPercent), row.stats.drawdownPercent) +
+                            " · %d %s · %s in all · holding %s · worst fall %.0f%%".format(
+                                Locale.US, row.stats.trades, if (row.stats.trades == 1) "trade" else "trades",
+                                pc(row.stats.totalPercent), pc(row.holdPercent), row.stats.drawdownPercent,
+                            ) +
                             if (row.owns) " · in now" else "",
                         style = MaterialTheme.typography.labelSmall, color = Chalk500,
                     )
                 }
-                Delta(row.stats.totalPercent, decimals = 1)
+                Column(horizontalAlignment = Alignment.End) {
+                    val figure = sort.figure(row)
+                    when {
+                        figure == null -> Text("–", style = NumStyle)
+                        sort == BatchSort.TRADES -> Text("%.0f".format(Locale.US, figure), style = NumStyle)
+                        else -> Delta(figure, decimals = if (sort == BatchSort.EXPECTANCY) 2 else 1)
+                    }
+                    Text(sort.caption, style = MaterialTheme.typography.labelSmall, color = Chalk500)
+                }
             }
         }
     }

@@ -35,11 +35,11 @@ class TickerForgeReferenceTest {
 
         val lone = batch("LUCKY" to 40.0, *same("ABCDEFG", -1.0))
         assertTrue(lone.verdict.startsWith("Negative"))
-        assertTrue(lone.notes.single().startsWith("LUCKY tops the list"))
+        assertTrue(lone.notes.single().startsWith("LUCKY does best per trade"))
 
         val outlier = batch("BIG" to 12.0, *same("ABCDEFG", 1.0))
         assertTrue(outlier.verdict.startsWith("Broad"))
-        assertTrue(outlier.notes.single().startsWith("BIG is far above"))
+        assertTrue(outlier.notes.single().startsWith("BIG's average trade is far above"))
 
         assertEquals(emptyList<String>(), batch(*same("ABCDEFGH", 1.5)).notes)
 
@@ -167,6 +167,18 @@ class TickerForgeReferenceTest {
         assertEquals(0.0, again.returns[0], 1e-12)
         assertEquals(1.0, again.held!!, 0.0)
         assertEquals(-0.01, unseen(split - 1, flat.size, before = null).returns[0], 1e-12)
+    }
+
+    @Test
+    fun `the figure shown is the one the list is ordered by`() {
+        fun stock(symbol: String, average: Double?, total: Double, hold: Double, fall: Double, trades: Int) =
+            row(symbol, average, trades).let { it.copy(stats = it.stats.copy(totalPercent = total, drawdownPercent = fall, trades = trades), holdPercent = hold) }
+        val rows = listOf(stock("A", 1.0, 30.0, 50.0, -10.0, 3), stock("B", 2.0, -5.0, -40.0, -30.0, 9), stock("C", null, 10.0, 0.0, -20.0, 0))
+        for (sort in BatchSort.entries - BatchSort.SYMBOL) {
+            val shown = sort.sort(rows).mapNotNull { sort.figure(it) }
+            assertEquals(sort.label, shown.sortedDescending(), shown)
+        }
+        assertEquals(35.0, BatchSort.AGAINST_HOLDING.figure(rows[1])!!, 1e-9)
     }
 
     @Test
