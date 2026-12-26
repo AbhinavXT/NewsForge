@@ -74,6 +74,16 @@ class PriceEventRepositoryTest {
         assertEquals(today, late.eventsWithin(10_000, scope)!!.to)
     }
 
+    @Test fun `an arriving list is announced, a held one is not`() = runBlocking {
+        val first = repository()
+        first.events()
+        assertEquals(1, first.written.value)
+        val second = repository()
+        second.held()
+        second.events()
+        assertEquals(0, second.written.value)
+    }
+
     @Test fun `no event is told apart from not known`() = runBlocking {
         val events = repository().events()!!
         assertEquals(emptyList<Any>(), events.between("NONE", today.minusDays(5), today))

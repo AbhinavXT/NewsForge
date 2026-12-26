@@ -3,6 +3,10 @@ package com.abhinavxt.newsforge.data
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.scan.ScanBars
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -62,6 +66,10 @@ suspend fun <T> scanAlone(block: suspend () -> T): T = scanning.withLock {
         throw NotEnoughMemory()
     }
 }
+
+/** [scanAlone] that gives way to [busy]: it waits while that is true, and begins again when that came in between. */
+@OptIn(ExperimentalCoroutinesApi::class)
+suspend fun <T> scanWhenIdle(busy: Flow<Boolean>, block: suspend () -> T): T = busy.transformLatest { if (!it) emit(scanAlone(block)) }.first()
 
 /** [stored] with each stock's bars from [files] where the files have the better history. */
 fun SessionBars.over(symbols: Set<String>, stored: Map<String, List<Candle>>, events: PriceEvents?, now: Long): Map<String, List<Candle>> =

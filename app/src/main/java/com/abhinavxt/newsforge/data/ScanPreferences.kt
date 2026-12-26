@@ -7,6 +7,8 @@ import com.abhinavxt.newsforge.core.scan.ScanRule
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Which names the scans cover.
@@ -66,6 +68,12 @@ class ScanPreferences(private val prefs: SharedPreferences) {
 
     fun removeCustom(id: String) = update { it.copy(custom = it.custom.filterNot { r -> r.id == id }) }
 
+    /** Puts a deleted scan back at [position]; nothing when its id is there again. */
+    fun restoreCustom(rule: ScanRule, position: Int) = update { s ->
+        if (s.custom.any { it.id == rule.id }) s
+        else s.copy(custom = s.custom.toMutableList().apply { add(position.coerceIn(0, size), rule) })
+    }
+
     /**
      * Puts [rule] where the saved scan with its id is.
      *
@@ -74,9 +82,27 @@ class ScanPreferences(private val prefs: SharedPreferences) {
     @Synchronized
     fun replaceCustom(rule: ScanRule): Boolean? {
         val old = state.value.custom.firstOrNull { it.id == rule.id } ?: return null
-        update { it.copy(custom = it.custom.map { r -> if (r.id == rule.id) rule else r }) }
-        return !old.sameConditions(rule)
+        val changed = !old.sameConditions(rule)
+        // Stored in the same write as the rule, so that a kill cannot keep one without the other.
+        val owed = if (changed) pending() + "${rule.id}$AT${nextCustomId()}" else null
+        update(owed) { it.copy(custom = it.custom.map { r -> if (r.id == rule.id) rule else r }) }
+        return changed
     }
+
+    /**
+     * Gives [forget] each scan whose conditions were replaced and whose old records may still be there.
+     * One that fails, or that the app dies during, is given again next time.
+     */
+    suspend fun finishForgetting(forget: suspend (String) -> Unit) = forgetting.withLock {
+        for (entry in pending()) {
+            forget(entry.substringBefore(AT))
+            synchronized(this) { prefs.edit().putStringSet(KEY_FORGET, pending() - entry).apply() }
+        }
+    }
+
+    private val forgetting = Mutex()
+
+    private fun pending(): Set<String> = prefs.getStringSet(KEY_FORGET, null).orEmpty().toSet()
 
     /** A blank name is ignored. */
     fun renameCustom(id: String, name: String) {
@@ -134,7 +160,7 @@ class ScanPreferences(private val prefs: SharedPreferences) {
 
     /** One at a time, so that of two writes neither is lost. */
     @Synchronized
-    private fun update(change: (ScanSettings) -> ScanSettings) {
+    private fun update(owed: Set<String>? = null, change: (ScanSettings) -> ScanSettings) {
         val next = change(state.value)
         state.value = next
         prefs.edit()
@@ -144,6 +170,7 @@ class ScanPreferences(private val prefs: SharedPreferences) {
             .putBoolean(KEY_CLOSE, next.closeDigest)
             .putBoolean(KEY_PAPER, next.paperTrade)
             .putStringSet(KEY_DIGEST_RULES, next.digestRules)
+            .apply { if (owed != null) putStringSet(KEY_FORGET, owed) }
             .apply()
     }
 
@@ -160,6 +187,8 @@ class ScanPreferences(private val prefs: SharedPreferences) {
     companion object {
         const val MAX_NAME = 40
 
+        private const val KEY_FORGET = "forget"
+        private const val AT = "@"
         private const val KEY_UNIVERSE = "universe"
         private const val KEY_CUSTOM = "custom"
         private const val KEY_MORNING = "morning_digest"

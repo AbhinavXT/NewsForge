@@ -18,11 +18,13 @@ class Undo(private val scope: CoroutineScope) {
     val host = SnackbarHostState()
     private var job: Job? = null
 
-    fun offer(message: String, undo: () -> Unit) {
+    /** [stays] keeps the offer until it is taken or closed, for one that cannot be made again. */
+    fun offer(message: String, stays: Boolean = false, undo: () -> Unit) {
         job?.cancel()
         job = scope.launch {
             // With an action the default is to stay until dismissed.
-            val result = host.showSnackbar(message, actionLabel = "Undo", duration = SnackbarDuration.Long)
+            val duration = if (stays) SnackbarDuration.Indefinite else SnackbarDuration.Long
+            val result = host.showSnackbar(message, actionLabel = "Undo", withDismissAction = stays, duration = duration)
             if (result == SnackbarResult.ActionPerformed) undo()
         }
     }
@@ -46,5 +48,6 @@ fun UndoHost(undo: Undo) = SnackbarHost(undo.host) {
         containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
         contentColor = MaterialTheme.colorScheme.onSurface,
         actionColor = MaterialTheme.colorScheme.primary,
+        dismissActionContentColor = MaterialTheme.colorScheme.onSurface,
     )
 }

@@ -7,7 +7,6 @@ import androidx.annotation.DrawableRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -20,7 +19,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -53,6 +51,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -546,7 +549,7 @@ fun Modifier.cornerBrackets(
  * OrderBlock's zone card both carry their sentiment this way.
  */
 fun Modifier.leftRail(color: Color, width: Dp = 3.dp): Modifier = drawBehind {
-    drawRect(color, size = androidx.compose.ui.geometry.Size(width.toPx(), size.height))
+    drawRect(color, size = Size(width.toPx(), size.height))
 }
 
 /**
@@ -714,12 +717,13 @@ fun NfChip(
     )
     Row(
         modifier
-            .height(32.dp)
+            // A minimum: large text wraps and grows the chip rather than being cut.
+            .heightIn(min = 32.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(container)
             .border(1.dp, edge, RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -729,7 +733,6 @@ fun NfChip(
             style = if (monospace) NumStyle else MaterialTheme.typography.labelMedium,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
             color = content,
-            maxLines = 1,
         )
         if (count != null) {
             Text(
@@ -820,54 +823,52 @@ fun SegmentedControl(
     modifier: Modifier = Modifier,
     height: Dp = 36.dp,
 ) {
-    val outer = RoundedCornerShape(10.dp)
-    val inner = RoundedCornerShape(8.dp)
-    BoxWithConstraints(
+    val position by animateFloatAsState(
+        targetValue = selectedIndex.coerceIn(0, options.lastIndex.coerceAtLeast(0)).toFloat(),
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = 500f),
+        label = "segment-offset",
+    )
+    // Raised, not tinted: the surface in light, a step up in dark.
+    val thumb = if (ThemeState.isLight) MaterialTheme.colorScheme.surface else Ink500
+    val edge = if (ThemeState.isLight) Hairline else Ink600
+    Row(
         modifier
-            .height(height)
-            .clip(outer)
+            .clip(RoundedCornerShape(10.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(3.dp),
+            .padding(3.dp)
+            .height(IntrinsicSize.Min)
+            // A minimum: large text wraps rather than being cut.
+            .heightIn(min = height - 6.dp)
+            .drawBehind {
+                val width = size.width / options.size.coerceAtLeast(1)
+                val corner = CornerRadius(8.dp.toPx())
+                val at = Offset(position * width, 0f)
+                drawRoundRect(thumb, at, Size(width, size.height), corner)
+                drawRoundRect(edge, at, Size(width, size.height), corner, style = Stroke(1.dp.toPx()))
+            },
     ) {
-        val segment = maxWidth / options.size.coerceAtLeast(1)
-        val offset by animateDpAsState(
-            targetValue = segment * selectedIndex.coerceIn(0, options.lastIndex.coerceAtLeast(0)),
-            animationSpec = spring(dampingRatio = 0.8f, stiffness = 500f),
-            label = "segment-offset",
-        )
-        Box(
-            Modifier
-                .offset(x = offset)
-                .width(segment)
-                .fillMaxHeight()
-                .clip(inner)
-                // Raised, not tinted: the surface in light, a step up in dark.
-                .background(if (ThemeState.isLight) MaterialTheme.colorScheme.surface else Ink500)
-                .border(1.dp, if (ThemeState.isLight) Hairline else Ink600, inner)
-        )
-        Row(Modifier.fillMaxSize()) {
-            options.forEachIndexed { index, label ->
-                val selected = index == selectedIndex
-                val color by animateColorAsState(
-                    if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                    label = "segment-label",
+        options.forEachIndexed { index, label ->
+            val selected = index == selectedIndex
+            val color by animateColorAsState(
+                if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                label = "segment-label",
+            )
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(8.dp))
+                    .selectable(selected, role = androidx.compose.ui.semantics.Role.Tab) { onSelect(index) }
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                    color = color,
+                    textAlign = TextAlign.Center,
                 )
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(inner)
-                        .clickable { onSelect(index) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                        color = color,
-                        maxLines = 1,
-                    )
-                }
             }
         }
     }

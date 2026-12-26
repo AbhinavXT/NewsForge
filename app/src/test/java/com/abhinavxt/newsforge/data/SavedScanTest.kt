@@ -37,6 +37,15 @@ class SavedScanTest {
         assertTrue(preferences.isCurrent(saved[1]))
     }
 
+    @Test fun `an undone delete returns to its place once`() {
+        val preferences = three()
+        val second = preferences.current().custom[1]
+        preferences.removeCustom(second.id)
+        preferences.restoreCustom(second, 1)
+        preferences.restoreCustom(second, 1)
+        assertEquals(listOf("1", "2", "3"), preferences().current().custom.map { it.name })
+    }
+
     @Test fun `rename and duplicate`() {
         val preferences = three()
         preferences.renameCustom("custom:2", "  Dips ")
@@ -79,6 +88,40 @@ class SavedScanTest {
         trading.track(listOf("custom:1", "custom:2").map { TrackedSignal("X", it, "n", ScanSide.BULL, 1L, 10.0) })
         trading.forgetTracked("custom:1")
         assertEquals(listOf("custom:2"), TradingPreferences(FakePreferences(values)).tracked.value.map { it.ruleId })
+    }
+
+    @Test fun `old records are forgotten even when the app dies after saving`() = kotlinx.coroutines.runBlocking {
+        val preferences = three()
+        preferences.replaceCustom(rule("2", "close > 5"))
+        preferences.renameCustom("custom:3", "Renamed")
+        // The app is killed here: the next start reads what was stored.
+        val forgotten = ArrayList<String>()
+        runCatching { preferences().finishForgetting { throw java.io.IOException() } }
+        preferences().finishForgetting { forgotten += it }
+        preferences().finishForgetting { forgotten += it }
+        assertEquals(listOf("custom:2"), forgotten)
+    }
+
+    @Test fun `a check still running stores nothing for conditions that were replaced`() {
+        val preferences = three()
+        val trading = TradingPreferences(FakePreferences())
+        val read = preferences.current().custom.associateBy { it.id }
+        preferences.replaceCustom(rule("2", "close > 5"))
+        trading.forgetTracked("custom:2")
+        trading.track(read.keys.map { TrackedSignal("X", it, "n", ScanSide.BULL, 1L, 10.0) }) { preferences.isCurrent(read.getValue(it.ruleId)) }
+        assertEquals(listOf("custom:1", "custom:3"), trading.tracked.value.map { it.ruleId }.sorted())
+    }
+
+    @Test fun `an edit made while an alert is noted as sent does not quiet the new conditions`() = kotlinx.coroutines.runBlocking {
+        var current = true
+        val keys = HashSet<String>()
+        com.abhinavxt.newsforge.work.markAnnounced(
+            // The edit lands here: the old keys are dropped, then ours is written.
+            mark = { current = false; keys.clear(); keys += "old" },
+            stillCurrent = { current },
+            forget = { keys.clear() },
+        )
+        assertEquals(emptySet<String>(), keys)
     }
 
     @Test fun `notes on the session and on what was checked`() {

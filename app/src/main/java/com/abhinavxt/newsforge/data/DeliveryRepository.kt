@@ -4,6 +4,7 @@ import com.abhinavxt.newsforge.core.market.DeliveryDay
 import com.abhinavxt.newsforge.core.market.DeliveryHistory
 import com.abhinavxt.newsforge.core.market.DeliverySpike
 import com.abhinavxt.newsforge.core.rank.MarketClock
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -47,6 +48,9 @@ class DeliveryRepository(
     /** Days found not to be sessions, and when each is asked for again in case NSE was wrong. */
     @Volatile private var closed: Map<LocalDate, Wait> = emptyMap()
     @Volatile private var loaded = false
+
+    /** Goes up as days are read and when a load ends. */
+    val written = kotlinx.coroutines.flow.MutableStateFlow(0)
     private var job: Job? = null
 
     /** Days whose last answer was "no such file". */
@@ -98,7 +102,7 @@ class DeliveryRepository(
 
     private suspend fun load(waitMillis: Long, soon: Boolean) {
         val running = synchronized(this) {
-            job?.takeIf { it.isActive } ?: scope.launch(Dispatchers.IO) { try { withTimeoutOrNull(LOAD_MS) { fill(soon) } } finally { loaded = true } }.also { job = it }
+            job?.takeIf { it.isActive } ?: scope.launch(Dispatchers.IO) { try { withTimeoutOrNull(LOAD_MS) { fill(soon) } } finally { loaded = true; written.update { it + 1 } } }.also { job = it }
         }
         withTimeoutOrNull(waitMillis) { running.join() }
     }
@@ -225,6 +229,7 @@ class DeliveryRepository(
         File(folder, "$d$NONE").delete()
         waits -= d
         absent -= d
+        written.update { it + 1 }
     }
 
     private fun dayOf(name: String) = runCatching { LocalDate.parse(name.substringBefore('.')) }.getOrNull()

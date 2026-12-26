@@ -92,7 +92,7 @@ class MarketCommands(private val app: AppContainer) {
         val valuation = async {
             part {
                 val f = app.researchRepository.fundamentals(symbol)
-                if (f == null) "Screener did not answer." else Valuations.of(f)?.verdict ?: "the accounts are not enough for a fair value."
+                if (f == null) "Screener.in did not answer." else Valuations.of(f)?.verdict ?: "the accounts are not enough for a fair value."
             }
         }
         val headlines = part {

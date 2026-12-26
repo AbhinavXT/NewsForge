@@ -33,9 +33,12 @@ object PriceLoad {
     /** "Prices loaded back to 12 Nov. This scan needs 221 sessions; 64 are loaded." The year is named when it is not [today]'s. */
     fun note(oldest: LocalDate?, held: Int, needs: Int, today: LocalDate? = null): String {
         if (oldest == null || held == 0) return "No daily prices of the market are loaded yet."
-        val short = if (needs > held) " This scan needs $needs sessions; $held ${if (held == 1) "is" else "are"} loaded." else ""
-        return "Prices loaded back to ${(if (today == null || today.year == oldest.year) DAY else DAY_OF_YEAR).format(oldest)}.$short"
+        return "Prices loaded back to ${(if (today == null || today.year == oldest.year) DAY else DAY_OF_YEAR).format(oldest)}." + shortNote(held, needs)?.let { " $it" }.orEmpty()
     }
+
+    /** Null when the sessions loaded are enough. */
+    fun shortNote(held: Int, needs: Int): String? =
+        if (needs > held) "This scan needs $needs sessions; $held ${if (held == 1) "is" else "are"} loaded." else null
 
     /** Why loading stands still and when it goes on. */
     fun holdNote(untilMillis: Long, refused: Boolean): String =

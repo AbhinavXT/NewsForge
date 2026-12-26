@@ -8,7 +8,9 @@ import com.abhinavxt.newsforge.core.scan.ScanResults
 import com.abhinavxt.newsforge.core.scan.ScanRule
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.coroutineContext
 
@@ -33,8 +35,8 @@ class ScanRunner(
     }
 
     /** Accounts come from pages already on the phone; none is fetched here. Delivery files are only with [awaitFiles]. */
-    suspend fun evaluate(symbols: Set<String>, bars: Map<String, List<Candle>>, rules: List<ScanRule>, awaitFiles: Boolean = false): ScanResults =
-        evaluateScans(symbols, bars, rules, facts, events, clock(), awaitFiles)
+    suspend fun evaluate(symbols: Set<String>, bars: Map<String, List<Candle>>, rules: List<ScanRule>, awaitFiles: Boolean = false, busy: Flow<Boolean> = flowOf(false)): ScanResults =
+        evaluateScans(symbols, bars, rules, facts, events, clock(), awaitFiles, busy = busy)
 
     suspend fun run(rules: List<ScanRule>): ScanResults = withContext(Dispatchers.Default) {
         val symbols = universe()
@@ -55,13 +57,15 @@ suspend fun evaluateScans(
     now: Long,
     awaitFiles: Boolean = false,
     heldOnly: Boolean = false,
+    /** Gives way to this, as [scanWhenIdle] does. */
+    busy: Flow<Boolean> = flowOf(false),
 ): ScanResults {
     val priced = if (rules.none { it.accountsOnly }) emptyMap() else facts?.pagePrices(symbols - bars.keys).orEmpty()
-    val context = coroutineContext
     val between: EventLookup? = events()?.let { it::between }
     // Whatever may wait for a server comes before the turn.
     val sources = facts?.sources(rules, awaitFiles = awaitFiles, soon = awaitFiles, heldOnly = heldOnly)
-    return scanAlone {
+    return scanWhenIdle(busy) {
+        val context = coroutineContext
         val gaps = bars.mapValues { (symbol, own) ->
             context.ensureActive()
             EventGaps.of(symbol, own, between)

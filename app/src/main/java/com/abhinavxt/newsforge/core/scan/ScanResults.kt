@@ -30,6 +30,8 @@ data class ScanResults(
     val afterFiles: Int = 0,
     /** Sessions of daily files loaded, where the scans are still loading them. */
     val loadedSessions: Int? = null,
+    /** Every NSE stock was scanned, for which no company page is fetched. */
+    val wholeMarket: Boolean = false,
     /** Why nothing could be scanned at all. */
     val problem: String? = null,
 ) {
@@ -83,7 +85,7 @@ data class ScanResults(
         missingNote(listOf(rule))?.let { return listOfNotNull(LeftOut.note(leftOut(listOf(rule))), it).joinToString(" ") }
         val checked = judged(listOf(rule))
         if (!rule.needsAccounts) return checked.takeIf { it < universe }?.let { "Checked $it of $universe stocks. ${unchecked(rule)}" }
-        val soFar = "Checked $checked of $universe companies so far. " +
+        val soFar = if (wholeMarket) "Checked $checked of $universe stocks. $NOT_FETCHED" else "Checked $checked of $universe companies so far. " +
             if (rule.accountsOnly) "Accounts arrive one every couple of seconds while this page is open."
             else "This one also needs price history, which arrives for a few names at a time."
         return listOfNotNull(LeftOut.note(leftOut(listOf(rule))), soFar.takeIf { checked + leftOut(listOf(rule)).size < universe })
@@ -112,7 +114,7 @@ data class ScanResults(
         missingNote(listOf(rule))?.let { return listOfNotNull(LeftOut.note(out), it).joinToString(" ") }
         val strength = rule.formula?.facts.orEmpty().any { it in STRENGTH_FACTS }
         val need = if (strength) maxOf(rule.minBars, STRENGTH_BARS + 1) else rule.minBars
-        val rest = "The rest could not be checked: " + if (rule.needsAccounts) {
+        val rest = if (rule.needsAccounts && wholeMarket) NOT_FETCHED else "The rest could not be checked: " + if (rule.needsAccounts) {
             "their accounts or price history have not loaded yet. Check again later."
         } else {
             "their latest price history has not loaded yet" +
@@ -136,6 +138,8 @@ data class ScanResults(
     companion object {
         /** Bars needed before most scans can judge a name; below this it is "filling in". */
         const val MIN_HISTORY = 60
+
+        private const val NOT_FETCHED = "For the rest the company figures are not on this phone, and they are not loaded for all NSE stocks. Choose a Nifty list to load them for its companies."
 
         const val UNREADABLE = "This scan can't be read, so it matches nothing and never alerts."
 

@@ -9,18 +9,22 @@ import com.abhinavxt.newsforge.data.DeliveryRepository
 import com.abhinavxt.newsforge.data.FactsRepository
 import com.abhinavxt.newsforge.data.FakePreferences
 import com.abhinavxt.newsforge.data.MarketDataRepository
+import com.abhinavxt.newsforge.data.NotEnoughMemory
 import com.abhinavxt.newsforge.data.PriceEventRepository
 import com.abhinavxt.newsforge.data.ResearchRepository
 import com.abhinavxt.newsforge.data.ScanPreferences
 import com.abhinavxt.newsforge.data.net.FeedFetcher
+import com.abhinavxt.newsforge.data.scanWhenIdle
 import com.abhinavxt.newsforge.data.tag.SymbolDirectory
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
@@ -84,7 +88,18 @@ class ScanPreviewTest {
 
     private fun rule(formula: String) = ScanRule("custom:draft", "Draft", emptyList(), custom = true, formula = (Formula.parse(formula) as Formula.Parsed.Ok).query)
 
-    private fun preview(held: suspend () -> HeldStocks = { stocks }) = ScanPreview(scope, facts, events::held, held, { now })
+    private val arrived = kotlinx.coroutines.flow.MutableStateFlow(0)
+
+    private val loading = kotlinx.coroutines.flow.MutableStateFlow(com.abhinavxt.newsforge.core.scan.Loading())
+
+    /** The screen collecting the count. */
+    private var shown: Job? = null
+
+    private var sessions: Int? = null
+
+    private fun preview(held: suspend () -> HeldStocks = { stocks }) =
+        ScanPreview(scope, facts, events::held, held, { now }, changes = arrived, loading = loading, loadedSessions = { sessions })
+            .also { p -> shown = scope.launch { p.count.collect {} } }
 
     private suspend fun ScanPreview.counted(formula: String): PreviewCount {
         ask(null)
@@ -102,10 +117,46 @@ class ScanPreviewTest {
         for (formula in listOf("rs > 50", "beta(100) > 0")) {
             val none = preview.counted(formula)
             assertTrue("$formula: $none", none is PreviewCount.NotAvailable)
+            assertTrue(none.line, "can be counted after the page has loaded" in none.line)
         }
         val delivery = preview.counted("delivery > 40")
         assertEquals(delivery.line, 1, (delivery as PreviewCount.Counted).matches)
         assertEquals(emptyList<String>(), network.toList())
+    }
+
+    @Test fun `data that arrives is counted, not every piece of it`() = runBlocking {
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val preview = preview { calls.incrementAndGet(); stocks }
+        assertEquals(2, (preview.counted("close > 1") as PreviewCount.Counted).matches)
+        stocks = HeldStocks(stocks.symbols, stocks.bars + ("GONE" to bars(1.0)))
+        repeat(100) { arrived.value++; kotlinx.coroutines.delay(5) }
+        withTimeout(10_000) { preview.count.first { it is PreviewCount.Counted && it.matches == 3 } }
+        assertTrue("counted ${calls.get()} times", calls.get() <= 3)
+        assertEquals(emptyList<String>(), network.toList())
+    }
+
+    @Test fun `nothing is counted once the screen is gone, and it is again when it returns`() = runBlocking {
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val preview = preview { calls.incrementAndGet(); stocks }
+        preview.counted("close > 1")
+        shown!!.cancel()
+        kotlinx.coroutines.delay(300)
+        val before = calls.get()
+        arrived.value++
+        kotlinx.coroutines.delay(3_000)
+        assertEquals(before, calls.get())
+        withTimeout(10_000) { preview.count.first { calls.get() > before && it is PreviewCount.Counted } }
+        Unit
+    }
+
+    @Test fun `the count says while something it reads is still loading`() = runBlocking {
+        loading.value = com.abhinavxt.newsforge.core.scan.Loading(accounts = true)
+        val preview = preview()
+        assertEquals("2 match · 2 of 3 checked · Recent prices for 1 not on the phone.", preview.counted("close > 1").line)
+        assertTrue(preview.counted("roe > -1000").line.endsWith("Still loading."))
+        loading.value = com.abhinavxt.newsforge.core.scan.Loading(prices = true)
+        assertTrue(withTimeout(10_000) { preview.count.first { "till loading" !in it.line } }.line.startsWith("2 match"))
+        assertTrue(preview.counted("close > 1").line.endsWith("Still loading."))
     }
 
     @Test fun `top does not cut the count, and a failure is not a zero`() = runBlocking {
@@ -132,6 +183,48 @@ class ScanPreviewTest {
         withTimeout(10_000) { cancelled.await(); preview.count.first { it is PreviewCount.Counted && it.matches == 0 } }
         // The rule replaced within the quiet time was never counted.
         assertEquals(2, calls.get())
+    }
+
+    @Test fun `with too few daily files it is not checked yet, as on the page`() = runBlocking {
+        stocks = HeldStocks(setOf("SBIN", "TCS"), mapOf("SBIN" to bars(1.0).takeLast(22), "TCS" to bars(0.5).takeLast(22)))
+        sessions = 22
+        assertEquals("Count not available · not checked yet. This scan needs 200 sessions; 22 are loaded.", preview().counted("close > sma(200)").line)
+        assertEquals(2, (preview().counted("close > sma(20)") as PreviewCount.Counted).checked)
+    }
+
+    @Test fun `too little memory is not put down to loading`() = runBlocking {
+        loading.value = com.abhinavxt.newsforge.core.scan.Loading(prices = true)
+        for (none in listOf<suspend () -> HeldStocks>({ throw NotEnoughMemory() }, { HeldStocks(setOf("SBIN"), emptyMap(), "No memory") })) {
+            assertEquals("Count not available · not enough free memory for so many stocks", preview(none).counted("close > 1").line)
+        }
+    }
+
+    @Test fun `a long page scan gives way to the count, and is done after it`() = runBlocking {
+        val preview = preview()
+        val started = CompletableDeferred<Unit>()
+        val runs = java.util.concurrent.atomic.AtomicInteger()
+        val page = scope.async {
+            scanWhenIdle(preview.counting) {
+                if (runs.incrementAndGet() == 1) { started.complete(Unit); awaitCancellation() }
+                "done"
+            }
+        }
+        withTimeout(10_000) { started.await() }
+        assertEquals(2, (preview.counted("close > 1") as PreviewCount.Counted).matches)
+        assertEquals("done", withTimeout(10_000) { page.await() })
+        assertEquals(2, runs.get())
+    }
+
+    @Test fun `an editor that was closed or left holds no page scan back`() = runBlocking {
+        val preview = preview { awaitCancellation() }
+        preview.ask(rule("close > 1"))
+        withTimeout(10_000) { preview.counting.first { it } }
+        preview.ask(null)
+        assertEquals(1, withTimeout(10_000) { scanWhenIdle(preview.counting) { 1 } })
+        preview.ask(rule("close > 1"))
+        withTimeout(10_000) { preview.counting.first { it } }
+        shown!!.cancel()
+        assertEquals(1, withTimeout(10_000) { scanWhenIdle(preview.counting) { 1 } })
     }
 
     @Test fun `time for 500 stocks of 250 bars`() = runBlocking {

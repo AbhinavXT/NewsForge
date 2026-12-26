@@ -105,9 +105,11 @@ class TradingPreferences(private val prefs: SharedPreferences) {
     fun putBackTrade(entry: JournalEntry, index: Int) = saveJournal(journalState.value.putBack(index, entry) { it.id == entry.id })
 
     @Synchronized
-    fun track(signals: List<TrackedSignal>) {
-        if (signals.isEmpty()) return
-        val next = SignalTracker.record(trackedState.value, signals)
+    fun track(signals: List<TrackedSignal>, stillCurrent: (TrackedSignal) -> Boolean = { true }) {
+        // Asked under the same lock as forgetTracked: an edit made while a check ran cannot slip between.
+        val current = signals.filter(stillCurrent)
+        if (current.isEmpty()) return
+        val next = SignalTracker.record(trackedState.value, current)
         trackedState.value = next
         prefs.edit().putString(KEY_TRACKED, SignalTracker.encode(next)).apply()
     }

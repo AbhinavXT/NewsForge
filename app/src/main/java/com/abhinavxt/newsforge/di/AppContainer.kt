@@ -185,6 +185,12 @@ class AppContainer(context: Context) {
         com.abhinavxt.newsforge.data.PriceEventRepository(marketExtrasRepository::corporateActions, appContext.cacheDir)
     }
 
+    /** Drops what was tracked and announced under conditions a saved scan no longer has. */
+    suspend fun finishScanEdits() = scanPreferences.finishForgetting {
+        tradingPreferences.forgetTracked(it)
+        repository.forgetScanAlerts(it)
+    }
+
     /** The market's ex-dates for a scan or an alert, which must not wait for a slow NSE. */
     suspend fun priceEventsNow(): com.abhinavxt.newsforge.data.PriceEvents? =
         priceEventRepository.eventsWithin(com.abhinavxt.newsforge.core.sync.TickBudget.PRICE_EVENTS_MS, appScope)

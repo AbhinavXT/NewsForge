@@ -115,6 +115,16 @@ class ScanBarsTest {
         assertEquals(0, PriceLoad.restMegabytes(253))
     }
 
+    @Test fun `company figures of the whole market are never said to be on their way`() {
+        val rule = ScanRule("q", "Roce", emptyList(), formula = (Formula.parse("roce > 20") as Formula.Parsed.Ok).query)
+        val results = ScanResults.of(setOf("A", "B"), mapOf("A" to bars(64), "B" to bars(64)), emptyMap(), listOf(rule), mapOf("A" to mapOf(Formula.Fact.ROCE to 30.0)), now)
+        assertTrue("so far" in results.checkedNote(rule)!!)
+        val market = results.copy(wholeMarket = true)
+        assertTrue(market.checkedNote(rule), "not loaded for all NSE stocks" in market.checkedNote(rule)!! && "so far" !in market.checkedNote(rule)!!)
+        val empty = market.copy(hits = emptyMap())
+        assertTrue(empty.emptyNote(rule), "not loaded for all NSE stocks" in empty.emptyNote(rule) && "later" !in empty.emptyNote(rule))
+    }
+
     @Test fun `a history too short to judge is not checked, never no match`() {
         val rule = ScanRule("q", "Long", emptyList(), formula = (Formula.parse("close > sma(200)") as Formula.Parsed.Ok).query)
         val results = ScanResults.of(setOf("A"), mapOf("A" to bars(64)), emptyMap(), listOf(rule), emptyMap(), now).copy(loadedSessions = 64)

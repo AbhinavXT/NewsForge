@@ -174,16 +174,18 @@ fun QuotePanel(
  */
 @Composable
 internal fun StatusPill(payload: DeskPayload, nowMillis: Long) {
-    val stale = payload.isStale(nowMillis)
+    val closed = payload.isLastClose(nowMillis)
+    val stale = !closed && payload.isStale(nowMillis)
     Pill(
         text = when {
+            closed -> "Last close"
             stale -> "Stale"
             payload.isDelayed -> "NSE · delayed"
             else -> "Live"
         },
         color = when {
             stale -> CatRegulatory
-            payload.isDelayed -> Chalk500
+            closed || payload.isDelayed -> Chalk500
             // The accent, not the price colours: "live" is a fact about the feed, and
             // drawing it red on a falling stock would read as a warning.
             else -> MaterialTheme.colorScheme.primary

@@ -9,6 +9,21 @@ import java.util.Locale
 /** What a value is measured in; [suffix] goes after a number field. */
 enum class ScanUnit(val suffix: String) {
     RUPEES("₹"), CRORE("₹ crore"), PERCENT("%"), TIMES("times"), DAYS("days"), POINTS("points"), NONE(""),
+    ;
+
+    /** [number] as it reads in a sentence. A score in points is said bare. */
+    fun said(number: String): String {
+        val minus = if (number.startsWith("-")) "-" else ""
+        val digits = number.removePrefix("-")
+        return when (this) {
+            RUPEES -> "$minus₹$digits"
+            CRORE -> "$minus₹$digits crore"
+            PERCENT -> "$number%"
+            TIMES -> "$number ${if (digits == "1") "time" else "times"}"
+            DAYS -> "$number ${if (digits == "1") "day" else "days"}"
+            POINTS, NONE -> number
+        }
+    }
 }
 
 /** The headings of the value picker, in the order shown. */
@@ -99,6 +114,40 @@ object ScanValues {
 
     fun of(word: String): ScanValue? = all.firstOrNull { it.word == word }
 
+    /**
+     * The pick that stands for [o], its "times" aside, so that editing opens on it. Null when the picker
+     * cannot show it: maths, a count of days, a number, or a word that can only be typed.
+     */
+    fun choice(o: Operand): ValueChoice? {
+        val plain = ScanDraft.Side(o).value
+        val choice = when (plain) {
+            is Operand.Of -> {
+                val step = when (plain.frame) {
+                    Timeframe.WEEK -> ValueStep.WEEK
+                    Timeframe.MONTH -> ValueStep.MONTH
+                    else -> ValueStep.DAY
+                }
+                val function = if (plain.back > 0) LineFunction.AGO else LineFunction.VALUE
+                pick(plain.series.word, function, step, plain.back.takeIf { it > 0 }, plain.period)
+            }
+            is Operand.Average -> pick(plain.value.series.word, LineFunction.AVERAGE, ValueStep.DAY, plain.bars, plain.value.period)
+            is Operand.Known -> pick(plain.fact.word, LineFunction.VALUE, null, null, null)
+            is Operand.Line -> {
+                val step = if (plain.quarterly) ValueStep.QUARTER else ValueStep.YEAR
+                pick(plain.line.word, plain.function, step, plain.n.takeIf { plain.function != LineFunction.VALUE }, null)
+            }
+            else -> null
+        }
+        return choice?.takeIf { it.operand == plain }
+    }
+
+    /** A null [step] is the plain figure, whatever it steps in. */
+    private fun pick(word: String, function: LineFunction, step: ValueStep?, count: Int?, period: Int?): ValueChoice? {
+        val value = of(word) ?: return null
+        val variant = value.variants.firstOrNull { it.function == function && (if (step == null) it.step != ValueStep.QUARTER else it.step == step) }
+        return variant?.let { ValueChoice(value, it, count, period) }
+    }
+
     private fun value(word: String): ScanValue {
         val series = Series.entries.firstOrNull { it.word == word }
         val fact = Fact.of(word)
@@ -176,11 +225,7 @@ object ScanValues {
             Timeframe.MONTH -> ValueStep.MONTH
             else -> ValueStep.DAY
         }
-        val label = when (o.frame) {
-            Timeframe.WEEK -> "Weekly ${lower(o.series.label)}"
-            Timeframe.MONTH -> "Monthly ${lower(o.series.label)}"
-            else -> o.series.label
-        }
+        val label = label(o.series.label, frame)
         val period = o.period
         val base = when {
             period == null -> label
@@ -191,10 +236,18 @@ object ScanValues {
         return if (o.back > 0) "$base ${counted(o.back, ValueStep.DAY)} ago" else base
     }
 
+    /** A value on weekly or monthly bars: the "day's change" of a week is the week's change. */
+    fun label(label: String, step: ValueStep): String = when {
+        step != ValueStep.WEEK && step != ValueStep.MONTH -> label
+        label.startsWith("Day's") -> label.replaceFirst("Day", step.word.replaceFirstChar(Char::uppercase))
+        else -> "${step.word.replaceFirstChar(Char::uppercase)}ly ${lower(label)}"
+    }
+
     private fun account(o: Operand.Line): String {
         val step = if (o.quarterly) ValueStep.QUARTER else ValueStep.YEAR
-        // A holding is only ever by quarter, so saying so adds nothing.
-        val label = if (o.quarterly && !o.line.isHolding) "Quarterly ${lower(o.line.label)}" else o.line.label
+        // A holding is only ever by quarter, so saying so adds nothing, unless a plain word has the same name.
+        val plainToo = o.function == LineFunction.VALUE && Fact.of(o.line.word) != null
+        val label = if (o.quarterly && (!o.line.isHolding || plainToo)) "Quarterly ${lower(o.line.label)}" else o.line.label
         return when (o.function) {
             LineFunction.VALUE -> label
             LineFunction.AGO -> "$label ${counted(o.n, step)} ago"

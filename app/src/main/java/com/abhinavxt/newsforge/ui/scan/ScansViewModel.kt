@@ -14,6 +14,7 @@ import com.abhinavxt.newsforge.core.scan.NewsMover
 import com.abhinavxt.newsforge.core.scan.NewsMovers
 import com.abhinavxt.newsforge.core.scan.Formula
 import com.abhinavxt.newsforge.core.scan.EventGaps
+import com.abhinavxt.newsforge.core.scan.Loading
 import com.abhinavxt.newsforge.core.scan.Scan
 import com.abhinavxt.newsforge.core.scan.ScanBars
 import com.abhinavxt.newsforge.core.scan.ScanSide
@@ -27,6 +28,7 @@ import com.abhinavxt.newsforge.data.NotEnoughMemory
 import com.abhinavxt.newsforge.data.ScanFiles
 import com.abhinavxt.newsforge.data.over
 import com.abhinavxt.newsforge.data.scanAlone
+import com.abhinavxt.newsforge.data.scanWhenIdle
 import com.abhinavxt.newsforge.data.scanSymbols
 import com.abhinavxt.newsforge.core.scan.PriceLoad
 import com.abhinavxt.newsforge.core.rank.MarketClock
@@ -60,6 +62,8 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -82,6 +86,7 @@ data class ScansUiState(
     /** What to say of the daily prices the chosen list is scanned on. */
     val prices: PriceStatus? = null,
     val liveRecords: List<com.abhinavxt.newsforge.core.scan.LiveRecord> = emptyList(),
+    val loading: Loading = Loading(),
 ) {
     val selected: ScanRule? get() = rules.firstOrNull { it.id == selectedId }
     val selectedHits: List<ScanHit> get() = results.hits[selectedId].orEmpty()
@@ -118,8 +123,9 @@ class ScansViewModel(
     private val clock: () -> Long = System::currentTimeMillis,
     private val heldEvents: suspend () -> com.abhinavxt.newsforge.data.PriceEvents? = { null },
     private val offline: kotlinx.coroutines.flow.Flow<Boolean> = kotlinx.coroutines.flow.flowOf(false),
-    /** Drops the live record of a scan whose conditions changed. */
-    private val forgetTracked: (String) -> Unit = {},
+    /** Drops the records of scans whose conditions changed, on a scope that outlives this page. */
+    private val finishEdits: () -> Unit = {},
+    eventsArrived: kotlinx.coroutines.flow.Flow<Int> = kotlinx.coroutines.flow.flowOf(0),
     private val files: ScanFiles? = null,
     private val zerodha: () -> Boolean = { false },
     private val unmetered: () -> Boolean = { false },
@@ -150,12 +156,18 @@ class ScansViewModel(
      * Loads NSE's daily files while the page is watched: a month on mobile data, a year on Wi-Fi or
      * when asked. A new stage is scanned as soon as it is in.
      */
-    private val loading = combine(chosen, restAsked) { u, rest -> u to rest }.flatMapLatest { (u, rest) ->
+    private val fileLoad = combine(chosen, restAsked) { u, rest -> u to rest }.flatMapLatest { (u, rest) ->
         val state = files?.sessions?.whileWatched(offline) { PriceLoad.wanted(u != ScanUniverse.FOLLOWED, u == ScanUniverse.ALL, zerodha(), unmetered(), rest) }
-        (state ?: flowOf(LoadState())).map { Loading(u, rest, it) }
+        (state ?: flowOf(LoadState())).map { FileLoad(u, rest, it) }
     }
+        // One load, whoever watches it.
+        .shareIn(viewModelScope, SharingStarted.WhileSubscribed(), replay = 1)
 
-    private data class Loading(val universe: ScanUniverse, val restAsked: Boolean, val state: LoadState)
+    private data class FileLoad(val universe: ScanUniverse, val restAsked: Boolean, val state: LoadState) {
+        /** What [ScanResults.loadedSessions] takes. */
+        val sessions: Int? get() = state.held.size.takeIf { state.wanted > 0 }
+        val running: Boolean get() = state.held.size < state.wanted && state.hold == null
+    }
 
     /** Asks for the rest of the year on mobile data. */
     fun loadRest() {
@@ -170,7 +182,22 @@ class ScansViewModel(
     private val pageBars = PageBars(viewModelScope, universe, filesVersion, { files?.read(it) }, { candles.dailySeries(it) }, events, clock)
     private val series = pageBars.stocks
 
-    private val preview = ScanPreview(viewModelScope, facts, heldEvents, ::stocksOnPhone, clock)
+    /** Nothing is on its way without a network, whatever is being tried. */
+    private val loading = combine(
+        candles.warming, facts?.filling ?: kotlinx.coroutines.flow.flowOf(0), offline,
+        // Its first word waits for the disk, which the count need not.
+        fileLoad.map { it.running }.onStart { emit(false) },
+    ) { prices, accounts, off, daily ->
+        Loading(prices = !off && (prices > 0 || daily), accounts = !off && accounts > 0)
+    }.distinctUntilChanged()
+
+    private val preview = ScanPreview(
+        viewModelScope, facts, heldEvents, ::stocksOnPhone, clock,
+        // New bars or a new list of stocks, and what else the facts are read from.
+        changes = combine(pageBars.drawn, facts?.changes ?: kotlinx.coroutines.flow.flowOf(0), eventsArrived) { drawn, read, events -> Triple(drawn, read, events) },
+        loading = loading,
+        loadedSessions = { fileLoad.replayCache.lastOrNull()?.sessions },
+    )
 
     /** How many stocks the rule last given to [preview] would match. */
     val previewCount: StateFlow<PreviewCount> = preview.count
@@ -208,7 +235,7 @@ class ScansViewModel(
     private val results = series
         .scanned(rules, pages.debounce(1_000).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)) { stocks, all ->
             try {
-                stocks.problem?.let { ScanResults(loaded = true, problem = it) } ?: runner.evaluate(stocks.symbols, stocks.bars, all)
+                stocks.problem?.let { ScanResults(loaded = true, problem = it) } ?: runner.evaluate(stocks.symbols, stocks.bars, all, busy = preview.counting)
             } catch (e: NotEnoughMemory) {
                 ScanResults(loaded = true, problem = e.message)
             }
@@ -218,9 +245,8 @@ class ScansViewModel(
     /** The selected rule's track record over everything held — recomputed only when either changes. */
     private val backtest = series
         .scanned(combine(rules, selected) { all, id -> all.firstOrNull { it.id == id } }.distinctUntilChanged(), flowOf(0)) { stocks, rule ->
-            val context = currentCoroutineContext()
             try {
-                rule?.let { scanAlone { ScanEngine.backtest(it, stocks.bars) { context.ensureActive() } } }
+                rule?.let { scanWhenIdle(preview.counting) { currentCoroutineContext().let { context -> ScanEngine.backtest(it, stocks.bars) { context.ensureActive() } } } }
             } catch (_: NotEnoughMemory) {
                 null
             }
@@ -277,9 +303,9 @@ class ScansViewModel(
         combine(options, optionsSymbol, optionsLoading, optionsFailed) { o, sym, loading, failed ->
             listOf(o, sym, loading, failed)
         },
-        ticks(CLOCK_TICK_MS, clock).combine(offline) { now, off -> now to off },
-        loading,
-    ) { base, market, chain, (now, off), load ->
+        combine(ticks(CLOCK_TICK_MS, clock), offline, loading) { now, off, loading -> Triple(now, off, loading) },
+        fileLoad,
+    ) { base, market, chain, (now, off, loading), load ->
         @Suppress("UNCHECKED_CAST")
         base.copy(
             movers = market[0] as MarketMovers?,
@@ -292,8 +318,9 @@ class ScansViewModel(
             optionsFailed = chain[3] as Boolean,
             nowMillis = now,
             offline = off,
-            results = if (load.state.wanted > 0) base.results.copy(loadedSessions = load.state.held.size) else base.results,
+            results = base.results.copy(loadedSessions = load.sessions ?: base.results.loadedSessions, wholeMarket = load.universe == ScanUniverse.ALL),
             prices = priceStatus(load, base.selected),
+            loading = loading,
         )
     }
         .catch { emit(ScansUiState()) }
@@ -314,7 +341,7 @@ class ScansViewModel(
         }
     }
 
-    private suspend fun priceStatus(load: Loading, rule: ScanRule?): PriceStatus? {
+    private suspend fun priceStatus(load: FileLoad, rule: ScanRule?): PriceStatus? {
         val (universe, asked, state) = load
         val (wanted, days, hold) = state
         if (universe == ScanUniverse.FOLLOWED) return null
@@ -379,16 +406,12 @@ class ScansViewModel(
      */
     fun updatePipe(id: String, name: String, steps: List<Scan>, formula: String = "", bias: ScanSide = ScanSide.NEUTRAL) {
         val rule = pipe(id, name, steps, formula, bias) ?: return
-        if (preferences.replaceCustom(rule) != true) return
-        forgetTracked(id)
-        viewModelScope.launch { news.forgetScanAlerts(id) }
+        if (preferences.replaceCustom(rule) == true) finishEdits()
     }
 
     fun renamePipe(id: String, name: String) = preferences.renameCustom(id, name)
 
-    fun duplicatePipe(id: String) {
-        preferences.duplicateCustom(id)?.let { selected.value = it.id }
-    }
+    fun duplicatePipe(id: String): ScanRule? = preferences.duplicateCustom(id)?.also { selected.value = it.id }
 
     private fun pipe(id: String, name: String, steps: List<Scan>, formula: String, bias: ScanSide): ScanRule? {
         val query = if (formula.isBlank()) null else (Formula.parse(formula) as? Formula.Parsed.Ok)?.query ?: return null
@@ -400,6 +423,12 @@ class ScansViewModel(
     fun removePipe(id: String) {
         preferences.removeCustom(id)
         if (selected.value == id) selected.value = ScanRule.PRESETS.first().id
+    }
+
+    /** Puts a deleted scan back at [position] among the saved ones, and selects it. */
+    fun restorePipe(rule: ScanRule, position: Int) {
+        preferences.restoreCustom(rule, position)
+        selected.value = rule.id
     }
 
     fun loadOptions(symbol: String = optionsSymbol.value) {
@@ -442,12 +471,13 @@ class ScansViewModel(
             events: suspend () -> com.abhinavxt.newsforge.data.PriceEvents?,
             heldEvents: suspend () -> com.abhinavxt.newsforge.data.PriceEvents?,
             offline: kotlinx.coroutines.flow.Flow<Boolean>,
-            forgetTracked: (String) -> Unit,
+            finishEdits: () -> Unit,
+            eventsArrived: kotlinx.coroutines.flow.Flow<Int>,
             files: ScanFiles,
             zerodha: () -> Boolean,
             unmetered: () -> Boolean,
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { ScansViewModel(news, quotes, volumes, candles, market, preferences, tracked, facts, events, heldEvents = heldEvents, offline = offline, forgetTracked = forgetTracked, files = files, zerodha = zerodha, unmetered = unmetered) }
+            initializer { ScansViewModel(news, quotes, volumes, candles, market, preferences, tracked, facts, events, heldEvents = heldEvents, offline = offline, finishEdits = finishEdits, eventsArrived = eventsArrived, files = files, zerodha = zerodha, unmetered = unmetered) }
         }
     }
 }

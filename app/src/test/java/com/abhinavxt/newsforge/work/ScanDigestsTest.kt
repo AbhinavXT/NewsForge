@@ -4,6 +4,8 @@ import com.abhinavxt.newsforge.core.market.SessionFile
 import com.abhinavxt.newsforge.core.market.SessionRow
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.rank.MarketClock
+import com.abhinavxt.newsforge.core.scan.Formula
+import com.abhinavxt.newsforge.core.scan.ScanRule
 import com.abhinavxt.newsforge.data.DayFile
 import com.abhinavxt.newsforge.data.FactsRepository
 import com.abhinavxt.newsforge.data.FakePreferences
@@ -53,7 +55,10 @@ class ScanDigestsTest {
     private val told = ArrayList<List<String>>()
     private val logged = ArrayList<String>()
     private var followedUp = 0
+    private val kept = HashSet<String>()
     private var shown = true
+    /** What the reader does while the digest runs. */
+    private var meanwhile: (ScanPreferences) -> Unit = {}
 
     private suspend fun sync(memory: Long = Long.MAX_VALUE, universe: ScanUniverse = ScanUniverse.ALL) {
         // As after a restart: only what was saved is remembered.
@@ -70,9 +75,9 @@ class ScanDigestsTest {
                 preferences, files, FactsRepository(ResearchRepository(fetcher, directory, folder.root) { now }, MarketDataRepository(fetcher, preferences) { now }) { now },
                 followed = { setOf("S8") },
                 symbols = { scanSymbols(universe, setOf("S8"), { emptyList() }, files) },
-                stored = { mapOf("S8" to own) },
+                stored = { meanwhile(preferences); mapOf("S8" to own) },
                 events = { null },
-                closed = { hits, _, _ -> followedUp++; assertEquals(setOf("S8"), hits.map { it.symbol }.toSet()) },
+                closed = { hits, _, _ -> followedUp++; kept += hits.map { it.rule.name }; assertEquals(setOf("S8"), hits.map { it.symbol }.toSet()) },
                 screens = {},
                 log = { logged += it.body.toString() },
                 notify = { _, lines, _ -> told += lines; shown },
@@ -120,6 +125,17 @@ class ScanDigestsTest {
         sync()
         assertTrue("${told.single()}", told.single().first().startsWith("Only 1 session in a row of the market's daily prices is on this phone and these scans need up to "))
         assertTrue("${told.single()}", told.single().none { it.startsWith("S7 · ") })
+    }
+
+    @Test fun `a scan edited or deleted while the digest runs is not told of or kept`() = runBlocking {
+        hold(1..252)
+        clock(18)
+        fun rule(id: String, formula: String) = ScanRule("custom:$id", "Mine $id", emptyList(), custom = true, formula = (Formula.parse(formula) as Formula.Parsed.Ok).query)
+        ScanPreferences(saved).apply { for (id in listOf("same", "edited", "deleted")) addCustom(rule(id, "close > 1")) }
+        meanwhile = { it.replaceCustom(rule("edited", "close > 2")); it.removeCustom("custom:deleted") }
+        sync()
+        assertTrue("$kept", "Mine same" in kept && "Mine edited" !in kept && "Mine deleted" !in kept)
+        assertTrue("$told", "Mine same" in "$told" && "Mine edited" !in "$told$logged" && "Mine deleted" !in "$told$logged")
     }
 
     @Test fun `too little memory is said once`() = runBlocking {

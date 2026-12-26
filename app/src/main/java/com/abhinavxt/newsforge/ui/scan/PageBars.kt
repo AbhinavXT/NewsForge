@@ -10,6 +10,7 @@ import com.abhinavxt.newsforge.data.over
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
@@ -24,6 +25,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.shareIn
+import kotlinx.coroutines.flow.update
 
 /** The bars the Scans page draws from, kept only while it is watched. */
 class PageBars(
@@ -42,6 +44,9 @@ class PageBars(
     @Volatile var held: HeldStocks? = null
         private set
 
+    /** Goes up with each new [held]; the bars themselves would be kept, or compared, by whoever watched them. */
+    val drawn = MutableStateFlow(0)
+
     val stocks: SharedFlow<HeldStocks> = symbols
         // The files are read once per change of the list or the files, not with every change of the stored bars.
         .flatMapLatest { names -> version.conflate().map { names to read(names) } }
@@ -50,7 +55,7 @@ class PageBars(
             stored(names).distinctUntilChanged().map { HeldStocks(names, inFiles?.over(names, it, events(), clock()) ?: it) }
         }
         .debounce(300)
-        .onEach { held = it }
+        .onEach { held = it; drawn.update { n -> n + 1 } }
         .onCompletion { held = null }
         .flowOn(Dispatchers.Default)
         // Only the newest waits for a slow reader: each may hold the bars of the whole market.
