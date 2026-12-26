@@ -412,7 +412,9 @@ fun NewsForgeRoot(
                 .fillMaxSize(),
             // Keyed on where you are, not on the whole nav state: a change to some other
             // tab's stack must not replay an animation on the screen being looked at.
-            contentKey = { Triple(it.tab, it.detail, it.depth) },
+            // A string, because saved state is found again by this key's hash, and an enum's
+            // hash differs in the process that restores it.
+            contentKey = { screenKey(it.tab, it.depth, it.detail) },
             transitionSpec = { screenTransition(initialState, targetState) },
             label = "screen",
         ) { screen ->
