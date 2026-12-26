@@ -1,7 +1,10 @@
 package com.abhinavxt.newsforge.core.scan
 
 import com.abhinavxt.newsforge.core.quote.Candle
+import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.ta.Timeframe
+import java.time.Instant
+import java.time.LocalDate
 import java.util.Locale
 
 /**
@@ -241,6 +244,33 @@ object ScanEngine {
         for (step in rule.steps) if (input.crosses(i - step.compares, i)) unknown = true else if (!step.at(input, i)) return false
         val typed = if (rule.formula == null) true else Formula.judge(rule.formula, input, i)
         return if (typed == false) false else if (unknown) null else typed
+    }
+
+    /**
+     * Whether [rule] holds for one stock in [session], for an alert: null when that is not known, which
+     * covers a missing figure, too short a history, a move that may have been a bonus and prices, a lead
+     * over the Nifty or delivery figures of another session.
+     */
+    fun answer(
+        rule: ScanRule,
+        candles: List<Candle>,
+        session: LocalDate,
+        facts: Map<Formula.Fact, Double> = emptyMap(),
+        gaps: EventGaps = EventGaps.NONE,
+    ): Boolean? {
+        val bar = candles.lastOrNull() ?: return null
+        if (rule.isEmpty || rule.unreadable != null || candles.size < rule.minBars) return null
+        if (Instant.ofEpochMilli(bar.openTimeMillis).atZone(MarketClock.ZONE).toLocalDate() != session) return null
+        val dated = facts as? DatedFacts
+        // The file before is close enough for a list on screen, not for calling a stock new.
+        if (rule.formula?.uses(Formula.Series.DELIVERY) == true && session !in dated?.data?.published.orEmpty()) return null
+        val leadEnd = dated?.leadSpans?.get(bar.openTimeMillis)?.last
+        if (leadEnd != null && leadEnd < bar.openTimeMillis && rule.formula?.facts.orEmpty().any { it in ScanResults.STRENGTH_FACTS }) return null
+        val last = candles.lastIndex
+        if (last in gaps.doubtful) return null
+        val said = judge(rule, ScanInput(candles, facts, gaps.known.keys), last)
+        if (gaps.doubtful.isNotEmpty() && said != judge(rule, ScanInput(candles, facts, gaps.known.keys + gaps.doubtful), last)) return null
+        return said
     }
 
     /** Each part of [rule] on the newest bar, so a reader can see what kept a stock off the list. */
