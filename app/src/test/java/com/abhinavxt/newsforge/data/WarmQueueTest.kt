@@ -24,7 +24,20 @@ class WarmQueueTest {
         candles.warm(names, max = 6)
         now += 60_000
         candles.warm(names, max = 6)
-        assertEquals(listOf("S7", "S8", "S1", "S2", "S3", "S4"), asked.drop(6))
+        // Equals come in any order, but the two left out the first time are next.
+        assertEquals(6, asked.take(6).toSet().size)
+        assertEquals(names.toSet() - asked.take(6).toSet(), asked.drop(6).take(2).toSet())
+        assertEquals(12, asked.size)
+    }
+
+    @Test
+    fun `silent stocks do not hold the queue when the app is restarted before every run`() = runBlocking {
+        val asked = HashSet<String>()
+        val names = (1..8).map { "S$it" }
+        repeat(100) {
+            CandleRepository(FinalBarsTest.Dao(), clock = { now }, fallback = { s, _ -> asked += s; null }, log = {}).warm(names, max = 6)
+        }
+        assertEquals(names.toSet(), asked)
     }
 
     @Test
@@ -55,7 +68,15 @@ class WarmQueueTest {
             },
             log = { lines += it },
         )
+        // Tried once already, so it comes after the others.
+        kotlinx.coroutines.withTimeoutOrNull(200) { candles.warm(listOf("SLOW")) }
         kotlinx.coroutines.withTimeoutOrNull(2_000) { candles.warm(listOf("GOOD", "NONE", "NO", "SLOW")) }
-        assertEquals(listOf("warm-up: asked 4, stored 1, empty 1, refused 1, 0 seconds, cut off 1"), lines)
+        assertEquals(
+            listOf(
+                "warm-up: asked 1, stored 0, empty 0, refused 0, 0 seconds, cut off 1",
+                "warm-up: asked 4, stored 1, empty 1, refused 1, 0 seconds, cut off 1",
+            ),
+            lines,
+        )
     }
 }

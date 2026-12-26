@@ -515,6 +515,9 @@ class CandleRepository(
                 }
                 // Untried first, so that stocks that never answer cannot hold the queue; then
                 // never-fetched and stalest, so that new names fill in before day-old ones.
+                // Ties in any order: tries are forgotten when the process ends, often between two syncs,
+                // and the same silent stocks must not come first every time.
+                .shuffled()
                 .sortedWith(compareBy({ warmTriedAt[it.first] ?: Long.MIN_VALUE }, { it.second ?: Long.MIN_VALUE }))
                 .take(max)
             if (due.isEmpty()) return@withContext 0
