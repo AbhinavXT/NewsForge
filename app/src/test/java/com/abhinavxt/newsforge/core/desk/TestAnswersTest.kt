@@ -106,6 +106,23 @@ class TestAnswersTest {
     }
 
     @Test
+    fun `help names every strategy and setting as it can be typed`() {
+        for (command in TestAnswers.COMMANDS) {
+            val help = DeskCommands.help(TestAnswers.COMMANDS, command.word)
+            val listed = help.substringAfter("Strategies (settings): ").removeSuffix(".").split("; ")
+            for (entry in listed) {
+                val name = entry.substringBefore(" (")
+                val settings = entry.substringAfter(" (").removeSuffix(")").split(", ")
+                val typed = "$name " + settings.joinToString(" ") { "$it=" }
+                val strategy = ask(name, command).strategy
+                assertEquals(typed, settings.size, strategy.params.size)
+                ask("$name " + settings.zip(strategy.defaults).joinToString(" ") { (k, v) -> "$k=${v.toString().removeSuffix(".0")}" }, command)
+            }
+            assertEquals(Strategy.entries.count { command != DeskCommand.HEATMAP || it.params.size >= 2 }, listed.size)
+        }
+    }
+
+    @Test
     fun `answers from a run`() {
         val rule = ask("sma cross fast=5 slow=20")
         val walk = TestAnswers.walk("BEL", rule, bars, WalkForward.run(bars, rule.strategy, rule.params, Exits())).text

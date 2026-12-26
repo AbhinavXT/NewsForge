@@ -31,6 +31,13 @@ object TestAnswers {
 
     // ---- Reading what was typed ---------------------------------------------------------
 
+    val COMMANDS = setOf(DeskCommand.BATCH, DeskCommand.WF, DeskCommand.HEATMAP, DeskCommand.MC)
+
+    /** Each strategy [command] can run, as typed, with its settings as typed. */
+    fun strategies(command: DeskCommand): String = "Strategies (settings): " +
+        Strategy.entries.filter { command != DeskCommand.HEATMAP || it.params.size >= 2 }
+            .joinToString("; ") { s -> "${s.label.lowercase(Locale.ROOT)} (${s.params.joinToString(", ") { key(it) }})" } + "."
+
     fun batchAsk(args: List<String>): BatchAsk {
         val (set, words) = args.partition { it.indexOf('=') > 0 }
         // The longest run of words that names a strategy; what follows are the stocks.

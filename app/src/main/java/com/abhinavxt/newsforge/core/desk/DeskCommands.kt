@@ -167,7 +167,8 @@ object DeskCommands {
         val command = byWord[asked]?.let { c ->
             if (c !in available) return@let notReady(c)
             val also = if (c.aliases.isEmpty()) "" else "\nAlso: ${c.aliases.joinToString(", ")}"
-            "${c.usage}\n${c.help}\nExample: ${c.example}$also"
+            val rules = if (c in TestAnswers.COMMANDS) "\n${TestAnswers.strategies(c)}" else ""
+            "${c.usage}\n${c.help}\nExample: ${c.example}$also$rules"
         }
         val named = DeskTopic.entries.firstOrNull { asked == it.name.lowercase(Locale.ROOT) || asked == it.label.lowercase(Locale.ROOT) }
         val under = named?.let { t -> available.filter { it.topic == t }.sorted().map { "${it.usage}: ${it.help}" } }.orEmpty()
