@@ -489,7 +489,7 @@ private fun TextTab(edit: ScanEdit, onEdit: (ScanEdit) -> Unit, onExample: (Stri
     if (query != null && edit.problem == null) {
         Hint(
             "Reads as: ${Formula.format(query)}" + when {
-                query.todayOnly -> ". Company figures, delivery, beta and cagr are today's, so there is no track record for it."
+                query.todayOnly -> ". Company figures, results dates, delivery, beta and cagr are today's, so there is no track record for it."
                 query.facts.isEmpty() -> ""
                 query.facts.all { it in ScanResults.STRENGTH_FACTS } -> ". There is no track record for comparisons with the Nifty."
                 else -> ". Company facts are today's, so there is no track record for it."
@@ -615,6 +615,7 @@ private fun figureLabel(variant: ValueVariant) = when (variant.function) {
     LineFunction.AVERAGE -> "Average"
     LineFunction.MEDIAN -> "Median"
     LineFunction.GROWTH -> "Growth"
+    LineFunction.CHANGE -> "Change"
 }
 
 private fun countLabel(variant: ValueVariant): String {

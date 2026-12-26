@@ -65,9 +65,21 @@ data class ScanResults(
                     (symbol !in paged || rule.accountsOnly) &&
                     (!rule.needsAccounts || fresh.accounts) &&
                     (fresh.strength || rule.formula?.facts.orEmpty().none { it in STRENGTH_FACTS }) &&
+                    fresh.dates.containsAll(dateFacts(listOf(rule))) &&
                     (!rule.wantsLatest || latest == null || day(fresh.lastMillis) >= latest)
             }
         }
+    }
+
+    private fun dateFacts(rules: List<ScanRule>) = rules.flatMapTo(HashSet()) { it.formula?.facts.orEmpty() }.apply { retainAll(Formula.DATE_FACTS) }
+
+    private fun undated(rules: List<ScanRule>): Int = dateFacts(rules).let { asked -> fresh.values.count { !it.dates.containsAll(asked) } }
+
+    /** How many stocks no results date is known for, when [rules] ask for one. */
+    fun datesNote(rules: List<ScanRule>): String? {
+        val n = undated(rules).takeIf { it > 0 } ?: return null
+        val why = if (Formula.Fact.RESULTS_IN in dateFacts(rules)) "no results date announced" else "no results meeting on record"
+        return "$n could not be checked: $why."
     }
 
     /** The line naming the session the results are for; offline, it says they come from what the phone holds. */
@@ -88,7 +100,7 @@ data class ScanResults(
         val soFar = if (wholeMarket) "Checked $checked of $universe stocks. $NOT_FETCHED" else "Checked $checked of $universe companies so far. " +
             if (rule.accountsOnly) "Accounts arrive one every couple of seconds while this page is open."
             else "This one also needs price history, which arrives for a few names at a time."
-        return listOfNotNull(LeftOut.note(leftOut(listOf(rule))), soFar.takeIf { checked + leftOut(listOf(rule)).size < universe })
+        return listOfNotNull(LeftOut.note(leftOut(listOf(rule))), datesNote(listOf(rule)), soFar.takeIf { checked + leftOut(listOf(rule)).size + undated(listOf(rule)) < universe })
             .joinToString(" ").ifEmpty { null }
     }
 
@@ -111,7 +123,8 @@ data class ScanResults(
     /** Why some stocks were not looked at. */
     fun unchecked(rule: ScanRule): String {
         val out = leftOut(listOf(rule))
-        missingNote(listOf(rule))?.let { return listOfNotNull(LeftOut.note(out), it).joinToString(" ") }
+        val dated = datesNote(listOf(rule))
+        missingNote(listOf(rule))?.let { return listOfNotNull(LeftOut.note(out), dated, it).joinToString(" ") }
         val strength = rule.formula?.facts.orEmpty().any { it in STRENGTH_FACTS }
         val need = if (strength) maxOf(rule.minBars, STRENGTH_BARS + 1) else rule.minBars
         val rest = if (rule.needsAccounts && wholeMarket) NOT_FETCHED else "The rest could not be checked: " + if (rule.needsAccounts) {
@@ -121,7 +134,7 @@ data class ScanResults(
                 (if (need > 1) ", or they have fewer than the $need sessions this scan needs" else "") +
                 ". History loads in the background, so check again later."
         }
-        return listOfNotNull(LeftOut.note(out), rest.takeIf { judged(listOf(rule)) + out.size < universe }).joinToString(" ")
+        return listOfNotNull(LeftOut.note(out), dated, rest.takeIf { judged(listOf(rule)) + out.size + undated(listOf(rule)) < universe }).joinToString(" ")
     }
 
     /** Names that a bonus or the like, and no failed rule, keeps off the list of those passing every one of [rules]. */
@@ -132,8 +145,8 @@ data class ScanResults(
         return out.flatten().distinctBy { it.symbol }.filter { one -> open.all { one.symbol in it } }.sortedBy { it.symbol }
     }
 
-    /** [accounts] and [strength] say whether those were known for the name. */
-    data class Fresh(val bars: Int, val lastMillis: Long, val accounts: Boolean, val strength: Boolean)
+    /** [accounts] and [strength] say whether those were known for the name; [dates] which results dates were. */
+    data class Fresh(val bars: Int, val lastMillis: Long, val accounts: Boolean, val strength: Boolean, val dates: Set<Formula.Fact> = emptySet())
 
     companion object {
         /** Bars needed before most scans can judge a name; below this it is "filling in". */
@@ -191,7 +204,7 @@ data class ScanResults(
             for ((symbol, own) in all()) {
                 if (own.isEmpty() || own.last().openTimeMillis < since) continue
                 val facts = known[symbol].orEmpty().keys
-                fresh[symbol] = Fresh(own.size, own.last().openTimeMillis, facts.any { it !in STRENGTH_FACTS }, Formula.Fact.LEAD in facts)
+                fresh[symbol] = Fresh(own.size, own.last().openTimeMillis, facts.any { it !in STRENGTH_FACTS && it !in Formula.DATE_FACTS }, Formula.Fact.LEAD in facts, facts.filterTo(HashSet()) { it in Formula.DATE_FACTS })
             }
             val latest = session(fresh, priced.keys)?.let(::day)
             val leftOut = HashMap<String, MutableList<LeftOut>>()

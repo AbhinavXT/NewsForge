@@ -8,13 +8,19 @@ import com.abhinavxt.newsforge.core.research.Valuations
 import com.abhinavxt.newsforge.core.scan.DatedFacts
 import com.abhinavxt.newsforge.core.scan.EventGaps
 import com.abhinavxt.newsforge.core.scan.Formula
+import com.abhinavxt.newsforge.core.scan.ResultsDays
+import com.abhinavxt.newsforge.core.scan.ResultsMeeting
 import com.abhinavxt.newsforge.core.scan.ScanRule
 import com.abhinavxt.newsforge.core.scan.StockData
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
@@ -29,6 +35,7 @@ class FactsRepository(
     private val research: ResearchRepository,
     private val market: MarketDataRepository,
     private val delivery: DeliveryRepository? = null,
+    private val meetings: Flow<Map<String, List<ResultsMeeting>>> = flowOf(emptyMap()),
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val lock = Mutex()
@@ -37,8 +44,18 @@ class FactsRepository(
     /** How many runs of [fill] are fetching company pages. */
     val filling = MutableStateFlow(0)
 
-    /** Moves when accounts, delivery files or the Nifty's prices have arrived on the phone, however they came. */
-    val changes: Flow<Int> = combine(niftyRead, research.written, delivery?.written ?: flowOf(0)) { a, b, c -> a + b + c }
+    /** India's date, looked at once a minute: days to and since results move with it. */
+    private val days = flow {
+        while (true) {
+            emit(Instant.ofEpochMilli(clock()).atZone(MarketClock.ZONE).toLocalDate().toEpochDay().toInt())
+            delay(DAY_CHECK_MS)
+        }
+    }.distinctUntilChanged()
+
+    /** Moves when accounts, delivery files, the Nifty's prices or results dates have arrived on the phone, however they came, and at midnight. */
+    val changes: Flow<Int> = combine(niftyRead, research.written, delivery?.written ?: flowOf(0), meetings, days) { a, b, c, m, d ->
+        a + b + c + m.values.sumOf { list -> list.sumOf { it.dateMillis.hashCode() } } + d
+    }.distinctUntilChanged()
     @Volatile private var nifty: Pair<Long, Map<LocalDate, Double>> = 0L to emptyMap()
 
     /** The Nifty's daily closes, fetched at most every six hours; the last good ones when NSE does not answer. */
@@ -102,6 +119,8 @@ class FactsRepository(
         val ranks = RelativeStrength.rank(leads) + RelativeStrength.rank(leads - broken)
         // For how many sessions a rule has held: judged by each day's own lead, not today's.
         val past = if (Formula.Fact.LEAD !in wanted) emptyMap() else bars.keys.associateWith { s -> Remade { RelativeStrength.history(bars.getValue(s), index, Formula.MAX_PERIOD, live) } }
+        val results = if (wanted.none { it in Formula.DATE_FACTS }) emptyMap() else meetings.first()
+        val now = clock()
         return withContext(Dispatchers.IO) {
             val pages = if (!accounts) emptyMap() else bars.keys.mapNotNull { s -> research.cachedFundamentals(s)?.let { s to it } }.toMap()
             val sectors = middlePe(pages.values) { it.broadIndustry }
@@ -115,6 +134,7 @@ class FactsRepository(
                     }
                     leads[s]?.let { put(Formula.Fact.LEAD, it) }
                     ranks[s]?.let { put(Formula.Fact.STRENGTH, it) }
+                    results[s]?.let { putAll(ResultsDays.of(it, now)) }
                 }
                 if (s !in past && s !in spans && !accounts && !asksDelivery && !asksBeta) return@associateWith today
                 val data = StockData(pages[s], sessions.values.mapNotNull { it[s] }, sessions.keys, final, files.closed, files.loading)
@@ -202,6 +222,7 @@ class FactsRepository(
         val NO_FILES = DeliveryFiles(emptyMap(), emptySet(), loading = false)
         const val MAX_AGE_MS = 6L * 60 * 60 * 1000
         const val MIN_PEERS = 3
+        const val DAY_CHECK_MS = 60_000L
         const val LIVE_MS = 10L * 60 * 1000
         val STRENGTH = setOf(Formula.Fact.STRENGTH, Formula.Fact.LEAD)
     }

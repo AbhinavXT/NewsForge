@@ -124,6 +124,7 @@ class ScanInput(
             LineFunction.GROWTH -> figures.growth(o.n)
             LineFunction.AVERAGE -> figures.average(o.n)
             LineFunction.MEDIAN -> figures.median(o.n)
+            LineFunction.CHANGE -> figures.change(o.n)
         }
     }
 
@@ -140,6 +141,8 @@ class ScanInput(
         }
         o is Formula.Operand.Of && o.series == Formula.Series.DELIVERY ->
             delivery(o.period!!)?.let { "delivery to ${DAY.format(it.upTo)}" } ?: data?.deliveryGap(o.period, afterFiles)?.removeSuffix(".")
+        o is Formula.Operand.Known && o.fact in Formula.DATE_FACTS && o.fact !in facts ->
+            if (o.fact == Formula.Fact.RESULTS_IN) "no results date announced" else "no results meeting on record"
         else -> null
     }
 

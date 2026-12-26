@@ -2,6 +2,7 @@
 
 package com.abhinavxt.newsforge.data
 
+import com.abhinavxt.newsforge.core.scan.ResultsMeeting
 import kotlinx.coroutines.NonCancellable
 import android.util.Log
 import com.abhinavxt.newsforge.core.backup.FeedBackup
@@ -266,6 +267,10 @@ class NewsRepository(
 
     fun eventsForSymbol(symbol: String): Flow<List<UpcomingEvent>> =
         calendarDao.observeForSymbol(symbol.uppercase()).map { rows -> rows.map { it.toDomain() } }
+
+    /** Every board meeting for results still kept, past and coming, by symbol. */
+    fun resultsMeetings(): Flow<Map<String, List<ResultsMeeting>>> = calendarDao.observeResults()
+        .map { rows -> rows.groupBy({ it.symbol }) { ResultsMeeting(it.dateMillis, it.seenAt, it.title) } }
 
     private suspend fun storeCalendar(events: List<UpcomingEvent>) {
         if (events.isEmpty()) return

@@ -115,6 +115,8 @@ object Formula {
         INTEREST_COVER("intcover", "Interest cover", ValueGroup.CASH, ScanUnit.TIMES, "Times profit before interest covers the interest bill"),
         PAYOUT("payout", "Dividend payout", ValueGroup.CASH, ScanUnit.PERCENT, "Share of profit paid as dividends last year, %"),
         AGREE("agree", "Timeframe agreement", ValueGroup.TREND, ScanUnit.POINTS, "How far the 5m, 15m, 1h and daily trends agree, −100 to 100; alerts only"),
+        RESULTS_IN("resultsin", "Days to results", ValueGroup.RESULTS_DATES, ScanUnit.DAYS, "Calendar days to the next announced results meeting, 0 on the day: resultsin <= 7"),
+        RESULTS_AGO("resultsago", "Days since the results meeting", ValueGroup.RESULTS_DATES, ScanUnit.DAYS, "Calendar days since the last results meeting, 0 on the day"),
         STRENGTH("rs", "Strength rank", ValueGroup.MARKET, ScanUnit.POINTS, "Rank by strength against the Nifty among the stocks scanned, 0–100"),
         LEAD("lead", "Lead over the Nifty", ValueGroup.MARKET, ScanUnit.POINTS, "Lead over the Nifty across 3, 6 and 12 months (those the history covers), % points"),
         ;
@@ -220,7 +222,11 @@ object Formula {
     /** Series with a figure for today and none for earlier bars. */
     internal val TODAY_ONLY = setOf(Series.DELIVERY, Series.BETA, Series.CAGR)
 
-    private fun todayOnly(o: Operand): Boolean = o is Operand.Line || o is Operand.Of && o.series in TODAY_ONLY
+    /** From the meetings announced, not the company page; they move by the day. */
+    val DATE_FACTS = setOf(Fact.RESULTS_IN, Fact.RESULTS_AGO)
+
+    private fun todayOnly(o: Operand): Boolean =
+        o is Operand.Line || o is Operand.Of && o.series in TODAY_ONLY || o is Operand.Known && o.fact in DATE_FACTS
 
     /** Brackets, nots and terms in a row; each is a level of recursion here and when the formula is read. */
     private const val MAX_DEPTH = 64
@@ -278,7 +284,7 @@ object Formula {
             val bars = inner.substringBefore(',').trim().toIntOrNull()?.takeIf { it in 1..MAX_PERIOD }
             if (bars == null || ',' !in inner) throw Bad("within() needs a number of bars from 1 to $MAX_PERIOD and a condition, like within(5, rsi(14) > 70)")
             val held = node(inner.substringAfter(',').trim(), seen, depth + 1)
-            if (Query(held).todayOnly) throw Bad("Company figures, delivery, beta and cagr are known for today only, so within() cannot look back at them")
+            if (Query(held).todayOnly) throw Bad("Company figures, results dates, delivery, beta and cagr are known for today only, so within() cannot look back at them")
             return Node.Within(bars, held)
         }
         val n = ++seen[0]
@@ -324,7 +330,7 @@ object Formula {
             if (constant(left) && constant(right)) return "one side needs a value such as price or rsi(14)"
             if ((op == Op.CROSS_ABOVE || op == Op.CROSS_BELOW)) {
                 if (!priced(left) && !priced(right)) return "only a price value can cross"
-                if ((inside(left) + inside(right)).any(::todayOnly)) return "company figures, delivery, beta and cagr are known for today only, so nothing can cross them"
+                if ((inside(left) + inside(right)).any(::todayOnly)) return "company figures, results dates, delivery, beta and cagr are known for today only, so nothing can cross them"
             }
             Condition(left, op, right)
         }
@@ -435,7 +441,7 @@ object Formula {
         }
         COUNTS.firstOrNull { raw.startsWith("$it(") && closing(raw, it.length) == raw.lastIndex }?.let { word ->
             val held = node(raw.substring(word.length + 1, raw.lastIndex).trim(), IntArray(1), depth + 1)
-            if (Query(held).todayOnly) return "company figures, delivery, beta and cagr are known for today only, so $word() cannot look back at them"
+            if (Query(held).todayOnly) return "company figures, results dates, delivery, beta and cagr are known for today only, so $word() cannot look back at them"
             return Operand.Count(held, streak = word == "streak")
         }
         Fact.of(raw)?.let { return Operand.Known(it) }
@@ -454,10 +460,10 @@ object Formula {
     }
 
     private const val QUARTERLY_NEEDS = "quarterly() takes the name of a company figure, like quarterly(profit) or growth(quarterly(sales), 4)"
-    private val LINE_FUNCTIONS = mapOf("growth" to LineFunction.GROWTH, "median" to LineFunction.MEDIAN, "avg" to LineFunction.AVERAGE, "ago" to LineFunction.AGO)
+    private val LINE_FUNCTIONS = mapOf("growth" to LineFunction.GROWTH, "median" to LineFunction.MEDIAN, "avg" to LineFunction.AVERAGE, "ago" to LineFunction.AGO, "change" to LineFunction.CHANGE)
 
     /**
-     * quarterly(x), or growth(), median(), avg() or ago() of a company figure: the operand, or a String saying
+     * quarterly(x), or growth(), change(), median(), avg() or ago() of a company figure: the operand, or a String saying
      * what is wrong. Null when [raw] is none of these, avg() and ago() of a price among them.
      */
     private fun company(raw: String): Any? {
@@ -470,13 +476,16 @@ object Formula {
         val name = inner.substringBeforeLast(',').trim()
         val quarterly = name.startsWith("quarterly(") && closing(name, 9) == name.lastIndex
         val line = CompanyLine.of(if (quarterly) name.substring(10, name.lastIndex).trim() else name)
+        // "change" alone is the day's change, so change(14) is refused as that.
+        if (function == LineFunction.CHANGE && ',' !in inner && inner.toIntOrNull() != null) return null
         if (line == null) {
             if (function == LineFunction.AVERAGE || function == LineFunction.AGO) {
                 return if (quarterly) QUARTERLY_NEEDS else null
             }
             Fact.of(name)?.let { return "only today's $name is known, so $word() has nothing to work on" }
-            return "$word() takes the name of a company figure, like $word(sales, 3)" +
-                if (function == LineFunction.GROWTH) "; for a price use ret(n)" else ""
+            val like = if (function == LineFunction.CHANGE) "$word(quarterly(fii), 4)" else "$word(sales, 3)"
+            return "$word() takes the name of a company figure, like $like" +
+                if (function == LineFunction.GROWTH || function == LineFunction.CHANGE) "; for a price use ret(n)" else ""
         }
         val step = if (quarterly) "quarters" else "years"
         val n = inner.substringAfterLast(',', "").trim().toIntOrNull()?.takeIf { it in 1..MAX_PERIOD }
@@ -496,6 +505,11 @@ object Formula {
                 val of = if (quarterly) "quarterly($word)" else word
                 val unit = if (line.unit == ScanUnit.PERCENT) "a percentage" else "a number of days"
                 "growth() is for amounts and $word is $unit; take the difference, like $of - ago($of, 1)"
+            }
+            function == LineFunction.CHANGE && line.unit != ScanUnit.PERCENT -> {
+                val of = if (quarterly) "quarterly($word)" else word
+                if (line.isAmount) "change() is a difference in points and $word is an amount; use growth($of, $n)"
+                else "change() is for percentages and $word is a number of days; take the difference, like $of - ago($of, $n)"
             }
             else -> "$word cannot be used that way"
         }
@@ -837,10 +851,12 @@ object Formula {
             Word("avg(x, n)", "Mean of n years; avg(roe, 3), 5 or 10 are the page's own", "avg(roce, 7) > 20"),
             Word("median(x, n)", "Middle of n years", "median(roce, 10) > 15"),
             Word("ago(x, n)", "The figure n years earlier", "debt < ago(debt, 3)"),
+            Word("change(x, n)", "Difference in points from n years earlier, for percentages", "change(roce, 3) > 5"),
         ),
         "By quarter" to listOf(
             Word("quarterly(x)", "The newest quarter; the functions above then count quarters", "growth(quarterly(sales), 4) > 15"),
             Word("quarterly(fii)", "Also promoter and dii: holding, %", "quarterly(fii) > ago(quarterly(fii), 1)"),
+            Word("change(quarterly(x), n)", "Difference in points from n quarters earlier; 4 is a year", "change(quarterly(promoter), 4) > 0"),
         ),
     )
 
@@ -861,5 +877,7 @@ object Formula {
         "Four up days" to "streak(close > ago(close, 1)) >= 4 and rsi(14) < 70",
         "Cheaper than its sector" to "pe < 0.8 * sectorpe and roe > 15 and fcf > 0",
         "Bollinger squeeze break" to "close crosses above bbupper(20) and volratio(20) > 1.5",
+        "Results within a week" to "resultsin <= 7",
+        "FII holding up in a year" to "change(quarterly(fii), 4) > 1",
     )
 }

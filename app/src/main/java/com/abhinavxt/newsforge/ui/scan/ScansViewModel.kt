@@ -56,6 +56,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flatMapLatest
@@ -327,6 +328,11 @@ class ScansViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ScansUiState())
 
     init {
+        // Days to and since results move at India's midnight, with nothing new arriving.
+        viewModelScope.launch {
+            ticks(CLOCK_TICK_MS, clock).map { java.time.Instant.ofEpochMilli(it).atZone(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE).toLocalDate() }
+                .distinctUntilChanged().drop(1).collect { pages.value++ }
+        }
         // Ask for history for names that have none yet, so a newly chosen index starts
         // filling in while the screen is open rather than only on the next sync.
         viewModelScope.launch {

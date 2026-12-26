@@ -108,7 +108,7 @@ data class ScanEdit(
 /** The reader's settings that decide whether a saved scan is heard of. [index] is the chosen one, if any; [wholeMarket] when every NSE stock is. */
 data class AlertUse(val morning: Boolean, val close: Boolean, val live: Boolean, val paper: Boolean, val alerts: Boolean, val index: String?, val wholeMarket: Boolean = false)
 
-const val NO_LIVE_ALERTS = "No alerts during the session: company and delivery figures do not change in the day."
+const val NO_LIVE_ALERTS = "No alerts during the session: company figures, delivery figures and results dates do not change in the day."
 
 /** When a saved scan is heard of, and for which stocks: said in the builder and on the Scans page. */
 fun scanAlertNote(rule: ScanRule, use: AlertUse, where: Boolean = true): String {

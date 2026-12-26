@@ -504,6 +504,9 @@ interface CalendarDao {
     @Query("SELECT * FROM calendar_event WHERE symbol = :symbol ORDER BY dateMillis")
     fun observeForSymbol(symbol: String): Flow<List<CalendarEventEntity>>
 
+    @Query("SELECT * FROM calendar_event WHERE type = 'RESULTS'")
+    fun observeResults(): Flow<List<CalendarEventEntity>>
+
     /**
      * Upsert rather than insert-ignore: an exchange revises a filing's wording in place,
      * and the row should follow. A *rescheduled* meeting is a different id, so it arrives
