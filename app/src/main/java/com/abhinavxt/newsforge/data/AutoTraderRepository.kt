@@ -12,7 +12,9 @@ import com.abhinavxt.newsforge.core.auto.LearnJob
 import com.abhinavxt.newsforge.core.auto.Learning
 import com.abhinavxt.newsforge.core.auto.Market
 import com.abhinavxt.newsforge.core.desk.DeskNotice
+import com.abhinavxt.newsforge.core.portfolio.PriceAction
 import com.abhinavxt.newsforge.core.quote.Candle
+import com.abhinavxt.newsforge.core.quote.CorporateActions
 import com.abhinavxt.newsforge.core.scan.ScanDigest
 import com.abhinavxt.newsforge.core.strategy.Strategy
 import com.abhinavxt.newsforge.core.strategy.WalkForward
@@ -365,61 +367,90 @@ class AutoTraderRepository(
             }
         }
 
-        // A bonus can look like a fall, or have moved the history already: ask NSE before a held stock's
-        // bars are read. Until it is settled they are withheld, and what the trades remember stands.
+        // A bonus can look like a fall, or have moved the history already. The market's list says whether
+        // there was one; NSE is asked only for its size, or when the list does not cover the days.
+        val listed = if (fetch) attempt { sources.priceEvents() } else null
+        fun events(symbol: String, from: Long, to: Long) = listed?.between(symbol, LocalDate.ofEpochDay(from), LocalDate.ofEpochDay(to))
         var factors = state.factors
         var traded = state.traded
         val withheld = HashMap<String, List<Candle>>()
+        val unexplained = HashMap<String, Pair<Long, Double>>()
+        var unsettled = false
+        var latest = due
         for (symbol in held) {
             val seen = state.closes[symbol] ?: continue
             val own = bars[symbol]?.takeIf { it.isNotEmpty() } ?: continue
             val last = seen.last().first
             val known = factors[symbol].orEmpty()
-            val doubt = AutoRun.doubt(own, seen, known.mapTo(HashSet()) { it.first })
-            if (doubt == null && AutoRun.restate(own, known, traded[symbol].orEmpty(), last).isNotEmpty()) continue
-            val word = if (mayAsk) settle(symbol, own, seen, known, traded[symbol].orEmpty(), due, moved = doubt == Long.MIN_VALUE) else null
-            if (word == null) {
-                // Before a fall in question the bars are as they were traded; otherwise none can be trusted.
-                val before = own.filter { doubt != null && ScanDigest.dayOf(it.openTimeMillis) < doubt }
-                withheld[symbol] = AutoRun.restate(before, known, traded[symbol].orEmpty(), last).ifEmpty { AutoRun.rememberedOnly(seen) }
-                continue
+            val closes = traded[symbol].orEmpty()
+            val explained = { from: Long, to: Long -> known.any { it.first == to } || events(symbol, from, to)?.isEmpty() == true }
+            // With a factor still to be worked through, restate judges the remembered close itself.
+            val moved = if (known.none { it.first > last }) AutoRun.moved(own, seen) else null
+            val event = events(symbol, last + 1, if (moved == null) due else due + AHEAD_DAYS)?.isNotEmpty() == true
+            val fall = AutoRun.fall(own, last, explained = explained)
+            val unread = AutoRun.restate(own, known, closes, last).isEmpty()
+            val inDoubt = unread || fall != null || (moved != null && (event || events(symbol, last + 1, due) == null))
+            val told = if (inDoubt && mayAsk) attempt { sources.shareFactors(symbol, LocalDate.ofEpochDay(last)) } else null
+            val word = told?.let { settle(symbol, it, own, seen, known, closes, due, moved = moved != null) }
+            if (word != null) {
+                bars = bars + (symbol to word.bars)
+                if (word.factors != known) {
+                    factors = factors + (symbol to word.factors)
+                    traded = traded + (symbol to word.traded)
+                    continue
+                }
+            } else if (inDoubt) {
+                unsettled = true
+                AutoRun.fall(AutoRun.restate(own, known, closes), last, AutoRun.WAIT_FALL, explained = explained)
+                    ?.takeIf { AutoRun.tradingDays(it, due).size < AutoRun.WAIT_SESSIONS }?.let { latest = minOf(latest, it - 1) }
+                // The engine reads a wide enough gap as a split by itself; anything smaller it would take for a fall.
+                val small = (moved != null && maxOf(moved, 1 / moved) < CorporateActions.MIN_GAP) ||
+                    AutoRun.fall(own, last, splits = false, explained = explained) != null
+                if (unread || (small && (told != null || event))) {
+                    // Before a fall in question the bars are as they were traded; otherwise none can be trusted.
+                    val before = own.filter { moved == null && fall != null && ScanDigest.dayOf(it.openTimeMillis) < fall }
+                    withheld[symbol] = AutoRun.restate(before, known, closes, last).ifEmpty { AutoRun.rememberedOnly(seen) }
+                    continue
+                }
             }
-            bars = bars + (symbol to word.bars)
-            if (word.factors != known) {
-                factors = factors + (symbol to word.factors)
-                traded = traded + (symbol to word.traded)
-            }
+            if (moved != null) AutoRun.remembered(own, seen)?.let { unexplained[symbol] = it }
         }
-        if (mayAsk && withheld.isNotEmpty() && lacking().isEmpty()) {
+        if (mayAsk && unsettled && lacking().isEmpty()) {
             val failures = (state.asked?.takeIf { it.day == due }?.failures ?: 0) + 1
             asked = asked.copy(failures = failures, nextAt = clock() + waitAfter(failures))
         }
-        val market = Market(bars.mapValues { (symbol, own) ->
-            withheld[symbol] ?: AutoRun.restate(own, factors[symbol].orEmpty(), traded[symbol].orEmpty())
-        })
-        val ready = AutoRun.readyThrough(market, state.symbols, held, state.lastSession, due, asked.symbols + withheld.keys, asked.unanswered + withheld.keys)
+        // A withheld stock has its bars, so the others do not wait for it as for a missing one.
+        val ready = minOf(latest, AutoRun.readyThrough(Market(bars), state.symbols, held, state.lastSession, due, asked.symbols, asked.unanswered))
+        // The trades are about to be restated: should the reason be told later, it must not count again.
+        if (ready > state.lastSession) unexplained.forEach { (symbol, close) -> traded = traded + (symbol to (traded[symbol].orEmpty() + (ready to close))) }
 
         val kept = state.copy(
             asked = asked.takeIf { it.symbols.isNotEmpty() || it.failures > 0 }, factors = factors, verified = verified, traded = traded,
         )
         // Nothing was asked, so nothing is given up on: the next step that may ask goes on from here.
-        if (!mayAsk && withheld.isNotEmpty()) return kept
-        return if (ready > state.lastSession) AutoTrader.catchUp(kept, market, ready) else kept
+        if (!mayAsk && unsettled) return kept.copy(traded = state.traded)
+        if (ready <= state.lastSession) return kept
+        val market = Market(
+            bars.mapValues { (symbol, own) -> withheld[symbol] ?: AutoRun.restate(own, factors[symbol].orEmpty(), traded[symbol].orEmpty()) },
+            withheld.keys,
+            listed?.all.orEmpty().filter { it.action != PriceAction.CONSOLIDATION }.groupBy({ it.symbol }, { it.exDate.toEpochDay() })
+                .mapValues { (symbol, dates) -> dates.filter { AutoRun.skewed(bars[symbol].orEmpty(), it, factors[symbol].orEmpty()) } },
+        )
+        return AutoTrader.catchUp(kept, market, ready)
     }
 
     /** A stock whose prices are explained: its bars as they now are, and every factor known of it. */
     private class Settled(val bars: List<Candle>, val factors: List<Pair<Long, Double>>, val traded: Map<Long, Pair<Long, Double>>)
 
     /**
-     * Asks NSE what happened to [symbol] since its last remembered session, and for its whole history when
+     * Reads what NSE [told] of [symbol] since its last remembered session, and asks for its whole history when
      * that is something new, so that all of it is on one scale. Null while that cannot be told.
      */
     private suspend fun settle(
-        symbol: String, bars: List<Candle>, seen: List<Pair<Long, Double>>, known: List<Pair<Long, Double>>,
+        symbol: String, told: List<Pair<LocalDate, Double>>, bars: List<Candle>, seen: List<Pair<Long, Double>>, known: List<Pair<Long, Double>>,
         traded: Map<Long, Pair<Long, Double>>, due: Long, moved: Boolean,
     ): Settled? {
         val last = seen.last().first
-        val told = attempt { sources.shareFactors(symbol, LocalDate.ofEpochDay(last)) } ?: return null
         val news = told.map { it.first.toEpochDay() to it.second }.filter { (at, _) -> at > last && known.none { it.first == at } }.sortedBy { it.first }
         val happened = news.filter { it.first <= due }
         // A broker adjusts its history on the morning of the day itself, before that session is finished.
@@ -434,10 +465,14 @@ class AutoTraderRepository(
         if (!reaches(got, eve.openTimeMillis)) return null
         val fresh = attempt { sources.bars(listOf(symbol)) }?.get(symbol).orEmpty()
             .filter { ScanDigest.dayOf(it.openTimeMillis) <= due }.sortedBy { it.openTimeMillis }
-        val close = known.firstNotNullOfOrNull { (at, _) -> traded[at]?.takeIf { at > last } } ?: AutoRun.remembered(fresh, seen) ?: return null
         val all = (known + new).sortedBy { it.first }
-        val closes = traded + new.associate { it.first to close }
-        if (AutoRun.restate(fresh, all, closes, last).isNotEmpty()) return Settled(fresh, all, closes)
+        val close = known.firstNotNullOfOrNull { (at, _) -> traded[at]?.takeIf { at > last } }
+        // The trades may have followed this very event before it was told of; the close from before that comes first.
+        val early = traded.filterKeys { at -> known.none { it.first == at } && pending - at in 1..2L * AHEAD_DAYS }.maxByOrNull { it.key }?.value
+        for (asTraded in if (close != null) listOf(close) else listOfNotNull(early, AutoRun.remembered(fresh, seen))) {
+            val closes = traded + new.associate { it.first to asTraded }
+            if (AutoRun.restate(fresh, all, closes, last).isNotEmpty()) return Settled(fresh, all, closes)
+        }
         return asItIs.takeIf { happened.isEmpty() }
     }
 

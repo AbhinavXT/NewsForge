@@ -207,7 +207,7 @@ object AutoTrader {
             if (was.pending && !t.pending) run.say("Bought ${t.quantity} ${t.symbol} at ${money(t.entry)}${mark(isTrial(t))}")
             if (was.open && !t.open) run.say(sold(t))
         }
-        for (t in run.trades.filter { it.open && !it.pending && market.bar(it.symbol, run.day) == null }) {
+        for (t in run.trades.filter { it.open && !it.pending && it.symbol !in market.withheld && market.bar(it.symbol, run.day) == null }) {
             val (seen, close) = run.state.closes[t.symbol]?.last() ?: continue
             if (market.sessionsSince(maxOf(seen, market.lastBarDay(t.symbol, run.day) ?: seen), run.day) < SUSPENDED_AFTER) continue
             val closed = t.copy(exit = PaperBook.slipped(close, buying = false), closedAtMillis = run.stamp, exitReason = "Stopped trading")
@@ -276,6 +276,10 @@ object AutoTrader {
                 .sortedWith(compareByDescending<String> { market.tradedValue(it, run.day) }.thenBy { it })
             for (symbol in turned) {
                 if (slots <= 0) return
+                if (market.skewed(symbol, run.day)) {
+                    run.say("Did not order $symbol: a bonus, split, rights issue or demerger in the past year still shows as a fall in its prices${mark(pick.trial)}")
+                    continue
+                }
                 val close = market.bar(symbol, run.day)?.close?.takeIf { it > 0 } ?: continue
                 val stop = close * (1 - STOP_PERCENT / 100)
                 val order = affordable(

@@ -9,7 +9,11 @@ import com.abhinavxt.newsforge.core.auto.LearnReport
 import com.abhinavxt.newsforge.core.auto.StockList
 import com.abhinavxt.newsforge.core.desk.DeskNotice
 import com.abhinavxt.newsforge.core.plan.PaperTrade
+import com.abhinavxt.newsforge.core.portfolio.Dividends
+import com.abhinavxt.newsforge.core.portfolio.PriceAction
+import com.abhinavxt.newsforge.core.portfolio.PriceEvent
 import com.abhinavxt.newsforge.core.quote.Candle
+import com.abhinavxt.newsforge.core.quote.CorporateActions
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.scan.ScanDigest
 import com.abhinavxt.newsforge.core.strategy.Strategy
@@ -31,6 +35,8 @@ import java.lang.management.MemoryType
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.random.Random
 
 class AutoTraderRepositoryTest {
@@ -118,6 +124,12 @@ class AutoTraderRepositoryTest {
             return days.associate { LocalDate.ofEpochDay(it) to 1000.0 }
         }
         override suspend fun shareFactors(symbol: String, from: LocalDate) = emptyList<Pair<LocalDate, Double>>()
+        /** The market's list of events; null when it is not known. */
+        var events: List<PriceEvent>? = null
+        override suspend fun priceEvents() = events?.let {
+            val today = LocalDate.ofEpochDay(AutoRun.lastFinished(now))
+            PriceEvents(today.minusYears(2), today, it)
+        }
         override suspend fun note(notices: List<DeskNotice>) {
             notices.forEach { notes.putIfAbsent(it.key, it) }
         }
@@ -443,16 +455,23 @@ class AutoTraderRepositoryTest {
 
     /**
      * S1 trades at 100 until [EX], then opens at 100 / [factor] moved by [move] per cent and stays there;
-     * one paper trade holds 100 of it. The other stocks are ordinary.
+     * one paper trade holds 100 of it. The other stocks are ordinary. The market's list shows the event,
+     * if there is one. A [second] factor, with no move, comes some sessions later.
      */
-    private inner class Event(val factor: Double, val move: Double, val stop: Double = 1.0) {
-        val base = Sources(4)
+    private inner class Event(val factor: Double, val move: Double, val stop: Double = 1.0, val second: Pair<Int, Double>? = null) {
+        val base = Sources(4).apply {
+            events = listOfNotNull(EX.takeIf { factor != 1.0 }, second?.let { EX + it.first })
+                .map { PriceEvent("S1", LocalDate.ofEpochDay(days[it]), PriceAction.BONUS) }
+        }
         val after = 100 / factor * (1 + move / 100)
         /** What S1's bars before the event are divided by, on the phone and in a full download. */
         var stored = 1.0
         var download: Double? = 1.0
+        /** As NSE's own history comes: as traded, but for the gaps wide enough to be seen. */
+        var measured = false
         /** What NSE says of S1; null when it is silent. */
-        var told: List<Pair<LocalDate, Double>>? = listOf(LocalDate.ofEpochDay(days[EX]) to factor)
+        var told: List<Pair<LocalDate, Double>>? =
+            listOf(LocalDate.ofEpochDay(days[EX]) to factor) + listOfNotNull(second?.let { LocalDate.ofEpochDay(days[EX + it.first]) to it.second })
         val askedFrom = ArrayList<Long>()
         var downloads = 0
         private val template = AutoState.decode(trading(base, EX - 2))!!
@@ -466,10 +485,10 @@ class AutoTraderRepositoryTest {
         val sources = object : AutoSources by base {
             override suspend fun bars(symbols: Collection<String>) = base.bars(symbols).mapValues { (symbol, bars) ->
                 if (symbol != "S1") bars else bars.map { c ->
-                    val before = ScanDigest.dayOf(c.openTimeMillis) < days[EX]
-                    val p = if (before) 100 / stored else after
+                    val day = ScanDigest.dayOf(c.openTimeMillis)
+                    val p = if (day < days[EX]) 100 / stored else after / (second?.takeIf { day >= days[EX + it.first] }?.second ?: 1.0)
                     c.copy(open = p, high = p * 1.001, low = p * 0.999, close = p)
-                }
+                }.let { if (measured) CorporateActions.adjust(it) else it }
             }
             override suspend fun topUp(symbol: String, full: Boolean): Long? {
                 if (symbol != "S1" || !full) return null
@@ -586,7 +605,7 @@ class AutoTraderRepositoryTest {
                 assertEquals(100, t.quantity)
                 assertEquals(100.0, s.closes.getValue("S1").last().second, 0.0)
             }
-            assertEquals("the others go on after two more sessions", days[EX], AutoState.decode(e.store.text)!!.lastSession)
+            assertEquals("the others go on after two more sessions", days[EX + 2], AutoState.decode(e.store.text)!!.lastSession)
             e.told = answer
             val s = e.evening(EX + 3)
             assertEquals("asked from the last session it remembers", days[EX - 1], e.askedFrom.last())
@@ -639,14 +658,164 @@ class AutoTraderRepositoryTest {
     }
 
     @Test
-    fun aStockNseNeverExplainsIsClosedOnlyAfterFortySessionsAtItsLastKnownPrice() {
+    fun aListedBonusNseNeverSizesIsNeitherSoldNorHoldsUpTheOthers() {
         val e = Event(1.25, 0.0, stop = 92.0)
+        val answer = e.told
         e.told = null
-        for (session in EX - 1..EX + 38) assertTrue("session $session", e.evening(session).trades.single().open)
-        val t = (EX + 39..EX + 42).map { e.evening(it) }.last().trades.single()
-        assertEquals("Stopped trading", t.exitReason)
-        assertEquals(100, t.quantity)
-        assertEquals(100.0, t.exit!!, 0.1)
+        for (session in EX - 1..EX + 42) {
+            val s = e.evening(session)
+            assertTrue("session $session", s.trades.single().open)
+            assertEquals(100, s.trades.single().quantity)
+            assertEquals(days[if (session in EX..EX + 1) EX - 1 else session], s.lastSession)
+        }
+        e.told = answer
+        assertEquals(125, e.evening(EX + 43).trades.single().quantity)
+    }
+
+    @Test
+    fun aSplitAndABonusOfOneSizeOnOneDayBothCount() {
+        for (move in listOf(-5.0, 3.0)) {
+            val e = Event(4.0, move)
+            e.told = List(2) { LocalDate.ofEpochDay(days[EX]) to 2.0 }
+            e.measured = true
+            assertTrue(e.shares(400).open)
+            assertEquals("moved $move", 1, e.downloads)
+        }
+    }
+
+    @Test
+    fun aFallTheListDoesNotExplainIsActedOnTheSameDayAskingNobody() {
+        val e = Event(1.0, -12.0, stop = 92.0).apply { told = null }
+        val t = e.shares(100)
+        assertEquals("Stop", t.exitReason)
+        assertEquals(87.96, t.exit!!, 0.01)
+        assertEquals(evening(days[EX]) / 86_400_000, t.closedAtMillis!! / 86_400_000)
+        assertTrue(e.askedFrom.isEmpty())
+    }
+
+    @Test
+    fun aFallNobodyExplainsWaitsTwoSessionsAndIsThenSoldAtItsOwnPrice() {
+        val e = Event(1.0, -12.0, stop = 92.0).apply { told = null; base.events = null }
+        for (session in EX - 1..EX + 1) {
+            val s = e.evening(session)
+            assertTrue(s.trades.single().open)
+            assertEquals(days[EX - 1], s.lastSession)
+        }
+        val s = e.evening(EX + 2)
+        assertEquals(days[EX + 2], s.lastSession)
+        assertEquals("Stop", s.trades.single().exitReason)
+        assertEquals(87.96, s.trades.single().exit!!, 0.01)
+    }
+
+    @Test
+    fun aPlainSplitIsWorkedThroughTheSameDayWithoutNse() {
+        for (known in listOf(true, false)) for (adjusted in listOf(false, true)) {
+            val e = Event(2.0, 0.0, stop = 92.0).apply { told = null; download = null }
+            if (!known) e.base.events = null
+            e.evening(EX - 1)
+            if (adjusted) e.stored = 2.0
+            assertTrue(e.shares(200).open)
+        }
+    }
+
+    @Test
+    fun aBonusOfPreferenceSharesGivesNoOrdinaryOnes() {
+        val rows = listOf(mapOf("symbol" to "S1", "subject" to "Bonus Ncrps 4:1", "exDate" to LocalDate.ofEpochDay(days[EX]).format(DateTimeFormatter.ofPattern("dd-MMM-yyyy", Locale.ENGLISH))))
+        val e = Event(1.0, -6.0)
+        e.told = Dividends.parse(rows).factors
+        e.base.events = Dividends.priceEvents(rows)
+        assertEquals(1, e.base.events!!.size)
+        assertTrue(e.shares(100).open)
+        assertTrue("NSE was asked", e.askedFrom.isNotEmpty())
+    }
+
+    @Test
+    fun twoBonusesMissedWhileOfflineBothCount() {
+        for (nse in listOf(false, true)) for (move in listOf(0.0, 3.0)) {
+            val e = Event(1.1, move, second = 2 to 2.0)
+            e.measured = nse
+            e.evening(EX - 1)
+            for (session in listOf(EX + 3, EX + 4)) {
+                val s = e.evening(session)
+                assertEquals(days[session], s.lastSession)
+                assertEquals("nse $nse, session $session", 220, s.trades.single().quantity)
+            }
+        }
+    }
+
+    @Test
+    fun aHistoryRestatedBeforeTheReasonWasToldIsNotRestatedAgain() {
+        val e = Event(1.25, -12.0)
+        val answer = e.told
+        val list = e.base.events
+        e.told = null
+        e.base.events = null
+        e.stored = 1.25
+        e.download = 1.25
+        assertEquals(125, e.evening(EX - 1).trades.single().quantity)
+        e.told = answer
+        e.base.events = list
+        for (session in EX..EX + 2) assertEquals(125, e.evening(session).trades.single().quantity)
+    }
+
+    /** Any event that opens 5% or more down, on any kind of history, however late NSE answers. */
+    @Test
+    fun randomEventsAreCountedOnceAndOnlyOnce() {
+        val r = Random(7)
+        repeat(300) { n ->
+            val factor = listOf(1.1, 1.2, 1.25, 4 / 3.0, 1.5, 2.0, 3.0, 5.0, 10.0).random(r)
+            // At least 5.5% down in all, and never beyond a day's 20% price band.
+            val most = minOf(18.0, (0.945 * factor - 1) * 100)
+            val e = Event(factor, -18 + r.nextDouble() * (most + 18))
+            val kind = r.nextInt(3)
+            val early = r.nextBoolean()
+            // A gap read as a split without NSE is only as exact as the gap, so silence is tried on the others.
+            val silent = if (100 / e.after < CorporateActions.MIN_GAP) r.nextInt(3) else 0
+            val answer = e.told
+            val case = "run $n: $factor moved ${e.move}, history $kind, early $early, silent $silent"
+            if (kind == 1) e.download = factor
+            if (kind == 1 && early) e.stored = factor
+            if (kind == 2) e.measured = true
+            if (silent == 0 && r.nextBoolean()) e.base.events = null
+            assertEquals(case, if (kind == 1 && early) (100 * factor + 1e-9).toInt() else 100, e.evening(EX - 1).trades.single().quantity)
+            if (kind == 1) e.stored = factor
+            e.told = answer.takeIf { silent == 0 }
+            val from = EX + r.nextInt(3)
+            for (session in from until from + silent) e.evening(session)
+            e.told = answer
+            for (session in from + silent..from + silent + 2) {
+                val s = e.evening(session)
+                assertEquals(case, days[session], s.lastSession)
+                assertEquals(case, (100 * factor + 1e-9).toInt(), s.trades.single().quantity)
+                assertEquals(case, 100 / factor, s.trades.single().entry, 1e-6)
+            }
+        }
+    }
+
+    @Test
+    fun aStockWhosePricesStillShowASmallBonusIsNotBought() {
+        fun bought(events: List<PriceEvent>?, factor: Double = 1.1): Boolean {
+            val base = Sources(8)
+            base.events = events
+            val sources = object : AutoSources by base {
+                override suspend fun bars(symbols: Collection<String>) = base.bars(symbols).mapValues { (_, bars) ->
+                    bars.map { c -> if (ScanDigest.dayOf(c.openTimeMillis) >= days[590]) c.copy(open = c.open / factor, high = c.high / factor, low = c.low / factor, close = c.close / factor) else c }
+                }
+            }
+            val store = Store(trading(base, 600))
+            for (i in 601..630) runBlocking {
+                base.now = evening(days[i])
+                AutoTraderRepository(store, sources, folder.root.resolve("buy"), clock = { base.now }).tick()
+            }
+            return AutoState.decode(store.text)!!.trades.isNotEmpty()
+        }
+        fun all(action: PriceAction, at: Int = 590) = (1..8).map { PriceEvent("S$it", LocalDate.ofEpochDay(days[at]), action) }
+        for (action in listOf(PriceAction.BONUS, PriceAction.SPLIT, PriceAction.RIGHTS, PriceAction.DEMERGER)) assertFalse("$action", bought(all(action)))
+        assertTrue("an unknown list blocks nothing", bought(null))
+        assertTrue("none listed", bought(emptyList()))
+        assertTrue("more than a year ago", bought(all(PriceAction.BONUS, at = 300)))
+        assertTrue("a history already adjusted", bought(all(PriceAction.BONUS), factor = 1.0))
+        assertTrue("one wide enough to be adjusted by itself", bought(all(PriceAction.BONUS), factor = 2.0))
     }
 
     @Test

@@ -19,6 +19,8 @@ object AutoRun {
     private const val GIVEN_UP_AFTER = 40
     /** The overnight fall in a held stock that may be a bonus, so NSE is asked first. */
     private const val ASK_FALL = 0.05
+    /** The fall for which every stock waits, up to [WAIT_SESSIONS], when nobody can say what it was. */
+    const val WAIT_FALL = 0.08
     /** A past close this far from the one remembered has been restated, as [AutoTrader.rescale] reads it. */
     private const val MOVED = 0.04
 
@@ -58,22 +60,33 @@ object AutoRun {
         return ready
     }
 
+    /** How many times over a held stock's history has been divided since its [seen] closes were read; null when it stands. */
+    fun moved(bars: List<Candle>, seen: List<Pair<Long, Double>>): Double? {
+        val (day, close) = remembered(bars, seen) ?: return null
+        val now = closeOn(bars, day)!!
+        return (close / now).takeIf { abs(now / close - 1) > MOVED }
+    }
+
     /**
-     * The first day of a held stock's [bars], oldest first, that must not be read before NSE has been
-     * asked about bonuses: it opened [ASK_FALL] or more down, and none is [known] of that day. When its
-     * [seen] close has itself moved, no day may be read, and the answer is [Long.MIN_VALUE].
+     * The first day after [after] on which [bars], oldest first, opened [by] or more down for a reason
+     * not yet known. [explained] is given the first day the reason can lie on, and the day itself.
+     * Without [splits], gaps that [CorporateActions] takes as a split by themselves are passed over.
      */
-    fun doubt(bars: List<Candle>, seen: List<Pair<Long, Double>>, known: Set<Long>): Long? {
-        val last = seen.last().first
-        // With a factor still to be worked through, [restate] judges the remembered close itself.
-        if (known.none { it > last }) {
-            val (day, close) = remembered(bars, seen) ?: return null
-            if (abs(closeOn(bars, day)!! / close - 1) > MOVED) return Long.MIN_VALUE
-        }
-        return bars.zipWithNext().firstOrNull { (before, bar) ->
+    fun fall(bars: List<Candle>, after: Long, by: Double = ASK_FALL, splits: Boolean = true, explained: (Long, Long) -> Boolean): Long? =
+        bars.zipWithNext().firstOrNull { (before, bar) ->
             val day = ScanDigest.dayOf(bar.openTimeMillis)
-            day > last && day !in known && bar.open <= before.close * (1 - ASK_FALL)
+            day > after && bar.open <= before.close * (1 - by) && (splits || before.close < bar.open * CorporateActions.MIN_GAP) &&
+                !explained(ScanDigest.dayOf(before.openTimeMillis) + 1, day)
         }?.let { ScanDigest.dayOf(it.second.openTimeMillis) }
+
+    /**
+     * Whether an ex-date, [day], still shows in [bars] as a fall: too narrow to be taken for a split, and
+     * not among the [known] factors that are applied.
+     */
+    fun skewed(bars: List<Candle>, day: Long, known: List<Pair<Long, Double>>): Boolean {
+        val at = bars.indexOfFirst { ScanDigest.dayOf(it.openTimeMillis) >= day }
+        return at > 0 && known.none { it.first == day } &&
+            fall(bars.subList(at - 1, at + 1), Long.MIN_VALUE, splits = false) { _, _ -> false } != null
     }
 
     /** The newest of the [seen] closes whose day the history still has. */
@@ -122,16 +135,26 @@ object AutoRun {
             val (day, close) = anchor
             val stored = (closeOn(out, day) ?: 0.0) * later
             val from = if (at > 0) out[at].openTimeMillis else Long.MAX_VALUE
+            fun timed(factors: List<Pair<Long, Double>>) =
+                factors.mapNotNull { (on, factor) -> out.firstOrNull { ScanDigest.dayOf(it.openTimeMillis) >= on }?.let { it.openTimeMillis to factor } }
+            // NSE's history is divided by the overnight gaps wide enough to be seen, and by no others.
+            val (taken, left) = group.partition { gapGone(out, it.first) }
             when {
                 near(stored, close, all) -> {
-                    val due = group.mapNotNull { (on, factor) -> out.firstOrNull { ScanDigest.dayOf(it.openTimeMillis) >= on }?.let { it.openTimeMillis to factor } }
+                    val due = timed(group)
                     if (due.isNotEmpty()) out = CorporateActions.scaled(out, due + (from to stored / close))
                     later *= due.fold(1.0) { product, (_, factor) -> product * factor }
                 }
-                near(stored, close / all, all) || (group.size == 1 && byOpen(out, at, close / stored)) -> {
-                    // Already adjusted, but by rounded prices or a measured gap: brought to the exact ratio.
+                near(stored, close / all, all) -> {
+                    // Already adjusted, but by rounded prices: brought to the exact ratio.
                     out = CorporateActions.scaled(out, listOf(from to stored * all / close))
                     later *= all
+                }
+                taken.isNotEmpty() && stored > 0 && close / stored >= CorporateActions.MIN_GAP -> {
+                    val exact = taken.fold(1.0) { product, (_, factor) -> product * factor }
+                    val due = timed(left)
+                    out = CorporateActions.scaled(out, due + timed(taken.takeLast(1)).map { (time, _) -> time to stored * exact / close })
+                    later *= due.fold(exact) { product, (_, factor) -> product * factor }
                 }
                 first > seen -> return emptyList()
                 else -> {
@@ -147,9 +170,11 @@ object AutoRun {
     private fun near(stored: Double, close: Double, factor: Double) =
         abs(stored / close - 1) <= minOf(abs(factor - 1) / 4, maxOf(0.01, 0.05 / close))
 
-    /** Whether the bars before [at] were divided by the overnight gap itself, as [CorporateActions.adjust] does, by [divisor] in all. */
-    private fun byOpen(bars: List<Candle>, at: Int, divisor: Double) =
-        at > 0 && bars[at].open > 0 && divisor.isFinite() && divisor >= CorporateActions.MIN_GAP && abs(bars[at - 1].close / bars[at].open - 1) < 1e-3
+    /** Whether the bars before [day] were divided by the overnight gap itself, as [CorporateActions.adjust] does. */
+    private fun gapGone(bars: List<Candle>, day: Long): Boolean {
+        val at = bars.indexOfFirst { ScanDigest.dayOf(it.openTimeMillis) >= day }
+        return at > 0 && bars[at].open > 0 && abs(bars[at - 1].close / bars[at].open - 1) < 1e-3
+    }
 
     private fun byGap(bars: List<Candle>, at: Int, factor: Double): List<Candle> {
         if (at <= 0 || bars[at].open <= 0) return bars
