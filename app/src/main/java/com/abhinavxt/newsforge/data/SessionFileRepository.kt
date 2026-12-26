@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.data
 
+import com.abhinavxt.newsforge.core.market.DeliveryHistory
 import com.abhinavxt.newsforge.core.market.SessionFile
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.rank.MarketClock
@@ -8,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -15,6 +17,7 @@ import java.io.File
 import java.io.IOException
 import java.time.Instant
 import java.time.LocalDate
+import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 
@@ -41,7 +44,13 @@ class SessionBars(
     }
 }
 
-/** NSE's daily price files, one trimmed gzip a session: the newest [KEEP] of them. */
+/** What asking for a day's file gave; [kept] when [session] is stored. */
+class AskedFile(val answer: DayFile, val session: SessionFile? = null, val kept: Boolean = false)
+
+/**
+ * NSE's daily price files, one trimmed gzip a session: the newest [KEEP] of them. Every request for
+ * one goes through [ask], so that no two readers ask for the same day.
+ */
 class SessionFileRepository(
     private val folder: File,
     /** Where delivery kept whole copies before this store. */
@@ -51,7 +60,53 @@ class SessionFileRepository(
     private val sleep: suspend (Long) -> Unit = { delay(it) },
 ) {
     private val loading = Mutex()
-    private var askedAt: Long? = null
+    private val asking = ConcurrentHashMap<LocalDate, Mutex>()
+    private val told = ConcurrentHashMap<LocalDate, Told>()
+    @Volatile private var askedAt: Long? = null
+
+    private class Told(val answer: DayFile, val at: Long, val byLoad: Boolean)
+
+    /** Goes up when a load has brought new sessions. */
+    val version = MutableStateFlow(0)
+
+    /** True for an hour after NSE turned a request away. */
+    fun paused(): Boolean = noted(PAUSE) - clock() in 1..HOUR_MS
+
+    private fun today() = Instant.ofEpochMilli(clock()).atZone(MarketClock.ZONE)
+
+    /**
+     * The one way a day's file is asked of NSE. What is stored, or what the other reader was told of the day
+     * within the hour, is given without a request. A usable file is stored. Null while [paused].
+     */
+    suspend fun ask(day: LocalDate, forLoad: Boolean = false): AskedFile? = asking.getOrPut(day) { Mutex() }.withLock {
+        withContext(Dispatchers.IO) {
+            read(day)?.let { return@withContext AskedFile(DayFile.Csv(""), it, kept = true) }
+            // The load also remembers its own for a while: its stages must not each ask for a file not out yet.
+            told[day]?.takeIf { clock() - it.at in 0 until if (it.byLoad != forLoad) HOUR_MS else if (forLoad) AGAIN_MS else 0L }
+                ?.let { return@withContext AskedFile(it.answer) }
+            // A day the load has proven closed; delivery's own marks it asks again by its own rules.
+            if (!forLoad && marked(day)?.endsWith(BY_LOAD) == true && clock() - noted("$day$NONE") in 0 until WEEK_MS) return@withContext AskedFile(DayFile.OtherDay)
+            if (paused()) return@withContext null
+            askedAt = clock()
+            var answer = try {
+                fetch(day)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                DayFile.Failed
+            }
+            val csv = (answer as? DayFile.Csv)?.text
+            if (csv != null && (DeliveryHistory.dateOf(csv) ?: day) != day) answer = DayFile.OtherDay
+            val session = csv?.let { SessionFile.parse(it, day) }
+            var latest = today().toLocalDate()
+            while (!MarketClock.isTradingDay(latest)) latest = latest.minusDays(1)
+            // Another day's file proves there was no session, except that the latest day's may just not be out.
+            if (answer == DayFile.OtherDay && day < latest) note("$day$NONE", clock(), if (forLoad) BY_LOAD else "")
+            if (answer == DayFile.Refused) note(PAUSE, clock() + HOUR_MS)
+            told[day] = Told(answer, clock(), forLoad)
+            AskedFile(answer, session, kept = session != null && write(session))
+        }
+    }
 
     /** The sessions held, oldest first. */
     fun days(): List<LocalDate> = folder.list().orEmpty().filter { it.endsWith(SUFFIX) }.mapNotNull(::dayOf).sorted()
@@ -124,70 +179,77 @@ class SessionFileRepository(
     /**
      * Asks for what is missing of the newest [count] sessions, newest first, one request a second at most.
      * A refusal, or [MAX_ABSENT] days running without a file, stops it for an hour, also across restarts.
+     * A day answered with another day's file was no session, however many there are in a row.
      * What has come stays, so the next call goes on from there. [progress] gets the sessions held and wanted.
      * @return the sessions held of those wanted.
      */
     suspend fun load(count: Int, progress: (Int, Int) -> Unit = { _, _ -> }): Int = loading.withLock {
         withContext(Dispatchers.IO) {
             adopt()
-            val wanted = minOf(count, KEEP)
-            val today = Instant.ofEpochMilli(clock()).atZone(MarketClock.ZONE).toLocalDate()
-            val first = today.minusDays(wanted * 2L + 30)
-            var day = today
-            var got = 0
-            var requests = wanted + 30
-            // Days without a file: not sessions only once an older one answers.
-            val absent = ArrayList<LocalDate>()
-            fun found() {
-                for (d in absent) note("$d$NONE", clock())
-                absent.clear()
-                progress(++got, wanted)
+            val held = days()
+            try {
+                fill(minOf(count, KEEP), progress)
+            } finally {
+                if (days() != held) version.value++
             }
-            while (got < wanted && day >= first) {
-                val d = day
-                day = d.minusDays(1)
-                if (!MarketClock.isTradingDay(d)) continue
-                if (has(d)) {
-                    found()
-                    continue
-                }
-                // Asked again after a week, in case NSE was wrong.
-                if (clock() - noted("$d$NONE") in 0 until WEEK_MS) continue
-                if (noted(PAUSE) - clock() in 1..HOUR_MS || requests-- <= 0) break
-                askedAt?.let { last -> (last + GAP_MS - clock()).takeIf { it > 0 }?.let { sleep(minOf(it, GAP_MS)) } }
-                askedAt = clock()
-                val answer = try {
-                    fetch(d)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    DayFile.Failed
-                }
-                // Today's file may just not be out yet.
-                if (answer == DayFile.Absent && d == today) continue
-                val session = (answer as? DayFile.Csv)?.let { SessionFile.parse(it.text, d) }
-                if (session != null) {
-                    // A full disk: nothing more would be kept either.
-                    if (!write(session)) break
-                    found()
-                    continue
-                }
-                if (answer == DayFile.Absent) absent += d
-                // shortcut: three unlisted holidays running would stop every load there; NSE has had two at most.
-                if (answer != DayFile.Absent || absent.size >= MAX_ABSENT) {
-                    note(PAUSE, clock() + HOUR_MS)
-                    break
-                }
-            }
-            got
         }
     }
 
-    private fun note(name: String, time: Long) {
-        runCatching { folder.mkdirs(); File(folder, name).writeText("$time") }
+    private suspend fun fill(wanted: Int, progress: (Int, Int) -> Unit): Int {
+        val today = today().toLocalDate()
+        val first = today.minusDays(wanted * 2L + 30)
+        var day = today
+        var got = 0
+        var requests = wanted + 30
+        // Days without a file: not sessions only once an older one answers.
+        val absent = ArrayList<LocalDate>()
+        fun found() {
+            for (d in absent) note("$d$NONE", clock(), BY_LOAD)
+            absent.clear()
+            progress(++got, wanted)
+        }
+        while (got < wanted && day >= first) {
+            val d = day
+            day = d.minusDays(1)
+            if (!MarketClock.isTradingDay(d)) continue
+            if (has(d)) {
+                found()
+                continue
+            }
+            // Asked again after a week, in case NSE was wrong.
+            if (clock() - noted("$d$NONE") in 0 until WEEK_MS) continue
+            // NSE has no file of a session still trading.
+            if (d == today && today().hour < FILE_HOUR) continue
+            if (paused() || requests <= 0) break
+            askedAt?.let { last -> (last + GAP_MS - clock()).takeIf { it > 0 }?.let { sleep(minOf(it, GAP_MS)) } }
+            val asked = ask(d, forLoad = true) ?: break
+            if (asked.answer != DayFile.OtherDay) requests--
+            if (asked.session != null) {
+                // A full disk: nothing more would be kept either.
+                if (!asked.kept) break
+                found()
+                continue
+            }
+            if (asked.answer == DayFile.OtherDay) continue
+            if (asked.answer == DayFile.Absent) {
+                // Today's file may just not be out yet.
+                if (d == today) continue
+                absent += d
+                if (absent.size < MAX_ABSENT) continue
+            }
+            note(PAUSE, clock() + HOUR_MS)
+            break
+        }
+        return got
     }
 
-    private fun noted(name: String): Long = runCatching { File(folder, name).readText().toLong() }.getOrDefault(0L)
+    private fun note(name: String, time: Long, by: String = "") {
+        runCatching { folder.mkdirs(); File(folder, name).writeText("$time$by") }
+    }
+
+    private fun marked(day: LocalDate): String? = runCatching { File(folder, "$day$NONE").readText() }.getOrNull()
+
+    private fun noted(name: String): Long = runCatching { File(folder, name).readText().substringBefore(' ').toLong() }.getOrDefault(0L)
 
     @Synchronized
     private fun prune() {
@@ -210,7 +272,10 @@ class SessionFileRepository(
         private const val PART = ".part"
         private const val NONE = ".none"
         private const val PAUSE = "pause"
+        private const val BY_LOAD = " load"
         private const val MAX_ABSENT = 3
+        private const val FILE_HOUR = 16
+        private const val AGAIN_MS = 10L * 60 * 1000
         private const val HOUR_MS = 60L * 60 * 1000
         private const val WEEK_MS = 7 * 24 * HOUR_MS
     }

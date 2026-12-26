@@ -3,9 +3,7 @@ package com.abhinavxt.newsforge.data
 import com.abhinavxt.newsforge.core.market.DeliveryDay
 import com.abhinavxt.newsforge.core.market.DeliveryHistory
 import com.abhinavxt.newsforge.core.market.DeliverySpike
-import com.abhinavxt.newsforge.core.market.SessionFile
 import com.abhinavxt.newsforge.core.rank.MarketClock
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -54,6 +52,8 @@ class DeliveryRepository(
     /** Days whose last answer was "no such file". */
     private val absent: MutableSet<LocalDate> = ConcurrentHashMap.newKeySet()
     private val waits = ConcurrentHashMap<LocalDate, Wait>()
+    /** Days answered with another day's file: proof of no session, however many there are. */
+    private val proven: MutableSet<LocalDate> = ConcurrentHashMap.newKeySet()
 
     /** After [times] such answers, the last asked for [at]. */
     private class Wait(val times: Int, val at: Long, val until: Long) {
@@ -138,14 +138,14 @@ class DeliveryRepository(
                     tried += d
                     take(d, left)
                     up = d in days
-                    if (up || d !in absent || tried.size > MAX_ABSENT) break
+                    if (up || d !in absent || (tried - proven).size > MAX_ABSENT) break
                 }
             }
             val rest = unheld - tried
             if (up) takeAll(rest) else { takeAll(rest.filter { it == today }); (rest - today).forEach(::hold) }
             // Today's file may just not be out yet.
             val missing = absent - today
-            if (missing.size > MAX_ABSENT) {
+            if ((missing - proven).size > MAX_ABSENT) {
                 // NSE is answering wrongly, so none of these answers says anything about its day.
                 synchronized(this) { closed = closed - missing }
                 for (d in missing) File(folder, "$d$NONE").delete()
@@ -187,25 +187,19 @@ class DeliveryRepository(
     private suspend fun take(d: LocalDate, left: AtomicInteger) {
         files.read(d)?.delivery()?.takeIf { it.isNotEmpty() }?.let { return keep(d, it) }
         if (left.getAndDecrement() <= 0) return
+        if (files.paused()) return
         // Noted before the request: one that is cut off has had its turn.
         hold(d)
-        val got = try {
-            fetch(d)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            DayFile.Failed
-        }
-        val csv = (got as? DayFile.Csv)?.text
-        val session = csv?.let { SessionFile.parse(it, d) }
-        val rows = session?.delivery().orEmpty()
-        if (csv == null || session == null || rows.isEmpty()) {
-            if (got == DayFile.Absent) absent += d else absent -= d
+        val got = files.ask(d) ?: return
+        val rows = got.session?.delivery().orEmpty()
+        if (rows.isEmpty()) {
+            if (got.answer == DayFile.OtherDay) proven += d
+            if (got.answer == DayFile.Absent || got.answer == DayFile.OtherDay) absent += d else absent -= d
             return
         }
-        files.write(session)
         // An old copy that could not be converted is replaced, and converted at the next load.
-        if (File(folder, "$d.csv").exists()) write("$d.csv", csv)
+        val csv = (got.answer as? DayFile.Csv)?.text.orEmpty()
+        if (csv.isNotEmpty() && File(folder, "$d.csv").exists()) write("$d.csv", csv)
         keep(d, rows)
     }
 
