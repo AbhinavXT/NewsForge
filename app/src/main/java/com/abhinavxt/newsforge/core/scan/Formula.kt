@@ -255,7 +255,7 @@ object Formula {
         }
         return ops.mapIndexed { i, op ->
             val (left, right) = sides[i] to sides[i + 1]
-            if (left is Operand.Const && right is Operand.Const) return "both sides are numbers"
+            if (left is Operand.Const && right is Operand.Const) return "one side needs a value such as price or rsi(14)"
             if ((op == Op.CROSS_ABOVE || op == Op.CROSS_BELOW) && left !is Operand.Of && right !is Operand.Of) return "only a price value can cross"
             Condition(left, op, right)
         }

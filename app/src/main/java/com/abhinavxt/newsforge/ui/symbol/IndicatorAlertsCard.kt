@@ -1,6 +1,7 @@
 package com.abhinavxt.newsforge.ui.symbol
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -8,11 +9,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -26,6 +30,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -233,77 +239,91 @@ private fun AddIndicatorAlertDialog(anchored: List<Pair<String, String>>, onDism
     val problem = (parsed as? Formula.Parsed.Ok)?.let { IndicatorAlerts.problem(it.query, frame) }
     // "20-day high" is a 20-bar high on hourly bars.
     fun named(name: String, on: Timeframe) = if (on == Timeframe.DAY) name.replace("-bar ", "-day ") else name.replace("-day ", "-bar ")
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("New indicator alert") },
-        text = {
-            Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (choice in IndicatorAlerts.FRAMES) {
-                        NfChip(if (choice == Timeframe.DAY) "Daily" else choice.label, selected = frame == choice, onClick = {
-                            frame = choice
-                            label = named(label, choice)
-                        })
-                    }
-                }
-                if (frame != Timeframe.DAY) {
-                    Text(
-                        "Checked when each ${frame.label} bar finishes. Without a Zerodha login, bars collect from today on, and volume, MFI and volume-average alerts cannot work." +
-                            if (frame == Timeframe.M1) " One-minute bars reach the phone a minute or two late." else "",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Chalk500,
-                    )
-                }
-                OutlinedTextField(
-                    value = formula,
-                    onValueChange = { formula = it.take(300) },
-                    label = { Text("Write a condition") },
-                    placeholder = { Text("rsi(14) < 30 and price < 699") },
-                    isError = parsed is Formula.Parsed.Error || problem != null,
-                    supportingText = {
-                        Text(
-                            when (parsed) {
-                                is Formula.Parsed.Error -> parsed.message
-                                is Formula.Parsed.Ok -> problem ?: "Rings when this turns true"
-                                null -> "Chain conditions with and, or, not. Same words as Scans: price, rsi, macd, sma, ema, volratio…"
+    val buttons: @Composable () -> Unit = {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = { onAdd(label, formula, repeat, frame) }, enabled = parsed is Formula.Parsed.Ok && problem == null) { Text("Add") }
+        }
+    }
+    // Not an AlertDialog: that stays under the keyboard, and its fixed title and buttons leave no room in landscape.
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(decorFitsSystemWindows = false)) {
+        BoxWithConstraints(Modifier.safeDrawingPadding().padding(vertical = 8.dp)) {
+            // Too short to pin the buttons: they scroll with the rest, right under the field's message.
+            val short = maxHeight < 360.dp
+            Surface(
+                modifier = Modifier.widthIn(max = 560.dp).heightIn(max = 640.dp),
+                shape = AlertDialogDefaults.shape,
+                color = AlertDialogDefaults.containerColor,
+            ) {
+                Column(Modifier.padding(horizontal = 24.dp, vertical = if (short) 8.dp else 16.dp)) {
+                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("New indicator alert", style = MaterialTheme.typography.headlineSmall)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            for (choice in IndicatorAlerts.FRAMES) {
+                                NfChip(if (choice == Timeframe.DAY) "Daily" else choice.label, selected = frame == choice, onClick = {
+                                    frame = choice
+                                    label = named(label, choice)
+                                })
+                            }
+                        }
+                        if (frame != Timeframe.DAY) {
+                            Text(
+                                "Checked when each ${frame.label} bar finishes. Without a Zerodha login, bars collect from today on, and volume, MFI and volume-average alerts cannot work." +
+                                    if (frame == Timeframe.M1) " One-minute bars reach the phone a minute or two late." else "",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Chalk500,
+                            )
+                        }
+                        OutlinedTextField(
+                            value = formula,
+                            onValueChange = { formula = it.take(300) },
+                            label = { Text("Write a condition") },
+                            placeholder = { Text("rsi(14) < 30 and price < 699") },
+                            isError = parsed is Formula.Parsed.Error || problem != null,
+                            supportingText = {
+                                Text(
+                                    when (parsed) {
+                                        is Formula.Parsed.Error -> parsed.message
+                                        is Formula.Parsed.Ok -> problem ?: "Rings when this turns true"
+                                        null -> "Chain conditions with and, or, not. Same words as Scans: price, rsi, macd, sma, ema, volratio…"
+                                    },
+                                )
                             },
+                            textStyle = NumStyle,
+                            modifier = Modifier.fillMaxWidth(),
                         )
-                    },
-                    textStyle = NumStyle,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Text("Or pick one", style = MaterialTheme.typography.labelMedium, color = Chalk500)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for ((name, text) in IndicatorAlerts.PRESETS + anchored) {
-                        NfChip(named(name, frame), selected = formula == text, onClick = {
-                            formula = text
-                            label = named(name, frame)
-                        })
-                    }
-                }
-                OutlinedTextField(
-                    value = label,
-                    onValueChange = { label = it.take(60) },
-                    label = { Text("Name (optional)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Repeat", style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            if (repeat) "Rings each time it turns true again" else "Rings once, then waits to be re-armed",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Chalk500,
+                        if (short) buttons()
+                        Text("Or pick one", style = MaterialTheme.typography.labelMedium, color = Chalk500)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            for ((name, text) in IndicatorAlerts.PRESETS + anchored) {
+                                NfChip(named(name, frame), selected = formula == text, onClick = {
+                                    formula = text
+                                    label = named(name, frame)
+                                })
+                            }
+                        }
+                        OutlinedTextField(
+                            value = label,
+                            onValueChange = { label = it.take(60) },
+                            label = { Text("Name (optional)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
                         )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Repeat", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    if (repeat) "Rings each time it turns true again" else "Rings once, then waits to be re-armed",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Chalk500,
+                                )
+                            }
+                            Switch(checked = repeat, onCheckedChange = { repeat = it })
+                        }
                     }
-                    Switch(checked = repeat, onCheckedChange = { repeat = it })
+                    if (!short) buttons()
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = { onAdd(label, formula, repeat, frame) }, enabled = parsed is Formula.Parsed.Ok && problem == null) { Text("Add") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
+        }
+    }
 }

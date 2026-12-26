@@ -86,7 +86,7 @@ class FormulaTest {
         assertTrue(unknown.message.contains("foo"))
         assertTrue(Formula.parse("") is Formula.Parsed.Error)
         assertTrue(Formula.parse("close") is Formula.Parsed.Error)
-        assertTrue(Formula.parse("3 > 2") is Formula.Parsed.Error)
+        assertEquals("Condition 1: one side needs a value such as price or rsi(14)", (Formula.parse("3 > 2") as Formula.Parsed.Error).message)
         assertTrue((Formula.parse("macd(3) > 0") as Formula.Parsed.Error).message.contains("no period"))
         assertTrue(Formula.parse("sma(0) > 1") is Formula.Parsed.Error)
         assertTrue(Formula.parse("sma(99999999999) > 1") is Formula.Parsed.Error)
