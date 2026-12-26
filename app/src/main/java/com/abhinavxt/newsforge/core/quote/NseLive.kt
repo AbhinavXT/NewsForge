@@ -86,7 +86,8 @@ object NseSymbolQuotes {
             yearLow = num(fields["yearLow"])?.takeIf { it > 0 },
             totalBuyQuantity = num(fields["totalBuyQuantity"])?.toLong(),
             totalSellQuantity = num(fields["totalSellQuantity"])?.toLong(),
-            deliveryPercent = num(fields["deliveryToTradedQuantity"] ?: fields["deliveryTotradedQuantity"]),
+            // In BE every share is delivered, and NSE gives 0.
+            deliveryPercent = num(fields["deliveryToTradedQuantity"] ?: fields["deliveryTotradedQuantity"]).takeUnless { fields["series"]?.trim() == NseSeries.BE },
             bandLow = band?.takeIf { it.size == 2 }?.get(0),
             bandHigh = band?.takeIf { it.size == 2 }?.get(1),
             dailyVolatility = num(fields["cmDailyVolatility"]),

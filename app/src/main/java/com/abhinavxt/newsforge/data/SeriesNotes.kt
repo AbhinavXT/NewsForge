@@ -26,7 +26,7 @@ internal class SeriesNotes(private val file: File?, private val today: () -> Loc
 
     /**
      * Whether to look in the other series for sessions missing before [before], or up to now for null.
-     * Not where it lately had none, nor, for a [topUp], where what it had has already been given to one.
+     * Not where it lately had none, nor, for a [topUp], where what it had is [stored].
      */
     fun mayAsk(symbol: String, before: LocalDate?, topUp: Boolean, fromBe: Boolean): Boolean {
         val key = key(symbol, before)
@@ -36,10 +36,18 @@ internal class SeriesNotes(private val file: File?, private val today: () -> Loc
         return age(key) !in 0 until if (before != null) KEEP_DAYS else if (fromBe) 1 else NOW_DAYS
     }
 
-    /** What a full read found is not noted, since a top-up stores its own. */
-    fun asked(symbol: String, before: LocalDate?, found: Boolean, topUp: Boolean) {
-        if (!found || topUp) notes[key(symbol, before)] = Note(today(), found) else notes.remove(key(symbol, before))
+    /** An answer; what was found counts only once it is [stored]. */
+    fun asked(symbol: String, before: LocalDate?, found: Boolean) {
+        if (!found) notes[key(symbol, before)] = Note(today(), false)
+        else notes.computeIfPresent(key(symbol, before)) { _, note -> note.takeIf { it.found } }
     }
+
+    /** The sessions found missing before [before], and all else that came with them, are written down. */
+    fun stored(symbol: String, before: LocalDate) {
+        notes[key(symbol, before)] = Note(today(), true)
+    }
+
+    fun isStored(symbol: String, before: LocalDate): Boolean = notes[key(symbol, before)]?.found == true
 
     private fun key(symbol: String, before: LocalDate?) = "$symbol ${before ?: NOW}"
 

@@ -62,9 +62,9 @@ class WarmQueueTest {
         val asked = ArrayList<Pair<String, Int>>()
         restarted(dao, asked).keep("OLD", listOf(bar))
         val names = (1..4).map { "SILENT$it" } + "OLD"
-        restarted(dao, asked).warm(names, max = 4)
+        restarted(dao, asked).warm(names, max = 4, mend = false)
         now += 15 * 60 * 1000
-        restarted(dao, asked).warm(names, max = 4)
+        restarted(dao, asked).warm(names, max = 4, mend = false)
         assertEquals("OLD", asked[4].first)
     }
 

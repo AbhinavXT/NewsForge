@@ -101,7 +101,7 @@ class FinalBarsTest {
         fun repository(complete: Boolean, asked: MutableList<String>) = CandleRepository(
             Dao(), clock = { now },
             fallback = { _, _ -> null },
-            whole = { s, _ -> asked += s; FetchedHistory(listOf(bar(monday, 182.0)), complete) },
+            whole = { s, bars -> if (bars < CandleRepository.DEEP_BARS) FetchedHistory(emptyList(), true) else FetchedHistory(listOf(bar(monday, 182.0)), complete).also { asked += s } },
         )
         for ((complete, again) in listOf(false to 2, true to 1)) {
             now = at(tuesday, 9, 0)

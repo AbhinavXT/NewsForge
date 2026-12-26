@@ -102,18 +102,27 @@ class MarketDataRepository(
      * @param bars how many the caller wants. A top-up of a few sessions is one window; a
      *   backfill is a year, four windows.
      */
-    suspend fun history(symbol: String, bars: Int = 300, cut: () -> Unit = {}): List<Candle>? =
-        rawHistory(symbol, bars, cut)?.let { com.abhinavxt.newsforge.core.quote.CorporateActions.adjust(it) }?.takeIf { it.isNotEmpty() }
+    suspend fun history(symbol: String, bars: Int = 300): List<Candle>? = fetched(symbol, bars).bars.takeIf { it.isNotEmpty() }
+
+    /** [history] for a store, which says when it has written it down. */
+    suspend fun fetched(symbol: String, bars: Int): FetchedHistory {
+        val key = symbol.trim().uppercase()
+        val read = read(key, bars)
+        return FetchedHistory(com.abhinavxt.newsforge.core.quote.CorporateActions.adjustDays(read.days), read.complete) {
+            read.found.forEach { seriesNotes.stored(key, it) }
+            if (read.found.isNotEmpty()) seriesNotes.save()
+        }
+    }
 
     /** NSE's daily bars as traded, before splits and bonuses are adjusted out. */
-    suspend fun rawHistory(
-        symbol: String,
-        bars: Int = 300,
-        /** Called when part of what was asked for did not answer, so that what returns is short of it. */
-        cut: () -> Unit = {},
-    ): List<Candle>? = withContext(Dispatchers.IO) {
+    suspend fun rawHistory(symbol: String, bars: Int = 300): List<Candle>? =
+        read(symbol.trim().uppercase(), bars).days.map { it.bar }.takeIf { it.isNotEmpty() }
+
+    /** [found] are the days before which the other series had the missing sessions. */
+    private class Read(val days: List<NseHistory.Day>, val complete: Boolean, val found: List<java.time.LocalDate>)
+
+    private suspend fun read(key: String, bars: Int): Read = withContext(Dispatchers.IO) {
         val today = today()
-        val key = symbol.trim().uppercase()
         // Past a year (the backtest asks for two), one more ~62-session window per step.
         val windows = when {
             bars <= TOP_UP_LIMIT -> 1
@@ -122,24 +131,31 @@ class MarketDataRepository(
         }
         val topUp = windows == 1
         val start = seriesNow(key)
+        val found = ArrayList<java.time.LocalDate>()
+        var complete = true
         // Windows on the current route, newest first; one that fails ends the walk, since
         // the next one back would fail the same way. The old route is the last resort.
-        val days = try {
+        var days = try {
             NseSeries.walk(
                 today, windows, start,
                 mayAsk = { before -> seriesNotes.mayAsk(key, before, topUp, fromBe = start == NseSeries.BE) },
-                asked = { before, found -> seriesNotes.asked(key, before, found, topUp) },
-                cut = cut,
+                asked = { before, any ->
+                    seriesNotes.asked(key, before, any)
+                    if (any && before != null) found += before
+                },
+                cut = { complete = false },
             ) { series, to, back ->
-                get(NseHistory.nextApiUrlFor(symbol, to, back, series))?.let { runCatching { NseHistory.days(NseJson.rows(it)) }.getOrNull() }
-            }.also { days -> days.lastOrNull()?.let { seriesNotes.newest(key, it.series) } }
+                get(NseHistory.nextApiUrlFor(key, to, back, series))?.let { runCatching { NseHistory.days(NseJson.rows(it)) }.getOrNull() }
+            }.also { got -> got.lastOrNull()?.let { seriesNotes.newest(key, it.series) } }
         } finally {
             seriesNotes.save()
         }
-        if (days.isNotEmpty()) return@withContext days.map { it.bar }
-        get(NseHistory.urlFor(symbol, today))?.let { bytes ->
-            runCatching { NseHistory.parse(NseJson.rows(bytes)) }.getOrNull()
-        }?.takeIf { it.isNotEmpty() }
+        // Sessions not asked for again leave a gap here. What lies before it is stored, perhaps restated for a split inside it.
+        if (topUp) days.indexOfLast { seriesNotes.isStored(key, it.day) }.let { if (it > 0) days = days.drop(it) }
+        if (days.isEmpty()) {
+            days = get(NseHistory.urlFor(key, today))?.let { runCatching { NseHistory.days(NseJson.rows(it)) }.getOrNull() }.orEmpty()
+        }
+        Read(days, complete, found)
     }
 
     /**
@@ -242,25 +258,27 @@ class MarketDataRepository(
 
     private val seriesNotes = SeriesNotes(seriesFile, ::today)
 
-    /** The day a stock was last asked a quote of, and the series that had one; null when neither had. */
-    private val quotedSeries = java.util.concurrent.ConcurrentHashMap<String, Pair<java.time.LocalDate, String?>>()
+    /** The day and series of a stock's last quote. */
+    private val quotedSeries = java.util.concurrent.ConcurrentHashMap<String, Pair<java.time.LocalDate, String>>()
+
+    /** When neither series had a quote, which can pass in a moment and says nothing of the series. */
+    private val noneAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     /**
      * One stock's live quote from NSE's quote page, kept in [snapshots]. NSE answers EQ for a stock in BE with
-     * everything empty; BE is then asked, once a day, and goes first for the rest of the day when it has the quote.
+     * everything empty; BE is then asked, and goes first for the rest of the day when it has the quote.
      */
     suspend fun symbolQuote(symbol: String): com.abhinavxt.newsforge.core.quote.SymbolSnapshot? = withContext(Dispatchers.IO) {
         val key = symbol.trim().uppercase()
-        val known = quotedSeries[key]?.takeIf { it.first == today() }
-        val first = known?.second ?: NseSeries.EQ
-        var fields = quoteFields(key, first) ?: return@withContext null
-        if (fields.isNotEmpty() && fields["symbol"] == null && (known == null || known.second != null)) {
-            val second = NseSeries.other(first)
-            fields = quoteFields(key, second) ?: return@withContext null
-            if (fields.isNotEmpty()) quotedSeries[key] = today() to second.takeIf { fields["symbol"] != null }
-        } else if (fields["symbol"] != null) {
-            quotedSeries[key] = today() to first
+        var series = quotedSeries[key]?.takeIf { it.first == today() }?.second ?: NseSeries.EQ
+        var fields = quoteFields(key, series) ?: return@withContext null
+        if (fields.isNotEmpty() && fields["symbol"] == null) {
+            if (noneAt[key]?.let { clock() - it in 0 until NONE_GAP_MS } == true) return@withContext null
+            series = NseSeries.other(series)
+            fields = quoteFields(key, series) ?: return@withContext null
+            if (fields.isNotEmpty() && fields["symbol"] == null) noneAt[key] = clock()
         }
+        if (fields["symbol"] != null) quotedSeries[key] = today() to series
         val snapshot = com.abhinavxt.newsforge.core.quote.NseSymbolQuotes.parse(fields)
             ?.copy(fetchedAtMillis = clock()) ?: return@withContext null
         noQuote.remove(key)
@@ -579,6 +597,8 @@ class MarketDataRepository(
         const val FLAGS_RETRY_MS = 10L * 60 * 1000
         /** Up to this many bars fit in one ninety-day window. */
         const val TOP_UP_LIMIT = 50
+        /** Before both series are asked again for a stock that had a quote in neither. */
+        const val NONE_GAP_MS = 10L * 60 * 1000
         const val MEMBERS_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
     }
 }

@@ -470,6 +470,8 @@ object BuyStrengthScorer {
             }
         },
         rule("Delivery", 1.5) {
+            // In BE all is delivered by rule, which says nothing of the buyers.
+            if (i.snapshot?.series == com.abhinavxt.newsforge.core.quote.NseSeries.BE) return@rule null
             val d = i.snapshot?.deliveryPercent ?: i.deliveryPercent ?: return@rule null
             val up = (dayChange(i) ?: i.technicals?.returns?.get("1W") ?: 0.0) >= 0
             when {

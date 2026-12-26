@@ -32,7 +32,8 @@ class TradeToTradeTest {
     private val friday = LocalDate.of(2026, 9, 25)
     private var today = friday
     private var hour = 20
-    private val now = { today.atTime(hour, 0).atZone(MarketClock.ZONE).toInstant().toEpochMilli() }
+    private var minutes = 0L
+    private val now = { today.atTime(hour, 0).plusMinutes(minutes).atZone(MarketClock.ZONE).toInstant().toEpochMilli() }
 
     /** One session as NSE has it. */
     private data class Row(val day: LocalDate, val series: String, val open: Double, val close: Double, val previous: Double)
@@ -106,9 +107,12 @@ class TradeToTradeTest {
         rows = trading(longAgo, inBe(friday.minusDays(60), friday.minusDays(30)))
         assertEquals(sessions(friday.minusDays(363)), days(market().rawHistory("ABC")))
         assertEquals(mapOf("EQ" to 4, "BE" to 1), requests())
-        assertEquals(sessions(friday.minusDays(90)), days(market().rawHistory("ABC", 10)))
-        assertEquals(mapOf("EQ" to 1, "BE" to 1), requests())
-        market().rawHistory("ABC", 10)
+        repeat(2) { assertEquals(sessions(friday.minusDays(90)), days(market().fetched("ABC", 10).bars)) }
+        assertEquals(mapOf("EQ" to 2, "BE" to 2), requests())
+        // Once written down it is not asked for again, nor is what lies before it given without it.
+        market().fetched("ABC", 10).stored()
+        requests()
+        assertEquals(sessions(friday.minusDays(29)), days(market().fetched("ABC", 10).bars))
         assertEquals(mapOf("EQ" to 1), requests())
         // A full read, which may not be stored, still gets all of it.
         assertEquals(sessions(friday.minusDays(363)), days(market().rawHistory("ABC")))
@@ -143,7 +147,7 @@ class TradeToTradeTest {
         assertEquals(sessions(friday.minusDays(363)), days(market().rawHistory("ABC")))
         assertEquals(mapOf("EQ" to 4, "BE" to 1), requests())
         // The first top-up looks once at what came before BE.
-        assertEquals(sessions(friday.minusDays(90)), days(market().rawHistory("ABC", 10)))
+        market().fetched("ABC", 10).also { assertEquals(sessions(friday.minusDays(90)), days(it.bars)) }.stored()
         assertEquals(mapOf("BE" to 1, "EQ" to 1), requests())
         today = friday.plusDays(3)
         rows = trading(longAgo, inBe(friday.minusDays(25), LocalDate.MAX))
@@ -221,9 +225,9 @@ class TradeToTradeTest {
         }
         assertEquals("EQ", both.single().series)
         failing = { it == "BE" }
-        var cut = 0
-        assertTrue(market().rawHistory("ABC") { cut++ }!!.isNotEmpty())
-        assertEquals(1, cut)
+        val part = market().fetched("ABC", 300)
+        assertTrue(part.bars.isNotEmpty())
+        assertTrue(!part.complete)
     }
 
     @Test
@@ -241,7 +245,7 @@ class TradeToTradeTest {
     private fun candles(market: MarketDataRepository = market()) = CandleRepository(
         dao, clock = { now() },
         fallback = { s, bars -> market.history(s, bars) },
-        whole = { s, bars -> var complete = true; FetchedHistory(market.history(s, bars) { complete = false }.orEmpty(), complete) },
+        whole = market::fetched,
         log = {}, warmFile = folder.root.resolve("warm"),
     )
 
@@ -317,6 +321,169 @@ class TradeToTradeTest {
         assertEquals(once, asked.size)
     }
 
+    // One scale
+
+    private fun closes(symbol: String) = dao.rows.value.values.filter { it.symbol == symbol }.sortedBy { it.openTimeMillis }.map { it.close }
+
+    /** At 100, falling to 60 while in BE from [from] to [to] days ago, and then at 60. */
+    private fun fallen(from: Long, to: Long): List<Row> {
+        var previous = 100.0
+        val stay = sessions(friday.minusDays(from), friday.minusDays(to))
+        return sessions(longAgo).map { day ->
+            val at = stay.indexOf(day)
+            val close = if (at >= 0) 100.0 - 40.0 * (at + 1) / stay.size else if (day < stay.first()) 100.0 else 60.0
+            Row(day, if (at >= 0) "BE" else "EQ", previous, close, previous).also { previous = close }
+        }
+    }
+
+    private fun wholeYears() = rows.filter { it.day >= friday.minusDays(729) }.map { it.close }
+
+    @Test
+    fun `a fall in BE is not read as a split by later top-ups`() = runBlocking {
+        rows = fallen(60, 30)
+        candles().topUp("ABC")
+        val first = closes("ABC")
+        assertEquals(100.0, first.first(), 0.0)
+        repeat(3) {
+            assertEquals(friday, java.time.Instant.ofEpochMilli(candles().topUp("ABC")!!).atZone(MarketClock.ZONE).toLocalDate())
+            assertEquals(first, closes("ABC"))
+        }
+    }
+
+    @Test
+    fun `a fall across sessions neither series has is not a split, one between neighbours is`() = runBlocking {
+        rows = fallen(60, 30).filter { it.series == "EQ" }
+        assertEquals(rows.filter { it.day >= friday.minusDays(363) }.map { it.close }, market().history("ABC")!!.map { it.close })
+        // As it is between days without trades, each row carrying the last close over.
+        rows = trading(longAgo) { "EQ" }.map { if (it.day < friday.minusDays(20)) it.copy(open = 200.0, close = 200.0, previous = 200.0) else it.copy(open = 100.0, close = 100.0, previous = 100.0) }
+            .filter { it.day !in friday.minusDays(35)..friday.minusDays(20) }
+        val at = rows.indexOfFirst { it.close == 100.0 }
+        rows = rows.toMutableList().also { it[at] = it[at].copy(previous = 200.0) }
+        assertEquals(listOf(100.0), market().history("ABC")!!.map { it.close }.distinct())
+    }
+
+    /** What the old version kept: the fall across the hole read as a split by each load of [reach] days. */
+    private suspend fun misread(symbol: String, held: Long, reach: Long) {
+        val hole = rows.first { it.series == "BE" }.day
+        old(symbol) { it >= friday.minusDays(held) }
+        dao.upsertAll(dao.rows.value.values.filter { it.symbol == symbol && it.openTimeMillis < hole.atStartOfDay(MarketClock.ZONE).toInstant().toEpochMilli() && it.openTimeMillis >= friday.minusDays(reach).atStartOfDay(MarketClock.ZONE).toInstant().toEpochMilli() }
+            .map { it.copy(open = it.open * .6, high = it.high * .6, low = it.low * .6, close = it.close * .6) })
+    }
+
+    @Test
+    fun `after a repair all that is stored is on one scale`() = runBlocking {
+        for ((held, reach) in listOf(363L to 90L, 729L to 90L, 729L to 363L)) for (how in 0..2) {
+            rows = fallen(60, 30)
+            dao.rows.value = emptyMap()
+            folder.root.listFiles()!!.forEach { it.delete() }
+            misread("ABC", held, reach)
+            asked.clear()
+            when (how) {
+                0 -> candles().warm(listOf("ABC"))
+                1 -> candles().topUp("ABC")
+                else -> { hour = 20; candles().warm(listOf("ABC"), mend = false) }
+            }
+            val want = rows.filter { it.day >= friday.minusDays(held) }.map { it.close }
+            assertEquals("$held $reach $how", want, closes("ABC").takeLast(want.size))
+            val once = asked.size
+            assertTrue("$once", once <= 14)
+            candles().topUp("ABC")
+            assertTrue("${asked.drop(once)}", asked.size - once <= 2)
+        }
+    }
+
+    @Test
+    fun `a real split inside a stay in BE is on one scale, and stays so`() = runBlocking {
+        val split = friday.minusDays(45)
+        rows = trading(longAgo, inBe(friday.minusDays(60), friday.minusDays(30))).map { it.copy(open = 100.0, close = 100.0, previous = 100.0) }.map {
+            if (it.day < split) it.copy(open = 200.0, close = 200.0, previous = 200.0) else it
+        }.let { all -> val at = all.indexOfFirst { it.close == 100.0 }; all.toMutableList().also { it[at] = it[at].copy(previous = 200.0) } }
+        old("ABC") { it >= friday.minusDays(729) }
+        candles().warm(listOf("ABC"))
+        assertEquals(listOf(100.0), closes("ABC").distinct())
+        asked.clear()
+        repeat(3) { candles().topUp("ABC") }
+        assertEquals(listOf(100.0), closes("ABC").distinct())
+        assertEquals(mapOf("EQ" to 3), requests())
+    }
+
+    @Test
+    fun `a renamed stock keeps what NSE has no more, on the scale of the rest`() = runBlocking {
+        rows = trading(longAgo) { "EQ" }.map { it.copy(open = 200.0, close = 200.0, previous = 200.0) }
+        old("NEWNAME") { it >= friday.minusDays(729) }
+        val held = closes("NEWNAME").size
+        // Under the new name since 100 days, and split 10 days ago.
+        rows = rows.filter { it.day >= friday.minusDays(100) }.map { if (it.day >= friday.minusDays(10)) it.copy(open = 100.0, close = 100.0, previous = 100.0) else it }
+            .toMutableList().also { all -> val at = all.indexOfFirst { it.close == 100.0 }; all[at] = all[at].copy(previous = 200.0) }
+        hour = 20
+        candles().topUp("NEWNAME")
+        assertEquals(List(held) { 100.0 }, closes("NEWNAME"))
+        requests()
+        candles().topUp("NEWNAME")
+        assertEquals(1, requests()["EQ"])
+    }
+
+    @Test
+    fun `Kite's bars are not written over by NSE's`() = runBlocking {
+        rows = trading(longAgo) { "EQ" }.map { it.copy(open = 125.0, close = 125.0, previous = 125.0) }
+            .filter { it.day >= friday.minusDays(100) }
+        // A 1:4 bonus 20 days ago: Kite has restated what came before, which NSE's rows and gaps under 1.45 do not.
+        val ex = friday.minusDays(20)
+        rows = rows.map { if (it.day >= ex) it.copy(open = 100.0, close = 100.0, previous = 100.0) else it }
+            .let { all -> val at = all.indexOfFirst { it.close == 100.0 }; all.toMutableList().also { it[at] = it[at].copy(previous = 125.0) } }
+        fun kite(day: LocalDate) = Candle(day.atStartOfDay(MarketClock.ZONE).toInstant().toEpochMilli(), 100.0, 101.0, 99.0, 100.0, 777.0)
+        val all = rows.map { kite(it.day) }
+        candles().keep("ABC", all.dropLast(3))
+        // Logged out: only the sessions Kite did not give are taken.
+        candles().topUp("ABC")
+        val stored = dao.rows.value.values.filter { it.symbol == "ABC" }.sortedBy { it.openTimeMillis }
+        assertEquals(all.size, stored.size)
+        assertEquals(listOf(100.0), stored.map { it.close }.distinct())
+        assertTrue(stored.filter { it.openTimeMillis < kite(ex).openTimeMillis }.all { it.volume == 777.0 })
+        // Logged in: a hole is filled by Kite, and NSE is not asked.
+        asked.clear()
+        dao.rows.value = emptyMap()
+        val years = sessions(friday.minusDays(729)).map(::kite)
+        candles().keep("XYZ", years.filter { it.openTimeMillis !in kite(friday.minusDays(90)).openTimeMillis..kite(friday.minusDays(40)).openTimeMillis })
+        hour = 10
+        CandleRepository(dao, clock = { now() }, whole = market()::fetched, broker = { _, _, _ -> years }, log = {}).warm(listOf("XYZ"))
+        assertEquals(years.size - 1, dao.rows.value.values.count { it.symbol == "XYZ" && it.openTimeMillis < kite(friday).openTimeMillis })
+        assertEquals(emptyList<String>(), asked)
+    }
+
+    @Test
+    fun `a top-up cut off before it is stored asks again`() = runBlocking {
+        rows = trading(longAgo, inBe(friday.minusDays(50), friday.minusDays(30)))
+        old("ABC") { it >= friday.minusDays(729) && it < friday.minusDays(50) }
+        hour = 20
+        val market = market()
+        val cut = CandleRepository(
+            dao, clock = { now() },
+            fallback = { s, n -> market.fetched(s, n); throw kotlinx.coroutines.CancellationException() },
+            whole = { s, n -> market.fetched(s, n); throw kotlinx.coroutines.CancellationException() },
+            log = {}, warmFile = folder.root.resolve("warm"),
+        )
+        runCatching { cut.topUp("ABC") }
+        candles().topUp("ABC")
+        assertEquals(sessions(friday.minusDays(729)), stored("ABC"))
+    }
+
+    @Test
+    fun `a look for holes that is cut off is not taken for one that found none`() = runBlocking {
+        rows = trading(longAgo, inBe(friday.minusDays(220), friday.minusDays(47)))
+        old("AAA") { it >= friday.minusDays(363) }
+        var failing = true
+        val once = object : com.abhinavxt.newsforge.data.db.CandleDao by dao {
+            override suspend fun openTimesWithVolume(symbol: String, interval: String, since: Long): List<Long> =
+                if (failing) throw kotlinx.coroutines.CancellationException() else dao.openTimesWithVolume(symbol, interval, since)
+        }
+        val candles = CandleRepository(once, clock = { now() }, whole = market()::fetched, log = {}, warmFile = folder.root.resolve("warm"))
+        runCatching { candles.warm(listOf("AAA")) }
+        failing = false
+        candles.warm(listOf("AAA"))
+        assertEquals(sessions(friday.minusDays(363)), stored("AAA").filter { it >= friday.minusDays(363) })
+    }
+
     // Quotes
 
     private fun fixture(name: String) = javaClass.classLoader!!.getResource("nse/$name")!!.readText()
@@ -342,11 +509,25 @@ class TradeToTradeTest {
     }
 
     @Test
-    fun `a stock with no quote in either is asked in BE once a day`() = runBlocking {
+    fun `a moment without a quote in either series does not cost the day's`() = runBlocking {
         quote = { fixture("symbol-data-eq-of-be.json") }
         val market = market()
-        repeat(3) { assertNull(market.symbolQuote("GONE")) }
+        repeat(3) { assertNull(market.symbolQuote("A2ZINFRA")) }
         assertEquals(listOf("EQ", "BE", "EQ", "EQ"), asked)
+        quote = { fixture(if (it == "BE") "symbol-data-be.json" else "symbol-data-eq-of-be.json") }
+        minutes = 10
+        assertEquals("BE", market.symbolQuote("A2ZINFRA")!!.series)
+        // And known to be in BE, it is asked there again at once.
+        quote = { fixture("symbol-data-eq-of-be.json") }
+        assertNull(market.symbolQuote("A2ZINFRA"))
+        quote = { fixture(if (it == "BE") "symbol-data-be.json" else "symbol-data-eq-of-be.json") }
+        assertEquals("BE", market.symbolQuote("A2ZINFRA")!!.series)
+    }
+
+    @Test
+    fun `the delivery of a quote of BE is not given`() = runBlocking {
+        quote = { fixture(if (it == "BE") "symbol-data-be.json" else "symbol-data-eq-of-be.json") }
+        assertNull(market().symbolQuote("A2ZINFRA")!!.deliveryPercent)
     }
 
     @Test

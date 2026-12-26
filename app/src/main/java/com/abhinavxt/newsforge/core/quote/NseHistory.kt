@@ -116,7 +116,7 @@ object NseSeries {
         generateSequence(from.plusDays(1)) { it.plusDays(1) }.takeWhile { it < to }.count(MarketClock::isTradingDay)
 
     /** A bonus or split also moves the previous close, but leaves no session out; an illiquid stock leaves some out, but keeps the close. */
-    private fun hole(older: NseHistory.Day, newer: NseHistory.Day): Boolean =
+    fun hole(older: NseHistory.Day, newer: NseHistory.Day): Boolean =
         newer.previousClose != null && kotlin.math.abs(newer.previousClose - older.bar.close) > ROUNDING && sessionsBetween(older.day, newer.day) > 0
 
     /**
