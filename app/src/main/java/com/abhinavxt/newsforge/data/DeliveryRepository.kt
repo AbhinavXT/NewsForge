@@ -106,7 +106,22 @@ class DeliveryRepository(
             }
             if (due.isEmpty()) break
             asked += due
-            coroutineScope { val gate = Semaphore(4); for (d in due) launch { gate.withPermit { take(d, left) } } }
+            val (held, unheld) = due.partition { File(folder, "$it.csv").exists() }
+            suspend fun takeAll(them: List<LocalDate>) = coroutineScope { val gate = Semaphore(4); for (d in them) launch { gate.withPermit { take(d, left) } } }
+            takeAll(held)
+            // Many at once only after one has come: a server that is down is asked for one file, not for a month of them.
+            val tried = HashSet<LocalDate>()
+            var up = unheld.size <= MAX_ABSENT + 1
+            if (!up) {
+                for (d in unheld - today) {
+                    tried += d
+                    take(d, left)
+                    up = d in days
+                    if (up || d !in absent || tried.size > MAX_ABSENT) break
+                }
+            }
+            val rest = unheld - tried
+            if (up) takeAll(rest) else { takeAll(rest.filter { it == today }); (rest - today).forEach(::hold) }
             // Today's file may just not be out yet.
             val missing = absent - today
             if (missing.size > MAX_ABSENT) {
@@ -126,6 +141,7 @@ class DeliveryRepository(
                     Wait(times, now, now + if (times == 1) DAY_MS else 7 * DAY_MS)
                 }
             }
+            if (!up) break
         }
         // Written once no later round can take them back.
         for (d in gone) {
@@ -155,9 +171,7 @@ class DeliveryRepository(
         }
         if (left.getAndDecrement() <= 0) return
         // Noted before the request: one that is cut off has had its turn.
-        val times = (waits[d]?.times ?: 0) + 1
-        val now = clock()
-        waits[d] = Wait(times, now, now + minOf(FIRST_WAIT_MS shl minOf(times - 1, 6), MAX_WAIT_MS))
+        hold(d)
         val got = try {
             fetch(d)
         } catch (e: CancellationException) {
@@ -173,6 +187,13 @@ class DeliveryRepository(
         }
         write(file.name, csv)
         keep(d, rows)
+    }
+
+    /** Not asked for again until a wait is over, which doubles each time. */
+    private fun hold(d: LocalDate) {
+        val times = (waits[d]?.times ?: 0) + 1
+        val now = clock()
+        waits[d] = Wait(times, now, now + minOf(FIRST_WAIT_MS shl minOf(times - 1, 6), MAX_WAIT_MS))
     }
 
     /** Written whole and renamed into place, so that a full disk or a killed app leaves no half file to be read as a whole one. */

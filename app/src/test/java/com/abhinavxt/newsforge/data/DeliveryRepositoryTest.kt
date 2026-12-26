@@ -80,9 +80,26 @@ class DeliveryRepositoryTest {
         answer = { DayFile.Failed }
         val repository = repository()
         assertFalse(repository.sessions().loading)
-        assertEquals(22, asked.size)
+        // One earlier day and today's, not the month.
+        assertEquals(2, asked.size)
         repository.sessions()
-        assertEquals(22, asked.size)
+        assertEquals(2, asked.size)
+    }
+
+    @Test fun `a server that is down costs two requests a run, also when the app restarts before each`() = runBlocking {
+        answer = { DayFile.Failed }
+        repeat(10) { repository().sessions() }
+        assertEquals(20, asked.size)
+        answer = { file() }
+        assertEquals(22, repository().sessions().days.size)
+    }
+
+    @Test fun `an unlisted holiday as the first day asked does not stop the load`() = runBlocking {
+        now = LocalDate.of(2025, 12, 26).atTime(20, 0).atZone(ZoneId.of("Asia/Kolkata")).toInstant().toEpochMilli()
+        answer = { if (it == holiday) DayFile.Absent else file() }
+        val files = repository().sessions()
+        assertEquals(setOf(holiday), files.closed)
+        assertEquals(22, files.days.size)
     }
 
     @Test fun `callers share one load, and one giving up does not stop it`(): Unit = runBlocking {
@@ -107,24 +124,24 @@ class DeliveryRepositoryTest {
     private fun closedFiles() = folder.root.walk().filter { it.name.endsWith(".none") }.toList()
 
     @Test fun `no answer from NSE makes a load ask without end`(): Unit = runBlocking {
-        val servers = listOf<Pair<Int, (LocalDate) -> DayFile>>(
-            0 to { DayFile.Absent },
-            1 to { if (it == today) file() else DayFile.Absent },
-            0 to { DayFile.Csv("<html><body>Not found</body></html>") },
+        val servers = listOf<Triple<Int, Int, (LocalDate) -> DayFile>>(
+            Triple(0, 5) { DayFile.Absent },
+            Triple(1, 5) { if (it == today) file() else DayFile.Absent },
+            Triple(0, 2) { DayFile.Csv("<html><body>Not found</body></html>") },
         )
-        for ((held, server) in servers) {
+        for ((held, requests, server) in servers) {
             answer = { server(it) }
             asked.clear()
             folder.root.listFiles()?.forEach { it.deleteRecursively() }
             val repository = repository()
             val files = withTimeout(5_000) { repository.sessions() }
-            assertEquals(22, asked.size)
+            assertEquals(requests, asked.size)
             assertEquals(held, files.days.size)
             assertEquals(emptySet<LocalDate>(), files.closed)
             assertEquals(emptyList<File>(), closedFiles())
             assertFalse(files.loading)
             repository.sessions()
-            assertEquals(22, asked.size)
+            assertEquals(requests, asked.size)
         }
     }
 
@@ -190,6 +207,10 @@ class DeliveryRepositoryTest {
         repository.sessions()
         assertEquals(0, asked.size)
         repository.sessions(soon = true)
-        assertEquals(22, asked.size)
+        // Saturday by now, so there is no file of today to ask for beside the one that tells whether NSE is up.
+        assertEquals(1, asked.size)
+        answer = { file() }
+        now += 60_000
+        assertEquals(22, repository.sessions(soon = true).days.size)
     }
 }
