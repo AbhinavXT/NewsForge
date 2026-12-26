@@ -113,7 +113,7 @@ data class ScanRule(
             rose("rose-1m", "Rose in 1 month", "ret(21) > 20 sort by ret(21)", "Up more than 20% over 21 sessions."),
             rose("rose-3m", "Rose in 3 months", "ret(63) > 30 sort by ret(63)", "Up more than 30% over 63 sessions."),
             rose("rose-unusual", "Unusual rise today", "unusual(20) > 3 sort by unusual(20)", "Rose more than 3 times as much as it usually moves in a day."),
-            rose("beat-nifty", "Beating the Nifty", "lead > 15 sort by lead", "More than 15 points ahead of the Nifty, blended over 3, 6 and 12 months, or those of them a young stock has."),
+            rose("beat-nifty", "Beating the Nifty", "lead > 15 sort by lead", "More than 15 points ahead of the Nifty, blended over 3, 6 and 12 months. A stock with a shorter price history is compared over only the periods it covers."),
             rose("above-50d", "Far above 50-day average", "fromsma(50) > 15 sort by fromsma(50)", "More than 15% above its 50-day average."),
             rose("up-days", "Up days in a row", "streak(change > 0) >= 4 sort by streak(change > 0)", "Closed higher 4 or more sessions running."),
             fell("fell-1d", "Fell in 1 day", "change < -5 sort by change asc", "Down more than 5% on the latest session."),
@@ -121,7 +121,7 @@ data class ScanRule(
             fell("fell-1m", "Fell in 1 month", "ret(21) < -20 sort by ret(21) asc", "Down more than 20% over 21 sessions."),
             fell("fell-3m", "Fell in 3 months", "ret(63) < -30 sort by ret(63) asc", "Down more than 30% over 63 sessions."),
             fell("fell-unusual", "Unusual fall today", "unusual(20) < -3 sort by unusual(20) asc", "Fell more than 3 times as much as it usually moves in a day."),
-            fell("lag-nifty", "Lagging the Nifty", "lead < -15 sort by lead asc", "More than 15 points behind the Nifty, blended over 3, 6 and 12 months, or those of them a young stock has."),
+            fell("lag-nifty", "Lagging the Nifty", "lead < -15 sort by lead asc", "More than 15 points behind the Nifty, blended over 3, 6 and 12 months. A stock with a shorter price history is compared over only the periods it covers."),
             fell("below-50d", "Far below 50-day average", "fromsma(50) < -15 sort by fromsma(50) asc", "More than 15% below its 50-day average."),
             fell("down-days", "Down days in a row", "streak(change < 0) >= 4 sort by streak(change < 0)", "Closed lower 4 or more sessions running."),
             // The ago() only asks for about a year of history (240 sessions): a "year's high" over less says nothing.
