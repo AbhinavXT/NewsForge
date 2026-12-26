@@ -129,6 +129,10 @@ class ScanBarsTest {
         val rule = ScanRule("q", "Long", emptyList(), formula = (Formula.parse("close > sma(200)") as Formula.Parsed.Ok).query)
         val results = ScanResults.of(setOf("A"), mapOf("A" to bars(64)), emptyMap(), listOf(rule), emptyMap(), now).copy(loadedSessions = 64)
         assertTrue(results.emptyNote(rule), results.emptyNote(rule).startsWith("Not checked yet."))
+        assertTrue("check again later" in results.copy(wholeMarket = true).unchecked(rule))
+        // All is in, so nothing more is on its way.
+        val full = results.copy(wholeMarket = true, loadedSessions = 253).unchecked(rule)
+        assertTrue(full, "fewer than the 200 sessions" in full && "later" !in full)
         assertEquals(0, results.judged(listOf(rule)))
     }
 }

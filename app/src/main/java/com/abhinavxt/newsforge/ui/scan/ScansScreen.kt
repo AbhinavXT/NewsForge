@@ -289,7 +289,7 @@ fun ScansScreen(
                         }
                     }
                 }
-                if (!rule.onlyToday) item(key = "backtest") { BacktestCard(state.backtest) }
+                if (!rule.onlyToday) item(key = "backtest") { BacktestCard(state.backtest?.takeIf { it.rule == rule }, state.backtestProblem) }
                 state.liveRecords.firstOrNull { it.ruleId == state.selectedId }?.let { live ->
                     item(key = "live-record") { LiveRecordCard(live) }
                 }
@@ -618,12 +618,12 @@ private fun LiveRecordCard(record: com.abhinavxt.newsforge.core.scan.LiveRecord)
 }
 
 @Composable
-private fun BacktestCard(backtest: Backtest?) {
+private fun BacktestCard(backtest: Backtest?, problem: String?) {
     NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp), contentPadding = PaddingValues(14.dp)) {
         Eyebrow("Track record on the bars held")
         if (backtest == null || backtest.signals == 0) {
             Text(
-                "No past signals in the history on the phone yet.",
+                if (backtest == null) problem ?: "Working out its past signals…" else "No past signals in the history on the phone yet.",
                 style = MaterialTheme.typography.bodySmall,
                 color = Chalk500,
                 modifier = Modifier.padding(top = 6.dp),

@@ -15,6 +15,7 @@ import com.abhinavxt.newsforge.data.MarketDataRepository
 import com.abhinavxt.newsforge.data.NotEnoughMemory
 import com.abhinavxt.newsforge.data.ResearchRepository
 import com.abhinavxt.newsforge.data.ScanFiles
+import com.abhinavxt.newsforge.data.ScanUniverse
 import com.abhinavxt.newsforge.data.ScanPreferences
 import com.abhinavxt.newsforge.data.SessionFileRepository
 import com.abhinavxt.newsforge.data.evaluateScans
@@ -123,7 +124,7 @@ object ScanMemory {
         fun rule(formula: String) = ScanRule("custom:$formula", formula, emptyList(), custom = true, formula = (Formula.parse(formula) as Formula.Parsed.Ok).query)
         val rules = ScanRule.BUILT_IN + ScanRule.MOVES + rule("delivery(20) > 30 and rs > 20 and lead > -100 and rsi(14) > 14")
 
-        val page = PageBars(scope, flowOf(names), sessions.version, files::read, { flowOf(emptyMap()) }, { null }, { now })
+        val page = PageBars(scope, flowOf(Listed(ScanUniverse.ALL, names)), sessions.version, files::read, { flowOf(emptyMap()) }, { null }, { now })
         val results = page.stocks.scanned(flowOf(rules), MutableStateFlow(0)) { stocks, all ->
             stocks.problem?.let { ScanResults(problem = it) } ?: evaluateScans(stocks.symbols, stocks.bars, all, facts, { null }, now)
         }.stateIn(scope, SharingStarted.Eagerly, ScanResults())
