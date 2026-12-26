@@ -90,6 +90,8 @@ data class AutoState(
     val factors: Map<String, List<Pair<Long, Double>>> = emptyMap(),
     /** Stocks whose stored bars were downloaded since only final ones are kept; no others are read. */
     val verified: Set<String> = emptySet(),
+    /** Beside a factor, by stock and the factor's session: an earlier session and its close as traded. */
+    val traded: Map<String, Map<Long, Pair<Long, Double>>> = emptyMap(),
 ) {
     /** This state with [next] as its trades, and whatever closed on the way added to [realised]. */
     fun withTrades(next: List<PaperTrade>): AutoState {
@@ -135,6 +137,9 @@ data class AutoState(
             line("wait", it.failures, it.nextAt)
         }
         factors.entries.sortedBy { it.key }.forEach { f -> line("factor", f.key, *f.value.flatMap { listOf(it.first, it.second) }.toTypedArray()) }
+        traded.entries.sortedBy { it.key }.forEach { t ->
+            line("traded", t.key, *t.value.entries.sortedBy { it.key }.flatMap { listOf<Any>(it.key, it.value.first, it.value.second) }.toTypedArray())
+        }
         line("verified", *verified.sorted().toTypedArray())
         line("realised", realised)
         line("trades", trades.size)
@@ -231,6 +236,10 @@ data class AutoState(
                 },
                 verified = all("verified").firstOrNull().orEmpty().filter { it.isNotEmpty() }.toSet(),
                 factors = all("factor").associate { f -> f[0] to f.drop(1).chunked(2) { it[0].toLong() to finite(it[1]).also { n -> require(n > 0) } } },
+                traded = all("traded").associate { t ->
+                    require(t.size % 3 == 1)
+                    t[0] to t.drop(1).chunked(3).associate { it[0].toLong() to (it[1].toLong() to finite(it[2]).also { close -> require(close > 0) }) }
+                },
             )
         }.getOrNull()
     }

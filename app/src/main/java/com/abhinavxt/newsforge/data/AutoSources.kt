@@ -77,6 +77,9 @@ interface AutoSources {
     /** Splits and bonuses from [from] on; null when NSE will not say. */
     suspend fun shareFactors(symbol: String, from: LocalDate): List<Pair<LocalDate, Double>>?
 
+    /** The whole market's bonuses, splits, rights and demergers, for the days it covers; null when not known. */
+    suspend fun priceEvents(): PriceEvents?
+
     suspend fun note(notices: List<DeskNotice>)
 
     /** Has the background learner run when it can. */
@@ -91,6 +94,7 @@ class LiveAutoSources(
     private val strategies: StrategyRepository,
     private val facts: FactsRepository,
     private val extras: MarketExtrasRepository,
+    private val events: PriceEventRepository,
     private val desk: DeskRepository,
     private val hasKiteHistory: () -> Boolean,
     private val startLearning: () -> Unit,
@@ -126,6 +130,8 @@ class LiveAutoSources(
     override suspend fun nifty() = facts.nifty()
 
     override suspend fun shareFactors(symbol: String, from: LocalDate) = extras.shareEvents(symbol, from)?.factors
+
+    override suspend fun priceEvents() = events.events()
 
     override suspend fun note(notices: List<DeskNotice>) {
         desk.add(notices)

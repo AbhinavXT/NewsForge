@@ -165,6 +165,7 @@ class FinalBarsTest {
         override suspend fun keep(symbol: String, bars: List<Candle>) = Unit
         override suspend fun nifty() = emptyMap<LocalDate, Double>()
         override suspend fun shareFactors(symbol: String, from: LocalDate) = emptyList<Pair<LocalDate, Double>>()
+        override suspend fun priceEvents(): PriceEvents? = null
         override suspend fun note(notices: List<DeskNotice>) = Unit
         override fun startLearning() = Unit
     }

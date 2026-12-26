@@ -271,7 +271,7 @@ class AppContainer(context: Context) {
             com.abhinavxt.newsforge.data.PrefsAutoStore(appContext),
             com.abhinavxt.newsforge.data.LiveAutoSources(
                 repository, holdingsRepository, marketDataRepository, candleRepository, strategyRepository,
-                factsRepository, marketExtrasRepository, deskRepository,
+                factsRepository, marketExtrasRepository, priceEventRepository, deskRepository,
                 hasKiteHistory = { kiteRepository.hasHistory },
                 startLearning = { com.abhinavxt.newsforge.work.LearnScheduler.enqueue(appContext) },
             ),
