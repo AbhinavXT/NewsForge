@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.ui.links
 
+import com.abhinavxt.newsforge.ui.components.AlertHealthLine
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -189,6 +190,7 @@ fun StockWebSearchScreen(
             }
             if (matches.isEmpty()) {
                 item(key = "alerts") {
+                    AlertHealthLine()
                     NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 3.dp)) {
                         Row(Modifier.toggleable(alertsOn, role = SemanticRole.Switch) { alertsOn = it; onSetAlerts(it) }, verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f).padding(end = 12.dp)) {

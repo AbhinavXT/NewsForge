@@ -5,6 +5,7 @@
 
 package com.abhinavxt.newsforge.ui.symbol
 
+import com.abhinavxt.newsforge.ui.components.AlertHealthLine
 import com.abhinavxt.newsforge.ui.util.Links
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalContext
@@ -365,6 +366,7 @@ fun SymbolScreen(
                     }
                     planner.blockBottom?.let { add("Demand zone" to it) }
                 }
+                AlertHealthLine()
                 PriceAlertsCard(
                     alerts = priceAlerts,
                     lastPrice = last,

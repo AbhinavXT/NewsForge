@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.ui.scan
 
+import com.abhinavxt.newsforge.ui.components.AlertHealthLine
 import com.abhinavxt.newsforge.core.scan.Formula
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.FlowRow
@@ -253,6 +254,7 @@ fun ScansScreen(
 
             item(key = "digest-title") { SectionTitle("Digests") }
             item(key = "digests") {
+                AlertHealthLine()
                 NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp)) {
                     SwitchRow("Set-ups before the open (08:30)", state.settings.morningDigest, onSetMorningDigest)
                     SwitchRow("Results after the close (17:00)", state.settings.closeDigest, onSetCloseDigest)

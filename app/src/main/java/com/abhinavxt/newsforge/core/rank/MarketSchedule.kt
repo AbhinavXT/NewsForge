@@ -19,8 +19,8 @@ import java.time.ZonedDateTime
  * So the middle goes instead. The morning covers the pre-open gap list and the first two
  * and a half hours of trading; the afternoon covers the last two hours and the wave of
  * filings after the bell. Between them sits the lunch lull, which is the cheapest ninety
- * minutes of the day to drop, and even then it is not dark — the periodic background sync
- * still runs every fifteen minutes throughout.
+ * minutes of the day to drop. It is not dark: the same checks run from ordinary work about
+ * every five minutes ([millisUntilPauseCheck]), which Doze may delay.
  *
  * The total is deliberately kept under the budget with room to spare: the cap counts time
  * the service was actually up, and a restart after a crash or a doze eviction spends more
@@ -106,6 +106,32 @@ object MarketSchedule {
 
     fun millisUntilNextSession(nowMillis: Long, zone: ZoneId = MarketClock.ZONE): Long =
         (nextSessionStartMillis(nowMillis, zone) - nowMillis).coerceAtLeast(0)
+
+    /** Gap between the checks made while the foreground watch is between segments. */
+    const val PAUSE_CHECK_MS: Long = 5L * 60 * 1000
+
+    /** True between two segments of a trading day. */
+    fun isPaused(nowMillis: Long, zone: ZoneId = MarketClock.ZONE): Boolean {
+        val now = ZonedDateTime.ofInstant(Instant.ofEpochMilli(nowMillis), zone)
+        val time = now.toLocalTime()
+        return isTradingDay(now) && time >= SEGMENTS.first().end && time < SEGMENTS.last().start &&
+            SEGMENTS.none { it.contains(time) }
+    }
+
+    /**
+     * How long until the next in-between check is due: [PAUSE_CHECK_MS] while the pause has
+     * that long left, else until the next trading day's pause begins.
+     */
+    fun millisUntilPauseCheck(nowMillis: Long, zone: ZoneId = MarketClock.ZONE): Long {
+        if (isPaused(nowMillis, zone) && isPaused(nowMillis + PAUSE_CHECK_MS, zone)) return PAUSE_CHECK_MS
+        var day = ZonedDateTime.ofInstant(Instant.ofEpochMilli(nowMillis), zone)
+        repeat(MAX_LOOKAHEAD_DAYS) {
+            val start = day.with(SEGMENTS.first().end).toInstant().toEpochMilli()
+            if (isTradingDay(day) && start > nowMillis) return start - nowMillis
+            day = day.plusDays(1).with(LocalTime.MIDNIGHT)
+        }
+        return 24L * 60 * 60 * 1000
+    }
 
     private fun isTradingDay(day: ZonedDateTime): Boolean = MarketClock.isTradingDay(day.toLocalDate())
 

@@ -1,0 +1,79 @@
+package com.abhinavxt.newsforge.core.sync
+
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * How long each part of a tick may take. The parts that can hang on a price source run one after
+ * another inside [TICK_MS], so together they must stay under it.
+ */
+object TickBudget {
+    const val TICK_MS = 5L * 60 * 1000
+    const val LIVE_QUOTES_MS = 60_000L
+    const val ALERT_CONTEXT_MS = 10_000L
+    /** Shared by every bar an indicator alert needs. */
+    const val ALERT_BARS_MS = 60_000L
+    const val BOARD_MS = 90_000L
+    const val FOLLOWED_BARS_MS = 30_000L
+
+    /** After the tick, outside its lock. */
+    const val WARM_UP_MS = 60_000L
+}
+
+/** What a tick does with prices, in order. */
+class QuoteSteps(
+    val exchange: suspend () -> Unit,
+    val live: suspend () -> Unit,
+    val priceAlerts: suspend () -> Unit,
+    val indicatorAlerts: suspend () -> Unit,
+    val paper: suspend () -> Unit,
+)
+
+/** Live quotes are a stock at a time, so they are cut off and the alerts judged on the prices held. */
+suspend fun quotePass(steps: QuoteSteps, liveMillis: Long = TickBudget.LIVE_QUOTES_MS) {
+    steps.exchange()
+    withTimeoutOrNull(liveMillis) { steps.live() }
+    steps.priceAlerts()
+    steps.indicatorAlerts()
+    steps.paper()
+}
+
+/**
+ * Rings every hit, however slow the extra detail is: [describe] shares one limit across the hits,
+ * and whatever it has not reached rings without. Each [ring] cannot be cancelled halfway, so a hit
+ * is never recorded as sent and left unrung.
+ */
+suspend fun <T> ringEach(
+    hits: List<T>,
+    describeMillis: Long = TickBudget.ALERT_CONTEXT_MS,
+    describe: suspend (T) -> T,
+    ring: suspend (T) -> Unit,
+) {
+    val ready = hits.toMutableList()
+    withTimeoutOrNull(describeMillis) { for (i in hits.indices) ready[i] = describe(hits[i]) }
+    for (hit in ready) withContext(NonCancellable) { ring(hit) }
+}
+
+/**
+ * Fetches for [keys] until the time runs out, least recently tried first so one that hangs does
+ * not stay ahead of the rest.
+ *
+ * @return only those that finished.
+ */
+suspend fun <K : Any, V> fetchWithin(
+    limitMillis: Long,
+    keys: List<K>,
+    triedAt: MutableMap<K, Long>,
+    clock: () -> Long = System::currentTimeMillis,
+    fetch: suspend (K) -> V,
+): Map<K, V> {
+    val done = LinkedHashMap<K, V>()
+    withTimeoutOrNull(limitMillis) {
+        for (key in keys.sortedBy { triedAt[it] ?: 0L }) {
+            triedAt[key] = clock()
+            done[key] = fetch(key)
+        }
+    }
+    return done
+}

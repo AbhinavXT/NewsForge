@@ -133,4 +133,44 @@ class MarketScheduleTest {
         assertTrue(MarketSchedule.WATCH_START <= MarketClock.OPEN_TIME)
         assertTrue(MarketSchedule.WATCH_END > MarketClock.CLOSE_TIME)
     }
+
+    @Test
+    fun theMiddayPauseRunsFromNoonUntilTheAfternoonStart() {
+        assertFalse(MarketSchedule.isPaused(ist("2026-09-09T11:59:59")))
+        assertTrue(MarketSchedule.isPaused(ist("2026-09-09T12:00:00")))
+        assertTrue(MarketSchedule.isPaused(ist("2026-09-09T13:29:59")))
+        assertFalse(MarketSchedule.isPaused(ist("2026-09-09T13:30:00")))
+        assertFalse(MarketSchedule.isPaused(ist("2026-09-12T12:30:00")))
+    }
+
+    @Test
+    fun pauseChecksRepeatEveryFiveMinutesAndStopBeforeTheAfternoon() {
+        val five = MarketSchedule.PAUSE_CHECK_MS
+        assertEquals(five, MarketSchedule.millisUntilPauseCheck(ist("2026-09-09T12:00:00")))
+        assertEquals(five, MarketSchedule.millisUntilPauseCheck(ist("2026-09-09T13:24:00")))
+        // Too close to 13:30: the next one is tomorrow's.
+        val now = ist("2026-09-09T13:25:00")
+        assertEquals(ist("2026-09-10T12:00:00"), now + MarketSchedule.millisUntilPauseCheck(now))
+    }
+
+    @Test
+    fun aPauseCheckWaitsForNoonOfTheNextTradingDay() {
+        fun due(text: String) = ist(text).let { it + MarketSchedule.millisUntilPauseCheck(it) }
+        assertEquals(ist("2026-09-09T12:00:00"), due("2026-09-09T06:00:00"))
+        assertEquals(ist("2026-09-14T12:00:00"), due("2026-09-11T18:00:00"))
+        assertEquals(ist("2026-09-14T12:00:00"), due("2026-09-12T12:30:00"))
+    }
+
+    @Test
+    fun aHolidayHasNoPause() {
+        val before = MarketClock.holidays
+        MarketClock.holidays = before + java.time.LocalDate.of(2026, 9, 10)
+        try {
+            assertFalse(MarketSchedule.isPaused(ist("2026-09-10T12:30:00")))
+            val now = ist("2026-09-10T12:30:00")
+            assertEquals(ist("2026-09-11T12:00:00"), now + MarketSchedule.millisUntilPauseCheck(now))
+        } finally {
+            MarketClock.holidays = before
+        }
+    }
 }

@@ -41,6 +41,11 @@ class AlertPreferences(context: Context) {
         get() = prefs.getBoolean("oldDeskAdopted", false)
         set(value) = prefs.edit().putBoolean("oldDeskAdopted", value).apply()
 
+    /** When a full background sync last succeeded, or 0 after one that did not; see `syncTurn`. */
+    var lastSyncSucceededAt: Long
+        get() = prefs.getLong("lastSyncSucceededAt", 0L)
+        set(value) = prefs.edit().putLong("lastSyncSucceededAt", value).apply()
+
     /** Where the insider checks' turn through the followed names has got to. */
     var insiderCursor: Int
         get() = prefs.getInt("insiderCursor", 0)

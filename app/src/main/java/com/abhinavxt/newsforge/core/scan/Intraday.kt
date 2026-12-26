@@ -32,6 +32,14 @@ object Intraday {
     const val BAR_MINUTES = 5
     const val VOLUME_CONFIRM = 1.5
 
+    /** A break older than this when first seen is logged, not rung for. */
+    const val BREAK_FRESH_MS = 20L * 60 * 1000
+
+    /** When the breaking bar closed. */
+    fun brokeAt(hit: RangeBreak): Long = hit.barMillis + BAR_MINUTES * 60_000L
+
+    fun isFresh(hit: RangeBreak, nowMillis: Long): Boolean = nowMillis - brokeAt(hit) <= BREAK_FRESH_MS
+
     /** Today's bars for one session, oldest first. */
     fun session(bars: List<Candle>, day: LocalDate): List<Candle> = bars.filter {
         Instant.ofEpochMilli(it.openTimeMillis).atZone(MarketClock.ZONE).toLocalDate() == day

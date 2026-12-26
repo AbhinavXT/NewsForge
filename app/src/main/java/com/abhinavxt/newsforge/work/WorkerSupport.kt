@@ -1,5 +1,11 @@
 package com.abhinavxt.newsforge.work
 
+import com.abhinavxt.newsforge.core.sync.fetchWithin
+import com.abhinavxt.newsforge.core.sync.ringEach
+import com.abhinavxt.newsforge.core.sync.quotePass
+import com.abhinavxt.newsforge.core.sync.QuoteSteps
+import com.abhinavxt.newsforge.core.sync.TickBudget
+import com.abhinavxt.newsforge.core.notify.LiveAlertGate
 import com.abhinavxt.newsforge.core.kite.LoginPrompt
 import com.abhinavxt.newsforge.core.notify.WatchTier
 import com.abhinavxt.newsforge.core.notify.AlertCandidate
@@ -21,6 +27,12 @@ import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.rank.MarketPhase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import com.abhinavxt.newsforge.core.sync.TickLimits
+import com.abhinavxt.newsforge.core.sync.TickSteps
+import com.abhinavxt.newsforge.core.sync.tick
+import kotlinx.coroutines.withTimeoutOrNull
+import com.abhinavxt.newsforge.data.model.SyncReport
 
 /**
  * Runs a step that is allowed to fail without taking the worker down with it.
@@ -44,6 +56,41 @@ internal inline fun <T> tolerate(tag: String, what: String, block: () -> T): T? 
         Log.w(tag, "$what failed", e)
         null
     }
+
+private val tickTurn = Mutex()
+
+/**
+ * The checks both the live watch and the background sync make, one caller at a time: most of
+ * them read what was already sent, post, then record it, so two at once would ring twice.
+ *
+ * Given up after [TickBudget.TICK_MS], so a string of slow NSE calls cannot hold the lock until
+ * WorkManager stops the sync with its own alerts unsent.
+ *
+ * @return the refresh's report, or null when it failed or never got to run.
+ */
+internal suspend fun runWatchTick(container: AppContainer): SyncReport? = tickTurn.tick(
+    TickLimits(TickBudget.TICK_MS, TickBudget.BOARD_MS, TickBudget.WARM_UP_MS),
+    TickSteps(
+        before = {
+            // Exposure first. The tiers decide who gets alerted and how loudly, so positions
+            // read after the refresh would judge this poll's headlines against the previous
+            // ones. They are read at most every quarter hour (sooner after a failure), so
+            // something just opened or closed can take that long to count.
+            tolerate(TAG_TICK, "login reminder") { remindZerodhaLogin(container) }
+            syncPositions(container)
+        },
+        refresh = { tolerate(TAG_TICK, "refresh") { container.repository.refresh() } },
+        stories = { tolerate(TAG_TICK, "alerts") { postStoryAlerts(container) } },
+        preOpen = { tolerate(TAG_TICK, "pre-open") { checkPreOpen(container) } },
+        quotes = { syncQuotes(container) },
+        board = { scanFollowedBoard(container) },
+        setUps = { tolerate(TAG_TICK, "set-ups") { postLiveSetups(container) } },
+        warmUp = { warmCandles(container) },
+    ),
+)
+
+private const val TAG_TICK = "Tick"
+
 
 /** Brings exposure up to date from the broker, so this pass's alerts are judged against it. */
 internal suspend fun syncPositions(container: AppContainer) {
@@ -312,14 +359,16 @@ private suspend fun announceBoard(container: AppContainer, board: BoardSnapshot)
     log(container, BoardAlerts.select(board, followed, emptySet(), now, quiet = false, enabled = true, max = Int.MAX_VALUE).map {
         DeskNotice(it.key, "Board", it.title, "${it.row.side.label} · score ${it.row.score}")
     })
+    val mutes = repository.muteRulesNow()
+    val levels = repository.alertLevelsNow()
     val chosen = BoardAlerts.select(
         board = board,
-        followed = followed,
+        followed = followed.filterTo(HashSet()) { LiveAlertGate.hears(it, "", mutes, levels) },
         alreadyNotified = repository.alreadyNotified(now - STORY_DEDUPE_WINDOW_MS),
         nowMillis = now,
         quiet = NotificationPolicy.isQuiet(now, settings),
         enabled = settings.enabled,
-    )
+    ).filter { LiveAlertGate.hears(it.symbol, it.title, mutes, levels) }
     if (chosen.isEmpty()) return
     val symbols = chosen.map { it.symbol }.distinct()
     val headlines = repository.stories(symbols).first()
@@ -374,11 +423,15 @@ internal suspend fun syncQuotes(container: AppContainer) {
             container.paperRepository.openSymbols() + container.scanPaperRepository.openSymbols() + container.strategyPaperRepository.openSymbols() +
             container.tradingPreferences.openSymbols()
     } ?: return
-    tolerate(TAG_QUOTES, "exchange quotes") { container.quoteRepository.refresh(wanted) }
-    tolerate(TAG_QUOTES, "live quotes") { syncLiveQuotes(container) }
-    tolerate(TAG_QUOTES, "price alerts") { checkPriceAlerts(container) }
-    tolerate(TAG_QUOTES, "indicator alerts") { checkIndicatorAlerts(container) }
-    tolerate(TAG_QUOTES, "paper trades") { checkPaperTrades(container) }
+    quotePass(
+        QuoteSteps(
+            exchange = { tolerate(TAG_QUOTES, "exchange quotes") { container.quoteRepository.refresh(wanted) } },
+            live = { tolerate(TAG_QUOTES, "live quotes") { syncLiveQuotes(container) } },
+            priceAlerts = { tolerate(TAG_QUOTES, "price alerts") { checkPriceAlerts(container) } },
+            indicatorAlerts = { tolerate(TAG_QUOTES, "indicator alerts") { checkIndicatorAlerts(container) } },
+            paper = { tolerate(TAG_QUOTES, "paper trades") { checkPaperTrades(container) } },
+        ),
+    )
 }
 
 /** Fills paper orders and closes trades whose stop or target has traded, and says so. */
@@ -462,48 +515,67 @@ internal suspend fun checkIndicatorAlerts(container: AppContainer) {
     val alerts = repo.alerts.value.filter { it.armed }
     if (alerts.isEmpty()) return
     val quotes = container.quoteRepository.quotes().value
-    val (daily, intraday) = alerts.partition { it.frame == com.abhinavxt.newsforge.core.ta.Timeframe.DAY }
     val alerting = com.abhinavxt.newsforge.core.scan.IndicatorAlerts
-    val (oneMinute, longer) = intraday.partition { it.frame.source == com.abhinavxt.newsforge.core.quote.CandleInterval.MINUTE }
-    val fiveMinute = intradayBars(container, (longer + daily.filter { alerting.needsAgreement(it.formula) }).map { it.symbol }.distinct(), com.abhinavxt.newsforge.core.quote.CandleInterval.FIVE_MINUTE)
-    val minute = intradayBars(container, oneMinute.map { it.symbol }.distinct(), com.abhinavxt.newsforge.core.quote.CandleInterval.MINUTE)
-    val bars = daily.map { it.symbol }.distinct().associateWith { symbol ->
-        tolerate(TAG_QUOTES, "bars for $symbol") { container.candleRepository.dailyBars(symbol, 300, upToLastClose = true) }.orEmpty()
+    fun needs(alert: com.abhinavxt.newsforge.core.scan.IndicatorAlert): List<BarNeed> = when {
+        alert.frame != com.abhinavxt.newsforge.core.ta.Timeframe.DAY -> listOf(BarNeed(alert.symbol, alert.frame.source))
+        else -> listOfNotNull(
+            BarNeed(alert.symbol, com.abhinavxt.newsforge.core.quote.CandleInterval.DAY),
+            BarNeed(alert.symbol, com.abhinavxt.newsforge.core.quote.CandleInterval.FIVE_MINUTE).takeIf { alerting.needsAgreement(alert.formula) },
+        )
     }
-    val (next, hits) = alerting.check(alerts, bars, quotes, System.currentTimeMillis(), fiveMinute, minute)
+    val got = fetchWithin(TickBudget.ALERT_BARS_MS, alerts.flatMap(::needs).distinct(), barTriedAt) { need ->
+        if (need.interval == com.abhinavxt.newsforge.core.quote.CandleInterval.DAY) {
+            tolerate(TAG_QUOTES, "bars for ${need.symbol}") { container.candleRepository.dailyBars(need.symbol, 300, upToLastClose = true) }.orEmpty()
+        } else {
+            intradayBars(container, need)
+        }
+    }
+    // One whose bars did not all arrive is left for the next tick, never judged on part of them.
+    val ready = alerts.filter { alert -> needs(alert).all { it in got } }
+    fun bars(interval: com.abhinavxt.newsforge.core.quote.CandleInterval) = got.filterKeys { it.interval == interval }.mapKeys { it.key.symbol }
+    val (next, hits) = alerting.check(
+        ready, bars(com.abhinavxt.newsforge.core.quote.CandleInterval.DAY), quotes, System.currentTimeMillis(),
+        bars(com.abhinavxt.newsforge.core.quote.CandleInterval.FIVE_MINUTE), bars(com.abhinavxt.newsforge.core.quote.CandleInterval.MINUTE),
+    )
     repo.applyCheck(next)
+    // Posted before the log, which can be cut off: the store above already says it fired.
+    container.notifier.postIndicatorAlerts(hits)
     log(container, hits.map {
         DeskNotice(
             "indicator#${it.alert.id}#${it.alert.lastFiredMillis}", "Indicator",
             com.abhinavxt.newsforge.core.scan.IndicatorAlerts.headline(it), com.abhinavxt.newsforge.core.scan.IndicatorAlerts.detail(it),
         )
     })
-    container.notifier.postIndicatorAlerts(hits)
 }
 
+private data class BarNeed(val symbol: String, val interval: com.abhinavxt.newsforge.core.quote.CandleInterval)
+
+private val barTriedAt = java.util.concurrent.ConcurrentHashMap<BarNeed, Long>()
+
 /**
- * All the stored bars of size [interval] for [symbols], topped up once per bar while there are new ones.
+ * The stored intraday bars for [need], topped up once per bar while there are new ones.
  *
  * Asked for [BAR_LAG_MS] into each five-minute bar, when the one before it has settled; the answer is
  * stored before this returns.
  */
-private suspend fun intradayBars(container: AppContainer, symbols: List<String>, interval: com.abhinavxt.newsforge.core.quote.CandleInterval): Map<String, List<com.abhinavxt.newsforge.core.quote.Candle>> {
-    if (symbols.isEmpty()) return emptyMap()
+private suspend fun intradayBars(container: AppContainer, need: BarNeed): List<com.abhinavxt.newsforge.core.quote.Candle> {
     val candles = container.candleRepository
+    val (symbol, interval) = need
     val now = System.currentTimeMillis()
     val slot = if (interval == com.abhinavxt.newsforge.core.quote.CandleInterval.MINUTE) now / MINUTE_MS else (now - BAR_LAG_MS) / RANGE_CHECK_GAP_MS
     val trading = com.abhinavxt.newsforge.core.rank.MarketClock.phase(now) == com.abhinavxt.newsforge.core.rank.MarketPhase.OPEN ||
         now - com.abhinavxt.newsforge.core.rank.MarketClock.lastCloseMillis(now) < AFTER_CLOSE_MS
-    val ask = trading && slot != lastBarSlots.put(interval, slot)
-    return symbols.associateWith { symbol ->
-        tolerate(TAG_QUOTES, "${interval.wireName} bars for $symbol") {
-            suspend fun stored() = candles.series(symbol, interval, candles.keepMillis(interval)).first()
+    return tolerate(TAG_QUOTES, "${interval.wireName} bars for $symbol") {
+        suspend fun stored() = candles.series(symbol, interval, candles.keepMillis(interval)).first()
+        if (trading && slot != barSlots[need]) {
             // Asked for every minute, so once there is a history only the newest few are sent for.
-            if (ask && interval == com.abhinavxt.newsforge.core.quote.CandleInterval.MINUTE && stored().size >= 60) candles.request(symbol, interval, 10)
-            else if (ask) candles.request(symbol, interval)
-            stored()
-        }.orEmpty()
-    }
+            if (interval == com.abhinavxt.newsforge.core.quote.CandleInterval.MINUTE && stored().size >= 60) candles.request(symbol, interval, 10)
+            else candles.request(symbol, interval)
+            // Only once it has answered: a request cut off is made again, not read as done.
+            barSlots[need] = slot
+        }
+        stored()
+    }.orEmpty()
 }
 
 /**
@@ -535,18 +607,21 @@ internal suspend fun checkPriceAlerts(container: AppContainer) {
     if (rules.isEmpty()) return
     val quotes = container.quoteRepository.quotes().value
     val now = System.currentTimeMillis()
-    val hits = PriceAlerts.check(rules, quotes, now)
-        .map { hit ->
+    // Each is marked as it rings, after the slow part, so a job stopped meanwhile leaves it armed.
+    ringEach(
+        PriceAlerts.check(rules, quotes, now),
+        describe = { hit ->
             // RSI, MACD and the averages beside the price, so the buzz says what kind of move it is.
             val bars = tolerate(TAG_QUOTES, "alert context") { container.candleRepository.dailyBars(hit.rule.symbol, 300) }.orEmpty()
             val live = com.abhinavxt.newsforge.core.scan.IndicatorAlerts.withLive(bars, quotes[hit.rule.symbol], now)
             hit.copy(context = com.abhinavxt.newsforge.core.scan.IndicatorAlerts.context(live).ifEmpty { null })
+        },
+    ) { hit ->
+        if (alerts.markTriggered(hit.rule.id, hit.price)) {
+            container.notifier.postPriceAlerts(listOf(hit))
+            log(container, listOf(DeskNotice("price#${hit.rule.id}#$now", "Price", PriceAlerts.headline(hit), PriceAlerts.detail(hit))))
         }
-        // Marked last: the bars above can take seconds, and a job stopped meanwhile would
-        // leave the alert spent without ever having rung.
-        .filter { alerts.markTriggered(it.rule.id, it.price) }
-    log(container, hits.map { DeskNotice("price#${it.rule.id}#$now", "Price", PriceAlerts.headline(it), PriceAlerts.detail(it)) })
-    container.notifier.postPriceAlerts(hits)
+    }
 }
 
 private const val TAG_QUOTES = "QuoteSync"
@@ -669,7 +744,6 @@ internal suspend fun checkLinks(container: AppContainer) {
     store.refreshOldest(followed)
     val links = store.links().filter { it.symbol in followed }
     val notified = repository.alreadyNotified(now - LINK_DEDUPE_MS)
-    val sent = ArrayList<String>()
 
     val today = com.abhinavxt.newsforge.core.scan.ScanDigest.dayOf(now)
     if (links.isNotEmpty() && store.lastMaterialDay != today) {
@@ -678,7 +752,7 @@ internal suspend fun checkLinks(container: AppContainer) {
             val key = "material#${move.material.name}#${move.percent > 0}"
             if (key in notified) continue
             val (title, detail, symbol) = com.abhinavxt.newsforge.core.links.LinkAlerts.material(move, links) ?: continue
-            if (container.notifier.postSetup(key, symbol, title, detail)) sent += key
+            if (container.notifier.postSetup(key, symbol, title, detail)) repository.markNotified(listOf(key))
         }
     }
 
@@ -696,11 +770,10 @@ internal suspend fun checkLinks(container: AppContainer) {
         val partner = story.symbols.firstOrNull() ?: continue
         val why = com.abhinavxt.newsforge.core.links.LinkAlerts.partner(partner, links) ?: continue
         if (container.notifier.postSetup(key, partner, story.title, why)) {
-            sent += key
+            repository.markNotified(listOf(key))
             budget--
         }
     }
-    if (sent.isNotEmpty()) repository.markNotified(sent)
 }
 
 private const val LINK_DEDUPE_MS = 7L * 24 * 60 * 60 * 1000
@@ -719,7 +792,7 @@ internal suspend fun checkPreOpen(container: AppContainer) {
     val now = System.currentTimeMillis()
     val time = java.time.Instant.ofEpochMilli(now).atZone(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE)
     val minutes = time.hour * 60 + time.minute
-    if (time.dayOfWeek.value > 5 || minutes < 9 * 60 + 8 || minutes > 9 * 60 + 30) return
+    if (!MarketClock.isTradingDay(time.toLocalDate()) || minutes < 9 * 60 + 8 || minutes > 9 * 60 + 30) return
     val snapshot = container.marketDataRepository.refreshPreOpen() ?: return
     val trading = container.tradingPreferences
     val day = time.toLocalDate().toEpochDay()
@@ -728,9 +801,14 @@ internal suspend fun checkPreOpen(container: AppContainer) {
     val lines = snapshot.gappers(minPercent = 1.0, max = 200)
         .filter { it.symbol in followed }
         .take(6)
-        .map { String.format(java.util.Locale.US, "%s %+.1f%% · ₹%,.2f", it.symbol, it.gapPercent, it.price) }
-    if (lines.isNotEmpty()) log(container, listOf(DeskNotice("preopen#$day", "Pre-open", "Pre-open gaps in your list", lines.joinToString("\n"))))
-    if (lines.isEmpty() || container.notifier.postScanDigest("Pre-open gaps in your list", lines, morning = true)) {
+        .map { it.symbol to String.format(java.util.Locale.US, "%s %+.1f%% · ₹%,.2f", it.symbol, it.gapPercent, it.price) }
+    val open = LiveAlertGate.open(container.alertPreferences.settings(), now)
+    val mutes = container.repository.muteRulesNow()
+    val levels = container.repository.alertLevelsNow()
+    val ring = lines.filter { (symbol, line) -> LiveAlertGate.hears(symbol, line, mutes, levels) }.map { it.second }
+    if (lines.isNotEmpty()) log(container, listOf(DeskNotice("preopen#$day", "Pre-open", "Pre-open gaps in your list", lines.joinToString("\n") { it.second })))
+    // Held back by the switch or quiet hours, the day stays unmarked for a later run in the window.
+    if (lines.isEmpty() || (open && (ring.isEmpty() || container.notifier.postScanDigest("Pre-open gaps in your list", ring, morning = true)))) {
         trading.lastPreOpenDay = day
     }
 }
@@ -754,8 +832,10 @@ internal suspend fun postLiveSetups(container: AppContainer) {
     val day = java.time.Instant.ofEpochMilli(now).atZone(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE).toLocalDate()
     val since = day.atStartOfDay(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE).toInstant().toEpochMilli()
     val notified = container.repository.alreadyNotified(since)
+    val open = LiveAlertGate.open(container.alertPreferences.settings(), now)
+    val mutes = container.repository.muteRulesNow()
+    val levels = container.repository.alertLevelsNow()
     var budget = MAX_LIVE_ALERTS
-    val sent = ArrayList<String>()
 
     // Once per five-minute bar, not per one-minute tick: each check fetches bars.
     if (settings.rangeBreakAlerts && now - lastRangeCheckAt >= RANGE_CHECK_GAP_MS) {
@@ -772,12 +852,14 @@ internal suspend fun postLiveSetups(container: AppContainer) {
                 ?: " (exchange bars: no volume check)"
             val title = "$symbol ${if (hit.up) "broke above" else "broke below"} its opening range"
             val detail = String.format(
-                java.util.Locale.US, "5-min close ₹%,.2f %s the first 15 minutes' %s of ₹%,.2f%s.",
+                java.util.Locale.US, "5-min close at %s: ₹%,.2f %s the first 15 minutes' %s of ₹%,.2f%s.",
+                java.time.Instant.ofEpochMilli(com.abhinavxt.newsforge.core.scan.Intraday.brokeAt(hit))
+                    .atZone(MarketClock.ZONE).toLocalTime().toString(),
                 hit.price, if (hit.up) "over" else "under", if (hit.up) "high" else "low", hit.level, volume,
             )
             log(container, listOf(DeskNotice(key, "Set-up", title, detail)))
-            if (key !in notified && container.notifier.postSetup(key, symbol, title, detail)) {
-                sent += key
+            if (open && com.abhinavxt.newsforge.core.scan.Intraday.isFresh(hit, now) && LiveAlertGate.hears(symbol, title, mutes, levels) && key !in notified && container.notifier.postSetup(key, symbol, title, detail)) {
+                container.repository.markNotified(listOf(key))
                 budget--
             }
         }
@@ -787,6 +869,8 @@ internal suspend fun postLiveSetups(container: AppContainer) {
         trading.lastLiveScanAt = now
         val rules = digestRules(container.scanPreferences.current())
         val quotes = container.quoteRepository.quotes().value
+        // These scans read only what is stored, and the tick's warm-up comes after them.
+        withTimeoutOrNull(TickBudget.FOLLOWED_BARS_MS) { tolerate(TAG_TICK, "followed bars") { container.candleRepository.warm(followed.toList()) } }
         val series = container.candleRepository.dailySeries(followed).first()
         val tracked = ArrayList<com.abhinavxt.newsforge.core.scan.TrackedSignal>()
         val facts = container.factsRepository.of(rules, series)
@@ -801,16 +885,15 @@ internal suspend fun postLiveSetups(container: AppContainer) {
                 val detail = "${hit.rule.description} — at ₹${String.format(java.util.Locale.US, "%,.2f", hit.close)}" +
                     (hit.changePercent?.let { String.format(java.util.Locale.US, ", %+.1f%% today", it) }.orEmpty())
                 log(container, listOf(DeskNotice(key, "Set-up", "$symbol: ${hit.rule.name}", detail)))
-                if (budget == 0 || key in notified) continue
+                if (!open || budget == 0 || key in notified || !LiveAlertGate.hears(symbol, "$symbol: ${hit.rule.name}", mutes, levels)) continue
                 if (container.notifier.postSetup(key, symbol, "$symbol: ${hit.rule.name}", detail)) {
-                    sent += key
+                    container.repository.markNotified(listOf(key))
                     budget--
                 }
             }
         }
         trading.track(tracked)
     }
-    if (sent.isNotEmpty()) container.repository.markNotified(sent)
 }
 
 /** Records the close's scan hits on the whole universe, for the live record. */
@@ -837,4 +920,4 @@ private const val AFTER_CLOSE_MS = com.abhinavxt.newsforge.core.rank.MarketClock
 @Volatile
 private var lastRangeCheckAt = 0L
 
-private val lastBarSlots = java.util.concurrent.ConcurrentHashMap<com.abhinavxt.newsforge.core.quote.CandleInterval, Long>()
+private val barSlots = java.util.concurrent.ConcurrentHashMap<BarNeed, Long>()

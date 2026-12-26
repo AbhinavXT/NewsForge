@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.ui.today
 
+import com.abhinavxt.newsforge.ui.components.AlertHealthLine
 import com.abhinavxt.newsforge.ui.components.NfPullToRefresh
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -273,10 +274,11 @@ fun TodayScreen(
                             "Capital per trade",
                             if (state.settings.maxCapital > 0) "₹%,.0f".format(Locale.US, state.settings.maxCapital) else "No cap",
                         ) { editing = "capital" }
+                        AlertHealthLine(Modifier.padding(vertical = 4.dp))
                         SwitchRow("Pre-open gap alert", state.settings.preOpenAlert, onSetPreOpenAlert)
                         SwitchRow("Opening-range breakouts", state.settings.rangeBreakAlerts, onSetRangeBreakAlerts)
                         SwitchRow("Live scan alerts", state.settings.liveScanAlerts, onSetLiveScanAlerts)
-                        Note("Live alerts cover followed stocks while the market watch runs. Without a Zerodha login, range breaks use the exchange's price line and skip the volume check.")
+                        Note("Live alerts cover followed stocks. With the live watch, breakouts are checked every 5 minutes and scans every 10; without it, about every 15. They follow the Alerts switch and quiet hours. Without a Zerodha login, range breaks use the exchange's price line and skip the volume check.")
                     }
                 }
             }

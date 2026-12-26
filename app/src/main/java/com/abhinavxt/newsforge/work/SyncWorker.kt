@@ -1,5 +1,7 @@
 package com.abhinavxt.newsforge.work
 
+import kotlinx.coroutines.sync.Mutex
+import com.abhinavxt.newsforge.core.sync.syncTurn
 import com.abhinavxt.newsforge.core.rank.PollingPolicy
 
 import android.content.Context
@@ -22,6 +24,12 @@ import com.abhinavxt.newsforge.core.notify.EventAlertPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import java.util.concurrent.TimeUnit
+
+/**
+ * The launch sync and the periodic one can be queued at once, and most steps read what was sent,
+ * post, then record it. Always taken before the tick's lock, never inside it.
+ */
+private val syncTurn = Mutex()
 
 /**
  * Background feed sync.
@@ -59,27 +67,29 @@ class SyncWorker(
 
     override suspend fun doWork(): Result {
         val container = (applicationContext as NewsForgeApp).container
-        val repository = container.repository
-        return try {
-            tolerate(TAG, "login reminder") { remindZerodhaLogin(container) }
-            // Before the refresh, so alerts are judged against current exposure rather
-            // than the last poll's.
-            syncPositions(container)
-            warmCandles(container)
+        val preferences = container.alertPreferences
+        // A killed process starts again for every pause check, and each start queues a sync.
+        return syncTurn.syncTurn(
+            periodic, runAttemptCount,
+            { preferences.lastSyncSucceededAt }, { preferences.lastSyncSucceededAt = it },
+            skipped = Result.success(),
+        ) { succeeded -> sync(container, succeeded) }
+    }
+
+    private suspend fun sync(container: com.abhinavxt.newsforge.di.AppContainer, succeeded: () -> Unit): Result =
+        try {
             // Before the refresh: a company listed this week should be taggable in the
             // articles this very sync is about to store, not in tomorrow's.
             tolerate(TAG, "holidays") { container.holidayRepository.refresh() }
             tolerate(TAG, "company list") { container.instrumentRepository.refresh() }
-            val report = repository.refresh()
-            syncQuotes(container)
-            // After quotes, so the sweep sees the prices this sync just sampled; before
-            // alerts, only because it is cheap and ordering it last would change nothing.
+            // The same checks the live watch makes, so none of them depends on it being on.
+            val report = runWatchTick(container)
+            // After quotes, so the sweep sees the prices this sync just sampled.
             // Tolerated like the others: a model that fails to learn this cycle is a
             // model that learns next cycle, not a failed sync.
             tolerate(TAG, "importance") { container.importanceRepository.train() }
             // Tolerated: a notification that fails to post is not a failed sync, and
             // retrying the whole refresh would not help it.
-            tolerate(TAG, "story alerts") { postStoryAlerts(container) }
             tolerate(TAG, "link alerts") { checkLinks(container) }
             tolerate(TAG, "morning brief") { postMorningBrief(container) }
             tolerate(TAG, "zerodha trades") { container.kiteRepository.importAfterClose() }
@@ -113,19 +123,23 @@ class SyncWorker(
             tolerate(TAG, "widget") { com.abhinavxt.newsforge.widget.MarketWidget.refreshAll(applicationContext) }
             Log.i(
                 TAG,
-                "sync: ${report.newArticles} new, ${report.failedFeeds.size} feeds failed, " +
-                    "${report.prunedArticles} pruned",
+                "sync: ${report?.newArticles} new, ${report?.failedFeeds?.size} feeds failed, " +
+                    "${report?.prunedArticles} pruned",
             )
             // Every feed failing almost always means no usable network rather than dead
             // feeds, and that is worth a backed-off retry. A few failures are not.
-            if (report.allFailed) outcome(recoverable = true) else Result.success()
+            if (report == null || report.allFailed) {
+                outcome(recoverable = true)
+            } else {
+                succeeded()
+                Result.success()
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "sync failed", e)
             outcome(recoverable = true)
         }
-    }
 
     /**
      * Warns about scheduled dates on followed symbols.

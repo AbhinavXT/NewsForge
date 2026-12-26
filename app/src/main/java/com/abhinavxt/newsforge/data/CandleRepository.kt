@@ -154,7 +154,13 @@ class CandleRepository(
             if (now - (dailyAskedAt[key] ?: 0L) < DAILY_ASK_GAP_MS) return held
             dailyAskedAt[key] = now
         }
-        request(key, CandleInterval.DAY)
+        try {
+            request(key, CandleInterval.DAY)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // Cut off is not asked: the next check must not take what is held for the answer.
+            dailyAskedAt.remove(key)
+            throw e
+        }
         return read().ifEmpty { held }
     }
 
@@ -298,7 +304,7 @@ class CandleRepository(
         for (interval in CandleInterval.entries) {
             dao.pruneOlderThan(interval.wireName, clock() - keepMillis(interval))
         }
-        if (!quiet) Log.i(TAG, "candles: ${batches.joinToString { "${it.symbol}/${it.interval.wireName}=${it.candles.size}" }}")
+        if (!quiet) Log.i(TAG, "candles: ${batches.size} series, ${batches.sumOf { it.candles.size }} bars")
     }
 
     /**
@@ -341,6 +347,7 @@ class CandleRepository(
         val fetched = try {
             source(symbol, minutes)
         } catch (e: kotlinx.coroutines.CancellationException) {
+            intradayAskedAt.remove(key)
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "exchange intraday failed: ${e.javaClass.simpleName}")

@@ -1,5 +1,8 @@
 package com.abhinavxt.newsforge.data
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import android.content.Context
 
 /**
@@ -14,9 +17,17 @@ class WatchPreferences(context: Context) {
     private val prefs =
         context.applicationContext.getSharedPreferences("watch", Context.MODE_PRIVATE)
 
+    private val state = MutableStateFlow(prefs.getBoolean(KEY_ENABLED, false))
+
+    /** What the screens draw from, so a change made on one reaches the others. */
+    val enabledState: StateFlow<Boolean> = state.asStateFlow()
+
     var enabled: Boolean
-        get() = prefs.getBoolean(KEY_ENABLED, false)
-        set(value) = prefs.edit().putBoolean(KEY_ENABLED, value).apply()
+        get() = state.value
+        set(value) {
+            prefs.edit().putBoolean(KEY_ENABLED, value).apply()
+            state.value = value
+        }
 
     /**
      * When the system last refused to start a segment, or 0 when it has not.

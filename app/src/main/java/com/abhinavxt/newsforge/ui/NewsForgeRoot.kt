@@ -192,7 +192,7 @@ fun NewsForgeRoot(
     }
     var alertsEnabled by rememberSaveable { mutableStateOf(alertPreferences.enabled) }
     var loginReminder by rememberSaveable { mutableStateOf(alertPreferences.loginReminder) }
-    var watchEnabled by rememberSaveable { mutableStateOf(watchPreferences.enabled) }
+    val watchEnabled by watchPreferences.enabledState.collectAsStateWithLifecycle()
     // Saved as its name rather than the enum: rememberSaveable's default saver only
     // handles Bundle-friendly types, and an enum survives rotation by luck at best.
     var sensitivityName by rememberSaveable { mutableStateOf(alertPreferences.sensitivity.name) }
@@ -1466,10 +1466,8 @@ fun NewsForgeRoot(
                                     digestEnabled = quiet.digest
                                 },
                                 watchEnabled = watchEnabled,
-                                watchLastRefusedAt = watchPreferences.lastRefusedAt,
                                 onToggleWatch = { enabled ->
                                     watchPreferences.enabled = enabled
-                                    watchEnabled = enabled
                                     // Asked at the moment it is wanted, when the reason is
                                     // obvious. Without it the watch only runs on days the
                                     // app is open when a segment begins.

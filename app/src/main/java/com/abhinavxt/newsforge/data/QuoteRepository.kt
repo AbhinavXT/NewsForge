@@ -89,22 +89,28 @@ class QuoteRepository(
         val now = clock()
         val due = symbols.map { it.trim().uppercase() }.distinct()
             .filter { now - (liveAskedAt[it] ?: 0L) >= minGapMillis }
+            // Longest unasked first, so a pass cut short is carried on where it stopped.
+            .sortedBy { liveAskedAt[it] ?: 0L }
             .take(max)
         if (due.isEmpty()) return
         withContext(ioDispatcher) {
-            for (symbol in due) {
-                liveAskedAt[symbol] = now
-                val quote = try {
-                    source(symbol)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Log.w(TAG, "live quote failed: ${e.javaClass.simpleName}")
-                    null
-                } ?: continue
-                put(quote)
+            // Published even when the pass is cut off, so what did arrive is used.
+            try {
+                for (symbol in due) {
+                    liveAskedAt[symbol] = now
+                    val quote = try {
+                        source(symbol)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "live quote failed: ${e.javaClass.simpleName}")
+                        null
+                    } ?: continue
+                    put(quote)
+                }
+            } finally {
+                state.update(::overlay)
             }
-            state.update(::overlay)
         }
     }
 
