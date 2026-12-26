@@ -320,7 +320,7 @@ class StrengthRepository(
     suspend fun record(scores: List<Pair<BuyStrength, Double?>>, afterClose: Boolean = false) = withContext(Dispatchers.IO) {
         val day = ScoreLedger.dayOf(clock())
         val fresh = scores.mapNotNull { (s, price) ->
-            price?.takeIf { it > 0 }?.let { ScoreMark(s.symbol, day, s.score, s.verdict, it, StrengthSnapshot.of(s, day).pillars, s.complete) }
+            price?.takeIf { it > 0 }?.let { ScoreMark(s.symbol, day, s.score, s.verdict, it, StrengthSnapshot.of(s, day).pillars, s.complete, pricedAtMillis = s.pricedAtMillis) }
         }
         if (fresh.isEmpty()) return@withContext
         ledgerLock.withLock {

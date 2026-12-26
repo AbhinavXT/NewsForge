@@ -18,6 +18,14 @@ class SnapshotFreshnessTest {
     }
 
     @Test
+    fun aListIsMadeAfreshWhenOldOrFromBeforeTheClose() {
+        assertFalse(SnapshotFreshness.listOutOfDate(at(24, 11, 56), at(24, 12)))
+        assertTrue(SnapshotFreshness.listOutOfDate(at(24, 10, 5), at(24, 18)))
+        assertTrue(SnapshotFreshness.listOutOfDate(at(24, 15, 28), at(24, 15, 31)))
+        assertTrue(SnapshotFreshness.listOutOfDate(at(24, 16), at(24, 16, 6)))
+    }
+
+    @Test
     fun whileShutAnythingTakenSinceTheLastClose() {
         assertTrue(SnapshotFreshness.usable(at(24, 16), at(24, 22)))
         assertTrue(SnapshotFreshness.usable(at(24, 16), at(25, 9)))

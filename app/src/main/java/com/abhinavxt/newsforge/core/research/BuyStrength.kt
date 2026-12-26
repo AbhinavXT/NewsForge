@@ -141,6 +141,8 @@ data class BuyStrength(
     val coverage: Double,
     /** False while the accounts, the live quote or the insider filings are still unread. */
     val complete: Boolean = false,
+    /** When the price scored on was taken; 0 when only the daily bars gave one. */
+    val pricedAtMillis: Long = 0,
 ) {
     val factors: List<Factor> get() = pillars.flatMap { it.factors }
     val reasonsFor: List<Factor>
@@ -296,6 +298,7 @@ object BuyStrengthScorer {
             redFlags = flags,
             alignment = alignment,
             coverage = coverage,
+            pricedAtMillis = i.snapshot?.fetchedAtMillis ?: i.quote?.timestampMillis ?: 0L,
             complete = i.insidersRead && i.snapshot != null &&
                 (i.noAccounts || i.fundamentals?.let { i.nowMillis - it.fetchedAtMillis <= DAY_MS } == true),
         )

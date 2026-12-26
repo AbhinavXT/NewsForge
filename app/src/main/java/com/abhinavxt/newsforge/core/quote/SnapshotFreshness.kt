@@ -11,4 +11,8 @@ object SnapshotFreshness {
     fun usable(takenAtMillis: Long, nowMillis: Long): Boolean =
         nowMillis - takenAtMillis <= MAX_AGE_MS ||
             MarketClock.phase(nowMillis) != MarketPhase.OPEN && takenAtMillis >= MarketClock.lastCloseMillis(nowMillis)
+
+    /** A list of scores made at [scoredAtMillis] is to be made afresh, not carried on: old, or from before the last close. */
+    fun listOutOfDate(scoredAtMillis: Long, nowMillis: Long): Boolean =
+        nowMillis - scoredAtMillis > MAX_AGE_MS || scoredAtMillis < MarketClock.lastCloseMillis(nowMillis)
 }

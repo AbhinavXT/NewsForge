@@ -129,8 +129,13 @@ class HoldingsViewModel(
     private var job: Job? = null
     private val watching = MutableStateFlow(0)
 
-    /** The slow reading runs only while a Portfolio screen is up. */
-    fun shown() = watching.update { it + 1 }
+    private var refreshedAt = 0L
+
+    /** The slow reading runs only while a Portfolio screen is up; coming back to old scores starts over. */
+    fun shown() {
+        if (watching.value == 0 && refreshedAt > 0 && SnapshotFreshness.listOutOfDate(refreshedAt, clock())) refresh()
+        watching.update { it + 1 }
+    }
 
     fun hidden() = watching.update { it - 1 }
 
@@ -157,6 +162,7 @@ class HoldingsViewModel(
 
     fun refresh() {
         job?.cancel()
+        refreshedAt = clock()
         job = viewModelScope.launch {
             val typed = holdings.holdings.value
             val desk = guard { news.watchlistView().first() }?.desk.orEmpty()
