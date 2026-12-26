@@ -151,7 +151,7 @@ class CompanyCommands(private val app: AppContainer) {
     private suspend fun score(line: DeskLine.Run): DeskReply {
         val s = symbol(line)
         val strength = app.strengthRepository
-        return say(CompanyAnswers.score(s, strength.latest() + strength.marketScores.value, strength.history(s)), listOf(s))
+        return say(CompanyAnswers.score(s, strength.recorded() + strength.latest() + strength.marketScores.value, strength.history(s)), listOf(s))
     }
 
     private companion object {

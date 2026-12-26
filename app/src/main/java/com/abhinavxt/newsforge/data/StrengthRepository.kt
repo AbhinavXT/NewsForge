@@ -326,13 +326,20 @@ class StrengthRepository(
         if (fresh.isEmpty()) return@withContext
         ledgerLock.withLock {
             val merged = ScoreLedger.record(marks(), fresh, afterClose)
-            prefs.edit().putString(KEY, ScoreLedger.encode(merged)).apply()
+            // The reasons behind the marks just written: the alert snapshots are scored without filings, so may not match.
+            val written = merged.filter { it.day == day }.associate { it.symbol to it.score }
+            val reasons = StrengthChanges.decode(prefs.getString(RECORDED, null)) +
+                scores.filter { written[it.first.symbol] == it.first.score }.associate { it.first.symbol to StrengthSnapshot.of(it.first, day) }
+            prefs.edit().putString(KEY, ScoreLedger.encode(merged)).putString(RECORDED, StrengthChanges.encode(reasons.values)).apply()
         }
     }
 
     fun marks(): List<ScoreMark> = ScoreLedger.decode(prefs.getString(KEY, null))
 
-    suspend fun clearLedger() = ledgerLock.withLock { prefs.edit().remove(KEY).apply() }
+    /** Each stock's last score written to the ledger, with its reasons. */
+    fun recorded(): List<StrengthSnapshot> = StrengthChanges.decode(prefs.getString(RECORDED, null)).values.toList()
+
+    suspend fun clearLedger() = ledgerLock.withLock { prefs.edit().remove(KEY).remove(RECORDED).apply() }
 
     /**
      * The ledger checked against daily bars. Bars come from the phone first and NSE after,
@@ -389,6 +396,7 @@ class StrengthRepository(
         private const val KEY = "marks"
         private const val SWEPT = "swept_day"
         private const val SNAPSHOTS = "snapshots"
+        private const val RECORDED = "recorded"
         private const val MAX_SWEEP = 60
         private const val MIN_SWEEP_BARS = 60
         private const val MAX_STORIES = 80
