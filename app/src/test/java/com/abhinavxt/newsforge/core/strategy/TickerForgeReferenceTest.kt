@@ -16,7 +16,7 @@ class TickerForgeReferenceTest {
 
     private fun row(symbol: String, expectancy: Double?, trades: Int = 40) = BatchRow(
         symbol,
-        BtStats(0.0, 0.0, -12.0, 0, 0.0, null, null, null, if (expectancy == null) 0 else trades, null, null, expectancy, 0.0),
+        BtStats((expectancy ?: 0.0) * trades, 0.0, -12.0, 0, 0.0, null, null, null, if (expectancy == null) 0 else trades, null, null, expectancy, 0.0),
         holdPercent = 0.0, owns = false,
     )
 
@@ -52,6 +52,18 @@ class TickerForgeReferenceTest {
         val even = batch("A" to 1.0, "B" to 2.0, "C" to 4.0, "D" to 8.0)
         assertEquals(3.0, even.medianExpectancy!!, 1e-9)
         assertTrue(even.notes.single().startsWith("Only 4 stocks"))
+    }
+
+    /** TickerForge counts a stock as profitable on its average trade; here it is the total after charges, which is what "made money" says. */
+    @Test
+    fun `made money is the total, over the stocks that traded`() {
+        fun stock(symbol: String, total: Double, average: Double?) = row(symbol, average).let { it.copy(stats = it.stats.copy(totalPercent = total), holdPercent = -1.0) }
+        // A: a good average, but the big loss compounds to a loss. N never traded.
+        val b = Batch(listOf(stock("A", -5.0, 2.0), stock("B", 10.0, 1.0), stock("N", 0.0, null)), emptyMap())
+        assertEquals(1, b.profitable)
+        assertEquals(50.0, b.profitablePercent!!, 1e-9)
+        assertEquals(2.5, b.medianTotal!!, 1e-9)
+        assertEquals(1, b.beatHolding)
     }
 
     @Test

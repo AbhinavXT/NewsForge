@@ -124,7 +124,7 @@ object TestAnswers {
             "$title on ${b.rows.size} $universe stocks",
             "Middle stock ${pct(b.medianExpectancy!!, 2)} a trade. Made money on ${b.profitable} of ${b.scoredCount} (${whole(b.profitablePercent!!)}).",
             b.verdict,
-            "Middle total ${pct(b.medianTotal!!)}; beat holding on ${b.beatHolding} of ${b.rows.size}.",
+            "Middle total ${pct(b.medianTotal!!)}; beat holding on ${b.beatHolding} of ${b.scoredCount}.",
         ) + ranked +
             listOfNotNull("and ${b.rows.size - SHOWN} more".takeIf { b.rows.size > SHOWN }) +
             listOfNotNull("${b.rows.size - b.scoredCount} completed no trade and are not counted.".takeIf { b.rows.size > b.scoredCount }) +

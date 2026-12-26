@@ -392,7 +392,7 @@ private fun LazyListScope.batchItems(b: BatchResult, sort: BatchSort, onSort: (B
                 listOf(
                     Stat("Middle trade", batch.medianExpectancy?.let { pc(it, 2) } ?: "–"),
                     Stat("Made money", "${batch.profitable} of ${batch.scoredCount}", caption = batch.profitablePercent?.let { "%.0f%%".format(Locale.US, it) }),
-                    Stat("Beat holding", "${batch.beatHolding} of ${batch.rows.size}"),
+                    Stat("Beat holding", "${batch.beatHolding} of ${batch.scoredCount}"),
                 ),
             )
             Text(batch.verdict, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))

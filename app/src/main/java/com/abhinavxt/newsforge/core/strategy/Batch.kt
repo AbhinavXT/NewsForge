@@ -22,20 +22,22 @@ enum class BatchSort(val label: String, private val value: (BatchRow) -> Double?
 
 /**
  * One rule over many stocks. A ranking alone picks luck, so the headline is breadth: the middle
- * stock and the share that made money, counted over the stocks that completed a trade.
+ * stock and the share that made money. Every figure is counted over the stocks that completed a
+ * trade; one that never did has no result to add.
  */
 data class Batch(val rows: List<BatchRow>, val skipped: Map<String, List<String>>) {
 
     private val scored: List<BatchRow> get() = rows.filter { it.stats.expectancyPercent != null }
     val scoredCount: Int get() = scored.size
     val skippedCount: Int get() = skipped.values.sumOf { it.size }
-    val profitable: Int get() = scored.count { it.stats.expectancyPercent!! > 0 }
+    /** Ended ahead after charges, counting a trade still open. */
+    val profitable: Int get() = scored.count { it.stats.totalPercent > 0 }
     val profitablePercent: Double? get() = if (scored.isEmpty()) null else profitable * 100.0 / scored.size
-    val beatHolding: Int get() = rows.count { it.stats.totalPercent > it.holdPercent }
+    val beatHolding: Int get() = scored.count { it.stats.totalPercent > it.holdPercent }
 
     /** The middle stock's average trade after costs. */
     val medianExpectancy: Double? get() = median(scored.map { it.stats.expectancyPercent!! })
-    val medianTotal: Double? get() = median(rows.map { it.stats.totalPercent })
+    val medianTotal: Double? get() = median(scored.map { it.stats.totalPercent })
 
     val verdict: String
         get() {
