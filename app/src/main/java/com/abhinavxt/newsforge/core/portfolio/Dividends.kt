@@ -45,6 +45,9 @@ object Dividends {
         PRICE_ACTIONS.filterValues { it.containsMatchIn(subject) }.keys.map { PriceEvent(symbol, date, it) }
     }.distinct()
 
+    /** [row]'s ex-date; null when its date or symbol cannot be read. */
+    fun rowDate(row: Map<String, String?>): LocalDate? = if (row["symbol"].isNullOrBlank()) null else exDate(row)
+
     private fun exDate(row: Map<String, String?>): LocalDate? = (row["exDate"] ?: row["exdate"])?.let { FeedDates.parse(it) }
         ?.let { Instant.ofEpochMilli(it).atZone(IST).toLocalDate() }
 

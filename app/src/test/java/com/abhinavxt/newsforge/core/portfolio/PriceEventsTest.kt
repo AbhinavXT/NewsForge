@@ -23,6 +23,19 @@ class PriceEventsTest {
         )
     }
 
+    @Test fun `each real row keeps its own ex-date`() {
+        val found = Dividends.priceEvents(rows).map { "${it.symbol} ${it.exDate}" }
+        assertEquals(
+            listOf(
+                "RAMRAT 2025-12-26", "SIYSIL 2026-08-21", "NUVAMA 2025-12-26", "KOTAKBANK 2026-01-14", "KAPSTON 2026-12-10",
+                "VERTOZ 2025-06-25", "DCMSRIND 2025-12-26", "HILTON 2025-12-26", "ESSENTIA 2026-05-20", "SHAH 2026-05-27",
+                "RELTD 2026-06-08", "GANGAFORGE 2026-07-02", "QUINT 2026-08-25", "SUVIDHAA 2026-11-04", "PRAXIS 2026-11-18",
+                "AVANTEL 2025-05-07", "SEPC 2025-05-23",
+            ).sorted(),
+            found.sorted(),
+        )
+    }
+
     @Test fun `dividends, interest, payouts and meetings are not price events`() {
         val quiet = rows.filter { r -> listOf("Dividend", "Interest", "Distribution", "Buy Back", "Redemption", "General Meeting").any { it in r["subject"]!! } }
         assertTrue(quiet.size >= 10)
