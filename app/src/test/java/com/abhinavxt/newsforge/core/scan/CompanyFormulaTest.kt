@@ -226,16 +226,20 @@ class CompanyFormulaTest {
         assertTrue(period("sales"), period("sales").contains("accounts to Mar 2026"))
     }
 
+    /** Counted, not timed: a slow machine reads no more bars than a fast one. */
     @Test
-    fun `volatility over a universe is quick`() {
+    fun `volatility is worked out only for the bars a scan looks at`() {
         val rule = ScanRule("v", "V", emptyList(), formula = query("volatility(160) > 0"))
         val years = generateSequence(LocalDate.of(2026, 12, 24)) { it.minusDays(1) }
             .filter(MarketClock::isTradingDay).take(750).toList().reversed().mapIndexed { i, d -> close(d, 100.0 + i % 7) }
-        val start = System.nanoTime()
-        repeat(240) { ScanEngine.run("S$it", years, listOf(rule)) }
-        val millis = (System.nanoTime() - start) / 1_000_000
-        println("volatility(160), 240 stocks: $millis ms")
-        assertTrue("$millis ms", millis < 500)
+        var reads = 0
+        val counted = object : AbstractList<Candle>() {
+            override val size get() = years.size
+            override fun get(index: Int) = years[index].also { reads++ }
+        }
+        assertEquals(1, ScanEngine.run("S", counted, listOf(rule)).size)
+        // The newest bar and a streak of 99, each looking back 161 bars, and a few passes over the list; all 750 would be over 90,000.
+        assertTrue("$reads reads", reads < 100 * 161 + 5 * years.size)
     }
 
     @Test
