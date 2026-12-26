@@ -1,5 +1,8 @@
 package com.abhinavxt.newsforge.work
 
+import com.abhinavxt.newsforge.core.sync.quotePass
+import com.abhinavxt.newsforge.core.sync.QuoteSteps
+import com.abhinavxt.newsforge.core.sync.TickBudget
 import com.abhinavxt.newsforge.core.notify.LiveAlertGate
 import com.abhinavxt.newsforge.core.kite.LoginPrompt
 import com.abhinavxt.newsforge.core.notify.WatchTier
@@ -60,13 +63,13 @@ private val tickTurn = Mutex()
  * The checks both the live watch and the background sync make, one caller at a time: most of
  * them read what was already sent, post, then record it, so two at once would ring twice.
  *
- * Given up after [TICK_LIMIT_MS], so a string of slow NSE calls cannot hold the lock until
+ * Given up after [TickBudget.TICK_MS], so a string of slow NSE calls cannot hold the lock until
  * WorkManager stops the sync with its own alerts unsent.
  *
  * @return the refresh's report, or null when it failed or never got to run.
  */
 internal suspend fun runWatchTick(container: AppContainer): SyncReport? = tickTurn.tick(
-    TickLimits(TICK_LIMIT_MS, BOARD_LIMIT_MS, WARM_LIMIT_MS),
+    TickLimits(TickBudget.TICK_MS, TickBudget.BOARD_MS, TickBudget.WARM_UP_MS),
     TickSteps(
         before = {
             // Exposure first. The tiers decide who gets alerted and how loudly, so positions
@@ -88,11 +91,6 @@ internal suspend fun runWatchTick(container: AppContainer): SyncReport? = tickTu
 
 private const val TAG_TICK = "Tick"
 
-/** Half of the ten minutes WorkManager gives ordinary work. */
-private const val TICK_LIMIT_MS = 5L * 60 * 1000
-private const val BOARD_LIMIT_MS = 90_000L
-private const val WARM_LIMIT_MS = 60_000L
-private const val FOLLOWED_WARM_LIMIT_MS = 30_000L
 
 /** Brings exposure up to date from the broker, so this pass's alerts are judged against it. */
 internal suspend fun syncPositions(container: AppContainer) {
@@ -425,11 +423,15 @@ internal suspend fun syncQuotes(container: AppContainer) {
             container.paperRepository.openSymbols() + container.scanPaperRepository.openSymbols() + container.strategyPaperRepository.openSymbols() +
             container.tradingPreferences.openSymbols()
     } ?: return
-    tolerate(TAG_QUOTES, "exchange quotes") { container.quoteRepository.refresh(wanted) }
-    tolerate(TAG_QUOTES, "live quotes") { syncLiveQuotes(container) }
-    tolerate(TAG_QUOTES, "price alerts") { checkPriceAlerts(container) }
-    tolerate(TAG_QUOTES, "indicator alerts") { checkIndicatorAlerts(container) }
-    tolerate(TAG_QUOTES, "paper trades") { checkPaperTrades(container) }
+    quotePass(
+        QuoteSteps(
+            exchange = { tolerate(TAG_QUOTES, "exchange quotes") { container.quoteRepository.refresh(wanted) } },
+            live = { tolerate(TAG_QUOTES, "live quotes") { syncLiveQuotes(container) } },
+            priceAlerts = { tolerate(TAG_QUOTES, "price alerts") { checkPriceAlerts(container) } },
+            indicatorAlerts = { tolerate(TAG_QUOTES, "indicator alerts") { checkIndicatorAlerts(container) } },
+            paper = { tolerate(TAG_QUOTES, "paper trades") { checkPaperTrades(container) } },
+        ),
+    )
 }
 
 /** Fills paper orders and closes trades whose stop or target has traded, and says so. */
@@ -849,7 +851,7 @@ internal suspend fun postLiveSetups(container: AppContainer) {
         val rules = digestRules(container.scanPreferences.current())
         val quotes = container.quoteRepository.quotes().value
         // These scans read only what is stored, and the tick's warm-up comes after them.
-        withTimeoutOrNull(FOLLOWED_WARM_LIMIT_MS) { tolerate(TAG_TICK, "followed bars") { container.candleRepository.warm(followed.toList()) } }
+        withTimeoutOrNull(TickBudget.FOLLOWED_BARS_MS) { tolerate(TAG_TICK, "followed bars") { container.candleRepository.warm(followed.toList()) } }
         val series = container.candleRepository.dailySeries(followed).first()
         val tracked = ArrayList<com.abhinavxt.newsforge.core.scan.TrackedSignal>()
         val facts = container.factsRepository.of(rules, series)
