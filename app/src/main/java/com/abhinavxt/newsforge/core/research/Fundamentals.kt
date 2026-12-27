@@ -40,7 +40,7 @@ data class Fundamentals(
     val roeHistory: Map<String, Double> = emptyMap(),
     /** Latest quarter's holdings, in per cent. */
     val promoterHolding: Double?,
-    /** Points the promoters' stake moved over the last four quarters on the page. */
+    /** Points the promoters' stake moved in the twelve months to the newest column; null if the page has no column a year back. */
     val promoterChange: Double?,
     val fiiHolding: Double?,
     val diiHolding: Double?,
@@ -95,9 +95,9 @@ data class Fundamentals(
     val salesYoY: Double? get() = yoy { it.sales }
 
     private fun yoy(pick: (Quarter) -> Double?): Double? {
-        if (quarters.size < 5) return null
-        val now = pick(quarters.last()) ?: return null
-        val then = pick(quarters[quarters.size - 5]) ?: return null
+        val last = quarters.lastOrNull() ?: return null
+        val now = pick(last) ?: return null
+        val then = pick(Periods.yearBefore(quarters, last) ?: return null) ?: return null
         if (then <= 0) return null
         return (now - then) / then * 100.0
     }
@@ -133,6 +133,7 @@ object ScreenerParser {
         val highLow = doc.select("#top-ratios li").firstOrNull { label(it) == "High / Low" }
             ?.select(".number")?.map { number(it.text()) }
         val holdings = shareholding(doc)
+        val holdingsByPeriod = doc.selectFirst("#shareholding table")?.let(::byPeriod).orEmpty()
         return Fundamentals(
             symbol = symbol.trim().uppercase(),
             name = doc.selectFirst("h1")?.text()?.trim()?.takeIf { it.isNotEmpty() },
@@ -156,9 +157,7 @@ object ScreenerParser {
             priceCagr = ranges(doc, "Stock Price CAGR"),
             roeHistory = ranges(doc, "Return on Equity"),
             promoterHolding = holdings["Promoters"]?.lastOrNull(),
-            promoterChange = holdings["Promoters"]?.let { row ->
-                if (row.size >= 5) row.last() - row[row.size - 5] else null
-            },
+            promoterChange = holdingsByPeriod["Promoters"]?.let(::changeInYear),
             fiiHolding = holdings["FIIs"]?.lastOrNull(),
             diiHolding = holdings["DIIs"]?.lastOrNull(),
             quarters = quarters(doc),
@@ -166,7 +165,7 @@ object ScreenerParser {
             cons = doc.select(".cons li").map { it.text().trim() }.filter { it.isNotEmpty() },
             statements = statements(doc),
             quarterlyLines = doc.selectFirst("#quarters table")?.let(::byPeriod).orEmpty(),
-            quarterlyHoldings = doc.selectFirst("#shareholding table")?.let(::byPeriod).orEmpty(),
+            quarterlyHoldings = holdingsByPeriod,
             yearColumns = columns(doc.selectFirst("#profit-loss table.data-table")),
             quarterColumns = columns(doc.selectFirst("#quarters table")),
             holdingColumns = columns(doc.selectFirst("#shareholding table")),
@@ -221,6 +220,12 @@ object ScreenerParser {
     private fun shareholding(doc: Document): Map<String, List<Double>> {
         val table = doc.selectFirst("#shareholding table") ?: return emptyMap()
         return rows(table).mapValues { (_, cells) -> cells.mapNotNull { it } }
+    }
+
+    private fun changeInYear(row: Map<String, Double>): Double? {
+        val dated = row.mapNotNull { (label, v) -> Periods.month(label)?.let { it to v } }.toMap()
+        val newest = dated.keys.maxOrNull() ?: return null
+        return dated.getValue(newest) - (dated[newest.minusYears(1)] ?: return null)
     }
 
     private fun quarters(doc: Document): List<Quarter> {

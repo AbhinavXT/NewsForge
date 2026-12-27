@@ -4,9 +4,9 @@ import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.research.CompanySize
 import com.abhinavxt.newsforge.core.research.Fundamentals
+import com.abhinavxt.newsforge.core.research.Periods
 import com.abhinavxt.newsforge.core.research.Quarter
 import java.time.LocalDate
-import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.PI
@@ -21,7 +21,7 @@ data class Partner(val name: String, val symbol: String?, val deals: List<Deal>)
     val averageDay: Double? get() = deals.mapNotNull { it.effect?.day }.takeIf { it.isNotEmpty() }?.average()
 }
 
-data class ResultLink(val atMillis: Long, val quarter: Quarter?, val profitYoY: Double?, val salesYoY: Double?, val link: String?, val effect: PriceEffect)
+data class ResultLink(val atMillis: Long, val quarter: Quarter?, val profitYoY: Double?, val salesYoY: Double?, val link: String?, val effect: PriceEffect, val span: String = "quarter")
 
 data class Owner(val label: String, val percent: Double, val note: String?)
 
@@ -65,7 +65,6 @@ data class StockWeb(
         }
 
         private val PERIOD_ENDED = Regex("financial results? for the (?:period|quarter|year).{0,30}?ended ([A-Za-z]{3})[a-z]* \\d{1,2}, ?(\\d{4})", RegexOption.IGNORE_CASE)
-        private val MONTH = DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH)
 
         /** Kept out of reach of [Deals]' text rules, which read subjects and prose together. */
         private val DEAL_SUBJECTS = Regex("order|contract|acqui|agreement|sale or disposal|press release|joint|tie up|general updates|updates", RegexOption.IGNORE_CASE)
@@ -118,9 +117,8 @@ data class StockWeb(
             val results = filings.orEmpty().mapNotNull { filing ->
                 val ended = PERIOD_ENDED.find(filing.text) ?: return@mapNotNull null
                 val period = "${ended.groupValues[1].lowercase().replaceFirstChar(Char::uppercase)} ${ended.groupValues[2]}"
-                val at = quarters.indexOfFirst { it.period == period }
-                val quarter = quarters.getOrNull(at)
-                val yearBefore = quarters.firstOrNull { it.period == yearEarlier(period) }
+                val quarter = quarters.firstOrNull { it.period == period }
+                val yearBefore = quarter?.let { Periods.yearBefore(quarters, it) }
                 period to ResultLink(
                     filing.atMillis,
                     quarter ?: Quarter(period, null, null),
@@ -128,6 +126,7 @@ data class StockWeb(
                     growth(yearBefore?.sales, quarter?.sales),
                     filing.link,
                     PriceEffect.of(filing.atMillis, bars, nifty),
+                    Periods.noun(quarters, quarter),
                 )
             }.sortedBy { it.second.atMillis }.distinctBy { it.first }.map { it.second }.reversed()
 
@@ -178,9 +177,6 @@ data class StockWeb(
             f?.fiiHolding?.let { Owner("Foreign funds", it, null) },
             f?.diiHolding?.let { Owner("Indian funds", it, null) },
         )
-
-        private fun yearEarlier(period: String): String? =
-            runCatching { YearMonth.parse(period, MONTH).minusYears(1).format(MONTH) }.getOrNull()
 
         private fun growth(then: Double?, now: Double?): Double? =
             if (then == null || now == null || then <= 0) null else (now - then) / then * 100

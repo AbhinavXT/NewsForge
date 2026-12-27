@@ -253,7 +253,7 @@ fun EarningsScreen(
                     }
                     if (reported.isEmpty()) item(key = "rep-none") { Quiet(if (followedOnly) "None of the stocks you follow reported in the last three days." else "Nobody has reported in the last three days.") }
                     items(reported, key = { "rep-${it.symbol}" }) { r -> ReportedCard(r, state.readings[r.symbol], onOpenSymbol, onOpenLink) }
-                    if (reported.isNotEmpty()) item(key = "rep-note") { Quiet("Growth is against the same quarter last year, from Screener.in, which can take a day to add new numbers.") }
+                    if (reported.isNotEmpty()) item(key = "rep-note") { Quiet("Growth is against the same period last year, from Screener.in, which can take a day to add new numbers.") }
                 } else {
                     if (upcoming.isEmpty()) item(key = "up-none") { Quiet(if (followedOnly) "None of the stocks you follow has announced a date in the next 30 days." else "No dates announced for the next 30 days.") }
                     for ((day, rows) in upcoming) {

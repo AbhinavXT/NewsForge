@@ -7,9 +7,9 @@ import java.util.Locale
 /** How big a company is, for sizing what its filings announce. */
 data class CompanySize(val marketCapCrore: Double?, val annualSalesCrore: Double?) {
     companion object {
-        /** From Screener's page: market cap, and sales over the last four quarters. */
+        /** From Screener's page: market cap, and sales over the last twelve months. */
         fun of(f: Fundamentals): CompanySize? {
-            val sales = f.quarters.takeLast(4).takeIf { q -> q.size == 4 && q.all { it.sales != null } }?.sumOf { it.sales!! }
+            val sales = Periods.trailingYear(f.quarters)?.takeIf { q -> q.all { it.sales != null } }?.sumOf { it.sales!! }
             if (f.marketCapCrore == null && sales == null) return null
             return CompanySize(f.marketCapCrore?.takeIf { it > 0 }, sales?.takeIf { it > 0 })
         }
