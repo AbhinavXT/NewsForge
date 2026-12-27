@@ -84,7 +84,6 @@ object ScanAlerts {
         "The feed \"$feed\" is off, so no new results dates are read and this alert can stay silent."
             .takeIf { !enabled && rule.formula?.facts.orEmpty().any { it in Formula.DATE_FACTS } }
 
-
     /** Changes with what the scan matches, not with its name. "sort by" counts only where "top" cuts by it. */
     fun fingerprint(rule: ScanRule): String {
         val typed = rule.formula?.let { Formula.format(if (it.top == null) Formula.Query(it.root) else it) }

@@ -12,7 +12,7 @@ object Silences {
     fun note(all: Map<String, Long>, symbol: String, answered: Boolean, now: Long): Map<String, Long> =
         if (answered) all - symbol else all + (symbol to now)
 
-    /** [retried] once the reader has asked again; seconds, so that a second failure in a minute still shows. */
+    /** [retried] once a later request has failed too; seconds, so that a second failure in a minute still shows. */
     fun line(atMillis: Long, retried: Boolean): String =
         "NSE did not answer${if (retried) " again" else ""} at ${TIME.format(Instant.ofEpochMilli(atMillis))}, " +
             "so its live figures, and any trade-to-trade note, are missing."
