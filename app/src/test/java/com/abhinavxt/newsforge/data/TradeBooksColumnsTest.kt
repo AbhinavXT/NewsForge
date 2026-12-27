@@ -1,0 +1,81 @@
+package com.abhinavxt.newsforge.data
+
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
+import com.abhinavxt.newsforge.core.research.Holding
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.lang.reflect.Proxy
+
+/** The reader's columns through the backup file's books, with every other book real and empty. */
+class TradeBooksColumnsTest {
+
+    @get:Rule val folder = TemporaryFolder()
+
+    /** Only what the stores ask of a Context; made without its constructor, which the JVM has none of. */
+    private class Phone : ContextWrapper(null) {
+        lateinit var files: HashMap<String, FakePreferences>
+        override fun getApplicationContext(): Context = this
+        override fun getSharedPreferences(name: String, mode: Int): SharedPreferences = files.getOrPut(name) { FakePreferences() }
+    }
+
+    private inner class App {
+        private val unsafe = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        private val phone = (unsafe.javaClass.getMethod("allocateInstance", Class::class.java).invoke(unsafe, Phone::class.java) as Phone)
+            .apply { files = HashMap() }
+        val columns = ColumnChoices(phone)
+        val holdings = HoldingsRepository(phone)
+        private val noTrader = object : AutoStore {
+            override fun read(): String? = null
+            override fun write(text: String?) = Unit
+            override fun setAside(text: String) = Unit
+        }
+        private val noSources = Proxy.newProxyInstance(AutoSources::class.java.classLoader, arrayOf(AutoSources::class.java)) { _, _, _ -> null } as AutoSources
+        val books = TradeBooks(
+            PaperRepository(phone), PaperRepository(phone, "scan"), PaperRepository(phone, "strategy"), TradingPreferences(phone),
+            PortfolioRepository(phone), holdings, ChartPreferences(phone), AutoTraderRepository(noTrader, noSources, folder.root),
+            ResearchNoteRepository(phone, holdings), columns,
+        )
+    }
+
+    private fun used() = App().apply {
+        columns.setColumns(listOf("pe", "roe"))
+        columns.setTable(true)
+        holdings.upsert(Holding("TCS", 1.0))
+    }
+
+    @Test fun `the columns travel in the backup`() {
+        val old = used()
+        val new = App()
+        new.books.restore(old.books.export())
+        assertEquals(old.columns.choices.value, new.columns.choices.value)
+    }
+
+    @Test fun `a backup from before the columns leaves them alone`() {
+        val old = used().books.export() - "columns"
+        val phone = App().apply { columns.setColumns(listOf("pb")) }
+        phone.books.restore(old)
+        assertEquals(listOf("pb"), phone.columns.choices.value.columns)
+        assertEquals(listOf("TCS"), phone.holdings.holdings.value.map { it.symbol })
+    }
+
+    @Test fun `a name an app does not know is passed over and the rest restored`() {
+        // What an app without columns does with "columns", shown with a name this one does not have.
+        val books = used().books.export()
+        val phone = App()
+        assertTrue(phone.books.restore(books - "columns" + ("fromANewerApp" to books.getValue("columns"))) > 0)
+        assertEquals(ColumnChoices.DEFAULT_COLUMNS, phone.columns.choices.value.columns)
+        assertEquals(listOf("TCS"), phone.holdings.holdings.value.map { it.symbol })
+    }
+
+    @Test fun `the phone's own choice wins a restore`() {
+        val phone = App().apply { columns.setColumns(listOf("pb")) }
+        phone.books.restore(used().books.export())
+        assertEquals(listOf("pb"), phone.columns.choices.value.columns)
+        assertTrue(phone.columns.choices.value.table)
+    }
+}

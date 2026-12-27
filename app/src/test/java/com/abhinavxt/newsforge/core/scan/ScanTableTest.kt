@@ -85,6 +85,15 @@ class ScanTableTest {
         assertEquals("10.5", Xlsx.read(Xlsx.write("Scan", rows))!!.getValue("Scan")[1][1])
     }
 
+    @Test fun `a grouped table exports the industry, empty when not known`() {
+        val table = ScanTable(columns, listOf(row("A", 1.0, industry = "Software"), row("B", 2.0)))
+        val rows = table.export("S", 0, null, grouped = true)
+        assertEquals(listOf("Stock", "Industry", "Price (₹)"), rows[0].take(3))
+        assertEquals(listOf("A", "Software", 1.0, null), rows[1])
+        assertEquals(listOf("B", null, 2.0, null), rows[2])
+        assertEquals(listOf("A", 1.0, null), table.export("S", 0, null)[1])
+    }
+
     @Test fun `500 hits with 8 columns take under a second`() {
         val columns = ScanTable.columns(ScanTable.FIXED + listOf("ret", "volratio", "rsi", "fromsma", "from52h", "adx", "supertrend", "cci"))
         val series = List(500) { s ->

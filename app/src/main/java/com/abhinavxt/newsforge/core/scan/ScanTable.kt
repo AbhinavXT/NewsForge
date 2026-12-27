@@ -15,14 +15,20 @@ data class ScanTable(val columns: List<ScanValue>, val rows: List<Row>) {
     /** [value] null is not known, unless [notForLender]. [period] is what the figure is of, where it has one. */
     data class Cell(val value: Double? = null, val period: String? = null, val notForLender: Boolean = false)
 
-    /** [cells] go with [columns]. [hasFigures] says the company page was on the phone. */
-    data class Row(val symbol: String, val industry: String?, val cells: List<Cell>, val hasFigures: Boolean)
+    /**
+     * [cells] go with [columns]. [hasFigures] says the company page was used; [olderPage] that the phone has
+     * one too old to use, which opening the stock refreshes.
+     */
+    data class Row(val symbol: String, val industry: String?, val cells: List<Cell>, val hasFigures: Boolean, val olderPage: Boolean = false)
 
     /** A null [industry] is not known. [medians] go with the columns; null under [MEDIAN_FROM] known values. */
     data class Group(val industry: String?, val rows: List<Row>, val medians: List<Double?>)
 
     /** How many stocks have company figures, for "Company figures for 12 of 43". */
     val withFigures: Int get() = rows.count { it.hasFigures }
+
+    /** How many more have only a page too old to use. */
+    val withOlderPages: Int get() = rows.count { it.olderPage }
 
     /**
      * By a column's word or [BY_SYMBOL]; anything else keeps the order given. Unknown is last in both
@@ -44,17 +50,18 @@ data class ScanTable(val columns: List<ScanValue>, val rows: List<Row>) {
 
     /**
      * Rows for [com.abhinavxt.newsforge.core.export.Xlsx.write]. A column whose figures are of different
-     * periods gets a column of periods beside it. [pricesMillis] is the session the scan was run on.
+     * periods gets a column of periods beside it. [pricesMillis] is the session the scan was run on;
+     * [grouped] adds the industry.
      */
-    fun export(scan: String, nowMillis: Long, pricesMillis: Long?): List<List<Any?>> {
+    fun export(scan: String, nowMillis: Long, pricesMillis: Long?, grouped: Boolean = false): List<List<Any?>> {
         val periods = columns.indices.map { at -> rows.mapNotNull { it.cells[at].period }.distinct() }
-        val head = listOf<Any?>("Stock") + columns.flatMapIndexed { at, value ->
+        val head = listOfNotNull("Stock", "Industry".takeIf { grouped }) + columns.flatMapIndexed { at, value ->
             val title = ScanValues.name(value.operand()) + if (value.unit.suffix.isEmpty()) "" else " (${value.unit.suffix})"
             val own = periods[at]
             if (own.size > 1) listOf(title, "$title: period") else listOf(title + own.firstOrNull()?.let { ", $it" }.orEmpty())
         }
         val body = rows.map { row ->
-            listOf<Any?>(row.symbol) + row.cells.flatMapIndexed { at, cell ->
+            (if (grouped) listOf<Any?>(row.symbol, row.industry) else listOf(row.symbol)) + row.cells.flatMapIndexed { at, cell ->
                 val figure: Any? = if (cell.notForLender) NOT_FOR_LENDER else cell.value
                 if (periods[at].size > 1) listOf(figure, cell.period) else listOf(figure)
             }

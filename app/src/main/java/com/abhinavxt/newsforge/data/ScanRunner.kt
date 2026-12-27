@@ -119,10 +119,11 @@ suspend fun scanTable(
             }
             val known = facts.of(rules, every, gaps, sources)
             val pages = facts.pages(symbols)
+            val older = facts.olderPages(symbols - pages.keys)
             ScanTable(columns, symbols.map { s ->
                 ensureActive()
                 val input = every[s]?.let { ScanInput(it, known[s].orEmpty(), gaps[s]?.known?.keys.orEmpty()) }
-                ScanTable.row(s, columns, input, pages[s], paged = s in priced)
+                ScanTable.row(s, columns, input, pages[s], paged = s in priced).copy(olderPage = s in older)
             })
         }
     }

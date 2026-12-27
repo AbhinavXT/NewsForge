@@ -145,6 +145,16 @@ class ScanTableDataTest {
         assertEquals(emptyList<String>(), network.toList())
     }
 
+    @Test fun `a page over a day old is not used, and is counted as older`() = runBlocking {
+        // Read by no one yet, so not in memory.
+        File(folder.root, "screener/WIPRO.html.gz").setLastModified(now - 2 * DAY)
+        val table = scanTable(listOf("TCS", "WIPRO", "NOPAGE"), ScanTable.columns(listOf("pe")), bars, facts, null)
+        assertEquals(1 to 1, table.withFigures to table.withOlderPages)
+        assertEquals(listOf(false, true, false), table.rows.map { it.olderPage })
+        assertEquals(null, table.rows[1].cells.single().value)
+        assertEquals(emptyList<String>(), network.toList())
+    }
+
     private companion object {
         const val DAY = 24L * 60 * 60 * 1000
     }
