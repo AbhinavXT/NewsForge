@@ -128,13 +128,14 @@ fun LazyListScope.scanTableItems(
                 }
             }
             val older = view.withOlderPages
+            val about = "Company figures for ${view.withFigures} of ${view.sorted.rows.size}: they come from pages you opened." +
+                if (older > 0) " $older more have a page too old to use: open the stock." else ""
             Text(
-                "Company figures for ${view.withFigures} of ${view.sorted.rows.size}: they come from pages you opened." +
-                    (if (older > 0) " $older more have a page too old to use: open the stock." else "") +
-                    if (view.anyUnknown) " Press and hold a dash to see why." else "",
+                about + if (view.anyUnknown) " Press and hold a dash to see why." else "",
                 style = MaterialTheme.typography.bodySmall,
                 color = Chalk500,
-                modifier = Modifier.padding(vertical = 4.dp),
+                // Each row already says why a figure is not known, and a screen reader has no dash to hold.
+                modifier = Modifier.padding(vertical = 4.dp).semantics { contentDescription = about },
             )
         }
     }
