@@ -177,7 +177,7 @@ class FeedManagerViewModel(
                         ?: throw IOException("Could not write to the file you chose")
                 }
                 val unsaved = books.unsavedNotes()
-                "Feeds, trades, holdings, notes and chart lines backed up" +
+                "Feeds, trades, holdings, notes, chart lines and table columns backed up" +
                     if (unsaved.isEmpty()) "" else ". Unsaved note text for ${unsaved.joinToString()} is not in the file: save it, then export again"
             } catch (e: CancellationException) {
                 throw e
@@ -206,7 +206,8 @@ class FeedManagerViewModel(
                 val kept = books.keepsOwnTrader(saved)
                 val notTaken = books.wordsNotTaken(saved)
                 val rows = books.restore(saved)
-                "Feeds: ${summarise(feeds)}" + (if (rows > 0) ". $rows trades, holdings, notes and chart lines added" else "") +
+                val choices = books.restoreChoices(saved)
+                "Feeds: ${summarise(feeds)}" + com.abhinavxt.newsforge.data.TradeBooks.restoredNote(rows, choices) +
                     (if (kept) ". The auto trader already started here was left as it is" else "") +
                     ResearchNotes.notTaken(notTaken).let { if (it.isEmpty()) "" else ". $it" }
             } catch (e: CancellationException) {
