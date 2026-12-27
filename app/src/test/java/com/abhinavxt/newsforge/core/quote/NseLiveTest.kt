@@ -43,6 +43,12 @@ class NseLiveTest {
     }
 
     @Test
+    fun `a sector P-E NSE does not have is left out, not shown as nought`() {
+        assertNull(NseSymbolQuotes.parse(fields + ("pdSectorPe" to "0.00"))!!.sectorPe)
+        assertNull(NseSymbolQuotes.parse(fields + ("pdSectorPe" to "NA"))!!.sectorPe)
+    }
+
+    @Test
     fun `payload carries VWAP and a time-scaled relative volume`() {
         val snap = NseSymbolQuotes.parse(fields)!!
         val now = ist(12, 22) // 187 minutes in: about half the day
