@@ -464,7 +464,8 @@ class ScansViewModel(
     }
 
     fun select(id: String) {
-        selected.value = id
+        // Asked for by a screen kept from before, the scan may have been deleted since.
+        selected.value = preferences.current().chosen(id)
     }
 
     /**

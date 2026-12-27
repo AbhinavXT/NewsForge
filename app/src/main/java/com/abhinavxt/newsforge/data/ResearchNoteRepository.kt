@@ -59,7 +59,7 @@ class ResearchNoteRepository(
         val kept = if (old.condition == condition) old else old.copy(condition = condition).unchecked()
         val next = kept.copy(why = why, exitIf = exitIf, target = target, alertId = kept.alertId.takeIf { old.target == target })
         if (!put(next)) return false
-        prefs.edit().putLong(WRITTEN + next.symbol, clock()).apply()
+        stamp(next.symbol)
         // A new note ends the offer to bring back the one before it.
         if (!next.isEmpty) prefs.edit().remove(DELETED + key(symbol)).apply()
         return true
@@ -67,6 +67,15 @@ class ResearchNoteRepository(
 
     /** When [symbol]'s note was last saved on this phone; 0 when not known. */
     fun writtenAt(symbol: String): Long = prefs.getLong(WRITTEN + key(symbol), 0)
+
+    private fun stamp(symbol: String, at: Long = clock()) = prefs.edit().putLong(WRITTEN + key(symbol), at).apply()
+
+    /** Runs the reader's [edit] of a holding, and stamps the note when it changed its words. */
+    fun <T> readerEdit(symbol: String, edit: () -> T): T {
+        fun words() = note(symbol).let { it.why to it.exitIf }
+        val before = words()
+        return edit().also { if (words() != before) stamp(symbol) }
+    }
 
     /** Writes a whole note, the texts to the holding where there is one. */
     @Synchronized
@@ -172,7 +181,13 @@ class ResearchNoteRepository(
 
     fun drafts(): Set<String> = prefs.all.keys.filter { it.startsWith(DRAFT) }.mapTo(HashSet()) { it.removePrefix(DRAFT) }
 
-    fun export(): String = (state.value.map(ResearchNotes::encode) + unread).joinToString("\n")
+    fun export(): String {
+        // A holding's reason has no record of its own; an empty one carries the time it was written.
+        val records = state.value + holdings.holdings.value
+            .filter { h -> writtenAt(h.symbol) > 0 && state.value.none { it.symbol == h.symbol } }
+            .map { ResearchNote(it.symbol) }
+        return (records.map { ResearchNotes.encode(it, writtenAt(it.symbol)) } + unread).joinToString("\n")
+    }
 
     /** Stocks whose words in [raw] a restore leaves out, because this phone has other words. */
     fun wordsNotTaken(raw: String): List<String> = raw.lines().mapNotNull(ResearchNotes::decode).filter {
@@ -189,6 +204,10 @@ class ResearchNoteRepository(
             val before = unread
             unread = unread + odd
             if (!write(state.value)) unread = before
+        }
+        for ((line, n) in lines) {
+            val at = ResearchNotes.writtenAt(line)
+            if (n != null && at > 0 && writtenAt(n.symbol) == 0L) stamp(n.symbol, at)
         }
         return lines.mapNotNull { it.second }.distinctBy { it.symbol }.count { n ->
             val here = note(n.symbol)
@@ -209,7 +228,7 @@ class ResearchNoteRepository(
 
     private fun write(next: List<ResearchNote>): Boolean {
         val before = prefs.getString(KEY, null)
-        if (!prefs.edit().putString(KEY, (next.map(ResearchNotes::encode) + unread).joinToString("\n")).commit()) {
+        if (!prefs.edit().putString(KEY, (next.map { ResearchNotes.encode(it) } + unread).joinToString("\n")).commit()) {
             // The memory copy changes even when the disk does not.
             prefs.edit().putString(KEY, before).apply()
             return false

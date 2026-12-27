@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.core.research
 
+import com.abhinavxt.newsforge.core.scan.ScanRule
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -29,7 +30,40 @@ class ResearchHomeTest {
             Triple("INFY", "2026-12-24", Verdict.UNKNOWN),
             Triple("SBIN", "2026-12-24", Verdict.NEUTRAL),
         )
-        assertEquals(mapOf("TCS" to Verdict.STRONG), ResearchHome.bands(scores, listOf("TCS", "INFY")))
+        assertEquals(mapOf("TCS" to Verdict.STRONG), ResearchHome.bands(scores, listOf("TCS", "INFY"), "2026-12-23"))
+    }
+
+    @Test
+    fun aScoreOlderThanFourDaysGivesNoBand() {
+        val since = ResearchHome.oldestFresh(java.time.LocalDate.parse("2026-12-27"))
+        assertEquals("2026-12-23", since)
+        val scores = listOf(Triple("TCS", "2026-12-23", Verdict.STRONG), Triple("INFY", "2026-12-22", Verdict.STRONG))
+        assertEquals(setOf("TCS"), ResearchHome.bands(scores, listOf("TCS", "INFY"), since).keys)
+    }
+
+    private fun home(
+        recent: List<String> = emptyList(), changes: List<ResearchChange> = emptyList(), notes: List<ResearchNote> = emptyList(),
+        scans: List<ScanRule> = emptyList(), scored: Int = 0, scoring: Boolean = false,
+    ) = ResearchHome.sections(recent, changes, setOf("A"), notes, emptySet(), { 0 }, scans, scored, scoring)
+
+    @Test
+    fun aNewReaderSeesTheLineTheStartOfScoringAndTheRows() {
+        assertEquals(listOf(HomeSection.NewLine, HomeSection.ScoreStart, HomeSection.More), home())
+    }
+
+    @Test
+    fun theSectionsComeInOrderWithTheirContent() {
+        val change = ResearchChange("A", ChangeKind.RESULTS, "text", 1)
+        val note = ResearchNote("A", why = "x")
+        val scans = (1..7).map { ScanRule("custom:$it", "S$it", emptyList(), custom = true) }
+        assertEquals(
+            listOf(
+                HomeSection.Recent(listOf("A")), HomeSection.Changes(listOf(change)), HomeSection.Notes(listOf(note)),
+                HomeSection.Scans(scans.take(5)), HomeSection.Scores, HomeSection.More,
+            ),
+            home(listOf("A"), listOf(change, change.copy(symbol = "GONE")), listOf(note), scans, scored = 3),
+        )
+        assertEquals(listOf(HomeSection.NewLine, HomeSection.Scores, HomeSection.More), home(scoring = true))
     }
 
     @Test

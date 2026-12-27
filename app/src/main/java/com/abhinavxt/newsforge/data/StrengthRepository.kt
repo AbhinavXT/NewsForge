@@ -327,6 +327,7 @@ class StrengthRepository(
             marks().map { Triple(it.symbol, it.day, it.verdict) } +
                 (latestSnapshots().values + marketState.value).map { Triple(it.symbol, it.day, it.verdict) },
             symbols,
+            ResearchHome.oldestFresh(LocalDate.parse(ScoreLedger.dayOf(clock()))),
         )
     }
 

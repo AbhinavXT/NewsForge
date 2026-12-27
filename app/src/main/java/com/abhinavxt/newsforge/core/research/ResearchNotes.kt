@@ -239,7 +239,12 @@ object ResearchNotes {
         else -> "$own\n$other"
     }
 
-    fun encode(n: ResearchNote): String = JSONObject()
+    /** When the note on a backup [line] was written; 0 when it does not say. */
+    fun writtenAt(line: String): Long = runCatching { JSONObject(line).optLong("written") }.getOrDefault(0)
+
+    /** [written] goes into the backup only; 0 leaves it out. */
+    fun encode(n: ResearchNote, written: Long = 0): String = JSONObject()
+        .putOpt("written", written.takeIf { it > 0 })
         .put("symbol", n.symbol).put("why", n.why).put("exit", n.exitIf)
         .putOpt("target", n.target).putOpt("alert", n.alertId).put("condition", n.condition)
         .putOpt("checked", n.checked).putOpt("happened", n.happened).put("atSave", n.atSave).put("rung", n.rung)

@@ -26,8 +26,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
@@ -36,8 +38,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.abhinavxt.newsforge.R
+import com.abhinavxt.newsforge.core.notify.AlertHealth
+import com.abhinavxt.newsforge.core.research.HomeSection
 import com.abhinavxt.newsforge.core.research.ResearchHome
 import com.abhinavxt.newsforge.core.research.Verdict
 import com.abhinavxt.newsforge.di.AppContainer
@@ -113,81 +118,102 @@ private fun Home(
     val holdings by app.holdingsRepository.holdings.collectAsStateWithLifecycle()
     val drafts = app.researchNoteRepository.drafts()
     val saved = remember(records, holdings) { app.researchNoteRepository.all() }
-    val notes = ResearchHome.notes(
-        saved + (drafts - saved.map { it.symbol }.toSet()).sorted().map(app.researchNoteRepository::note),
-        drafts, app.researchNoteRepository::writtenAt,
-    )
-
     val scans by app.scanPreferences.settings.collectAsStateWithLifecycle()
     val alerting = scans.activeAlerts().mapTo(HashSet()) { it.first.id }
+    // What would keep every scan alert from arriving. Read again on coming back, most of it being set outside.
+    val alertsOn by app.alertPreferences.enabledState.collectAsStateWithLifecycle()
+    var silence by remember { mutableStateOf<String?>(null) }
+    LifecycleResumeEffect(alertsOn) {
+        silence = AlertHealth.scanSilence(app.notifier.hasPermission(), alertsOn, app.notifier.scanAlertsBlocked())
+        onPauseOrDispose { }
+    }
 
     // Waited for, or a list that is shorter for a moment loses its place.
     val mine = watched?.all ?: return
     if (!loaded) return
-    val changes = ResearchHome.changes(book.changes, mine)
+    val sections = ResearchHome.sections(
+        recent, book.changes, mine,
+        saved + (drafts - saved.map { it.symbol }.toSet()).sorted().map(app.researchNoteRepository::note),
+        drafts, app.researchNoteRepository::writtenAt,
+        scans.custom, finds.scored, finds.left != null,
+    )
 
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 96.dp)) {
-        if (recent.isEmpty() && changes.isEmpty() && notes.isEmpty() && scans.custom.isEmpty()) {
-            item("new") {
+        for (section in sections) when (section) {
+            HomeSection.NewLine -> item("new") {
                 Text(
                     "Stocks you open, changes at the ones you follow, your notes and saved scans will appear here.",
                     style = MaterialTheme.typography.bodyMedium, color = Chalk500,
                     modifier = Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 8.dp),
                 )
             }
-        }
-        if (recent.isNotEmpty()) {
-            item("recent-title") {
-                Title("Recent stocks") {
-                    TextButton(onClick = {
-                        val cleared = app.appearancePreferences.clearRecentStocks()
-                        undo.offer("Recent stocks cleared") {
-                            app.appearancePreferences.restoreRecentStocks(cleared)
-                            // Else the list keeps its top line, and what came back is above it, unseen.
-                            list.requestScrollToItem(0)
-                        }
-                    }) { Text("Clear") }
+            is HomeSection.Recent -> {
+                item("recent-title") {
+                    Title("Recent stocks") {
+                        TextButton(onClick = {
+                            val cleared = app.appearancePreferences.clearRecentStocks()
+                            undo.offer("Recent stocks cleared") {
+                                app.appearancePreferences.restoreRecentStocks(cleared)
+                                // Else the list keeps its top line, and what came back is above it, unseen.
+                                list.requestScrollToItem(0)
+                            }
+                        }) { Text("Clear") }
+                    }
                 }
-            }
-            item("recent") {
-                FlowRow(Modifier.padding(horizontal = ScreenGutter), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    recent.forEach { symbol ->
-                        val band = bands[symbol]?.let { " · ${it.label}" }.orEmpty()
-                        NfChip(symbol + band, selected = false, onClick = { onOpen(Detail.Symbol(symbol)) }, modifier = Modifier.heightIn(min = 48.dp))
+                item("recent") {
+                    FlowRow(Modifier.padding(horizontal = ScreenGutter), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        section.symbols.forEach { symbol ->
+                            val band = bands[symbol]?.let { " · ${it.label}" }.orEmpty()
+                            NfChip(symbol + band, selected = false, onClick = { onOpen(Detail.Symbol(symbol)) }, modifier = Modifier.heightIn(min = 48.dp))
+                        }
                     }
                 }
             }
-        }
-        if (changes.isNotEmpty()) {
-            item("changes-title") { Title("What changed") }
-            items(changes.size, key = { "change-$it" }) { ChangeCard(changes[it]) { symbol, tab -> onOpen(Detail.Symbol(symbol, tab)) } }
-            item("changes-all") { SeeAll("See all changes") { onOpen(Detail.Changes) } }
-        }
-        if (notes.isNotEmpty()) {
-            item("notes-title") { Title("My notes") }
-            items(notes, key = { "note-" + it.symbol }) { note ->
-                Column { NoteRow(note, note.symbol in drafts, { onOpen(Detail.Note(it)) }, { onOpen(Detail.Symbol(it)) }, textLines = 2) }
+            is HomeSection.Changes -> {
+                item("changes-title") { Title("What changed") }
+                items(section.changes.size, key = { "change-$it" }) { ChangeCard(section.changes[it]) { symbol, tab -> onOpen(Detail.Symbol(symbol, tab)) } }
+                item("changes-all") { SeeAll("See all changes") { onOpen(Detail.Changes) } }
             }
-            item("notes-all") { SeeAll("See all notes") { onOpen(Detail.Notes) } }
-        }
-        if (scans.custom.isNotEmpty()) {
-            item("scans-title") { Title("Saved scans") }
-            items(scans.custom.take(SCANS), key = { "scan-" + it.id }) { rule ->
-                NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp), onClick = { onOpen(Detail.Scans(rule.id)) }) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(rule.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            if (rule.id in alerting) Text("Alert on", style = MaterialTheme.typography.labelSmall, color = Chalk500)
-                        }
-                        if (rule.id in alerting) Icon(painterResource(R.drawable.ic_bell), contentDescription = null, modifier = Modifier.size(20.dp))
-                    }
+            is HomeSection.Notes -> {
+                item("notes-title") { Title("My notes") }
+                items(section.notes, key = { "note-" + it.symbol }) { note ->
+                    Column { NoteRow(note, note.symbol in drafts, { onOpen(Detail.Note(it)) }, { onOpen(Detail.Symbol(it)) }, textLines = 2) }
+                }
+                item("notes-all") { SeeAll("See all notes") { onOpen(Detail.Notes) } }
+            }
+            is HomeSection.Scans -> {
+                item("scans-title") { Title("Saved scans") }
+                items(section.rules, key = { "scan-" + it.id }) { rule ->
+                    ScanRow(rule.name, rule.id in alerting, silence) { onOpen(Detail.Scans(rule.id)) }
+                }
+                item("scans-all") { SeeAll("See all scans") { onOpen(Detail.Scans()) } }
+            }
+            HomeSection.Scores -> findsItems(finds, tuning, { onOpen(Detail.Symbol(it)) }, { onOpen(Detail.Rankings) }, onScoreMarket)
+            HomeSection.ScoreStart -> item("score") {
+                Column(Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("After each close the app scores the Nifty 200 by itself and lists the best here. Nothing is scored yet.", style = MaterialTheme.typography.bodySmall, color = Chalk500)
+                    TonalButton("Score the Nifty 200 now", onScoreMarket, Modifier.fillMaxWidth(), icon = R.drawable.ic_refresh)
                 }
             }
-            item("scans-all") { SeeAll("See all scans") { onOpen(Detail.Scans()) } }
+            HomeSection.More -> {
+                item("more-title") { Title("More research") }
+                items(ROWS, key = { "tool-" + it.first.name }) { (tool, detail) -> ToolRow(tool) { onOpen(detail) } }
+            }
         }
-        findsItems(finds, tuning, { onOpen(Detail.Symbol(it)) }, { onOpen(Detail.Rankings) }, onScoreMarket)
-        item("more-title") { Title("More research") }
-        items(ROWS, key = { "tool-" + it.first.name }) { (tool, detail) -> ToolRow(tool) { onOpen(detail) } }
+    }
+}
+
+/** A saved scan. With an alert that cannot arrive, the row says why and its bell is struck through. */
+@Composable
+private fun ScanRow(name: String, alerting: Boolean, silence: String?, onClick: () -> Unit) {
+    NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp), onClick = onClick) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                Text(name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                if (alerting) Text(if (silence == null) "Alert on" else "Alert on, but it cannot ring. $silence", style = MaterialTheme.typography.labelSmall, color = Chalk500)
+            }
+            if (alerting) Icon(painterResource(if (silence == null) R.drawable.ic_bell else R.drawable.ic_bell_off), contentDescription = null, modifier = Modifier.size(20.dp))
+        }
     }
 }
 
@@ -261,19 +287,12 @@ private fun LazyListScope.findsItems(
     onOpenRankings: () -> Unit,
     onScoreMarket: () -> Unit,
 ) {
-    // Nothing scored: no block, only the way to start, where the block then appears.
-    if (finds.scored == 0 && finds.left == null) {
-        item("score") {
-            TonalButton("Score the Nifty 200 now", onScoreMarket, Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 8.dp), icon = R.drawable.ic_refresh)
-        }
-        return
-    }
     item("title") { SectionTitle("Good scores right now", Modifier.semantics(mergeDescendants = true) { heading() }, count = finds.picks.size.takeIf { it > 0 }, accent = QuoteUp) }
     item("about") {
         Column(Modifier.padding(horizontal = ScreenGutter + 2.dp)) {
             Text(
                 when {
-                    finds.scored == 0 -> "Nothing is scored yet."
+                    finds.scored == 0 -> "Scoring now."
                     finds.picks.isEmpty() -> "None of the ${finds.scored} stocks scored clears a favourable score. Waiting is a position too."
                     else -> "The best of ${finds.scored} stocks scored from the Nifty 200. A shortlist to research, not advice."
                 },
@@ -316,8 +335,6 @@ private fun LazyListScope.findsItems(
         }
     }
 }
-
-private const val SCANS = 5
 
 private val ROWS = listOf(
     Tool.STRENGTH to Detail.Rankings,

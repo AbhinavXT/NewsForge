@@ -10,6 +10,13 @@ enum class AlertHealth(val line: String, val action: String) {
     BATTERY_LIMITED("Battery optimisation can stop the live watch starting and delay alerts.", "Allow");
 
     companion object {
+        const val SCAN_CHANNEL_BLOCKED = "Scan alerts are blocked in the phone's settings."
+
+        /** Why a scan alert that is on cannot arrive at all; null when it can. */
+        fun scanSilence(canPost: Boolean, alertsOn: Boolean, channelBlocked: Boolean): String? =
+            of(canPost, alertsOn, watchOn = true, refused = false, batteryExempt = true, sessionActive = false)?.line
+                ?: SCAN_CHANNEL_BLOCKED.takeIf { channelBlocked }
+
         /** Null when nothing is in the way. The live watch is not, for alerts not checked during the session: [live] false. */
         fun of(canPost: Boolean, alertsOn: Boolean, watchOn: Boolean, refused: Boolean, batteryExempt: Boolean, sessionActive: Boolean, live: Boolean = true): AlertHealth? =
             when {

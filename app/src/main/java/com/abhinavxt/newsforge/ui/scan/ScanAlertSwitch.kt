@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.abhinavxt.newsforge.NewsForgeApp
+import com.abhinavxt.newsforge.core.notify.AlertHealth
 import com.abhinavxt.newsforge.core.notify.NotificationPolicy
 import com.abhinavxt.newsforge.core.scan.AlertTiming
 import com.abhinavxt.newsforge.core.scan.ScanAlerts
@@ -103,14 +104,15 @@ private fun InTheWay(live: Boolean) {
     var blocked by remember { mutableStateOf(false) }
     var quiet by remember { mutableStateOf<String?>(null) }
     LifecycleResumeEffect(Unit) {
-        blocked = app.notifier.hasPermission() && app.notifier.scanAlertsBlocked()
+        // Permission and the main switch are the health line's, above; this is what it does not look at.
+        blocked = AlertHealth.scanSilence(app.notifier.hasPermission(), true, app.notifier.scanAlertsBlocked()) == AlertHealth.SCAN_CHANNEL_BLOCKED
         val alerts = app.alertPreferences.settings()
         quiet = alerts.quietUntil.toString().takeIf { NotificationPolicy.isQuiet(System.currentTimeMillis(), alerts) }
         onPauseOrDispose { }
     }
     AlertHealthLine(Modifier.padding(vertical = 4.dp), live = live)
     if (blocked) {
-        Text("Scan alerts are blocked in the phone's settings.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+        Text(AlertHealth.SCAN_CHANNEL_BLOCKED, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
         TextButton(onClick = {
             context.startActivity(
                 Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
