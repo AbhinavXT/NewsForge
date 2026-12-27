@@ -331,7 +331,7 @@ class AppContainer(context: Context) {
     }
 
     val tradeBooks: com.abhinavxt.newsforge.data.TradeBooks by lazy {
-        com.abhinavxt.newsforge.data.TradeBooks(paperRepository, scanPaperRepository, strategyPaperRepository, tradingPreferences, portfolioRepository, holdingsRepository, chartPreferences, autoTrader, researchNoteRepository, columnChoices)
+        com.abhinavxt.newsforge.data.TradeBooks(paperRepository, scanPaperRepository, strategyPaperRepository, tradingPreferences, portfolioRepository, holdingsRepository, chartPreferences, autoTrader, researchNoteRepository, columnChoices, forecastRepository)
     }
 
     val holidayRepository: com.abhinavxt.newsforge.data.HolidayRepository by lazy {
@@ -349,6 +349,10 @@ class AppContainer(context: Context) {
 
     val columnChoices: com.abhinavxt.newsforge.data.ColumnChoices by lazy {
         com.abhinavxt.newsforge.data.ColumnChoices(appContext)
+    }
+
+    val forecastRepository: com.abhinavxt.newsforge.data.ForecastRepository by lazy {
+        com.abhinavxt.newsforge.data.ForecastRepository(appContext)
     }
 
     val researchNoteRepository: com.abhinavxt.newsforge.data.ResearchNoteRepository by lazy {
