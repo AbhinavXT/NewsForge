@@ -325,7 +325,7 @@ fun StockWebScreen(
                 NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 3.dp), rail = Branch.RESULTS.color, onClick = r.link?.let { { onOpenLink(it) } }) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("Quarter to ${r.quarter?.period}", style = MaterialTheme.typography.titleSmall)
+                            Text("${r.span.replaceFirstChar(Char::uppercase)} to ${r.quarter?.period}", style = MaterialTheme.typography.titleSmall)
                             Text("Announced ${date(r.atMillis)}", style = MaterialTheme.typography.labelSmall, color = Chalk500)
                             val figures = listOfNotNull(
                                 r.quarter?.sales?.let { "Sales ${crore(it)}" + (r.salesYoY?.let { g -> " (${pct(g)} on the year)" } ?: "") },
