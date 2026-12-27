@@ -1,11 +1,15 @@
 package com.abhinavxt.newsforge.data.net
 
 import com.abhinavxt.newsforge.core.quote.ExchangeQuotes
+import com.abhinavxt.newsforge.core.quote.IndexNames
 import com.abhinavxt.newsforge.core.quote.NseIntradayBars
 import com.abhinavxt.newsforge.core.quote.NseSymbolQuotes
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Test
 
 /**
@@ -53,5 +57,46 @@ class NseJsonLiveTest {
         assertEquals(25465.0, cue.giftNifty!!, 1e-9)
         assertEquals(-0.72, cue.giftNiftyChangePercent!!, 1e-9)
         assertEquals(92.5525, cue.usdInr!!, 1e-9)
+    }
+
+    @Test
+    fun `quote page carries the index list`() {
+        val snap = NseSymbolQuotes.parse(NseJson.flattenFirst(fixture("symbol-data.json"), "equityResponse"))!!
+        assertEquals(39, snap.indices!!.size)
+        assertEquals("NIFTY 50", snap.indices!!.first())
+        assertEquals("In Nifty 50, Nifty 100, Nifty 200 and 36 more", IndexNames.line(snap.indices))
+    }
+
+    @Test
+    fun `an empty index list is not the same as none`() {
+        fun indices(secInfo: String) = NseSymbolQuotes.parse(
+            NseJson.flattenFirst(
+                """{"equityResponse":[{"metaData":{"symbol":"X","lastPrice":1},"secInfo":$secInfo}]}""".toByteArray(),
+                "equityResponse",
+            ),
+        )!!.indices
+        assertEquals(emptyList<String>(), indices("""{"indexList":[]}"""))
+        assertNull(indices("{}"))
+        assertNull(indices("""{"indexList":null}"""))
+    }
+
+    @Test
+    fun `reading the index list changes no other value`() {
+        val bytes = fixture("symbol-data.json")
+        val first = JSONObject(bytes.toString(Charsets.UTF_8)).getJSONArray("equityResponse").getJSONObject(0)
+        // Every scalar, the first section's winning, as the map was built before the list was read.
+        val scalars = HashMap<String, String?>()
+        for (key in first.keys()) {
+            val value = first.get(key)
+            if (value is JSONObject) {
+                for (inner in value.keys()) {
+                    val v = value.get(inner)
+                    if (v !is JSONObject && v !is JSONArray && inner !in scalars) scalars[inner] = if (value.isNull(inner)) null else v.toString()
+                }
+            } else if (value !is JSONArray && key !in scalars) {
+                scalars[key] = if (first.isNull(key)) null else value.toString()
+            }
+        }
+        assertEquals(scalars, NseJson.flattenFirst(bytes, "equityResponse") - "indexList")
     }
 }

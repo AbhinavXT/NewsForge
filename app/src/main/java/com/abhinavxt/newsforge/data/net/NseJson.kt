@@ -148,7 +148,8 @@ object NseJson {
      * The first object of the array under [arrayKey], its nested sections merged into one
      * flat map: the quote page answers `{"equityResponse":[{"metaData":{…},"tradeInfo":{…}}]}`.
      * Top-level scalars of that object are kept too. On a key in two sections the first
-     * section's value wins.
+     * section's value wins. Arrays are left out but for `secInfo.indexList`, kept as `indexList`, one
+     * name to a line: empty for an empty list, absent when there is none.
      */
     fun flattenFirst(bytes: ByteArray, arrayKey: String): Map<String, String?> = try {
         val root = JSONObject(bytes.toString(Charsets.UTF_8).trim())
@@ -165,6 +166,9 @@ object NseJson {
                 is JSONArray -> Unit
                 else -> out.putIfAbsent(key, if (first.isNull(key)) null else value.toString())
             }
+        }
+        first.optJSONObject("secInfo")?.optJSONArray("indexList")?.let { list ->
+            out["indexList"] = (0 until list.length()).joinToString("\n") { list.optString(it) }
         }
         out
     } catch (e: JSONException) {

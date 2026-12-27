@@ -44,6 +44,8 @@ data class SymbolSnapshot(
     val fetchedAtMillis: Long = 0,
     /** The series the quote is of: BE while the stock is trade-to-trade. */
     val series: String? = null,
+    /** NSE's names of the indices the stock is in; empty when in none, null when NSE did not say. */
+    val indices: List<String>? = null,
 ) {
     /** Share of the resting book on the buy side, 0–1; above a half leans to buyers. */
     val buyShare: Double?
@@ -67,7 +69,8 @@ object NseSymbolQuotes {
 
     /**
      * @param fields the response's `equityResponse[0]` with its sections (metaData,
-     *   tradeInfo, priceInfo, orderBook, secInfo) flattened into one map.
+     *   tradeInfo, priceInfo, orderBook, secInfo) flattened into one map, and `indexList`
+     *   as one line per name.
      */
     fun parse(fields: Map<String, String?>, zone: ZoneId = MarketClock.ZONE): SymbolSnapshot? {
         val symbol = fields["symbol"]?.trim()?.uppercase(Locale.US)?.takeIf { it.isNotEmpty() } ?: return null
@@ -97,6 +100,7 @@ object NseSymbolQuotes {
             sectorPe = num(fields["pdSectorPe"])?.takeIf { it > 0 },
             updatedAtMillis = fields["lastUpdateTime"]?.let { stamp(it, zone) },
             series = fields["series"]?.trim(),
+            indices = fields["indexList"]?.split('\n')?.filter { it.isNotBlank() },
         )
     }
 
