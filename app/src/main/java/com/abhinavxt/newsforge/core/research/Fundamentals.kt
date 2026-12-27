@@ -61,7 +61,12 @@ data class Fundamentals(
     val fetchedAtMillis: Long,
     /** False for the parent company's own accounts, which cannot be compared with the group's. */
     val consolidated: Boolean = true,
+    /** Screener's table of others like it; null when the page has none. */
+    val peers: PeerTable? = null,
 ) {
+    /** A bank or other lender, whose page has a financing profit in place of an operating one. */
+    val isLender: Boolean get() = "Financing Profit" in statements
+
     /** One line of the accounts, whole years only: a half-year balance sheet has no full year beside it to compare. */
     fun yearly(vararg names: String): Map<String, Double> {
         val years = (statements["Net Profit"] ?: return emptyMap()).keys - "TTM"
@@ -173,6 +178,8 @@ object ScreenerParser {
             holdingColumns = columns(doc.selectFirst("#shareholding table")),
             fetchedAtMillis = nowMillis,
             consolidated = doc.selectFirst("[data-consolidated]")?.attr("data-consolidated") != "false",
+            // A fault in this one table must not cost the rest of the page.
+            peers = runCatching { PeerTable.parse(doc) }.getOrNull(),
         )
     }
 
