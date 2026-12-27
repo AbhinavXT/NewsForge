@@ -17,12 +17,13 @@ object Periods {
 
     fun label(month: YearMonth): String = PERIOD.format(month)
 
-    /** The column twelve months before [q]; null if there is none, or it covers a different length. */
+    /** The column twelve months before [q]; null if there is none, or the two are not known to cover the same length. */
     fun yearBefore(quarters: List<Quarter>, q: Quarter): Quarter? {
         val at = month(q.period) ?: return null
         val then = quarters.firstOrNull { month(it.period) == at.minusYears(1) } ?: return null
         // Three months' figures against six is not growth.
-        val unlike = isHalf(quarters, q) && span(quarters, then) == 3L || isHalf(quarters, then) && span(quarters, q) == 3L
+        val unlike = isUnsure(quarters, q) || isUnsure(quarters, then) ||
+            isHalf(quarters, q) && span(quarters, then) == 3L || isHalf(quarters, then) && span(quarters, q) == 3L
         return then.takeUnless { unlike }
     }
 
@@ -35,7 +36,11 @@ object Periods {
 
     /** What the newest column, or [of], is called in a sentence. */
     fun noun(quarters: List<Quarter>, of: Quarter? = quarters.lastOrNull()): String =
-        if (of != null && isHalf(quarters, of)) "half year" else "quarter"
+        when {
+            of != null && isHalf(quarters, of) -> "half year"
+            of != null && isUnsure(quarters, of) -> "period"
+            else -> "quarter"
+        }
 
     /** Months from the column before; the oldest has none, so the next one tells. */
     private fun span(quarters: List<Quarter>, q: Quarter): Long? {
@@ -46,9 +51,13 @@ object Periods {
         return ChronoUnit.MONTHS.between(from, to)
     }
 
-    /** Six months after the column before, and that one too: a lone gap is a quarter gone missing. */
+    /** Six months after the column before, and the step before or after it is six too. */
     private fun isHalf(quarters: List<Quarter>, q: Quarter): Boolean {
         val i = quarters.indexOf(q)
-        return span(quarters, q) == 6L && (i < 2 || span(quarters, quarters[i - 1]) == 6L)
+        return span(quarters, q) == 6L &&
+            (i < 2 || span(quarters, quarters[i - 1]) == 6L || quarters.getOrNull(i + 1)?.let { span(quarters, it) } == 6L)
     }
+
+    /** A lone six-month step: a turn to half years, or a quarter gone missing. */
+    private fun isUnsure(quarters: List<Quarter>, q: Quarter): Boolean = span(quarters, q) == 6L && !isHalf(quarters, q)
 }

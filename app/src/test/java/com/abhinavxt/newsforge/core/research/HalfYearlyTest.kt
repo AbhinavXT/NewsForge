@@ -77,7 +77,7 @@ class HalfYearlyTest {
         val gap = quarters("Jun 2025", "Sep 2025", "Mar 2026", "Jun 2026", "Sep 2026")
         assertNull(Periods.trailingYear(gap))
         assertNull(Periods.yearBefore(gap, Quarter("Dec 2026", null, null)))
-        assertEquals("quarter", Periods.noun(quarters("Jun 2025", "Sep 2025", "Mar 2026")))
+        assertEquals("period", Periods.noun(quarters("Jun 2025", "Sep 2025", "Mar 2026")))
         // Year-end moved from June to March: by date, whatever the column count.
         val moved = quarters("Jun 2024", "Dec 2024", "Jun 2025", "Sep 2025", "Dec 2025", "Mar 2026")
         assertNull(Periods.yearBefore(moved, moved.last()))
@@ -90,5 +90,45 @@ class HalfYearlyTest {
         assertNull(Periods.trailingYear(quarters("Dec 2025", "Mar 2026 15m", "Jun 2026", "Sep 2026")))
         assertNull(Periods.yearBefore(quarters("Sep 2025 9m", "Sep 2026"), Quarter("Sep 2026", null, null)))
         assertNull(Periods.trailingYear(quarters("", "Sep 2026")))
+    }
+
+    private val quarterly = arrayOf("Sep 2024", "Dec 2024", "Mar 2025", "Jun 2025", "Sep 2025")
+
+    private fun yearAgo(q: List<Quarter>) = Periods.yearBefore(q, q.last())?.period
+
+    @Test
+    fun theFirstSixMonthColumnAfterQuartersHasNoKnownLength() {
+        val one = quarters(*quarterly, "Mar 2026")
+        assertNull(yearAgo(one))
+        assertNull(ResultReadings.of(one))
+        assertNull(Periods.trailingYear(one))
+        assertEquals("period", Periods.noun(one))
+        val said = CompanyAnswers.results("X", parse(html("screener-tcs.html")).copy(quarters = one), null)
+        assertTrue(said, said.startsWith("X, period to Mar 2026"))
+
+        // A second one tells: half years, still not to be set against a quarter.
+        val two = quarters(*quarterly, "Mar 2026", "Sep 2026")
+        assertNull(yearAgo(two))
+        assertEquals(two.takeLast(2), Periods.trailingYear(two))
+        assertEquals("half year", Periods.noun(two))
+
+        val three = quarters(*quarterly, "Mar 2026", "Sep 2026", "Mar 2027")
+        assertEquals("Mar 2026", yearAgo(three))
+        assertEquals(three.takeLast(2), Periods.trailingYear(three))
+    }
+
+    @Test
+    fun backToQuartersSixMonthsAreNotSetAgainstThree() {
+        assertNull(yearAgo(quarters("Mar 2025", "Sep 2025", "Mar 2026", "Sep 2026", "Dec 2026", "Mar 2027")))
+        assertNull(yearAgo(quarters(*quarterly, "Mar 2026", "Jun 2026", "Sep 2026", "Dec 2026", "Mar 2027")))
+    }
+
+    @Test
+    fun theQuarterAfterAMissingOneShowsNoGrowth() {
+        val gap = quarters("Mar 2025", "Jun 2025", "Sep 2025", "Dec 2025", "Jun 2026")
+        assertNull(yearAgo(gap))
+        assertNull(Periods.trailingYear(gap))
+        assertEquals("period", Periods.noun(gap))
+        assertEquals("Sep 2025", yearAgo(gap + quarters("Sep 2026")))
     }
 }

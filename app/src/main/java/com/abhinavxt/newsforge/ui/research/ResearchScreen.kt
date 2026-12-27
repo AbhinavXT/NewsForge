@@ -264,7 +264,10 @@ internal fun LazyListScope.accountItems(report: StockReport) {
         item("fund-title") { SectionTitle("Fundamentals", trailing = { Pill("Screener.in", Chalk500) }) }
         item("fund") { FundamentalsCard(f) }
         if (f.quarters.isNotEmpty()) {
-            item("quarters-title") { SectionTitle(if (Periods.noun(f.quarters) == "quarter") "Quarterly results" else "Half-yearly results", trailing = { Pill("₹ Cr", Chalk500, monospace = true) }) }
+            item("quarters-title") {
+                val title = when (Periods.noun(f.quarters)) { "quarter" -> "Quarterly results"; "half year" -> "Half-yearly results"; else -> "Results" }
+                SectionTitle(title, trailing = { Pill("₹ Cr", Chalk500, monospace = true) })
+            }
             item("quarters") { QuartersCard(f) }
         }
         if (f.pros.isNotEmpty() || f.cons.isNotEmpty()) {
