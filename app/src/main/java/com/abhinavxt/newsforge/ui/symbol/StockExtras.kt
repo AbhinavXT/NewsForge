@@ -89,6 +89,7 @@ internal fun LazyListScope.ownerItems(report: StockReport?, funds: List<Pair<Str
             }
         }
     }
+    report?.fundamentals?.let { holdingHistoryItems(it) }
     item(key = "insiders-title") { SectionTitle("Insider trades, 90 days", count = report?.insiderTrades?.size) }
     if (report == null || !report.strengthComplete) {
         item(key = "insiders-wait") { Note("Reading the filings…") }
