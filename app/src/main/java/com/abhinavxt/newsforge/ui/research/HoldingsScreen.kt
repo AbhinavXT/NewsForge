@@ -1,5 +1,8 @@
 package com.abhinavxt.newsforge.ui.research
 
+import com.abhinavxt.newsforge.core.research.ResearchNotes
+import com.abhinavxt.newsforge.NewsForgeApp
+import androidx.compose.ui.platform.LocalContext
 import com.abhinavxt.newsforge.ui.components.AlertHealthLine
 import com.abhinavxt.newsforge.ui.components.NfPullToRefresh
 import com.abhinavxt.newsforge.ui.components.UndoHost
@@ -274,6 +277,10 @@ fun HoldingsScreen(
     links: (@Composable RowScope.() -> Unit)? = null,
 ) {
     var editing by remember { mutableStateOf<Holding?>(null) }
+    var removing by remember { mutableStateOf<Holding?>(null) }
+    var keepFailed by remember { mutableStateOf(false) }
+    val app = (LocalContext.current.applicationContext as NewsForgeApp).container
+    val notes = app.researchNoteRepository
     val undo = rememberUndo()
     LifecycleStartEffect(vm) {
         vm.shown()
@@ -349,16 +356,48 @@ fun HoldingsScreen(
             }
         }
     }
-    editing?.let { h ->
+    editing?.let { picked ->
+        // The row may still show the reason as it was before the note was edited.
+        val h = remember(picked) { app.holdingsRepository.holdings.value.firstOrNull { it.symbol == picked.symbol } ?: picked }
         HoldingDialog(
             initial = h,
             onDismiss = { editing = null },
             // A pending Undo would overwrite what was just typed.
             onSave = { undo.dismiss(); vm.save(it); editing = null },
             onRemove = if (h.symbol.isNotEmpty()) ({
-                vm.remove(h.symbol)?.let { removed -> undo.offer("${removed.symbol} holding removed") { vm.save(removed) } }
+                // A written reason is not deleted without asking.
+                if (h.reasonText != null) removing = h
+                else vm.remove(h.symbol)?.let { removed -> undo.offer("${removed.symbol} holding removed") { vm.save(removed) } }
+                keepFailed = false
                 editing = null
             }) else null,
+        )
+    }
+    removing?.let { h ->
+        fun done(message: String) {
+            undo.offer(message, stays = true) { vm.save(h) }
+            removing = null
+        }
+        AlertDialog(
+            onDismissRequest = { removing = null },
+            title = { Text("Keep your reason as a note?") },
+            text = {
+                Text(
+                    if (keepFailed) "Could not save the note, so ${h.symbol} has not been removed."
+                    else "You wrote about ${h.symbol}. It can stay under My notes after the holding is removed.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (notes.keepAndRemove(h.symbol)) done("${h.symbol} holding removed, note kept") else keepFailed = true
+                }) { Text("Keep note") }
+            },
+            dismissButton = {
+                Column {
+                    TextButton(onClick = { vm.remove(h.symbol); done("${h.symbol} holding and reason removed") }) { Text("Delete it too", color = QuoteDown) }
+                    TextButton(onClick = { removing = null }) { Text("Cancel") }
+                }
+            },
         )
     }
 }
@@ -481,8 +520,8 @@ private fun HoldingDialog(initial: Holding, onDismiss: () -> Unit, onSave: (Hold
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 )
-                OutlinedTextField(thesis, { thesis = it.take(MAX_REASON) }, label = { Text("Why you own it (optional)") }, maxLines = 4)
-                OutlinedTextField(exitIf, { exitIf = it.take(MAX_REASON) }, label = { Text("What would make you sell (optional)") }, maxLines = 4)
+                OutlinedTextField(thesis, { thesis = if (it.length <= ResearchNotes.MAX_TEXT || it.length < thesis.length) it else thesis }, label = { Text("Why you own it (optional)") }, maxLines = 4)
+                OutlinedTextField(exitIf, { exitIf = if (it.length <= ResearchNotes.MAX_TEXT || it.length < exitIf.length) it else exitIf }, label = { Text("What would make you sell (optional)") }, maxLines = 4)
                 Text("Shown back to you when results, big news or a score change arrives.", style = MaterialTheme.typography.labelSmall, color = Chalk500)
             }
         },
@@ -497,8 +536,6 @@ private fun HoldingDialog(initial: Holding, onDismiss: () -> Unit, onSave: (Hold
         },
     )
 }
-
-private const val MAX_REASON = 300
 
 private fun trim(v: Double): String = if (v == Math.floor(v)) v.toLong().toString() else "%.2f".format(Locale.US, v)
 

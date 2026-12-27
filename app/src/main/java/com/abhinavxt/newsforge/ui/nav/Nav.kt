@@ -35,6 +35,12 @@ sealed interface Detail {
     /** Find a stock, or pick from the best scores. */
     data object Research : Detail
 
+    /** Every note the reader wrote. */
+    data object Notes : Detail
+
+    /** One stock's note. */
+    data class Note(val symbol: String) : Detail
+
     /** What changed at the followed and held stocks. */
     data object Changes : Detail
 

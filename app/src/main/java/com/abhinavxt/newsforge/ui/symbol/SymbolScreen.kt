@@ -154,6 +154,8 @@ fun SymbolScreen(
     zerodhaCost: suspend (Boolean, Int, Double) -> Pair<Double?, Map<String, com.abhinavxt.newsforge.core.kite.KiteCost>>? = { _, _, _ -> null },
     /** The buy score in short, for the top of the page; called with what opens the Score tab. */
     scoreCard: @Composable (onOpen: () -> Unit) -> Unit = {},
+    /** The reader's own note, on the Overview. */
+    noteCard: @Composable () -> Unit = {},
     scoreItems: LazyListScope.() -> Unit = {},
     ownerItems: LazyListScope.() -> Unit = {},
     newsItems: LazyListScope.() -> Unit = {},
@@ -224,6 +226,7 @@ fun SymbolScreen(
                             state.summary?.nextEvent?.let { event -> item(key = "event") { NextEvent(event, state.nowMillis) } }
                             if (holding?.quantity != null || state.positionWeight != null) item(key = "holding") { HoldingCard(holding, state.positionWeight, last) }
                             item(key = "score-card") { scoreCard { open(StockTab.SCORE) } }
+                            item(key = "note") { noteCard() }
                             item(key = "chart") {
                                 NfCard(
                                     modifier = Modifier.padding(horizontal = ScreenGutter, vertical = 6.dp),
