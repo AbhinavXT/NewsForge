@@ -59,10 +59,14 @@ class ResearchNoteRepository(
         val kept = if (old.condition == condition) old else old.copy(condition = condition).unchecked()
         val next = kept.copy(why = why, exitIf = exitIf, target = target, alertId = kept.alertId.takeIf { old.target == target })
         if (!put(next)) return false
+        prefs.edit().putLong(WRITTEN + next.symbol, clock()).apply()
         // A new note ends the offer to bring back the one before it.
         if (!next.isEmpty) prefs.edit().remove(DELETED + key(symbol)).apply()
         return true
     }
+
+    /** When [symbol]'s note was last saved on this phone; 0 when not known. */
+    fun writtenAt(symbol: String): Long = prefs.getLong(WRITTEN + key(symbol), 0)
 
     /** Writes a whole note, the texts to the holding where there is one. */
     @Synchronized
@@ -218,6 +222,7 @@ class ResearchNoteRepository(
     private companion object {
         const val KEY = "notes"
         const val DRAFT = "draft_"
+        const val WRITTEN = "written_"
         const val PROBE = "probe"
         const val DELETED = "deleted_"
         const val KEPT_MS = 7L * 24 * 60 * 60 * 1000

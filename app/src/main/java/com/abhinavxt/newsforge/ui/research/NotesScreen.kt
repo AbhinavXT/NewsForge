@@ -19,6 +19,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.abhinavxt.newsforge.R
+import com.abhinavxt.newsforge.core.research.ResearchNote
 import com.abhinavxt.newsforge.di.AppContainer
 import com.abhinavxt.newsforge.ui.components.EmptyState
 import com.abhinavxt.newsforge.ui.components.NfCard
@@ -47,15 +48,21 @@ fun NotesScreen(app: AppContainer, onOpenNote: (String) -> Unit, onOpenSymbol: (
         } else {
             LazyColumn(Modifier.padding(padding).fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
                 items(shown, key = { it.symbol }) { note ->
-                    NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp), onClick = { onOpenNote(note.symbol) }) {
-                        Text(note.symbol, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
-                        NoteSummary(note, note.symbol in drafts)
-                    }
-                    if (note.condition.isNotEmpty() && note.happened == null && note.cannot.isNotEmpty()) {
-                        TextButton(onClick = { onOpenSymbol(note.symbol) }, modifier = Modifier.padding(horizontal = ScreenGutter)) { Text("Open ${note.symbol}") }
-                    }
+                    NoteRow(note, note.symbol in drafts, onOpenNote, onOpenSymbol)
                 }
             }
         }
+    }
+}
+
+/** One note, with the way to open a stock whose condition cannot be checked; here and on the research home. */
+@Composable
+internal fun NoteRow(note: ResearchNote, unsaved: Boolean, onOpenNote: (String) -> Unit, onOpenSymbol: (String) -> Unit, textLines: Int = 6) {
+    NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp), onClick = { onOpenNote(note.symbol) }) {
+        Text(note.symbol, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
+        NoteSummary(note, unsaved, textLines)
+    }
+    if (note.condition.isNotEmpty() && note.happened == null && note.cannot.isNotEmpty()) {
+        TextButton(onClick = { onOpenSymbol(note.symbol) }, modifier = Modifier.padding(horizontal = ScreenGutter)) { Text("Open ${note.symbol}") }
     }
 }

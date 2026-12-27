@@ -34,6 +34,17 @@ class ResearchNoteRepositoryTest {
     private fun notes(h: HoldingsRepository = holdings()) = ResearchNoteRepository(prefs(disk), h)
 
     @Test
+    fun theDayANoteWasSavedIsKeptAndACheckDoesNotMoveIt() {
+        var now = 100L
+        val repo = ResearchNoteRepository(prefs(disk), holdings()) { now }
+        assertTrue(repo.save("tcs", "why", "", null, "close < 5"))
+        now = 200L
+        assertTrue(repo.update("TCS", "close < 5") { it.copy(checked = 1) })
+        assertEquals(100L, ResearchNoteRepository(prefs(disk), holdings()).writtenAt("tcs"))
+        assertEquals(0L, repo.writtenAt("INFY"))
+    }
+
+    @Test
     fun aNoteOutlivesARestartAndAnUnreadableLineIsKept() {
         disk["notes"] = "not a note"
         assertTrue(notes().save("tcs", "why|\nit", "exit", 10.0, "close < 5"))

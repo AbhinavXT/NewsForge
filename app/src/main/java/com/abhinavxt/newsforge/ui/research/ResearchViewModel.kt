@@ -138,7 +138,8 @@ class ResearchViewModel(
     ) { q, m, s, r, (scores, left) ->
         ResearchUiState(q, if (q.isBlank()) emptyList() else m, s, r, finds(scores, left))
     }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ResearchUiState())
+        // The kept scores from the first frame, so that the page can return to where it was scrolled.
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ResearchUiState(finds = finds(strength.marketScores.value, null)))
 
     init {
         initialSymbol?.takeIf { it.isNotBlank() }?.let { open(it) }

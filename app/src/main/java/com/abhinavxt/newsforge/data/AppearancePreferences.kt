@@ -4,6 +4,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import android.content.Context
+import android.content.SharedPreferences
+import com.abhinavxt.newsforge.core.research.ResearchHome
 import com.abhinavxt.newsforge.ui.theme.AppTheme
 import com.abhinavxt.newsforge.ui.theme.ThemeMode
 
@@ -13,10 +15,9 @@ import com.abhinavxt.newsforge.ui.theme.ThemeMode
  * Stored by enum name, so reordering or adding themes never moves anyone onto a different
  * one, and a name a later build no longer has falls back to the default.
  */
-class AppearancePreferences(context: Context) {
+class AppearancePreferences(private val prefs: SharedPreferences) {
 
-    private val prefs =
-        context.applicationContext.getSharedPreferences("appearance", Context.MODE_PRIVATE)
+    constructor(context: Context) : this(context.applicationContext.getSharedPreferences("appearance", Context.MODE_PRIVATE))
 
     var theme: AppTheme
         get() = AppTheme.parse(prefs.getString(KEY_THEME, null))
@@ -30,6 +31,22 @@ class AppearancePreferences(context: Context) {
     var recentTools: List<String>
         get() = prefs.getString(KEY_RECENT_TOOLS, null)?.split(',').orEmpty()
         set(value) = prefs.edit().putString(KEY_RECENT_TOOLS, value.joinToString(",")).apply()
+
+    private val recentState = MutableStateFlow(prefs.getString(KEY_RECENT_STOCKS, null)?.split(',').orEmpty())
+    /** Symbols of the stock pages last opened, newest first. Not part of the backup file. */
+    val recentStocks: StateFlow<List<String>> = recentState.asStateFlow()
+
+    fun stockOpened(symbol: String) = setRecentStocks(ResearchHome.opened(recentState.value, symbol))
+
+    /** @return what was there, for Undo. */
+    fun clearRecentStocks(): List<String> = recentState.value.also { setRecentStocks(emptyList()) }
+
+    fun restoreRecentStocks(cleared: List<String>) = setRecentStocks(ResearchHome.restored(recentState.value, cleared))
+
+    private fun setRecentStocks(next: List<String>) {
+        prefs.edit().putString(KEY_RECENT_STOCKS, next.joinToString(",").ifEmpty { null }).apply()
+        recentState.value = next
+    }
 
     private val swipeState = MutableStateFlow(prefs.getBoolean(KEY_SWIPE, true))
     /** Whether a stock's tabs also change with a swipe left or right. */
@@ -45,5 +62,6 @@ class AppearancePreferences(context: Context) {
         const val KEY_THEME = "theme"
         const val KEY_MODE = "mode"
         const val KEY_RECENT_TOOLS = "recent_tools"
+        const val KEY_RECENT_STOCKS = "recent_stocks"
     }
 }

@@ -189,6 +189,8 @@ class ScansViewModel(
 
     private val runner = ScanRunner(news, candles, market, preferences, facts, events, clock, files)
     private val selected = MutableStateFlow(ScanRule.PRESETS.first().id)
+    /** The id of the chosen scan. */
+    val selectedRule: kotlinx.coroutines.flow.StateFlow<String> get() = selected
     private val options = MutableStateFlow<OptionChainSummary?>(null)
     private val optionsSymbol = MutableStateFlow(ScansUiState.OPTION_SYMBOLS.first())
     private val optionsLoading = MutableStateFlow(false)

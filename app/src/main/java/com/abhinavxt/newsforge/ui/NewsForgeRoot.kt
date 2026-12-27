@@ -348,12 +348,13 @@ fun NewsForgeRoot(
 
     // Consumed by the Scans screen itself, which selects the scan.
     LaunchedEffect(openScan) {
-        if (openScan != null) nav = Nav.pushOn(nav, Tab.NEWS, Detail.Scans)
+        if (openScan == null) return@LaunchedEffect
+        nav = if (nav.stacks[Tab.NEWS]?.lastOrNull() is Detail.Scans) nav.copy(tab = Tab.NEWS) else Nav.pushOn(nav, Tab.NEWS, Detail.Scans())
     }
     // The list of the alert opened last, until Scans is left for good.
     var visiting by rememberSaveable { mutableStateOf<com.abhinavxt.newsforge.data.ScanUniverse?>(null) }
     LaunchedEffect(nav) {
-        if (openScan == null && nav.stacks.values.none { Detail.Scans in it }) visiting = null
+        if (openScan == null && nav.stacks.values.none { stack -> stack.any { it is Detail.Scans } }) visiting = null
     }
 
     LaunchedEffect(openBrief) {
@@ -443,6 +444,12 @@ fun NewsForgeRoot(
             Column(Modifier.fillMaxSize()) {
                 when (val detail = screen.detail) {
                     is Detail.Symbol -> {
+                        // Once for this visit: coming back to the page is not opening it.
+                        var noted by rememberSaveable { mutableStateOf(false) }
+                        LaunchedEffect(Unit) {
+                            if (!noted) appearancePreferences.stockOpened(detail.symbol)
+                            noted = true
+                        }
                         val symbolViewModel = symbolModel(detail.symbol)
                         val exchangeLive by symbolViewModel.snapshotState.collectAsStateWithLifecycle()
                         val plannerLevels by symbolViewModel.plannerState.collectAsStateWithLifecycle()
@@ -764,6 +771,14 @@ fun NewsForgeRoot(
                                 unmetered = app.unmetered,
                             ),
                         )
+                        // The saved scan this entry shows, kept with it: chosen again after a kill, and replaced by whatever the reader picks next.
+                        var scan by rememberSaveable { mutableStateOf(detail.scan) }
+                        LaunchedEffect(Unit) {
+                            scan?.let { id ->
+                                scansViewModel.select(id)
+                                scansViewModel.selectedRule.collect { scan = it }
+                            }
+                        }
                         LaunchedEffect(openScan) {
                             if (openScan != null) {
                                 scansViewModel.select(openScan.ruleId)
@@ -855,8 +870,8 @@ fun NewsForgeRoot(
                             state = researchViewModel.uiState.collectAsStateWithLifecycle().value,
                             tuning = backtestRepository.tuning.collectAsStateWithLifecycle().value,
                             onQueryChange = researchViewModel::setQuery,
-                            onOpenSymbol = pushSymbol,
-                            onOpenRankings = { nav = Nav.push(nav, Detail.Rankings) },
+                            app = app,
+                            onOpen = { nav = Nav.push(nav, it) },
                             onScoreMarket = researchViewModel::scoreMarket,
                             onBack = { Nav.pop(nav)?.let { nav = it } },
                         )
@@ -1427,7 +1442,7 @@ fun NewsForgeRoot(
                             onSelectGroup = feedViewModel::selectGroup,
                             onOpenSectors = { nav = Nav.push(nav, Detail.Sectors) },
                             onOpenBoard = { nav = Nav.push(nav, Detail.Board) },
-                            onOpenScans = { nav = Nav.push(nav, Detail.Scans) },
+                            onOpenScans = { nav = Nav.push(nav, Detail.Scans()) },
                             onOpenToday = { nav = Nav.push(nav, Detail.Today) },
                             onOpenResearch = { nav = Nav.push(nav, Detail.Research) },
                             onOpenRankings = { nav = Nav.push(nav, Detail.Rankings) },
@@ -1706,7 +1721,7 @@ internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, St
                         is Detail.Chart -> add("${tab.name}:CHART:${detail.symbol}")
                         is Detail.Sectors -> add("${tab.name}:SECTORS:")
                         is Detail.Board -> add("${tab.name}:BOARD:")
-                        is Detail.Scans -> add("${tab.name}:SCANS:")
+                        is Detail.Scans -> add("${tab.name}:SCANS:${detail.scan.orEmpty()}")
                         is Detail.Today -> add("${tab.name}:TODAY:")
                         is Detail.Journal -> add("${tab.name}:JOURNAL:")
                         is Detail.Research -> add("${tab.name}:RESEARCH:")
@@ -1770,7 +1785,7 @@ internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, St
                 "CHART" -> Detail.Chart(parts[2])
                 "SECTORS" -> Detail.Sectors
                 "BOARD" -> Detail.Board
-                "SCANS" -> Detail.Scans
+                "SCANS" -> Detail.Scans(parts[2].ifEmpty { null })
                 "TODAY" -> Detail.Today
                 "JOURNAL" -> Detail.Journal
                 // Older versions kept a stock's report here; it is part of the stock's page now.
