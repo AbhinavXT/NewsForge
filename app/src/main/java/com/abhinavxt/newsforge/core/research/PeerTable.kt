@@ -29,6 +29,12 @@ enum class PeerMeasure(val heading: String, val title: String) {
             else -> printed!!
         }
     }
+
+    /** This company's figure, with the quarter its own page puts the yearly change at; the table dates no other row. */
+    fun ownText(printed: String?, f: Fundamentals): String {
+        val quarter = f.quarters.lastOrNull()?.period?.takeIf { (this == PROFIT || this == SALES) && number(printed) != null }
+        return text(printed) + quarter?.let { ", to $it" }.orEmpty()
+    }
 }
 
 /**
@@ -45,14 +51,17 @@ data class PeerTable(
     val median: Map<PeerMeasure, String>,
     val medianOf: Int?,
 ) {
+    fun medianText(measure: PeerMeasure): String =
+        median[measure]?.takeIf { measure.number(it) != null }?.let(measure::text) ?: "not known"
+
     companion object {
         /** Null when the page has no `#peers` table with a heading this app knows. */
         fun parse(doc: Document): PeerTable? {
             val rows = doc.selectFirst("#peers table")?.select("tr") ?: return null
             val headings = rows.firstOrNull { it.selectFirst("th") != null }?.select("th") ?: return null
             val columns = own(headings).mapIndexedNotNull { i, th ->
-                val name = bare(th)
-                PeerMeasure.entries.firstOrNull { name.endsWith(it.heading) }?.let { i to it }
+                val name = bare(th).removePrefix("Rs.Cr.").trim()
+                PeerMeasure.entries.firstOrNull { name == it.heading }?.let { i to it }
             }
             if (columns.isEmpty()) return null
             var company: PeerRow? = null
@@ -62,13 +71,15 @@ data class PeerTable(
             for (tr in rows) {
                 val cells = own(tr.select("td"))
                 val first = tr.selectFirst("td.text") ?: continue
-                val figures = columns.mapNotNull { (i, m) -> cells.getOrNull(i)?.let { bare(it) }?.takeIf { it.isNotEmpty() }?.let { m to it } }.toMap()
+                // A short, long or spanned row would put one column's figure under another's heading.
+                val aligned = cells.size == own(headings).size && cells.none { it.hasAttr("colspan") || it.hasAttr("rowspan") }
+                val figures = if (!aligned) emptyMap() else columns.mapNotNull { (i, m) -> cells.getOrNull(i)?.let { bare(it) }?.takeIf { it.isNotEmpty() }?.let { m to it } }.toMap()
                 val name = bare(first)
                 val link = first.selectFirst("a[href^=/company/]")
                 when {
                     name.startsWith("Median") -> {
                         median = figures
-                        medianOf = Regex("(\\d+) Co").find(name)?.groupValues?.get(1)?.toInt()
+                        medianOf = Regex("(\\d+) Co").find(name)?.groupValues?.get(1)?.toIntOrNull()
                     }
                     link != null -> peers += PeerRow(link.text().trim(), ScreenerParser.symbolFromUrl(link.attr("href")), figures)
                     name.isNotEmpty() -> company = PeerRow(name, null, figures)
@@ -107,10 +118,10 @@ enum class CloserMeasure(val title: String, val hiddenForLender: Boolean = false
         if (hiddenForLender && f.isLender) return "not shown for a lender"
         return when (this) {
             // The page's own compounded figures, as the stock page shows them.
-            SALES_3 -> growth(f.salesGrowth, "3 Years")
-            SALES_5 -> growth(f.salesGrowth, "5 Years")
-            PROFIT_3 -> growth(f.profitGrowth, "3 Years")
-            PROFIT_5 -> growth(f.profitGrowth, "5 Years")
+            SALES_3 -> growth(f, f.salesGrowth, "3 Years")
+            SALES_5 -> growth(f, f.salesGrowth, "5 Years")
+            PROFIT_3 -> growth(f, f.profitGrowth, "3 Years")
+            PROFIT_5 -> growth(f, f.profitGrowth, "5 Years")
             MARGIN -> CompanyLines.yearly(f, CompanyLine.OPM).let { dated(it.value()?.let { v -> "${whole(v)}%" }, it) }
             DEBT -> {
                 val debt = CompanyLines.yearly(f, CompanyLine.DEBT)
@@ -118,14 +129,16 @@ enum class CloserMeasure(val title: String, val hiddenForLender: Boolean = false
                 val owed = debt.value()
                 dated(if (owed != null && own != null) String.format(Locale.US, "%.2f", owed / own) else null, debt)
             }
-            ROE -> f.roe?.let { "${String.format(Locale.US, "%.1f", it)}%" } ?: "not known"
+            ROE -> dated(f.roe?.let { "${String.format(Locale.US, "%.1f", it)}%" }, newestYear(f))
         }
     }
 
-    private fun growth(table: Map<String, Double>, period: String): String {
+    private fun newestYear(f: Fundamentals) = CompanyLines.yearly(f, CompanyLine.SALES)
+
+    private fun growth(f: Fundamentals, table: Map<String, Double>, period: String): String {
         val rate = table[period] ?: return "not known"
         val word = if (rate > 0) "up " else if (rate < 0) "down " else ""
-        return "$word${whole(abs(rate))}%"
+        return dated("$word${whole(abs(rate))}%", newestYear(f))
     }
 
     private fun whole(v: Double) = String.format(Locale.US, "%.0f", v)

@@ -175,7 +175,8 @@ object ScreenerParser {
             quarterColumns = columns(doc.selectFirst("#quarters table")),
             holdingColumns = columns(doc.selectFirst("#shareholding table")),
             fetchedAtMillis = nowMillis,
-            peers = PeerTable.parse(doc),
+            // A fault in this one table must not cost the rest of the page.
+            peers = runCatching { PeerTable.parse(doc) }.getOrNull(),
         )
     }
 

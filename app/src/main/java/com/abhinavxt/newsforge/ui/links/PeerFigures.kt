@@ -149,7 +149,7 @@ internal fun LazyListScope.peerFigures(symbol: String, state: PeerFiguresState, 
         Column(Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 6.dp).semantics(mergeDescendants = true) {}) {
             if (median != null) {
                 Text(
-                    "P/E ${PeerMeasure.PE.text(pe)} against a median of ${PeerMeasure.PE.text(median)}" + (table.medianOf?.let { " for $it companies" } ?: ""),
+                    "P/E ${PeerMeasure.PE.text(pe)} against a median of ${table.medianText(PeerMeasure.PE)}" + (table.medianOf?.let { " for $it companies" } ?: ""),
                     style = MaterialTheme.typography.titleSmall,
                 )
             }
@@ -165,8 +165,8 @@ internal fun LazyListScope.peerFigures(symbol: String, state: PeerFiguresState, 
     measures.forEach { measure ->
         item(key = "measure-${measure.name}") {
             Block(measure.title) {
-                table.company?.let { Figure("${it.name} (this company)", measure.text(it.cells[measure]), bold = true) }
-                Figure("Median" + (table.medianOf?.let { " of $it companies" } ?: ""), measure.text(table.median[measure]), bold = true)
+                table.company?.let { Figure("${it.name} (this company)", measure.ownText(it.cells[measure], company), bold = true) }
+                Figure("Median" + (table.medianOf?.let { " of $it companies" } ?: ""), table.medianText(measure), bold = true)
                 table.peers.sortedByDescending { measure.number(it.cells[measure]) ?: -Double.MAX_VALUE }.forEach { peer ->
                     Figure(peer.label(), measure.text(peer.cells[measure]), onOpen = peer.symbol?.let { s -> { onOpenSymbol(s) } })
                 }
