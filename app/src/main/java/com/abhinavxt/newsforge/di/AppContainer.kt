@@ -100,6 +100,8 @@ class AppContainer(context: Context) {
             intradayFallback = { symbol, minutes -> marketDataRepository.intraday(symbol, minutes) },
             broker = { symbol, interval, days -> kiteRepository.history(symbol, interval, days) },
             warmFile = java.io.File(appContext.noBackupFilesDir, "warm_up.txt"),
+            events = { priceEventsNow() },
+            onRescaled = { symbol -> com.abhinavxt.newsforge.work.rebase(this, symbol) },
         )
     }
 
@@ -114,7 +116,11 @@ class AppContainer(context: Context) {
 
     /** Index membership, exchange history and option chains, on the shared NSE session. */
     val marketDataRepository: MarketDataRepository by lazy {
-        MarketDataRepository(fetcher, scanPreferences, java.io.File(appContext.noBackupFilesDir, "series.txt")).also {
+        MarketDataRepository(
+            fetcher, scanPreferences, java.io.File(appContext.noBackupFilesDir, "series.txt"),
+            // Not waited for longer: a history stored by the gap is asked for again once the list is here.
+            priceEvents = { priceEventsNow() },
+        ).also {
             // Trade flags read a day's file through the same queue as everyone else.
             it.dayDelivery = { day -> sessionFileRepository.ask(day)?.session?.delivery()?.mapValues { row -> row.value.percent } }
         }
@@ -325,7 +331,7 @@ class AppContainer(context: Context) {
     }
 
     val tradeBooks: com.abhinavxt.newsforge.data.TradeBooks by lazy {
-        com.abhinavxt.newsforge.data.TradeBooks(paperRepository, scanPaperRepository, strategyPaperRepository, tradingPreferences, portfolioRepository, holdingsRepository, chartPreferences, autoTrader, researchNoteRepository, columnChoices)
+        com.abhinavxt.newsforge.data.TradeBooks(paperRepository, scanPaperRepository, strategyPaperRepository, tradingPreferences, portfolioRepository, holdingsRepository, chartPreferences, autoTrader, researchNoteRepository, columnChoices, forecastRepository)
     }
 
     val holidayRepository: com.abhinavxt.newsforge.data.HolidayRepository by lazy {
@@ -343,6 +349,10 @@ class AppContainer(context: Context) {
 
     val columnChoices: com.abhinavxt.newsforge.data.ColumnChoices by lazy {
         com.abhinavxt.newsforge.data.ColumnChoices(appContext)
+    }
+
+    val forecastRepository: com.abhinavxt.newsforge.data.ForecastRepository by lazy {
+        com.abhinavxt.newsforge.data.ForecastRepository(appContext)
     }
 
     val researchNoteRepository: com.abhinavxt.newsforge.data.ResearchNoteRepository by lazy {

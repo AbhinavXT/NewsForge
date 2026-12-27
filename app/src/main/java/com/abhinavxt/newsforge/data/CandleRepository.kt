@@ -33,6 +33,8 @@ import java.io.IOException
 class FetchedHistory(
     val bars: List<Candle>,
     val complete: Boolean,
+    /** For each split or bonus taken out, by the first bar after it: whether the announced ratio sized it, or only the gap. */
+    val sized: Map<Long, Boolean> = emptyMap(),
     /** To be called once all of [bars] are written down, and not before. */
     val stored: () -> Unit = {},
 )
@@ -59,15 +61,21 @@ class CandleRepository(
     private val log: (String) -> Unit = { Log.i(TAG, it) },
     /** Where [warmed] is kept between processes, which often end between two syncs; null keeps it in memory only. */
     private val warmFile: File? = null,
+    /** The market's ex-dates, to find a history that was scaled by the gap; null when there is no list. */
+    private val events: suspend () -> PriceEvents? = { null },
+    /** Told, after the write, of a stock whose held bars changed scale: what was judged on them is worked out again. */
+    private val onRescaled: suspend (String) -> Unit = {},
 ) {
     /**
      * Per stock, 0 for never: when a warm-up last asked for it, so that one that gives nothing
      * does not stay at the head of the queue; when its first load last answered in full, however
      * little there was of it; when it last did not; and when its stored bars were looked through for
-     * missing sessions, which is done once.
+     * missing sessions, which is done once. [resized] is the newest ex-day bar whose gap-sized history has been
+     * asked for again, [scaled] when bars changed scale with [onRescaled] still to be told, and [refused] how
+     * many times in a row a mending was refused.
      */
-    private data class Warm(val tried: Long = 0, val whole: Long = 0, val cut: Long = 0, val mended: Long = 0) {
-        val times get() = listOf(tried, whole, cut, mended)
+    private data class Warm(val tried: Long = 0, val whole: Long = 0, val cut: Long = 0, val mended: Long = 0, val resized: Long = 0, val scaled: Long = 0, val refused: Long = 0) {
+        val times get() = listOf(tried, whole, cut, mended, resized, scaled, refused)
     }
 
     /** First touched on [ioDispatcher]. */
@@ -84,9 +92,10 @@ class CandleRepository(
     private fun loadWarmed(): Map<String, Warm> = try {
         warmFile?.readLines().orEmpty().associate { line ->
             val words = line.split(' ')
-            // Files written before [Warm.mended] have three times a line.
-            val (tried, whole, cut, mended) = words.dropLast(1).map { it.toLong() } + 0L
-            words.last() to Warm(tried, whole, cut, mended)
+            // Files written by older versions have three or four times a line.
+            val t = words.dropLast(1).map { it.toLong() }
+            fun at(i: Int) = t.getOrElse(i) { 0L }
+            words.last() to Warm(at(0), at(1), at(2), at(3), at(4), at(5), at(6))
         }
     } catch (_: IOException) {
         emptyMap()
@@ -98,7 +107,8 @@ class CandleRepository(
     @Synchronized
     private fun saveWarmed() {
         val from = clock() - WARM_KEEP_MS
-        warmed.values.removeIf { w -> w.times.none { past(it) && it >= from } }
+        // [Warm.resized] and [Warm.refused] are kept for good: they stop a stock being asked for again, or space the asking.
+        warmed.values.removeIf { w -> w.resized == 0L && w.refused == 0L && w.times.none { past(it) && it >= from } }
         val file = warmFile ?: return
         try {
             val part = File(file.path + ".part")
@@ -119,6 +129,70 @@ class CandleRepository(
      * down, so what is stored as history can be trusted; lost with the process and fetched again.
      */
     private val forming = MutableStateFlow<Map<String, Candle>>(emptyMap())
+
+    /** Tells [onRescaled] of every stock still owed it: after a write, and again should the process have ended first. */
+    suspend fun rebasePending() = withContext(ioDispatcher) {
+        for (symbol in warmed.filterValues { it.scaled != 0L }.keys.toList()) {
+            try {
+                withContext(kotlinx.coroutines.NonCancellable) { onRescaled(symbol) }
+                note(symbol) { it.copy(scaled = 0) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log("rebase failed: ${e.javaClass.simpleName}")
+            }
+            saveWarmed()
+        }
+    }
+
+    /**
+     * Whether storing [bars] puts held closes on another scale: a run of [MIN_RESCALED] held sessions moving by one
+     * ratio, more than two sources differ by. The newest [QUOTE_BUILT] held are left out: a bar made from a quote
+     * is replaced by the official close, which can differ from it by more than that and is no change of scale.
+     */
+    private suspend fun moves(symbol: String, bars: List<Candle>): Boolean {
+        if (bars.isEmpty()) return false
+        val held = dao.observeSeries(symbol, CandleInterval.DAY.wireName, bars.minOf { it.openTimeMillis }, CANDLE_LIMIT).first()
+            .dropLast(QUOTE_BUILT).associate { it.openTimeMillis to it.close }
+        var run = 0
+        var by = 1.0
+        for (bar in bars.sortedBy { it.openTimeMillis }) {
+            val was = held[bar.openTimeMillis]?.takeIf { it > 0 && bar.close > 0 } ?: continue
+            fun near(to: Double) = kotlin.math.abs(bar.close - was * to) <= maxOf(bar.close * CLOSE_ROUNDING, CLOSE_TICK)
+            run = when {
+                near(1.0) -> 0
+                run > 0 && near(by) -> run + 1
+                else -> 1.also { by = bar.close / was }
+            }
+            if (run >= MIN_RESCALED) return true
+        }
+        return false
+    }
+
+    /**
+     * Whether the app divided the bars before bar [at] of [line] by the overnight gap and not by the ratio that sized
+     * the action: the open is the close before it to the last digit, and the bars before it are neither as a source
+     * sends them nor the exchange's divided by any of [ratios]. A gap that came out whole, as 990 to 90 does, leaves
+     * whole volumes, so those alone tell nothing; a broker's bars, restated by the ratio, are sized by it.
+     */
+    private fun byGap(line: List<Candle>, at: Int, ratios: List<Double> = emptyList()): Boolean {
+        if (!CorporateActions.gapScaled(line, at) || kotlin.math.abs(line[at - 1].close / line[at].open - 1) >= 1e-9) return false
+        val before = line.subList(maxOf(0, at - 20), at)
+        return !CorporateActions.asSent(before) && ratios.none { CorporateActions.sizedBy(before, it) }
+    }
+
+    /**
+     * What the bars before the ex-day bar [at] of [symbol]'s [line] are divided by if the listed ratio sized it:
+     * that ratio, and that with each later listed one too. Empty without a ratio.
+     */
+    private fun ratios(symbol: String, line: List<Candle>, at: Int, list: PriceEvents?): List<Double> {
+        if (list == null) return emptyList()
+        val ex = dayOf(line[at].openTimeMillis)
+        val ratio = CorporateActions.announced(list.between(symbol, dayOf(line[at - 1].openTimeMillis).plusDays(1), ex).orEmpty()) ?: return emptyList()
+        val later = list.between(symbol, ex.plusDays(1), dayOf(line.last().openTimeMillis)).orEmpty()
+            .groupBy { it.exDate }.values.mapNotNull { CorporateActions.announced(it) }
+        return listOf(ratio, later.fold(ratio, Double::times)).distinct()
+    }
 
     /** How many runs of [warm] are fetching. */
     val warming = MutableStateFlow(0)
@@ -311,7 +385,9 @@ class CandleRepository(
             topUp(key)
         }
         // A top-up restates only the newest months after a split or bonus; this restates the rest.
-        CorporateActions.adjust(read())
+        val bars = read()
+        val list = if (CorporateActions.actions(bars).isEmpty()) null else events()
+        CorporateActions.adjust(bars, listed = { from, to -> list?.between(key, from, to).orEmpty() })
     }
 
     /** Stores the two years a test wants, unlogged; true when nothing of them was left unasked or unanswered. */
@@ -364,12 +440,24 @@ class CandleRepository(
     /** Stores daily bars read elsewhere; those older than are kept are dropped. */
     suspend fun keep(symbol: String, bars: List<Candle>) {
         val from = clock() - DAILY_KEEP_MS
-        val recent = bars.filter { it.openTimeMillis >= from }
-        if (recent.isNotEmpty()) storeBars(listOf(CandleBatch(symbol.trim().uppercase(), CandleInterval.DAY, recent)), quiet = true)
+        var recent = bars.filter { it.openTimeMillis >= from }.sortedBy { it.openTimeMillis }
+        if (recent.isEmpty()) return
+        val wanted = symbol.trim().uppercase()
+        val held = dao.observeSeries(wanted, CandleInterval.DAY.wireName, from, CANDLE_LIMIT).first().map { it.toDomain() }
+        // An older file may be scaled by the gap where the held bars no longer are: it follows them.
+        for (at in recent.lastIndex downTo 1) {
+            if (!byGap(recent, at)) continue
+            val ex = recent[at].openTimeMillis
+            val h = held.indexOfFirst { it.openTimeMillis == ex }
+            if (h <= 0 || byGap(held, h) || held[h - 1].openTimeMillis != recent[at - 1].openTimeMillis) continue
+            recent = CorporateActions.scaled(recent, listOf(ex to recent[at - 1].close / held[h - 1].close))
+        }
+        storeBars(listOf(CandleBatch(wanted, CandleInterval.DAY, recent)), quiet = true)
     }
 
     private suspend fun storeBars(batches: List<CandleBatch>, quiet: Boolean = false) = withContext(ioDispatcher) {
         if (batches.isEmpty()) return@withContext
+        var rescaled = false
         for (batch in batches) {
             var bars = batch.candles
             if (batch.interval == CandleInterval.DAY) {
@@ -383,6 +471,12 @@ class CandleRepository(
                         last != null && held[batch.symbol]?.let { dayOf(it.openTimeMillis) <= dayOf(last) } == true -> held - batch.symbol
                         else -> held
                     }
+                }
+                // Noted before the write, so that a process ended after it still tells.
+                if (moves(batch.symbol, bars)) {
+                    note(batch.symbol) { it.copy(scaled = clock()) }
+                    saveWarmed()
+                    rescaled = true
                 }
             }
             dao.upsertAll(
@@ -405,7 +499,8 @@ class CandleRepository(
         for (interval in CandleInterval.entries) {
             dao.pruneOlderThan(interval.wireName, clock() - keepMillis(interval))
         }
-        if (!quiet) Log.i(TAG, "candles: ${batches.size} series, ${batches.sumOf { it.candles.size }} bars")
+        if (rescaled) rebasePending()
+        if (!quiet) log("candles: ${batches.size} series, ${batches.sumOf { it.candles.size }} bars")
     }
 
     /**
@@ -427,7 +522,7 @@ class CandleRepository(
             clock() - newest < staleAfterMillis(interval) &&
             held >= bars / 2
         if (fresh) {
-            if (interval == CandleInterval.DAY) holed(wanted)?.let { mend(wanted, it) }
+            if (interval == CandleInterval.DAY) holed(wanted, events())?.let { mend(wanted, it) }
             return@withContext
         }
         if (fetchBroker(wanted, interval) != null) return@withContext
@@ -554,6 +649,22 @@ class CandleRepository(
             kotlin.math.abs(held.getValue(bar.openTimeMillis).close - bar.close) > maxOf(bar.close * CLOSE_ROUNDING, CLOSE_TICK)
         suspend fun store(bars: List<Candle>) = storeBars(listOf(CandleBatch(symbol, CandleInterval.DAY, bars)), quiet)
 
+        // Held bars scaled by the gap differ from the announced ratio's by less than a split, as a broker's would.
+        val line = held.values.sortedBy { it.openTimeMillis }
+        var resized = false
+        // Or the other way round, for want of the list: then the held ones know better.
+        var bettered = false
+        // Both are the app's own arithmetic on the exchange's prices, so any difference is one of scale, at any price.
+        fun rescaledHere(bar: Candle) = held[bar.openTimeMillis] != null && isFinal(bar) && kotlin.math.abs(times(bar) - 1) > 1e-6
+        val list = if (fetched.sized.values.any { it }) events() else null
+        for ((ex, announced) in fetched.sized) {
+            val at = line.indexOfFirst { it.openTimeMillis == ex }
+            if (at <= 0 || fetched.bars.none { it.openTimeMillis == line[at - 1].openTimeMillis && rescaledHere(it) }) continue
+            val byGap = byGap(line, at, if (announced) ratios(symbol, line, at, list) else emptyList())
+            if (announced && byGap) resized = true
+            if (!announced && !byGap) bettered = true
+        }
+
         var from = fetched
         val since = from.bars.filter(::differs).maxOfOrNull { it.openTimeMillis }
         val after = from.bars.filter { since == null || it.openTimeMillis > since }
@@ -573,25 +684,33 @@ class CandleRepository(
                 rescaledAt[symbol] = now
             }
             if (!from.complete || from.bars.isEmpty()) return false
-        } else if (common.size > 1 && common.take(2).all(::differs)) {
+        } else if (!resized && (bettered || common.size > 1 && common.take(2).all(::differs))) {
             store(after)
             return true
         }
         // What the exchange has no more, as before a new name, follows the oldest bar in both.
-        val edge = from.bars.filter { it.openTimeMillis in held }.minByOrNull { it.openTimeMillis }?.takeIf(::split)
+        val edge = from.bars.filter { it.openTimeMillis in held }.minByOrNull { it.openTimeMillis }?.takeIf { split(it) || resized && rescaledHere(it) }
         val older = if (edge == null) emptyList() else
             CorporateActions.scaled(held.values.filter { it.openTimeMillis < edge.openTimeMillis }, listOf(edge.openTimeMillis to times(edge)))
-        store(older + from.bars.filter { !onlyNew || it.openTimeMillis !in held || differs(it) })
+        // One write, so that whatever cuts it short leaves the old bars whole. All or nothing of a repair.
+        store(older + from.bars.filter { resized || !onlyNew || it.openTimeMillis !in held || differs(it) })
         from.stored()
         return true
     }
 
+    /** A history to ask for again: how many bars, and for one scaled by the gap, the newest ex-day bar that shows it. */
+    private class Mend(val bars: Int, val gap: Long? = null)
+
     /**
-     * How many bars to ask for to mend [symbol], whose stored bars leave sessions out; null when there is nothing to do.
+     * What to ask for to mend [symbol], whose stored bars leave sessions out or were scaled by the gap
+     * where the ratio is now listed; null when there is nothing to do.
      * Versions that knew only NSE's series EQ stored none of those a stock spent in BE, and nothing from before them.
      */
-    private suspend fun holed(symbol: String): Int? {
-        warmed[symbol]?.let { if (past(it.mended) || past(it.cut) && clock() - it.cut < DAY_MS) return null }
+    private suspend fun holed(symbol: String, list: PriceEvents?): Mend? {
+        val w = warmed[symbol]
+        if (w == null || !waiting(w)) gapSized(symbol, list, w?.resized ?: 0)?.let { return it }
+        // A hole waits a day after a refusal however many came before: it was never given up on.
+        if (w != null && (past(w.mended) || past(w.cut) && clock() - w.cut < DAY_MS)) return null
         val days = dao.openTimesWithVolume(symbol, CandleInterval.DAY.wireName, clock() - DAILY_KEEP_MS).sorted().map(::dayOf)
         if (days.isEmpty()) return null
         val year = dayOf(clock()).minusDays(YEAR_DAYS)
@@ -603,23 +722,63 @@ class CandleRepository(
             return null
         }
         // As far back as is held: a fall across the hole may have been taken for a split, and all before it divided.
-        if (days.first() >= year) return defaultBars(CandleInterval.DAY)
-        val windows = java.time.temporal.ChronoUnit.DAYS.between(days.first(), dayOf(clock())).toInt() / (NseHistory.WINDOW_DAYS.toInt() + 1) + 1
+        return Mend(barsBackTo(days.first()))
+    }
+
+    /**
+     * Whether a repair waits: a day after it was cut off or refused, twice as long after each refusal up to a week,
+     * and after [MAX_REFUSALS] in a row [REFUSED_PAUSE_MS], so that a long outage does not end the asking for good.
+     */
+    private fun waiting(w: Warm) = past(w.cut) && clock() - w.cut <
+        if (w.refused >= MAX_REFUSALS) REFUSED_PAUSE_MS else DAY_MS * minOf(7L, 1L shl (w.refused - 1).coerceIn(0, 3).toInt())
+
+    private fun barsBackTo(first: java.time.LocalDate): Int {
+        if (first >= dayOf(clock()).minusDays(YEAR_DAYS)) return defaultBars(CandleInterval.DAY)
+        val windows = java.time.temporal.ChronoUnit.DAYS.between(first, dayOf(clock())).toInt() / (NseHistory.WINDOW_DAYS.toInt() + 1) + 1
         return (windows * BARS_A_WINDOW).coerceIn(defaultBars(CandleInterval.DAY) + 1, DEEP_BARS)
     }
 
-    /** The first of [symbols] with a hole, and the bars to ask for; those looked at on the way are known to be whole. */
-    private suspend fun firstHole(symbols: List<String>): Pair<String, Int>? {
+    /**
+     * A listed split or bonus after [done] whose ex-day opens at the close before it: scaled by the gap, or a day
+     * that opened unmoved, which the same request leaves as it is. The bars are read only for a stock with an event.
+     */
+    private suspend fun gapSized(symbol: String, list: PriceEvents?, done: Long): Mend? {
+        val from = dayOf(clock() - DAILY_KEEP_MS)
+        val own = list?.between(symbol, from, dayOf(clock()))?.filter { it.factor != null }
+        if (own.isNullOrEmpty()) return null
+        val bars = dao.observeSeries(symbol, CandleInterval.DAY.wireName, clock() - DAILY_KEEP_MS, CANDLE_LIMIT).first().map { it.toDomain() }
+        val days = bars.map { dayOf(it.openTimeMillis) }
+        val found = own.mapNotNull { event ->
+            val at = days.indexOfFirst { it >= event.exDate }
+            at.takeIf {
+                it > 0 && bars[it].openTimeMillis > done && byGap(bars, it, ratios(symbol, bars, it, list)) &&
+                    (CorporateActions.announced(list.between(symbol, days[it - 1].plusDays(1), days[it]).orEmpty()) ?: 0.0) >= CorporateActions.MIN_ANNOUNCED
+            }
+        }
+        if (found.isEmpty()) return null
+        return Mend(barsBackTo(days[found.min() - 1]), bars[found.max()].openTimeMillis)
+    }
+
+    /** The first of [symbols] to mend; those looked at on the way for holes are known to be whole. */
+    private suspend fun firstHole(symbols: List<String>): Pair<String, Mend>? {
+        val list = events()
         val unseen = symbols.filter { warmed[it]?.mended?.takeIf(::past) == null }
         try {
-            return unseen.firstNotNullOfOrNull { symbol -> holed(symbol)?.let { symbol to it } }
+            val scaled = symbols.firstNotNullOfOrNull { symbol ->
+                warmed[symbol].let { w -> if (w != null && waiting(w)) null else gapSized(symbol, list, w?.resized ?: 0) }?.let { symbol to it }
+            }
+            return scaled ?: unseen.firstNotNullOfOrNull { symbol -> holed(symbol, list)?.let { symbol to it } }
         } finally {
             if (unseen.isNotEmpty()) saveWarmed()
         }
     }
 
+    /** Stocks being asked for again because of the gap, so that a chart and a warm-up do not both ask. */
+    private val resizing = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
     /** Asks once more for the history of a stock with a hole. One not answered or cut off is tried again in a day. */
-    private suspend fun mend(symbol: String, bars: Int) {
+    private suspend fun mend(symbol: String, mend: Mend) {
+        if (mend.gap != null) return resize(symbol, mend.bars, mend.gap)
         var mine = false
         warmed.compute(symbol) { _, held ->
             val was = held ?: Warm()
@@ -627,12 +786,32 @@ class CandleRepository(
             if (mine) was.copy(mended = clock()) else was
         }
         if (!mine) return
-        var got = Fetch.REFUSED
+        var got: Fetch? = null
+        try {
+            got = fetchFallback(symbol, mend.bars, quiet = true, mending = true)
+        } finally {
+            note(symbol) { answered(it, got).let { w -> if (got == null || got == Fetch.REFUSED) w.copy(mended = 0) else w } }
+            saveWarmed()
+        }
+    }
+
+    /** [w] after a mending that ended in [got], null when it was cut off, which is no refusal. */
+    private fun answered(w: Warm, got: Fetch?) = when (got) {
+        null -> w.copy(cut = clock())
+        Fetch.REFUSED -> w.copy(cut = clock(), refused = w.refused + 1)
+        else -> w.copy(refused = 0)
+    }
+
+    /** As [mend], but marked only once answered, so that a process killed on the way asks again. */
+    private suspend fun resize(symbol: String, bars: Int, gap: Long) {
+        if (!resizing.add(symbol)) return
+        var got: Fetch? = null
         try {
             got = fetchFallback(symbol, bars, quiet = true, mending = true)
         } finally {
-            if (got == Fetch.REFUSED) note(symbol) { it.copy(mended = 0, cut = clock()) }
+            note(symbol) { answered(it, got).let { w -> if (got == null || got == Fetch.REFUSED) w else w.copy(resized = gap) } }
             saveWarmed()
+            resizing -= symbol
         }
     }
 
@@ -793,6 +972,17 @@ class CandleRepository(
         /** Two sources can differ by this much, or by a tick, on one session's close. */
         private const val CLOSE_ROUNDING = 0.005
         private const val CLOSE_TICK = 0.051
+
+        private const val MAX_REFUSALS = 5
+
+        /** How long a repair refused [MAX_REFUSALS] times in a row waits before it is asked for again. */
+        private const val REFUSED_PAUSE_MS = 30L * DAY_MS
+
+        /** Held sessions a change of scale is looked for in, together; see [moves]. */
+        private const val MIN_RESCALED = 3
+
+        /** The newest held sessions, which may have been made from a quote; see [moves]. */
+        private const val QUOTE_BUILT = 2
 
         const val DAILY_STALE_MS = 12L * 60 * 60 * 1000
         const val INTRADAY_STALE_MS = 5L * 60 * 1000

@@ -8,6 +8,7 @@ import com.abhinavxt.newsforge.core.strategy.Exits
 import com.abhinavxt.newsforge.core.strategy.Strategy
 import java.time.LocalDate
 import kotlin.math.abs
+import kotlin.math.ln
 
 /** The rules for running the live trader: which sessions are finished, when to wait, and what can be reused. */
 object AutoRun {
@@ -138,7 +139,7 @@ object AutoRun {
             fun timed(factors: List<Pair<Long, Double>>) =
                 factors.mapNotNull { (on, factor) -> out.firstOrNull { ScanDigest.dayOf(it.openTimeMillis) >= on }?.let { it.openTimeMillis to factor } }
             // NSE's history is divided by the overnight gaps wide enough to be seen, and by no others.
-            val (taken, left) = group.partition { gapGone(out, it.first) }
+            val (taken, left) = group.partition { gapGone(out, it.first, it.second) }
             when {
                 near(stored, close, all) -> {
                     val due = timed(group)
@@ -170,10 +171,16 @@ object AutoRun {
     private fun near(stored: Double, close: Double, factor: Double) =
         abs(stored / close - 1) <= minOf(abs(factor - 1) / 4, maxOf(0.01, 0.05 / close))
 
-    /** Whether the bars before [day] were divided by the overnight gap itself, as [CorporateActions.adjust] does. */
-    private fun gapGone(bars: List<Candle>, day: Long): Boolean {
+    /**
+     * Whether the bars before [day] are already divided there: by the overnight gap itself, or, for a ratio wide
+     * enough for NSE's history to take out, by the announced one, which leaves the open's own move.
+     */
+    private fun gapGone(bars: List<Candle>, day: Long, factor: Double): Boolean {
         val at = bars.indexOfFirst { ScanDigest.dayOf(it.openTimeMillis) >= day }
-        return at > 0 && bars[at].open > 0 && abs(bars[at - 1].close / bars[at].open - 1) < 1e-3
+        if (CorporateActions.gapScaled(bars, at)) return true
+        if (at <= 0 || bars[at].open <= 0 || factor < CorporateActions.MIN_ANNOUNCED) return false
+        val gap = bars[at - 1].close / bars[at].open
+        return abs(ln(gap)) < abs(ln(gap / factor))
     }
 
     private fun byGap(bars: List<Candle>, at: Int, factor: Double): List<Candle> {
