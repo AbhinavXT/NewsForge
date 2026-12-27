@@ -32,7 +32,7 @@ object ScanDigest {
     }
 
     /** NSE's file of the day is out by then on most evenings. */
-    private val FILE_BY: LocalTime = LocalTime.of(20, 30)
+    val FILE_BY: LocalTime = LocalTime.of(20, 30)
 
     /** Sessions in a row that [rules] ask for, at most the year that is loaded. */
     fun needs(rules: List<ScanRule>): Int = (rules.maxOfOrNull { it.minBars } ?: 1).coerceIn(2, PriceLoad.ALL)

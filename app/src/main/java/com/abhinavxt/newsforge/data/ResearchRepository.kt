@@ -64,14 +64,19 @@ class ResearchRepository(
     private var lastScreenerAt = 0L
 
     /** Fundamentals already held, without touching the network. */
-    fun cachedFundamentals(symbol: String): Fundamentals? {
+    fun cachedFundamentals(symbol: String, maxAgeMillis: Long = PAGE_MAX_AGE_MS): Fundamentals? {
         val key = symbol.trim().uppercase()
         parsed[key]?.let { return it }
         val file = pageFile(key)
-        if (!file.exists() || clock() - file.lastModified() > PAGE_MAX_AGE_MS) return null
+        val age = clock() - file.lastModified()
+        if (!file.exists() || age > maxAgeMillis) return null
         return runCatching { ScreenerParser.parse(key, readPage(file), file.lastModified()) }.getOrNull()
-            ?.also { parsed[key] = it }
+            // Others take what is in memory as current.
+            ?.also { if (age <= PAGE_MAX_AGE_MS) parsed[key] = it }
     }
+
+    /** When [symbol]'s page was last stored, or Screener last said it has none; 0 for never. */
+    fun pageAt(symbol: String): Long = symbol.trim().uppercase().let { maxOf(pageFile(it).lastModified(), noneFile(it).lastModified()) }
 
     /** Screener answered today that it has no accounts for [symbol]: not a failure, and not worth asking again. */
     fun hasNoAccounts(symbol: String): Boolean = noneFile(symbol.trim().uppercase()).let {
@@ -255,6 +260,8 @@ class ResearchRepository(
     companion object {
         private const val TAG = "ResearchRepository"
         const val PAGE_MAX_AGE_MS = 24L * 60 * 60 * 1000
+        /** For the scan alerts, which may refresh only some of the pages a day. */
+        const val ALERT_PAGE_MAX_AGE_MS = 7 * PAGE_MAX_AGE_MS
         const val INDUSTRY_MAX_AGE_MS = 30L * 24 * 60 * 60 * 1000
         const val NEWS_MAX_AGE_MS = 20L * 60 * 1000
         const val SCREENER_GAP_MS = 1_500L

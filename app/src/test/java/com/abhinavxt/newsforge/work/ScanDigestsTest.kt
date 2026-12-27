@@ -57,6 +57,7 @@ class ScanDigestsTest {
     private var followedUp = 0
     private val kept = HashSet<String>()
     private var shown = true
+    private val rang = HashSet<String>()
     /** What the reader does while the digest runs. */
     private var meanwhile: (ScanPreferences) -> Unit = {}
 
@@ -83,6 +84,7 @@ class ScanDigestsTest {
                 notify = { _, lines, _ -> told += lines; shown },
                 alertsOn = { true },
                 clock = { now },
+                rung = { rang },
             ),
         )
     }
@@ -136,6 +138,25 @@ class ScanDigestsTest {
         sync()
         assertTrue("$kept", "Mine same" in kept && "Mine edited" !in kept && "Mine deleted" !in kept)
         assertTrue("$told", "Mine same" in "$told" && "Mine edited" !in "$told$logged" && "Mine deleted" !in "$told$logged")
+    }
+
+    @Test fun `what a scan alert rang is left out of the summary and kept in the log`() = runBlocking {
+        hold(1..252)
+        clock(18)
+        val rule = ScanRule("custom:up", "Up", emptyList(), custom = true, formula = (Formula.parse("volume > 10000000") as Formula.Parsed.Ok).query)
+        ScanPreferences(saved).apply { addCustom(rule) }
+        saved.edit().putStringSet("digest_rules", setOf(rule.id)).apply()
+        rang += com.abhinavxt.newsforge.core.scan.Intraday.scanAlertKey(today, "S7", rule.id)
+        // Both cross on the last day alone, so both are fresh.
+        sync()
+        assertTrue("$told", told.single().any { it.startsWith("S7 · ") })
+        saved.edit().remove("last_close_day").apply()
+        told.clear()
+        logged.clear()
+        ScanPreferences(saved).setAlert(rule.id, ScanUniverse.ALL)
+        sync()
+        assertTrue("$told", told.single().none { it.startsWith("S7 · ") } && told.single().any { it.startsWith("S8 · ") })
+        assertTrue("$logged", logged.single().contains("S7 · "))
     }
 
     @Test fun `too little memory is said once`() = runBlocking {

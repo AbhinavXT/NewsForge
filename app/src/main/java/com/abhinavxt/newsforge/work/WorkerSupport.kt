@@ -30,11 +30,13 @@ import com.abhinavxt.newsforge.core.notify.NotificationPolicy
 import com.abhinavxt.newsforge.core.quote.PriceAlerts
 import com.abhinavxt.newsforge.di.AppContainer
 import com.abhinavxt.newsforge.core.rank.MarketClock
+import com.abhinavxt.newsforge.core.scan.ScanAlerts
 import com.abhinavxt.newsforge.core.rank.MarketPhase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import com.abhinavxt.newsforge.core.sync.TickLimits
 import com.abhinavxt.newsforge.core.sync.TickSteps
 import com.abhinavxt.newsforge.core.sync.tick
@@ -91,12 +93,77 @@ internal suspend fun runWatchTick(container: AppContainer): SyncReport? = tickTu
         preOpen = { tolerate(TAG_TICK, "pre-open") { checkPreOpen(container) } },
         quotes = { syncQuotes(container) },
         board = { scanFollowedBoard(container) },
-        setUps = { tolerate(TAG_TICK, "set-ups") { postLiveSetups(container) } },
+        setUps = {
+            tolerate(TAG_TICK, "set-ups") { postLiveSetups(container) }
+            // After them, so that they keep their time; it finds their keys and skips what they rang. Once the
+            // market is closed the sync checks these alerts after the tick, with more time.
+            if (MarketClock.phase(System.currentTimeMillis()) == MarketPhase.OPEN) tolerate(TAG_TICK, "scan alerts") { checkScanAlerts(container) }
+        },
         warmUp = { warmCandles(container) },
     ),
 )
 
 private const val TAG_TICK = "Tick"
+
+/** One for the process, so that the sync and the live watch take turns. */
+private val scanAlerts = ScanAlertRunner()
+
+internal suspend fun checkScanAlerts(container: AppContainer, limitMillis: Long = TickBudget.SCAN_ALERTS_MS) {
+    val preferences = container.scanPreferences
+    if (preferences.current().activeAlerts().isEmpty()) return
+    val repository = container.repository
+    scanAlerts.run(
+        ScanAlertSteps(
+            preferences, container.scanAlertStore, container.scanFiles, container.factsRepository,
+            followed = { repository.watchlistSymbols().keys },
+            members = container.marketDataRepository::members,
+            stored = { container.candleRepository.dailySeries(it, finalOnly = true).first() },
+            today = container.quoteRepository::today,
+            events = container::priceEventsNow,
+            rung = { repository.alreadyNotified(System.currentTimeMillis() - LINK_DEDUPE_MS) },
+            mark = repository::markNotified,
+            forget = repository::forgetScanAlerts,
+            mayRing = {
+                container.notifier.canPostScanAlerts() &&
+                    !NotificationPolicy.isQuiet(System.currentTimeMillis(), container.alertPreferences.settings())
+            },
+            hears = {
+                val mutes = repository.muteRulesNow()
+                val levels = repository.alertLevelsNow()
+                val heard: (String, String) -> Boolean = { symbol, title -> LiveAlertGate.hears(symbol, title, mutes, levels) }
+                heard
+            },
+            notify = { alert, session, title, text -> container.notifier.postScanAlert(alert.ruleId, alert.list.name, session.toEpochDay(), title, text) },
+            log = { log(container, listOf(it)) },
+            failed = { Log.w(TAG_TICK, "scan alert failed", it) },
+            settle = { container.finishScanEdits() },
+        ),
+        limitMillis,
+    )
+}
+
+/**
+ * [checkScanAlerts] outside a tick, taking the tick's turn so that the live scan alerts cannot post beside it.
+ * [elapsed] is how long the sync has run.
+ */
+internal suspend fun checkScanAlertsInTurn(container: AppContainer, elapsed: Long) = tickTurn.withAlerts(container.scanPreferences) {
+    checkScanAlerts(container, TickBudget.scanAlertsMillis(open = MarketClock.phase(System.currentTimeMillis()) == MarketPhase.OPEN, elapsed))
+}
+
+/** Without an alert on, nothing runs and nothing is waited for. */
+internal suspend fun Mutex.withAlerts(preferences: com.abhinavxt.newsforge.data.ScanPreferences, block: suspend () -> Unit) {
+    if (preferences.current().activeAlerts().isNotEmpty()) withLock { block() }
+}
+
+/** The company pages the followed stocks' company alerts read. */
+internal suspend fun loadScanAlertPages(container: AppContainer) {
+    loadAlertPages(
+        container.scanPreferences,
+        container.scanAlertStore,
+        { container.repository.watchlistSymbols().keys },
+        { _, symbols -> container.factsRepository.refreshPages(symbols) },
+    )
+}
 
 
 /** Brings exposure up to date from the broker, so this pass's alerts are judged against it. */
@@ -197,18 +264,86 @@ internal suspend fun scanUniverse(container: AppContainer): Set<String> = scanSy
 )
 
 /**
- * The newest [sessions] of NSE's daily files, on Wi-Fi, for a scan list Zerodha does not serve.
+ * The newest [sessions] of NSE's daily files: on Wi-Fi for a scan list Zerodha does not serve, and on any
+ * network the month and then the day's file that the alerts need.
  * What is already held is not asked for again, so this is also the evening's top-up.
  */
-internal suspend fun loadDailyFiles(container: AppContainer, sessions: Int = PriceLoad.ALL) {
-    // Asked before each file: the phone may leave Wi-Fi, or the reader choose another list.
-    fun limit(): Int {
-        val universe = container.scanPreferences.current().universe
-        val wanted = PriceLoad.wanted(universe != ScanUniverse.FOLLOWED, universe == ScanUniverse.ALL, container.kiteRepository.hasHistory, container.unmetered(), restAsked = false)
-        return if (wanted == PriceLoad.ALL) sessions else 0
-    }
-    if (limit() > 0) container.sessionFileRepository.load(sessions, ::limit)
+internal suspend fun loadDailyFiles(container: AppContainer, sessions: Int = PriceLoad.ALL) = loadDailyFiles(
+    container.sessionFileRepository, sessions, container.scanPreferences::current,
+    { container.kiteRepository.hasHistory }, container.unmetered, dayFiles,
+)
+
+/** When a file not out yet was last asked for on behalf of the alerts or the digest. */
+internal class DayFileTurn {
+    @Volatile var askedAt = 0L
+
+    /** At most once an hour. */
+    fun take(now: Long): Boolean = (now - askedAt !in 0 until HOUR_MS).also { if (it) askedAt = now }
 }
+
+private val dayFiles = DayFileTurn()
+
+internal suspend fun loadDailyFiles(
+    files: com.abhinavxt.newsforge.data.SessionFileRepository, sessions: Int, settings: () -> com.abhinavxt.newsforge.data.ScanSettings,
+    zerodha: () -> Boolean, unmetered: () -> Boolean, turn: DayFileTurn, now: Long = System.currentTimeMillis(),
+) {
+    // On mobile data the chosen list loads only while its page is open, or at the reader's word.
+    fun chosen(): Boolean = pageFiles(settings().universe, zerodha(), unmetered()) == PriceLoad.ALL
+    // Asked before each file: the phone may leave Wi-Fi, or the reader choose another list.
+    fun limit(): Int = minOf(sessions, if (chosen()) PriceLoad.ALL else alertFiles(settings(), zerodha(), unmetered()))
+    val wanted = limit()
+    if (wanted == 0) return
+    // Once the month is held, all an alert waits for is the day's file, which may not be out for hours.
+    if (!chosen() && kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { files.run().size } >= wanted && !turn.take(now)) return
+    files.load(wanted, ::limit)
+}
+
+/** What the page of [list] loads, as [PriceLoad.wanted]. */
+internal fun pageFiles(list: ScanUniverse, zerodha: Boolean, unmetered: Boolean, restAsked: Boolean = false): Int =
+    PriceLoad.wanted(list != ScanUniverse.FOLLOWED, list == ScanUniverse.ALL, zerodha, unmetered, restAsked)
+
+/**
+ * What the alerts need of the files; 0 without one. Every alert is judged on the official closes, which only
+ * the day's file has; a list whose stocks have no history of their own needs the older ones too.
+ */
+internal fun alertFiles(settings: com.abhinavxt.newsforge.data.ScanSettings, zerodha: Boolean, unmetered: Boolean, restAsked: Boolean = false): Int =
+    settings.activeAlerts().maxOfOrNull { (_, alert) ->
+        // Zerodha's history is warmed for the chosen list alone, and Nifty 500 holds the smaller ones.
+        val served = zerodha && !restAsked && (alert.list == settings.universe || settings.universe == ScanUniverse.NIFTY_500)
+        maxOf(PriceLoad.FIRST, pageFiles(alert.list, served, unmetered, restAsked))
+    } ?: 0
+
+/** What the files must hold for the page of [list] and for each list with an alert. */
+internal fun filesWanted(
+    settings: com.abhinavxt.newsforge.data.ScanSettings, zerodha: Boolean, unmetered: Boolean,
+    list: ScanUniverse = settings.universe, restAsked: Boolean = false,
+): Int = maxOf(pageFiles(list, zerodha, unmetered, restAsked), alertFiles(settings, zerodha, unmetered, restAsked))
+
+/**
+ * Company pages of the followed stocks for the company scans with an alert: asked for once a day, one at a
+ * time at the usual pace, for at most [ALERT_PAGES_MS]. That is some 40 of them; the others have their turn
+ * the next day, and a page counts for a week. After the close of a session, or on any day and at any hour while
+ * one of these alerts has no check of the last finished session, as when it was turned on at a weekend.
+ */
+internal suspend fun loadAlertPages(
+    preferences: com.abhinavxt.newsforge.data.ScanPreferences,
+    store: com.abhinavxt.newsforge.data.ScanAlertStore,
+    followed: suspend () -> Set<String>,
+    fill: suspend (List<com.abhinavxt.newsforge.core.scan.ScanRule>, Set<String>) -> Unit,
+    now: Long = System.currentTimeMillis(),
+) {
+    val alerts = preferences.current().activeAlerts().filter { (rule, alert) -> alert.list == ScanUniverse.FOLLOWED && rule.needsAccounts }
+    val today = com.abhinavxt.newsforge.core.scan.ScanDigest.dayOf(now)
+    if (alerts.isEmpty() || preferences.lastAlertPagesDay == today) return
+    val session = MarketClock.lastFinal(now).first
+    if (!MarketClock.isClosedAndSettled(now) && alerts.all { (rule, alert) -> store.read(alert).let { !ScanAlerts.needsBaseline(it, rule) && it!!.session >= session } }) return
+    val symbols = followed()
+    if (symbols.isEmpty()) return
+    preferences.lastAlertPagesDay = today
+    withTimeoutOrNull(ALERT_PAGES_MS) { fill(alerts.map { it.first }, symbols) }
+}
+
+private const val ALERT_PAGES_MS = 90_000L
 
 /**
  * Off Wi-Fi, the few newest files (about 130 KB each) that the whole market's closing digest waits for,
@@ -218,14 +353,16 @@ internal suspend fun loadDigestFiles(container: AppContainer) {
     val preferences = container.scanPreferences
     val settings = preferences.current()
     val now = System.currentTimeMillis()
-    if (settings.universe != ScanUniverse.ALL || !settings.closeDigest && !settings.paperTrade || container.unmetered()) return
-    if (!com.abhinavxt.newsforge.core.scan.ScanDigest.isDue(com.abhinavxt.newsforge.core.scan.ScanDigest.Kind.CLOSE, now, preferences.lastCloseDay)) return
-    if (now - digestFilesAskedAt in 0 until HOUR_MS) return
-    digestFilesAskedAt = now
+    if (container.unmetered() || !digestFilesWanted(settings, now, preferences.lastCloseDay)) return
+    if (!dayFiles.take(now)) return
     container.sessionFileRepository.load(MOBILE_SESSIONS)
 }
 
-@Volatile private var digestFilesAskedAt = 0L
+/** For the whole market's closing digest while it is due; [loadDailyFiles] sees to the alerts. */
+internal fun digestFilesWanted(settings: com.abhinavxt.newsforge.data.ScanSettings, now: Long, lastCloseDay: Long): Boolean =
+    settings.universe == ScanUniverse.ALL && (settings.closeDigest || settings.paperTrade) &&
+        com.abhinavxt.newsforge.core.scan.ScanDigest.isDue(com.abhinavxt.newsforge.core.scan.ScanDigest.Kind.CLOSE, now, lastCloseDay)
+
 private const val MOBILE_SESSIONS = 5
 private const val HOUR_MS = 60L * 60 * 1000
 
@@ -280,6 +417,7 @@ private fun digestSteps(container: AppContainer) = DigestSteps(
     log = { log(container, listOf(it)) },
     notify = { title, lines, morning -> container.notifier.postScanDigest(title, lines, morning) },
     alertsOn = { container.alertPreferences.enabled },
+    rung = { container.repository.alreadyNotified(System.currentTimeMillis() - LINK_DEDUPE_MS) },
 )
 
 /** What the scan digests read and tell. */
@@ -300,6 +438,8 @@ internal class DigestSteps(
     val notify: (title: String, lines: List<String>, morning: Boolean) -> Boolean,
     val alertsOn: () -> Boolean,
     val clock: () -> Long = System::currentTimeMillis,
+    /** The notified table's recent keys, for what a scan alert already rang. */
+    val rung: suspend () -> Set<String> = { emptySet() },
 )
 
 internal suspend fun postScanDigests(steps: DigestSteps) {
@@ -342,15 +482,26 @@ internal suspend fun postScanDigests(steps: DigestSteps) {
         val day = com.abhinavxt.newsforge.core.scan.ScanDigest.dayOf(now)
         val dated = !morning && wholeMarket
         val found = com.abhinavxt.newsforge.core.scan.ScanDigest.lines(hits, today = day.takeIf { dated })
+        // The closing summary does not repeat what a scan alert has rung; the Desk log keeps it all.
+        val alerted = preferences.current().alerts.mapTo(HashSet()) { it.ruleId }
+        val rang = if (morning || alerted.isEmpty()) emptySet() else steps.rung()
+        val untold = hits.filterNot { hit ->
+            hit.fresh && hit.rule.id in alerted && com.abhinavxt.newsforge.core.scan.Intraday.scanAlertKey(
+                java.time.LocalDate.ofEpochDay(com.abhinavxt.newsforge.core.scan.ScanDigest.dayOf(hit.barMillis)), hit.symbol, hit.rule.id,
+            ) in rang
+        }
+        val toTell = if (untold.size == hits.size) found else com.abhinavxt.newsforge.core.scan.ScanDigest.lines(untold, today = day.takeIf { dated })
         val today = java.time.LocalDate.ofEpochDay(day)
         val older = if (dated && today !in run) com.abhinavxt.newsforge.core.scan.ScanDigest.olderNote(today, scan.ends, steps.followed()) else null
         val short = if (dated) com.abhinavxt.newsforge.core.scan.ScanDigest.shortNote(run.size, needs) else null
         // Nothing found is no news, unless little could be looked at.
-        val lines = if (found.isEmpty() && short == null) found
-        else listOfNotNull(short, older) + found + listOfNotNull(com.abhinavxt.newsforge.core.scan.LeftOut.note(scan.leftOut), scan.missing)
+        fun said(picked: List<String>) = if (picked.isEmpty() && short == null) picked
+        else listOfNotNull(short, older) + picked + listOfNotNull(com.abhinavxt.newsforge.core.scan.LeftOut.note(scan.leftOut), scan.missing)
+        val lines = said(found)
+        val notice = said(toTell)
         if (lines.isNotEmpty()) steps.log(DeskNotice("scan#${kind.name}#$day", "Scan", kind.title, lines.joinToString("\n")))
         if (
-            lines.isEmpty() || (!morning && !settings.closeDigest) || steps.notify(kind.title, lines, morning) ||
+            notice.isEmpty() || (!morning && !settings.closeDigest) || steps.notify(kind.title, notice, morning) ||
             // Alerts off: nothing to send, and everything above must still happen only once.
             !steps.alertsOn() ||
             // Some thousands of stocks are scanned once a session, whether or not the phone lets it be shown.

@@ -37,6 +37,7 @@ class MainActivity : ComponentActivity() {
     private val pendingDesk = mutableStateOf(false)
     private val pendingBrief = mutableStateOf(false)
     private val pendingLogin = mutableStateOf(false)
+    private val pendingScan = mutableStateOf<com.abhinavxt.newsforge.data.ScanAlert?>(null)
     private val pendingStoryLink = mutableStateOf<String?>(null)
 
     /**
@@ -122,6 +123,8 @@ class MainActivity : ComponentActivity() {
                                 onStoryLinkConsumed = { pendingStoryLink.value = null },
                                 openLogin = pendingLogin.value,
                                 onLoginConsumed = { pendingLogin.value = false },
+                                openScan = pendingScan.value,
+                                onScanConsumed = { pendingScan.value = null },
                             )
                         }
                     }
@@ -190,6 +193,12 @@ class MainActivity : ComponentActivity() {
             intent.removeExtra(EXTRA_OPEN_LOGIN)
             pendingLogin.value = true
         }
+        intent?.getStringExtra(EXTRA_SCAN)?.let { ruleId ->
+            val list = intent.getStringExtra(EXTRA_SCAN_LIST)
+            intent.removeExtra(EXTRA_SCAN)
+            // This activity is exported: only an alert the reader turned on is opened. Its list is shown, not chosen.
+            (application as NewsForgeApp).container.scanPreferences.current().opened(ruleId, list)?.let { pendingScan.value = it }
+        }
         intent?.getStringExtra(EXTRA_SYMBOL)?.let { symbol ->
             intent.removeExtra(EXTRA_SYMBOL)
             pendingSymbol.value = symbol
@@ -236,6 +245,10 @@ class MainActivity : ComponentActivity() {
 
         /** Set by a notification whose detail is in the Desk log. */
         const val EXTRA_OPEN_DESK = "open_desk"
+
+        /** The scan and list of a tapped scan alert. */
+        const val EXTRA_SCAN = "scan"
+        const val EXTRA_SCAN_LIST = "scan_list"
 
         /** Set by the morning brief's notification. */
         const val EXTRA_OPEN_BRIEF = "open_brief"
