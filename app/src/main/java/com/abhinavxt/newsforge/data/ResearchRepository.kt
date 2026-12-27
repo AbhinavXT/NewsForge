@@ -5,6 +5,7 @@ import com.abhinavxt.newsforge.core.feed.FeedParser
 import com.abhinavxt.newsforge.core.model.Category
 import com.abhinavxt.newsforge.core.research.CompanyMatch
 import com.abhinavxt.newsforge.core.research.Fundamentals
+import com.abhinavxt.newsforge.core.research.SavedAccounts
 import com.abhinavxt.newsforge.core.research.ScoreLedger
 import com.abhinavxt.newsforge.core.links.Industries
 import com.abhinavxt.newsforge.core.links.Industry
@@ -73,6 +74,16 @@ class ResearchRepository(
         return runCatching { ScreenerParser.parse(key, readPage(file), file.lastModified()) }.getOrNull()
             // Others take what is in memory as current.
             ?.also { if (age <= PAGE_MAX_AGE_MS) parsed[key] = it }
+    }
+
+    /**
+     * The accounts on [symbol]'s saved page, however old, so they open offline; null when no saved
+     * page reads as a company page. Never asks the network.
+     */
+    fun savedAccounts(symbol: String): SavedAccounts? {
+        val file = pageFile(symbol.trim().uppercase())
+        if (!file.exists()) return null
+        return runCatching { ScreenerParser.accounts(readPage(file))?.let { SavedAccounts(it, file.lastModified()) } }.getOrNull()
     }
 
     /** When [symbol]'s page was last stored, or Screener last said it has none; 0 for never. */
