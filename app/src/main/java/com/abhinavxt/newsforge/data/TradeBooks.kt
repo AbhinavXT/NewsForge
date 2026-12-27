@@ -10,6 +10,7 @@ class TradeBooks(
     private val holdings: HoldingsRepository,
     private val charts: ChartPreferences,
     private val autoTrader: AutoTraderRepository,
+    private val notes: ResearchNoteRepository,
 ) {
     /** Whether restoring [books] would leave this phone's auto trader as it is although they carry one. */
     fun keepsOwnTrader(books: Map<String, String>): Boolean = "autoTrader" in books && autoTrader.started
@@ -21,6 +22,7 @@ class TradeBooks(
         "journal" to trading.exportJournal(),
         "portfolio" to portfolio.export(),
         "holdings" to holdings.export(),
+        "notes" to notes.export(),
         "chartLines" to charts.exportDrawings(),
     ) + listOfNotNull(autoTrader.export()?.let { "autoTrader" to it })
 
@@ -33,6 +35,7 @@ class TradeBooks(
             "journal" -> trading.restoreJournal(raw)
             "portfolio" -> portfolio.restore(raw)
             "holdings" -> holdings.restore(raw)
+            "notes" -> notes.restore(raw)
             "chartLines" -> charts.restoreDrawings(raw)
             "autoTrader" -> autoTrader.restore(raw)
             else -> 0

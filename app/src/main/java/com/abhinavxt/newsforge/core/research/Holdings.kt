@@ -87,7 +87,7 @@ object Holdings {
 
     /** `SYMBOL|quantity|average|why|sell if` lines; blank fields for unknowns. */
     fun encode(holdings: List<Holding>): String = holdings.joinToString("\n") { h ->
-        listOf(h.symbol, h.quantity?.let { fmt(it) }.orEmpty(), h.averagePrice?.let { fmt(it) }.orEmpty(), clean(h.thesis), clean(h.exitIf)).joinToString("|")
+        listOf(h.symbol, h.quantity?.let { fmt(it) }.orEmpty(), h.averagePrice?.let { fmt(it) }.orEmpty(), hide(h.thesis), hide(h.exitIf)).joinToString("|")
     }
 
     fun decode(raw: String?): List<Holding> = raw.orEmpty().lineSequence().mapNotNull { line ->
@@ -95,7 +95,7 @@ object Holdings {
         val symbol = f.getOrNull(0)?.trim()?.uppercase(Locale.US)?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
         Holding(
             symbol, f.getOrNull(1)?.toDoubleOrNull()?.takeIf { it > 0 }, f.getOrNull(2)?.toDoubleOrNull()?.takeIf { it > 0 },
-            f.getOrNull(3).orEmpty(), f.getOrNull(4).orEmpty(),
+            show(f.getOrNull(3).orEmpty()), show(f.getOrNull(4).orEmpty()),
         )
     }.distinctBy { it.symbol }.toList()
 
@@ -103,7 +103,14 @@ object Holdings {
     fun upsert(list: List<Holding>, h: Holding): List<Holding> =
         list.filterNot { it.symbol == h.symbol } + h.copy(symbol = h.symbol.trim().uppercase(Locale.US))
 
-    private fun clean(text: String): String = text.replace('|', '/').replace(Regex("\\s+"), " ").trim()
+    // The two marks that would break a line are stood in for, by characters an older version still shows as
+    // a bar and a line break.
+    private const val BAR = "\u2060\u2758"
+    private const val BREAK = "\u2028"
+
+    private fun hide(text: String): String = text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", BREAK).replace("|", BAR)
+
+    private fun show(text: String): String = text.replace(BAR, "|").replace(BREAK, "\n")
 
     private fun fmt(v: Double): String = if (v == Math.floor(v)) v.toLong().toString() else String.format(Locale.US, "%.4f", v).trimEnd('0')
 }

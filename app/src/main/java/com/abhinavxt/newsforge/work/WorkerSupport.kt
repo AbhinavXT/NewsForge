@@ -175,7 +175,9 @@ internal suspend fun syncPositions(container: AppContainer) {
 internal suspend fun warmCandles(container: AppContainer) {
     val followed = tolerate(TAG_DESK, "watchlist") { container.repository.watchlistSymbols().keys.toList() }
         ?: return
-    tolerate(TAG_DESK, "candle warm-up") { container.candleRepository.warm(followed) }
+    // A note's condition is judged on the day's close, so those stocks keep their history too.
+    val watched = container.researchNoteRepository.records.value.filter { it.condition.isNotEmpty() && it.happened == null }.map { it.symbol }
+    tolerate(TAG_DESK, "candle warm-up") { container.candleRepository.warm((followed + watched).distinct()) }
     // The scan universe's other names after the followed ones, a few per sync, so an
     // index fills in over a morning without crowding out the names actually followed.
     tolerate(TAG_DESK, "universe warm-up") {
@@ -583,13 +585,20 @@ internal suspend fun checkTheses(container: AppContainer) {
     val preferences = container.alertPreferences
     val settings = preferences.settings()
     val now = System.currentTimeMillis()
-    if (holdings.isEmpty() || !settings.enabled || preferences.armedAt == 0L || NotificationPolicy.isQuiet(now, settings)) return
+    val held = holdings.mapTo(HashSet()) { it.symbol }
+    val noted = container.researchNoteRepository.all().filter { it.hasText && it.symbol !in held }.associate { n ->
+        n.symbol to listOfNotNull(
+            n.why.takeIf { it.isNotBlank() }?.let { "Why it interests you: $it" },
+            n.exitIf.takeIf { it.isNotBlank() }?.let { "What would prove you wrong: $it" },
+        ).joinToString("\n")
+    }
+    if (holdings.isEmpty() && noted.isEmpty() || !settings.enabled || preferences.armedAt == 0L || NotificationPolicy.isQuiet(now, settings)) return
     val repository = container.repository
     val mutes = repository.muteRulesNow()
     val stories = repository.alertCandidates(publishedSince = now - DAY_MS, fetchedAfter = preferences.armedAt)
         .filterNot { MuteRules.isMuted(it.sourceName, it.title, it.symbols, mutes) }
     val day = com.abhinavxt.newsforge.core.scan.ScanDigest.dayOf(now)
-    val nudges = com.abhinavxt.newsforge.core.research.ThesisCheck.nudges(holdings, stories, day, repository.alreadyNotified(now - STORY_DEDUPE_WINDOW_MS))
+    val nudges = com.abhinavxt.newsforge.core.research.ThesisCheck.nudges(holdings, stories, day, repository.alreadyNotified(now - STORY_DEDUPE_WINDOW_MS), noted)
     repository.markNotified(nudges.filter { container.notifier.postThesis(it) }.map { it.key })
 }
 

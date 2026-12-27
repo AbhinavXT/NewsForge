@@ -68,6 +68,11 @@ class Notifier(private val context: Context, private val alertsOn: () -> Boolean
             }
         )
         manager.createNotificationChannel(
+            NotificationChannel(CHANNEL_NOTES, "Your notes' conditions", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "What you asked a note on a stock to watch for"
+            }
+        )
+        manager.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_NORMAL,
                 "Market-wide",
@@ -143,6 +148,33 @@ class Notifier(private val context: Context, private val alertsOn: () -> Boolean
     /** Whether the reader turned the scan alerts' own channel off in the system's settings. */
     fun scanAlertsBlocked(): Boolean = context.getSystemService(NotificationManager::class.java)
         ?.getNotificationChannel(CHANNEL_SCAN_ALERTS)?.importance == NotificationManager.IMPORTANCE_NONE
+
+    /** Whether the reader turned this channel off in the system's settings. */
+    fun channelBlocked(id: String): Boolean = context.getSystemService(NotificationManager::class.java)
+        ?.getNotificationChannel(id)?.importance == NotificationManager.IMPORTANCE_NONE
+
+    /** A note's condition has come true. The reader's words are kept off the lock screen. */
+    fun postNoteCondition(symbol: String, title: String, text: String): Boolean {
+        if (!canPost() || channelBlocked(CHANNEL_NOTES)) return false
+        ensureChannels()
+        val key = "note#$symbol"
+        val notification = NotificationCompat.Builder(context, CHANNEL_NOTES)
+            .setSmallIcon(R.drawable.ic_stat_newsforge)
+            .setContentTitle(title)
+            .setContentText(text.substringBefore('\n'))
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(symbolIntent(symbol, key))
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .build()
+        return try {
+            NotificationManagerCompat.from(context).notify(key.hashCode(), notification)
+            true
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Note alert refused", e)
+            false
+        }
+    }
 
     /**
      * The stocks that newly entered one scan on one list. A later one of the same [session] replaces it.
@@ -953,6 +985,7 @@ class Notifier(private val context: Context, private val alertsOn: () -> Boolean
         const val CHANNEL_NORMAL = "alerts_normal"
         const val CHANNEL_DESK = "alerts_desk"
         const val CHANNEL_PRICE = "alerts_price"
+        const val CHANNEL_NOTES = "note_conditions"
         private const val DIGEST_ID = 4301
         private const val SCAN_MORNING_ID = 4303
         private const val SCAN_CLOSE_ID = 4304

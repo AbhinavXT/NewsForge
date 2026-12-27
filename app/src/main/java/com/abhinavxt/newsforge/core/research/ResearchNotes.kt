@@ -1,0 +1,207 @@
+package com.abhinavxt.newsforge.core.research
+
+import com.abhinavxt.newsforge.core.quote.PriceAlertKind
+import com.abhinavxt.newsforge.core.quote.PriceAlertRule
+import com.abhinavxt.newsforge.core.scan.Formula
+import com.abhinavxt.newsforge.core.scan.ScanRule
+import org.json.JSONObject
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+/**
+ * What the reader wrote about one stock, and what the app knows about the condition they asked it to watch.
+ * Days are epoch days of the session judged.
+ */
+data class ResearchNote(
+    val symbol: String,
+    val why: String = "",
+    val exitIf: String = "",
+    val target: Double? = null,
+    /** The price alert made for [target]. */
+    val alertId: Long? = null,
+    /** A formula; empty when nothing is watched. */
+    val condition: String = "",
+    /** The last session it was judged and did not hold. */
+    val checked: Long? = null,
+    /** The first session it held; kept until the reader watches it again. */
+    val happened: Long? = null,
+    val atSave: Boolean = false,
+    /** Told, or not to be told. */
+    val rung: Boolean = false,
+    /** Why the last try could not judge it; empty when it could. */
+    val cannot: String = "",
+    val tried: Long? = null,
+    /** Which figures it held on. */
+    val detail: String = "",
+) {
+    val hasText: Boolean get() = why.isNotBlank() || exitIf.isNotBlank()
+    val isEmpty: Boolean get() = !hasText && target == null && condition.isEmpty()
+
+    /** As never checked. */
+    fun unchecked() = copy(checked = null, happened = null, atSave = false, rung = false, cannot = "", tried = null, detail = "")
+}
+
+/** The editor's text before it is saved; [kind] is a [NotePreset] name, [FORMULA] or empty. */
+data class NoteDraft(
+    val why: String = "",
+    val exitIf: String = "",
+    val target: String = "",
+    val kind: String = "",
+    val value: String = "",
+    /** The saved text the editing began from. */
+    val baseWhy: String = "",
+    val baseExit: String = "",
+) {
+    fun sameAs(other: NoteDraft) = copy(baseWhy = "", baseExit = "") == other.copy(baseWhy = "", baseExit = "")
+
+    fun targetNumber(): Double? = ResearchNotes.number(target)
+
+    /** The formula this asks to watch; null when a preset still lacks its number. */
+    fun condition(): String? = when (kind) {
+        "" -> ""
+        FORMULA -> value.trim()
+        else -> ResearchNotes.number(value, signed = true)?.let { n -> NotePreset.entries.first { it.name == kind }.formula(n) }
+    }
+
+    companion object {
+        const val FORMULA = "FORMULA"
+
+        fun of(n: ResearchNote): NoteDraft {
+            val preset = NotePreset.of(n.condition)
+            return NoteDraft(
+                n.why, n.exitIf, n.target?.let(ResearchNotes::plain).orEmpty(),
+                preset?.first?.name ?: if (n.condition.isEmpty()) "" else FORMULA,
+                preset?.second ?: n.condition, n.why, n.exitIf,
+            )
+        }
+    }
+}
+
+enum class NotePreset(val label: String, private val left: String, private val op: String, val unit: String) {
+    PRICE("Price closes below", "close", "<", "₹"),
+    DEBT("Debt to equity above", "debtequity", ">", "times"),
+    MARGIN("Operating margin below", "opm", "<", "%"),
+    PROMOTER("Promoter holding below", "promoter", "<", "%"),
+    SALES("Quarterly sales growth below", "salesyoy", "<", "%");
+
+    fun formula(n: Double) = "$left $op ${ResearchNotes.plain(n)}"
+
+    fun words(number: String) = when (unit) {
+        "₹" -> "$label ₹$number"
+        "%" -> "$label $number%"
+        else -> "$label $number times"
+    }
+
+    companion object {
+        fun of(formula: String): Pair<NotePreset, String>? = entries.firstNotNullOfOrNull { p ->
+            Regex("${p.left} \\${p.op} (-?\\d+(\\.\\d+)?)").matchEntire(formula)?.let { p to it.groupValues[1] }
+        }
+    }
+}
+
+object ResearchNotes {
+
+    const val MAX_TEXT = 2000
+
+    private val DAY = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.US)
+
+    fun day(epochDay: Long): String = DAY.format(LocalDate.ofEpochDay(epochDay))
+
+    fun plain(n: Double): String = java.math.BigDecimal.valueOf(n).stripTrailingZeros().toPlainString()
+
+    /** A typed number, commas allowed; a price is above zero. */
+    fun number(text: String, signed: Boolean = false): Double? =
+        text.replace(",", "").trim().toDoubleOrNull()?.takeIf { it.isFinite() && (signed || it > 0) }
+
+    fun words(condition: String): String = NotePreset.of(condition)?.let { (p, n) -> p.words(n) } ?: condition
+
+    fun rule(condition: String): ScanRule? = (Formula.parse(condition) as? Formula.Parsed.Ok)
+        ?.let { ScanRule("note", "Note", emptyList(), formula = it.query) }
+
+    /** Why [condition] cannot be watched for one stock; null when it can. */
+    fun refusal(condition: String): String? {
+        val query = when (val parsed = Formula.parse(condition)) {
+            is Formula.Parsed.Error -> return parsed.message
+            is Formula.Parsed.Ok -> parsed.query
+        }
+        return when {
+            query.top != null || query.sort != null -> "“sort by” and “top” order a list of stocks, and a note watches one stock."
+            Formula.Fact.STRENGTH in query.facts -> "rs ranks a stock among a list of stocks, and a note watches one stock."
+            Formula.Fact.SECTOR_PE in query.facts || Formula.Fact.INDUSTRY_PE in query.facts ->
+                "Sector and industry P/E are worked out from a list of companies, and a note watches one stock."
+            Formula.Fact.AGREE in query.facts -> "agree needs prices during the day, and a note is checked after the close."
+            else -> null
+        }
+    }
+
+    /** [note] after a try that answered. */
+    fun answered(note: ResearchNote, holds: Boolean, session: Long, atSave: Boolean, detail: String = ""): ResearchNote = when {
+        note.happened != null -> note
+        holds -> note.copy(happened = session, atSave = atSave, rung = atSave, cannot = "", tried = session, detail = detail)
+        else -> note.copy(checked = session, cannot = "", tried = session)
+    }
+
+    /** [note] after a try that could not judge it: nothing already known is reset. */
+    fun unknown(note: ResearchNote, session: Long, why: String): ResearchNote =
+        if (note.happened != null) note else note.copy(cannot = why, tried = session)
+
+    fun state(n: ResearchNote): String {
+        val happened = n.happened
+        return when {
+            happened != null && n.atSave -> "Already true when you saved it, on the close of ${day(happened)}. It will not ring unless you choose “Watch again” and it turns true later."
+            happened != null -> "Happened on ${day(happened)}. It will not ring again until you choose “Watch again”."
+            n.cannot.isNotEmpty() -> "Cannot be checked: ${n.cannot}. Tried for ${day(n.tried!!)}." +
+                n.checked?.let { " Last checked ${day(it)}: not so far." }.orEmpty()
+            n.checked != null -> "Not so far, checked ${day(n.checked)}"
+            else -> "Not checked yet"
+        }
+    }
+
+    fun alertKind(target: Double, last: Double): PriceAlertKind = if (target > last) PriceAlertKind.ABOVE else PriceAlertKind.BELOW
+
+    /** Whether [rule] is the alert this note made: the id alone may be another phone's. */
+    fun isItsAlert(n: ResearchNote, rule: PriceAlertRule): Boolean =
+        rule.id == n.alertId && rule.symbol.equals(n.symbol, ignoreCase = true) && rule.threshold == n.target
+
+    /** Both texts, neither lost. */
+    fun join(own: String, other: String): String = when {
+        other.isBlank() || own.contains(other) -> own
+        own.isBlank() -> other
+        else -> "$own\n$other"
+    }
+
+    fun encode(n: ResearchNote): String = JSONObject()
+        .put("symbol", n.symbol).put("why", n.why).put("exit", n.exitIf)
+        .putOpt("target", n.target).putOpt("alert", n.alertId).put("condition", n.condition)
+        .putOpt("checked", n.checked).putOpt("happened", n.happened).put("atSave", n.atSave).put("rung", n.rung)
+        .put("cannot", n.cannot).putOpt("tried", n.tried).put("detail", n.detail)
+        .toString()
+
+    /** Null for a line that does not read, which the store keeps as it is. */
+    fun decode(line: String): ResearchNote? = runCatching {
+        val o = JSONObject(line)
+        fun long(key: String) = if (o.has(key)) o.getLong(key) else null
+        ResearchNote(
+            symbol = o.getString("symbol").also { require(it.isNotBlank()) },
+            why = o.optString("why"), exitIf = o.optString("exit"),
+            target = if (o.has("target")) o.getDouble("target") else null, alertId = long("alert"),
+            condition = o.optString("condition"), checked = long("checked"), happened = long("happened"),
+            atSave = o.optBoolean("atSave"), rung = o.optBoolean("rung"),
+            cannot = o.optString("cannot"), tried = long("tried"), detail = o.optString("detail"),
+        ).also { require(it.cannot.isEmpty() || it.tried != null) }
+    }.getOrNull()
+
+    fun encodeDraft(d: NoteDraft): String = JSONObject()
+        .put("why", d.why).put("exit", d.exitIf).put("target", d.target).put("kind", d.kind).put("value", d.value)
+        .put("baseWhy", d.baseWhy).put("baseExit", d.baseExit).toString()
+
+    fun decodeDraft(text: String): NoteDraft? = runCatching {
+        val o = JSONObject(text)
+        NoteDraft(
+            o.optString("why"), o.optString("exit"), o.optString("target"),
+            o.optString("kind").takeIf { k -> k == NoteDraft.FORMULA || NotePreset.entries.any { it.name == k } }.orEmpty(),
+            o.optString("value"), o.optString("baseWhy"), o.optString("baseExit"),
+        )
+    }.getOrNull()
+}

@@ -1,0 +1,181 @@
+package com.abhinavxt.newsforge.work
+
+import com.abhinavxt.newsforge.core.quote.Candle
+import com.abhinavxt.newsforge.core.rank.MarketClock
+import com.abhinavxt.newsforge.data.FactsRepository
+import com.abhinavxt.newsforge.data.FakePreferences
+import com.abhinavxt.newsforge.data.HoldingsRepository
+import com.abhinavxt.newsforge.data.MarketDataRepository
+import com.abhinavxt.newsforge.data.ResearchNoteRepository
+import com.abhinavxt.newsforge.data.ResearchRepository
+import com.abhinavxt.newsforge.data.ScanAlertStore
+import com.abhinavxt.newsforge.data.ScanPreferences
+import com.abhinavxt.newsforge.data.net.FeedFetcher
+import com.abhinavxt.newsforge.data.tag.SymbolDirectory
+import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.time.LocalDate
+import java.util.zip.GZIPOutputStream
+
+class NoteCheckTest {
+
+    @get:Rule val folder = TemporaryFolder()
+
+    // March 2026: the 10th is a Tuesday.
+    private fun millis(day: Int, hour: Int) = LocalDate.of(2026, 3, day).atTime(hour, 0).atZone(MarketClock.ZONE).toInstant().toEpochMilli()
+    private fun epoch(day: Int) = LocalDate.of(2026, 3, day).toEpochDay()
+
+    private var now = millis(10, 19)
+    private val closes = HashMap<Int, Double>()
+    private var requests = 0
+    private val rang = ArrayList<String>()
+    private var mayRing = true
+    private val disk = FakePreferences()
+
+    private fun notes() = ResearchNoteRepository(disk, HoldingsRepository(FakePreferences()))
+
+    /** A new one each time, as a new process has; every request it could make is counted. */
+    private fun steps(notes: ResearchNoteRepository = notes()): NoteCheckSteps {
+        val fetcher = FeedFetcher(
+            OkHttpClient.Builder().addInterceptor { chain ->
+                requests++
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK").body("".toResponseBody("text/html".toMediaType())).build()
+            }.build(),
+        )
+        // Only search reads it, and it needs a Context that the JVM has none of.
+        val unsafe = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        val directory = unsafe.javaClass.getMethod("allocateInstance", Class::class.java).invoke(unsafe, SymbolDirectory::class.java) as SymbolDirectory
+        val research = ResearchRepository(fetcher, directory, folder.root) { now }
+        return NoteCheckSteps(
+            notes = notes,
+            stored = { symbols -> symbols.associateWith { closes.toSortedMap().map { (d, c) -> Candle(millis(d, 9), c, c, c, c, 1.0) } } },
+            files = null,
+            events = { null },
+            facts = FactsRepository(research, MarketDataRepository(fetcher, ScanPreferences(FakePreferences(), ScanAlertStore(File(folder.root, "alerts")))) { now }) { now },
+            research = research,
+            mayRing = { mayRing },
+            notify = { _, title, text -> rang.add("$title | $text") },
+            clock = { now },
+        )
+    }
+
+    private fun check(atSave: Boolean = false) = runBlocking { checkNotes(steps(), atSave = atSave) }
+
+    private fun watch(condition: String) = assertTrue(notes().save("TCS", "", "it breaks", null, condition))
+
+    private fun note() = notes().note("TCS")
+
+    private fun page(at: Long) = File(folder.root, "screener/TCS.html.gz").apply {
+        parentFile!!.mkdirs()
+        GZIPOutputStream(outputStream()).use { it.write(requireNotNull(NoteCheckTest::class.java.getResourceAsStream("/research/screener-tcs.html")).readBytes()) }
+        setLastModified(at)
+    }
+
+    @Test
+    fun itRingsOnceAcrossSyncsAndARestart() {
+        closes[9] = 510.0
+        closes[10] = 510.0
+        watch("close < 500")
+        check()
+        assertEquals(epoch(10), note().checked)
+        closes[11] = 495.0
+        now = millis(11, 19)
+        check()
+        check()
+        closes[12] = 480.0
+        now = millis(12, 19)
+        check()
+        assertEquals(listOf("TCS: what you were watching for happened | Price closes below ₹500, on the close of 11 Mar 2026.\nWhat would prove you wrong: it breaks"), rang)
+        assertEquals(epoch(11), note().happened)
+    }
+
+    @Test
+    fun alreadyTrueWhenSavedDoesNotRing() {
+        closes[10] = 450.0
+        watch("close < 500")
+        check(atSave = true)
+        check()
+        assertTrue(note().atSave)
+        assertTrue(rang.isEmpty())
+    }
+
+    @Test
+    fun whatCannotBeToldNowIsToldLater() {
+        closes[10] = 450.0
+        watch("close < 500")
+        mayRing = false
+        check()
+        assertEquals(epoch(10), note().happened)
+        assertTrue(rang.isEmpty())
+        mayRing = true
+        check()
+        check()
+        assertEquals(1, rang.size)
+    }
+
+    @Test
+    fun withoutTheDaysCloseItSaysSoAndTriesAgain() {
+        closes[9] = 450.0
+        watch("close < 500")
+        check()
+        assertNull(note().happened)
+        assertEquals("no closing price for 10 Mar 2026 on this phone yet", note().cannot)
+        assertTrue(rang.isEmpty())
+        closes[10] = 450.0
+        check()
+        assertEquals(1, rang.size)
+    }
+
+    @Test
+    fun noPageIsEverAskedFor() {
+        closes[10] = 100.0
+        watch("opm > 1")
+        check()
+        assertEquals("no company page read in the last 7 days. Open TCS to read it", note().cannot)
+        page(now - 8L * 24 * 3_600_000)
+        check()
+        assertFalse(note().cannot.isEmpty())
+        assertNull(note().happened)
+        page(now - 6L * 24 * 3_600_000)
+        check()
+        assertEquals(epoch(10), note().happened)
+        assertTrue(note().detail, note().detail.startsWith("Company page read 4 Mar 2026, latest quarter "))
+        assertEquals(0, requests)
+    }
+
+    @Test
+    fun pricesAndTheNiftyAreNotAskedForEither() {
+        closes[10] = 100.0
+        watch("lead > 0 and delivery > 1")
+        check()
+        assertTrue(note().cannot.isNotEmpty())
+        assertEquals(0, requests)
+    }
+
+    @Test
+    fun aPageStillInMemoryAgesToo() {
+        closes[10] = 100.0
+        page(now)
+        watch("opm > 1000")
+        val steps = steps()
+        runBlocking { checkNotes(steps) }
+        assertEquals(epoch(10), note().checked)
+        // The same process, eight days on.
+        now = millis(18, 19)
+        closes[18] = 100.0
+        runBlocking { checkNotes(steps) }
+        assertEquals("no company page read in the last 7 days. Open TCS to read it", note().cannot)
+    }
+}
