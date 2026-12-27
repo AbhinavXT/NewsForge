@@ -416,7 +416,8 @@ private fun PriceBar(state: SymbolUiState, price: PriceSummary?) {
     val change = quote?.changePercent ?: price?.changePercent
     Row(Modifier.fillMaxWidth().padding(horizontal = ScreenGutter + 2.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            // Stacked at large fonts, where one line has no room for both.
+            FlowRow(itemVerticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("₹${formatPrice(last)}", style = com.abhinavxt.newsforge.ui.theme.PriceStyle, fontWeight = FontWeight.Bold)
                 change?.let { Delta(it, Modifier.padding(bottom = 3.dp), style = NumStyle.copy(fontSize = 14.sp)) }
             }
