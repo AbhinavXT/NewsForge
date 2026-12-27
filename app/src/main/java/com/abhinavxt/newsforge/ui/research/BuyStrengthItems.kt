@@ -37,7 +37,6 @@ import com.abhinavxt.newsforge.ui.components.SegmentedControl
 import com.abhinavxt.newsforge.ui.theme.Accent
 import com.abhinavxt.newsforge.ui.theme.Chalk500
 import com.abhinavxt.newsforge.ui.theme.NumStyle
-import com.abhinavxt.newsforge.ui.theme.PriceStyle
 import com.abhinavxt.newsforge.ui.theme.QuoteDown
 import com.abhinavxt.newsforge.ui.theme.QuoteUp
 import java.util.Locale
@@ -52,6 +51,8 @@ internal fun LazyListScope.buyStrengthItems(
     horizon: Horizon,
     onHorizon: (Horizon) -> Unit,
     onLearn: () -> Unit,
+    tuning: com.abhinavxt.newsforge.data.StrengthTuning,
+    scoredAtMillis: Long?,
 ) {
     val s = strengths[horizon] ?: return
     item("bs-title") {
@@ -72,7 +73,7 @@ internal fun LazyListScope.buyStrengthItems(
             modifier = Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 4.dp),
         )
     }
-    item("bs-head") { HeadlineCard(s, complete) }
+    item("bs-head") { VerdictCard(s, complete, tuning, scoredAtMillis) }
     s.alignment?.let { a -> item("bs-align") { AlignmentCard(a) } }
     item("bs-trade-title") { LayerTitle(StrengthLayer.TRADE, s.trade) }
     s.pillars.filter { it.pillar.layer == StrengthLayer.TRADE }.forEach { p ->
@@ -105,79 +106,6 @@ internal fun ScoreCard(s: BuyStrength?, onOpen: () -> Unit) {
         s.reasonsFor.firstOrNull()?.let { FactorLine(it, up = true) }
         s.reasonsAgainst.firstOrNull()?.let { FactorLine(it, up = false) }
         Text("Every point behind it", style = MaterialTheme.typography.labelMedium, color = Accent, modifier = Modifier.padding(top = 4.dp))
-    }
-}
-
-@Composable
-private fun HeadlineCard(s: BuyStrength, complete: Boolean) {
-    val judged = s.verdict != Verdict.UNKNOWN
-    val color = if (judged) verdictColor(s.verdict) else Chalk500
-    NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 6.dp), rail = color) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Eyebrow("If you buy now · ${s.horizon.label}")
-                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(if (judged) "${s.score}" else "—", style = PriceStyle, color = color)
-                    Text(
-                        if (judged) "/ 100 · ${s.verdict.label}" else s.verdict.label,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = color,
-                        modifier = Modifier.padding(bottom = 4.dp),
-                    )
-                }
-            }
-            Column(horizontalAlignment = Alignment.End) {
-                LayerNumber("Trade", s.trade)
-                LayerNumber("Invest", s.invest)
-            }
-        }
-        ScoreBar(if (judged) s.score / 100f else 0f, color, Modifier.fillMaxWidth().padding(vertical = 10.dp))
-        val share = com.abhinavxt.newsforge.core.research.BuyStrengthScorer.tradeShare(s.horizon)
-        Text(
-            "%.0f%% trade, %.0f%% invest. %.0f%% of the evidence had data%s.".format(
-                Locale.US, share * 100, (1 - share) * 100, s.coverage * 100,
-                if (complete) "" else "; insider filings still loading",
-            ),
-            style = MaterialTheme.typography.bodySmall,
-            color = Chalk500,
-        )
-        if (s.redFlags.isNotEmpty()) {
-            Text(
-                "Red flags took it from ${s.rawScore} to ${s.score}:",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = QuoteDown,
-                modifier = Modifier.padding(top = 10.dp),
-            )
-            s.redFlags.forEach { f ->
-                Text(
-                    "⚑ ${f.label}: ${f.detail}" + (f.cap?.let { " (capped at $it)" } ?: ""),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = QuoteDown,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
-            }
-        }
-        val pros = s.reasonsFor.take(3)
-        val cons = s.reasonsAgainst.take(3)
-        if (pros.isNotEmpty() || cons.isNotEmpty()) {
-            Text("Weighing most", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp))
-            pros.forEach { FactorLine(it, up = true) }
-            cons.forEach { FactorLine(it, up = false) }
-        }
-    }
-}
-
-@Composable
-private fun LayerNumber(label: String, value: Int?) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = Chalk500)
-        Text(
-            value?.toString() ?: "—",
-            style = NumStyle,
-            fontWeight = FontWeight.Bold,
-            color = value?.let { verdictColor(com.abhinavxt.newsforge.core.research.BuyStrengthScorer.verdict(it)) } ?: Chalk500,
-        )
     }
 }
 
@@ -281,11 +209,13 @@ internal fun LazyListScope.strengthRecordItems(
     onOpenBacktest: () -> Unit,
 ) {
     if (s == null || s.verdict == Verdict.UNKNOWN) return
-    val bucket = tuning.near(s.score)
+    // The kept scores are swing ones, and a backtest speaks only for the horizon it ran at.
+    val swing = s.horizon == Horizon.SWING
+    val bucket = tuning.near(s.score)?.takeIf { tuning.calibrationHorizon == s.horizon }
     item("bs-record") {
         NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 6.dp)) {
-            Eyebrow("Track record")
-            if (history.size >= 2) {
+            Eyebrow("Score history and backtest")
+            if (swing && history.size >= 2) {
                 val scores = history.takeLast(60).map { it.score }
                 ScoreTrail(scores, Modifier.fillMaxWidth().padding(vertical = 8.dp))
                 val first = scores.first()
@@ -298,20 +228,9 @@ internal fun LazyListScope.strengthRecordItems(
                     color = Chalk500,
                 )
             }
-            val calls = tuning.record[s.verdict]
-            val confidence = tuning.confidence(s.verdict)
-            if (calls != null && confidence != null) {
-                Text(
-                    "The app's own %s calls were right %d of %d times against the Nifty over five sessions. Allowing for luck, about %.0f%% likely to be right.".format(
-                        Locale.US, s.verdict.label, calls.first, calls.first + calls.second, confidence * 100,
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(top = 6.dp),
-                )
-            }
             if (bucket != null) {
                 Text(
-                    "In the %s backtest, scores of %d–%d went on to %s over %d sessions on average, rising %.0f%% of the time (%s against the whole list; %d cases).".format(
+                    "A test on past prices, not a record of this phone's scores. In the %s backtest, scores of %d–%d went on to %s over %d sessions on average, rising %.0f%% of the time (%s against the whole list; %d cases).".format(
                         Locale.US,
                         tuning.calibrationUniverse ?: "last",
                         bucket.from, bucket.to,
