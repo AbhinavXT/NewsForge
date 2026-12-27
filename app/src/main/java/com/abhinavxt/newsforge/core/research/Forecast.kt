@@ -14,17 +14,23 @@ data class ForecastDraft(
     val pe: String? = null,
     val years: Int? = null,
     val at: Long = 0,
+    /** Whether [growth] was typed as profit growth (a lender) and not sales growth; null when not stored. */
+    val lenderGrowth: Boolean? = null,
 ) {
     val isEmpty: Boolean get() = growth == null && margin == null && pe == null && years == null
 
     fun encode(): String = JSONObject().put("s", symbol).putOpt("g", growth).putOpt("m", margin).putOpt("p", pe)
-        .putOpt("y", years).put("at", at).toString()
+        .putOpt("y", years).putOpt("l", lenderGrowth).put("at", at).toString()
+
+    /** A typed growth keeps which kind of company it was typed for. */
+    fun withGrowth(text: String?, lender: Boolean): ForecastDraft = copy(growth = text, lenderGrowth = lender.takeIf { text != null })
 
     companion object {
         fun decode(line: String): ForecastDraft? = runCatching {
             val o = JSONObject(line)
             fun text(k: String) = if (o.has(k)) o.getString(k) else null
-            ForecastDraft(o.getString("s").also { require(it.isNotBlank()) }, text("g"), text("m"), text("p"), if (o.has("y")) o.getInt("y") else null, o.optLong("at"))
+            ForecastDraft(o.getString("s").also { require(it.isNotBlank()) }, text("g"), text("m"), text("p"), if (o.has("y")) o.getInt("y") else null, o.optLong("at"),
+                if (o.has("l")) o.getBoolean("l") else null)
         }.getOrNull()
     }
 }
@@ -82,6 +88,18 @@ object Forecasts {
         return at(label, "year to ${Periods.label(month)}")
     }
 
+    /** The period with a loss, of the last 12 months or, without them, the newest full year; sales are not needed. */
+    private fun lossIn(f: Fundamentals): String? {
+        val profits = f.statements["Net Profit"].orEmpty()
+        val earnings = f.statements["EPS in Rs"].orEmpty()
+        fun lost(label: String) = listOfNotNull(profits[label], earnings[label]).any { it <= 0 }
+        if ("TTM" in profits || "TTM" in earnings) return "last 12 months".takeIf { lost("TTM") }
+        val label = profits.keys.lastOrNull() ?: return null
+        val month = Valuations.byYear(f, f.yearly("Net Profit")).keys.maxOrNull() ?: return null
+        if (!label.startsWith(Periods.label(month))) return null
+        return "year to ${Periods.label(month)}".takeIf { lost(label) }
+    }
+
     private fun growthPast(f: Fundamentals): Pair<Double, String>? =
         Valuations.pastGrowth(f, if (f.isLender) "profit" else "sales")?.let { r ->
             val months = (r.months % 12).let { if (it == 0) "" else " and $it months" }
@@ -110,11 +128,15 @@ object Forecasts {
         val price = f.price?.takeIf { it > 0 }
         val basis = basis(f)
         val years = draft.years?.takeIf { it in YEARS } ?: DEFAULT_YEARS
-        val growth = field(draft.growth, growthPast(f), -50, 100)
+        // Sales growth typed for a company now read as a lender, or the reverse, would mean something else.
+        val typedGrowth = draft.growth.takeIf { draft.lenderGrowth == null || draft.lenderGrowth == f.isLender }
+        val growth = field(typedGrowth, growthPast(f), -50, 100)
         val margin = if (f.isLender) null else field(draft.margin, marginPast(f), 0, 100)
         val pe = field(draft.pe, peRange?.let { it.median to "usual over ${it.years} years" }, 1, 200)
+        // A full year stands in for missing sales, but never for a current loss.
+        val loss = lossIn(f) ?: basis?.takeIf { it.eps <= 0 || it.profit <= 0 }?.period
         val blocked = when {
-            basis != null && (basis.eps <= 0 || basis.profit <= 0) -> "Not possible from a loss (${basis.period})."
+            loss != null -> "Not possible from a loss ($loss)."
             price == null -> "The price is not known, so there is no sum."
             basis == null -> "Earnings a share are not known, so there is no sum."
             else -> null
@@ -126,10 +148,10 @@ object Forecasts {
             val times = pe.value ?: return@run null
             ForecastResult(eps, eps * times, (eps * times / price!!).pow(1.0 / years) - 1, times * 0.8, eps * times * 0.8, times * 1.2, eps * times * 1.2)
         }
-        // The page's own P/E is its price over its earnings; far apart, a bonus or split may be in one only.
+        // The page's own P/E is its price over its earnings; far apart, the two may not count the same.
         val warning = if (blocked == null && basis!!.period == "last 12 months" && f.pe != null && f.pe > 0 && abs(price!! / basis.eps / f.pe - 1) > 0.25) {
             "The price and the earnings a share on this page do not fit its P/E of ${"%.1f".format(Locale.US, f.pe)}. " +
-                "A bonus or split may be in one and not the other. Check before relying on this."
+                "A bonus, split or minority interest may be the cause. Check before relying on this."
         } else null
         return Forecast(f.isLender, price, basis?.period, years, growth, margin, pe, result, blocked, warning)
     }

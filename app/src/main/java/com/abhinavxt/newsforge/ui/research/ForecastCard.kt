@@ -13,7 +13,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -33,6 +35,9 @@ import com.abhinavxt.newsforge.ui.components.NfCard
 import com.abhinavxt.newsforge.ui.components.ScreenGutter
 import com.abhinavxt.newsforge.ui.components.SectionTitle
 import com.abhinavxt.newsforge.ui.theme.Chalk500
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -45,9 +50,18 @@ private val DAY = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.US).withZone(
 fun ForecastCard(f: Fundamentals, peRange: PeRange?, store: ForecastRepository) {
     // Held here as well as on disk, so the field shows each key at once and the cursor stays put.
     var draft by remember(f.symbol) { mutableStateOf(store.get(f.symbol)) }
+    var changes by remember(f.symbol) { mutableIntStateOf(0) }
+    var failed by remember(f.symbol) { mutableStateOf(false) }
     fun change(next: ForecastDraft) {
         draft = next
         store.set(next)
+        changes++
+    }
+    // Asked once the typing pauses; the write itself has already been started.
+    LaunchedEffect(f.symbol, changes) {
+        if (changes == 0) return@LaunchedEffect
+        delay(500)
+        failed = !withContext(Dispatchers.IO) { store.saved() }
     }
     val x = remember(f, peRange, draft) { Forecasts.of(f, peRange, draft) }
     fun rs(v: Double) = if (v < 100) "₹%,.2f".format(Locale.US, v) else "₹%,.0f".format(Locale.US, v)
@@ -60,13 +74,16 @@ fun ForecastCard(f: Fundamentals, peRange: PeRange?, store: ForecastRepository) 
         }
         Figure("Price on the company page, read ${DAY.format(Instant.ofEpochMilli(f.fetchedAtMillis))}", rs(x.price!!))
         x.warning?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-        Assumption(if (x.lender) "Profit growth a year, %" else "Sales growth a year, %", x.growth, { change(draft.copy(growth = it)) })
+        Assumption(if (x.lender) "Profit growth a year, %" else "Sales growth a year, %", x.growth, { change(draft.withGrowth(it, x.lender)) })
         x.margin?.let { m -> Assumption("Net margin, % of sales", m, { change(draft.copy(margin = it)) }) }
         Assumption("P/E at the end", x.pe, { change(draft.copy(pe = it)) })
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Forecasts.YEARS.forEach { n ->
                 FilterChip(x.years == n, { change(draft.copy(years = n.takeIf { it != 5 })) }, { Text("$n years") })
             }
+        }
+        if (failed) {
+            Text("Could not save. Your figures may be lost when the app closes.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }
         val r = x.result
         if (r == null) {

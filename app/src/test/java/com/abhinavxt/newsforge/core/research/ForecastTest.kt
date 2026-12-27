@@ -110,6 +110,53 @@ class ForecastTest {
         assertEquals("Not possible from a loss (last 12 months).", f.blocked)
     }
 
+    @Test fun `a lender with a loss gives no sum`() {
+        val bank = company(
+            mapOf(
+                "Financing Profit" to line(-1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0),
+                "Net Profit" to line(500.0, 600.0, 700.0, 800.0, 900.0, 1000.0, -100.0),
+                "EPS in Rs" to line(25.0, 30.0, 35.0, 40.0, 45.0, 50.0, -5.0),
+            ),
+        )
+        val f = Forecasts.of(bank, pe, draft("10", p = "20"))
+        assertTrue(f.lender)
+        assertNull(f.result)
+        assertEquals("Not possible from a loss (last 12 months).", f.blocked)
+    }
+
+    @Test fun `a current loss is not replaced by the last full year when sales are missing`() {
+        val s = mapOf(
+            "Sales" to line(2000.0, 2500.0, 3000.0, 3500.0, 4000.0, 4000.0),
+            "Net Profit" to line(300.0, 250.0, 600.0, 700.0, 1000.0, 800.0, -5.0),
+            "EPS in Rs" to line(15.0, 12.5, 30.0, 35.0, 50.0, 40.0, -2.0),
+        )
+        val f = Forecasts.of(company(s), pe, draft("10", "20", "20"))
+        assertNull(f.result)
+        assertEquals("Not possible from a loss (last 12 months).", f.blocked)
+    }
+
+    @Test fun `without a last-12-months column a loss in the newest year is said, sales or none`() {
+        val s = mapOf("Net Profit" to line(1.0, 1.0, 1.0, 1.0, 1.0, -5.0), "EPS in Rs" to line(1.0, 1.0, 1.0, 1.0, 1.0, -2.0))
+        assertEquals("Not possible from a loss (year to Mar 2026).", Forecasts.of(company(s), pe, draft()).blocked)
+    }
+
+    @Test fun `growth typed for the other kind of company is not reused`() {
+        val typed = ForecastDraft("X").withGrowth("30", lender = true)
+        val f = Forecasts.of(company(), pe, typed)
+        assertEquals("14.9", f.growth.text)
+        assertFalse(f.growth.yours)
+        // Kept as stored, for the day the page reads as a lender again.
+        assertEquals(true, ForecastDraft.decode(typed.encode())!!.lenderGrowth)
+        assertEquals("30", Forecasts.of(company(), pe, ForecastDraft("X").withGrowth("30", lender = false)).growth.text)
+        assertNull(typed.withGrowth(null, lender = false).lenderGrowth)
+    }
+
+    @Test fun `a line stored before the kind was kept still reads`() {
+        val old = ForecastDraft.decode("""{"s":"X","g":"30","at":1}""")!!
+        assertNull(old.lenderGrowth)
+        assertEquals("30", Forecasts.of(company(), pe, old).growth.text)
+    }
+
     @Test fun `no price or no earnings a share gives no sum`() {
         assertEquals("The price is not known, so there is no sum.", Forecasts.of(company(price = null), pe, draft()).blocked)
         val noEps = company(mapOf("Sales" to line(1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 10.0), "Net Profit" to line(1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 5.0)))
@@ -184,6 +231,10 @@ class ForecastTest {
     @Test fun `a price and earnings that disagree with the page's PE are warned about`() {
         assertNull(Forecasts.of(company(), pe, draft()).warning)
         // A 1 for 1 bonus in the price and not yet in the earnings.
-        assertTrue(Forecasts.of(company(price = 400.0), pe, draft()).warning != null)
+        assertEquals(
+            "The price and the earnings a share on this page do not fit its P/E of 16.0. " +
+                "A bonus, split or minority interest may be the cause. Check before relying on this.",
+            Forecasts.of(company(price = 400.0), pe, draft()).warning,
+        )
     }
 }
