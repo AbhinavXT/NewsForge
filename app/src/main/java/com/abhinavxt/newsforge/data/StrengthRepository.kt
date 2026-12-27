@@ -28,6 +28,7 @@ import com.abhinavxt.newsforge.core.research.Technicals
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.scan.ScanHit
 import com.abhinavxt.newsforge.core.tag.SeedSymbols
+import com.abhinavxt.newsforge.core.research.ResearchHome
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -319,6 +320,16 @@ class StrengthRepository(
     fun latest(): List<StrengthSnapshot> = latestSnapshots().values.sortedByDescending { it.score }
 
     private fun latestSnapshots(): Map<String, StrengthSnapshot> = StrengthChanges.decode(prefs.getString(SNAPSHOTS, null))
+
+    /** The band of each of [symbols] as last scored on this phone; a stock never scored is left out. Nothing is asked for. */
+    suspend fun bands(symbols: List<String>): Map<String, Verdict> = withContext(Dispatchers.IO) {
+        ResearchHome.bands(
+            marks().map { Triple(it.symbol, it.day, it.verdict) } +
+                (latestSnapshots().values + marketState.value).map { Triple(it.symbol, it.day, it.verdict) },
+            symbols,
+            ResearchHome.oldestFresh(LocalDate.parse(ScoreLedger.dayOf(clock()))),
+        )
+    }
 
     /** One stock's kept scores, oldest first. */
     fun history(symbol: String): List<ScoreMark> = marks().filter { it.symbol.equals(symbol, ignoreCase = true) }.sortedBy { it.day }

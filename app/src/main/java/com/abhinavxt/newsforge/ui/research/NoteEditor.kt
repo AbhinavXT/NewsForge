@@ -122,10 +122,10 @@ internal fun NoteCard(app: AppContainer, symbol: String, onEdit: () -> Unit) {
 }
 
 @Composable
-internal fun NoteSummary(note: ResearchNote, unsaved: Boolean) {
+internal fun NoteSummary(note: ResearchNote, unsaved: Boolean, textLines: Int = 6) {
     if (unsaved) Text("Unsaved changes", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-    if (note.why.isNotBlank()) Text("Why it interests me: ${note.why}", style = MaterialTheme.typography.bodyMedium, maxLines = 6, overflow = TextOverflow.Ellipsis)
-    if (note.exitIf.isNotBlank()) Text("Proves me wrong: ${note.exitIf}", style = MaterialTheme.typography.bodyMedium, maxLines = 6, overflow = TextOverflow.Ellipsis)
+    if (note.why.isNotBlank()) Text("Why it interests me: ${note.why}", style = MaterialTheme.typography.bodyMedium, maxLines = textLines, overflow = TextOverflow.Ellipsis)
+    if (note.exitIf.isNotBlank()) Text("Proves me wrong: ${note.exitIf}", style = MaterialTheme.typography.bodyMedium, maxLines = textLines, overflow = TextOverflow.Ellipsis)
     note.target?.let { Text("Target price ${PriceAlerts.rupees(it)}", style = MaterialTheme.typography.bodyMedium) }
     if (note.condition.isNotEmpty()) {
         Text("Watching: ${ResearchNotes.words(note.condition)}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
