@@ -9,6 +9,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeFormatterBuilder
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 import javax.xml.parsers.SAXParserFactory
 
@@ -18,14 +19,20 @@ data class Segment(val name: String, val sales: Double, val profit: Double?)
 /** NSE's entry for one quarterly results filing. */
 data class ResultFiling(val symbol: String, val quarter: LocalDate, val consolidated: Boolean, val filedAt: LocalDateTime, val url: String)
 
-/** A company's businesses in one quarter; [segments] is empty when it reports only one. */
-data class QuarterSegments(val symbol: String, val quarter: LocalDate, val consolidated: Boolean, val segments: List<Segment>)
+/**
+ * A company's businesses in one quarter; [segments] is empty when it reports only one. [months] is how long
+ * the figures cover, 0 when the filing gives no dates, and null when read before that was kept.
+ */
+data class QuarterSegments(val symbol: String, val quarter: LocalDate, val consolidated: Boolean, val segments: List<Segment>, val months: Int? = null)
 
 /** A business beside itself a year earlier; [share] is of all the businesses' sales, everything in per cent. */
 data class SegmentLine(val segment: Segment, val share: Double, val salesYoY: Double?, val profitYoY: Double?)
 
-/** [regrouped] when the company has redrawn its businesses since, so a year-on-year change would compare different things. */
-data class SegmentTable(val quarter: LocalDate, val lines: List<SegmentLine>, val regrouped: Boolean)
+/**
+ * [regrouped] when the company has redrawn its businesses since, so a year-on-year change would compare different
+ * things; [otherPeriod] when the two filings cover different lengths of time.
+ */
+data class SegmentTable(val quarter: LocalDate, val lines: List<SegmentLine>, val regrouped: Boolean, val otherPeriod: Boolean = false)
 
 /** Sales and profit by business, from the results companies file with the exchange. */
 object Segments {
@@ -44,6 +51,36 @@ object Segments {
     fun wanted(filings: List<ResultFiling>): List<ResultFiling> {
         val newest = filings.maxWithOrNull(compareBy({ it.quarter }, { it.consolidated })) ?: return emptyList()
         return listOfNotNull(newest, filings.firstOrNull { it.quarter == yearBefore(newest.quarter) && it.consolidated == newest.consolidated })
+    }
+
+    /** How many months the filing's own period runs, by the dates of its "One" context; 0 when it gives none. */
+    fun months(xml: ByteArray): Int {
+        var id = ""
+        var start: LocalDate? = null
+        var end: LocalDate? = null
+        var months = 0
+        val handler = object : DefaultHandler() {
+            val text = StringBuilder()
+            override fun startElement(uri: String?, local: String?, q: String, attributes: Attributes) {
+                if (q.substringAfter(':') == "context") { id = attributes.getValue("id").orEmpty(); start = null; end = null }
+                text.setLength(0)
+            }
+            override fun characters(ch: CharArray, from: Int, length: Int) { text.append(ch, from, length) }
+            override fun endElement(uri: String?, local: String?, q: String) {
+                fun date() = runCatching { LocalDate.parse(text.trim()) }.getOrNull()
+                when (q.substringAfter(':')) {
+                    "startDate" -> start = date()
+                    "endDate" -> end = date()
+                    "context" -> if (id == "OneD") {
+                        val from = start ?: return
+                        val to = end ?: return
+                        months = Math.round(ChronoUnit.DAYS.between(from, to.plusDays(1)) / 30.44).toInt()
+                    }
+                }
+            }
+        }
+        SAXParserFactory.newInstance().newSAXParser().parse(ByteArrayInputStream(xml), handler)
+        return months
     }
 
     /** The businesses in one filing, in the company's own order. */
@@ -91,12 +128,16 @@ object Segments {
         val now = quarters.maxWithOrNull(compareBy({ it.quarter }, { it.consolidated }))?.takeIf { it.segments.size > 1 } ?: return null
         val then = quarters.firstOrNull { it.quarter == yearBefore(now.quarter) && it.consolidated == now.consolidated }?.segments.orEmpty().associateBy { key(it.name) }
         val regrouped = !now.segments.map { key(it.name) }.containsAll(then.keys)
+        val before = quarters.firstOrNull { it.quarter == yearBefore(now.quarter) && it.consolidated == now.consolidated }?.months
+        // Six months beside three would read as growth: compared only where both are known to be as long.
+        val alike = (now.months ?: 0) > 0 && now.months == before
+        val otherPeriod = (now.months ?: 0) > 0 && (before ?: 0) > 0 && !alike
         val all = now.segments.sumOf { it.sales.coerceAtLeast(0.0) }
         val lines = now.segments.sortedByDescending { it.sales }.map { s ->
-            val before = then[key(s.name)].takeUnless { regrouped }
+            val before = then[key(s.name)].takeUnless { regrouped || !alike }
             SegmentLine(s, if (all > 0) s.sales.coerceAtLeast(0.0) / all * 100 else 0.0, ResultReadings.growth(s.sales, before?.sales), ResultReadings.growth(s.profit, before?.profit))
         }
-        return SegmentTable(now.quarter, lines, regrouped)
+        return SegmentTable(now.quarter, lines, regrouped, otherPeriod)
     }
 
     /** The last quarter to have ended by [today]. */
@@ -104,7 +145,7 @@ object Segments {
 
     fun encode(q: QuarterSegments): String = JSONObject().put("s", q.symbol).put("q", q.quarter.toString()).put("c", q.consolidated).put(
         "b", JSONArray(q.segments.map { JSONArray().put(it.name).put(it.sales).put(it.profit ?: JSONObject.NULL) }),
-    ).toString()
+    ).putOpt("m", q.months).toString()
 
     /** Null for a line cut short when the app was closed while writing it. */
     fun decode(line: String): QuarterSegments? = runCatching {
@@ -113,6 +154,7 @@ object Segments {
         QuarterSegments(
             o.getString("s"), LocalDate.parse(o.getString("q")), o.getBoolean("c"),
             (0 until b.length()).map { i -> b.getJSONArray(i).let { Segment(it.getString(0), it.getDouble(1), if (it.isNull(2)) null else it.getDouble(2)) } },
+            if (o.has("m")) o.getInt("m") else null,
         )
     }.getOrNull()
 

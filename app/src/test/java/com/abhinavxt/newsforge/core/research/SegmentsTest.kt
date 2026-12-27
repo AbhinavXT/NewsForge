@@ -12,7 +12,7 @@ import java.time.LocalDate
 class SegmentsTest {
     private fun file(name: String) = javaClass.getResourceAsStream("/nse/$name")!!.readBytes()
     private val sep = LocalDate.of(2026, 9, 30)
-    private fun quarter(name: String, q: LocalDate = sep) = QuarterSegments("X", q, true, Segments.parse(file(name)))
+    private fun quarter(name: String, q: LocalDate = sep) = QuarterSegments("X", q, true, Segments.parse(file(name)), Segments.months(file(name)))
     private fun year(name: String) = listOf(quarter("results-$name.xml"), quarter("results-$name-year-before.xml", sep.minusYears(1)))
 
     @Test
@@ -58,7 +58,7 @@ class SegmentsTest {
 
     @Test
     fun aNewBusinessLeavesTheOthersCompared() {
-        fun q(at: LocalDate, vararg s: Segment) = QuarterSegments("X", at, true, s.toList())
+        fun q(at: LocalDate, vararg s: Segment) = QuarterSegments("X", at, true, s.toList(), 3)
         val table = Segments.table(listOf(q(sep, Segment("Oil", 150.0, 5.0), Segment("Solar", 10.0, null)), q(sep.minusYears(1), Segment("OIL", 100.0, -5.0))))!!
         assertFalse(table.regrouped)
         assertEquals(50.0, table.lines[0].salesYoY!!, 0.001)
@@ -73,5 +73,22 @@ class SegmentsTest {
         assertNull(Segments.decode("{\"s\":\"ABC\",\"q\""))
         assertEquals(sep, Segments.ended(LocalDate.of(2026, 12, 31)))
         assertEquals(LocalDate.of(2026, 12, 31), Segments.ended(LocalDate.of(2027, 1, 1)))
+    }
+
+    @Test
+    fun sixMonthsAreNotComparedWithThree() {
+        assertEquals(3, Segments.months(file("results-itc.xml")))
+        val half = String(file("results-itc.xml")).replace("<xbrli:startDate>2026-07-01<", "<xbrli:startDate>2026-04-01<")
+        assertEquals(6, Segments.months(half.toByteArray()))
+        fun q(at: LocalDate, months: Int?) = QuarterSegments("X", at, true, listOf(Segment("A", 200.0, 20.0), Segment("B", 100.0, 10.0)), months)
+        fun table(now: Int?, then: Int?) = Segments.table(listOf(q(sep, now), q(sep.minusYears(1), then)))!!
+        assertTrue(table(6, 3).otherPeriod)
+        // Unknown on either side, as in a cache written before the periods were kept.
+        for (t in listOf(table(6, 3), table(3, null), table(null, 3), table(0, 0))) assertTrue(t.lines.all { it.salesYoY == null && it.profitYoY == null })
+        assertFalse(table(3, null).otherPeriod)
+        assertEquals(0.0, table(6, 6).lines[0].salesYoY!!, 0.001)
+        val old = Segments.decode("""{"s":"X","q":"2026-09-30","c":true,"b":[["A",1.0,null]]}""")!!
+        assertNull(old.months)
+        assertEquals(q(sep, 6), Segments.decode(Segments.encode(q(sep, 6))))
     }
 }

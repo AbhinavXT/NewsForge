@@ -176,7 +176,8 @@ object CompanyAnswers {
         }
         return (
             listOf("$symbol by business, quarter to ${QUARTER.format(table.quarter)}:") + more(lines) +
-                listOfNotNull("The businesses have been regrouped since, so there is no year-on-year change.".takeIf { table.regrouped })
+                listOfNotNull("The businesses have been regrouped since, so there is no year-on-year change.".takeIf { table.regrouped }) +
+                listOfNotNull("The filings cover different periods this year and last, so there is no year-on-year change.".takeIf { table.otherPeriod })
             ).joinToString("\n")
     }
 
