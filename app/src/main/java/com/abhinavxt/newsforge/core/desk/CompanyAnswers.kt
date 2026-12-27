@@ -10,6 +10,7 @@ import com.abhinavxt.newsforge.core.quote.TargetConsensus
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.research.BusinessQuality
 import com.abhinavxt.newsforge.core.research.Fundamentals
+import com.abhinavxt.newsforge.core.research.Periods
 import com.abhinavxt.newsforge.core.research.Investor
 import com.abhinavxt.newsforge.core.research.PeRange
 import com.abhinavxt.newsforge.core.research.Position
@@ -84,7 +85,7 @@ object CompanyAnswers {
                 f.growth3y(f.profitGrowth)?.let { "profit ${num(it)}% a year" },
             ),
             line(
-                f.salesYoY?.let { "Last quarter: ${if (lender) "revenue" else "sales"} ${AskContext.pct(it)}" },
+                f.salesYoY?.let { "Last ${Periods.noun(f.quarters)}: ${if (lender) "revenue" else "sales"} ${AskContext.pct(it)}" },
                 f.profitYoY?.let { "profit ${AskContext.pct(it)} on a year ago" },
             ),
             line(f.promoterHolding?.let { "Promoters ${num(it)}%" }, f.fiiHolding?.let { "FII ${num(it)}%" }, f.diiHolding?.let { "DII ${num(it)}%" }),
@@ -104,7 +105,7 @@ object CompanyAnswers {
         val now = ResultReadings.lines(f.quarters).lastOrNull()?.takeIf { it.quarter.sales != null || it.quarter.netProfit != null }
             ?: return "No quarterly figures for $symbol on Screener.in.\n$date"
         return listOfNotNull(
-            "$symbol, quarter to ${now.quarter.period}: ${ResultReadings.of(f.quarters)?.text ?: "no year-ago comparison"}.",
+            "$symbol, ${Periods.noun(f.quarters)} to ${now.quarter.period}: ${ResultReadings.of(f.quarters)?.text ?: "no year-ago comparison"}.",
             now.quarter.sales?.let { "${if (lender(f)) "Revenue" else "Sales"} ${crore(it)}${change(now.salesYoY)}" },
             now.quarter.netProfit?.let { "Net profit ${crore(it)}${change(now.profitYoY)}" },
             date,

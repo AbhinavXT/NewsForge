@@ -125,7 +125,7 @@ data class ScanRule(
             screen("cash", "Real cash earners", "Most of the profit arrives as cash, with money left after investing.", "cashprofit > 90 and fcf > 0 and roce > 20 sort by roce"),
             screen("dividends", "Steady dividends", "Pays more than 2.5% a year out of growing profit, without paying out all of it.", "divyield > 2.5 and payout < 80 and profitgrowth > 0 and debtequity < 0.5 sort by divyield"),
             screen("cheap-sector", "Cheaper than its sector", "A P/E at least a fifth below its sector's middle, with good returns and spare cash.", "pe < 0.8 * sectorpe and roe > 15 and fcf > 0 sort by roe"),
-            screen("picking-up", "Profits picking up", "Last quarter's sales up over 15% and profit up over 25% on a year ago.", "salesyoy > 15 and profityoy > 25 and opm > 10 sort by profityoy"),
+            screen("picking-up", "Profits picking up", "Last quarter's (or half year's) sales up over 15% and profit up over 25% on a year ago.", "salesyoy > 15 and profityoy > 25 and opm > 10 sort by profityoy"),
             screen("owner-run", "Owner-run and growing", "Promoters hold more than half, and sales and profit grow over 15% a year.", "promoter > 50 and salesgrowth > 15 and profitgrowth > 15 and debtequity < 1 sort by profitgrowth"),
             screen("leaders", "Strong business, strong share", "Good returns and growth, and the share is beating most others.", "roce > 18 and profitgrowth > 10 and rs > 75 and close > sma(200) sort by rs"),
             screen("dip", "Good company on a dip", "A sound business in a long uptrend whose share has fallen back lately.", "roce > 18 and debtequity < 0.5 and close > sma(200) and rsi(14) < 45 sort by roce"),

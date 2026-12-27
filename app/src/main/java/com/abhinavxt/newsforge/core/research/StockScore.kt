@@ -343,12 +343,13 @@ object StockScorer {
             rule("Sales growth", 1.0) {
                 f?.growth3y(f.salesGrowth)?.let { g -> growth(g, 15.0, 8.0) to "Sales %+.0f%% a year over 3 years".format(g) }
             },
-            rule("Latest quarter", 1.0) {
+            rule("Latest ${Periods.noun(f?.quarters.orEmpty())}", 1.0) {
                 f?.profitYoY?.let { y ->
+                    val profit = if (Periods.noun(f.quarters) == "quarter") "Quarterly profit" else "Half-year profit"
                     when {
-                        y >= 15 -> 0.7 to "Quarterly profit %+.0f%% on a year ago".format(y)
-                        y <= -10 -> -0.7 to "Quarterly profit %+.0f%% on a year ago".format(y)
-                        else -> 0.0 to "Quarterly profit %+.0f%% on a year ago".format(y)
+                        y >= 15 -> 0.7 to "%s %+.0f%% on a year ago".format(profit, y)
+                        y <= -10 -> -0.7 to "%s %+.0f%% on a year ago".format(profit, y)
+                        else -> 0.0 to "%s %+.0f%% on a year ago".format(profit, y)
                     }
                 }
             },

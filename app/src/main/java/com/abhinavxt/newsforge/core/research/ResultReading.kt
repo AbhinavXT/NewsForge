@@ -2,10 +2,8 @@ package com.abhinavxt.newsforge.core.research
 
 import java.time.LocalDate
 import java.time.YearMonth
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
-/** One quarter beside the same quarter a year before, growth in per cent. */
+/** One period beside the same one a year before, growth in per cent. */
 data class QuarterLine(val quarter: Quarter, val salesYoY: Double?, val profitYoY: Double?)
 
 /** A quarter's results in one sentence; [good] is null when it cuts both ways. */
@@ -18,13 +16,13 @@ object ResultReadings {
 
     /** Oldest first; growth is left out where the year before made a loss or is not held. */
     fun lines(quarters: List<Quarter>): List<QuarterLine> = quarters.map { q ->
-        val then = yearBefore(quarters, q)
+        val then = Periods.yearBefore(quarters, q)
         QuarterLine(q, growth(q.sales, then?.sales), growth(q.netProfit, then?.netProfit))
     }
 
     fun of(quarters: List<Quarter>): ResultReading? {
         val now = quarters.lastOrNull() ?: return null
-        val then = yearBefore(quarters, now) ?: return null
+        val then = Periods.yearBefore(quarters, now) ?: return null
         val profit = now.netProfit ?: return null
         val before = then.netProfit ?: return null
         val line = lines(quarters).last()
@@ -56,16 +54,8 @@ object ResultReadings {
     /** The quarter a company reporting on [day] is reporting: the last to have ended. */
     fun quarterReportedOn(day: LocalDate): String {
         val month = YearMonth.from(day).minusMonths(1)
-        return PERIOD.format(month.minusMonths((month.monthValue % 3).toLong()))
-    }
-
-    private fun yearBefore(quarters: List<Quarter>, q: Quarter): Quarter? {
-        val at = month(q.period) ?: return null
-        return quarters.firstOrNull { month(it.period) == at.minusYears(1) }
+        return Periods.label(month.minusMonths((month.monthValue % 3).toLong()))
     }
 
     internal fun growth(now: Double?, then: Double?): Double? = if (now == null || then == null || then <= 0) null else (now - then) / then * 100
-
-    private val PERIOD: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM yyyy", Locale.US)
-    private fun month(period: String): YearMonth? = runCatching { YearMonth.parse(period, PERIOD) }.getOrNull()
 }

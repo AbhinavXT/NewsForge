@@ -1,6 +1,7 @@
 package com.abhinavxt.newsforge.ui.research
 
 import com.abhinavxt.newsforge.ui.components.NfChip
+import com.abhinavxt.newsforge.core.research.Periods
 import com.abhinavxt.newsforge.core.research.ResultReadings
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -263,7 +264,10 @@ internal fun LazyListScope.accountItems(report: StockReport) {
         item("fund-title") { SectionTitle("Fundamentals", trailing = { Pill("Screener.in", Chalk500) }) }
         item("fund") { FundamentalsCard(f) }
         if (f.quarters.isNotEmpty()) {
-            item("quarters-title") { SectionTitle("Quarterly results", trailing = { Pill("₹ Cr", Chalk500, monospace = true) }) }
+            item("quarters-title") {
+                val title = when (Periods.noun(f.quarters)) { "quarter" -> "Quarterly results"; "half year" -> "Half-yearly results"; else -> "Results" }
+                SectionTitle(title, trailing = { Pill("₹ Cr", Chalk500, monospace = true) })
+            }
             item("quarters") { QuartersCard(f) }
         }
         trendItems(f)
@@ -501,7 +505,7 @@ private fun QuartersCard(f: Fundamentals) {
                 QuarterCell(l.quarter.netProfit, l.profitYoY)
             }
         }
-        Text("The small figure is the change on the same quarter a year before.", style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(top = 6.dp))
+        Text("The small figure is the change on the same ${Periods.noun(f.quarters)} a year before.", style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(top = 6.dp))
     }
 }
 

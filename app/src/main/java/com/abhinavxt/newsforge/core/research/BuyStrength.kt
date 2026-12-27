@@ -675,12 +675,13 @@ object BuyStrengthScorer {
             rule("Promoter stake", 2.0) {
                 val held = f?.promoterHolding ?: return@rule null
                 val change = f.promoterChange ?: 0.0
+                val steady = if (f.promoterChange != null) ", steady" else ""
                 when {
                     change <= -3 -> -1.0 to "Promoters cut their stake by %.1f points in a year".format(US, -change)
                     change <= -1 -> -0.5 to "Promoters sold %.1f points in a year".format(US, -change)
                     change >= 1 -> 0.9 to "Promoters added %.1f points in a year (now %.1f%%)".format(US, change, held)
-                    held >= 50 -> 0.3 to "Promoters hold %.1f%%, steady".format(US, held)
-                    else -> 0.0 to "Promoters hold %.1f%%, steady".format(US, held)
+                    held >= 50 -> 0.3 to "Promoters hold %.1f%%%s".format(US, held, steady)
+                    else -> 0.0 to "Promoters hold %.1f%%%s".format(US, held, steady)
                 }
             },
             rule("Insider trades", 2.0) {
@@ -815,7 +816,7 @@ object BuyStrengthScorer {
                     stepped(g, 20.0, 8.0) to "Profit %+.0f%% over the last twelve months".format(US, g)
                 }
             },
-            rule("Latest quarter", 1.5) {
+            rule("Latest ${Periods.noun(f?.quarters.orEmpty())}", 1.5) {
                 val p = f?.profitYoY ?: return@rule null
                 val s = f.salesYoY
                 val pts = when {
@@ -825,15 +826,17 @@ object BuyStrengthScorer {
                     p < 0 -> -0.4
                     else -> 0.0
                 }
-                pts to (if (s != null) "Quarter: sales %+.0f%%, profit %+.0f%% on a year ago".format(US, s, p)
-                else "Quarter: profit %+.0f%% on a year ago".format(US, p))
+                val span = Periods.noun(f.quarters).replaceFirstChar(Char::uppercase)
+                pts to (if (s != null) "%s: sales %+.0f%%, profit %+.0f%% on a year ago".format(US, span, s, p)
+                else "%s: profit %+.0f%% on a year ago".format(US, span, p))
             },
             rule("Profit streak", 1.0) {
-                val q = f?.quarters?.map { it.netProfit }.orEmpty()
-                // Each of the last four quarters against the same one a year before.
-                val up = (q.size - 4 until q.size).map { n ->
-                    val then = q.getOrNull(n - 4) ?: return@rule null
-                    (q[n] ?: return@rule null) > then
+                val q = f?.quarters.orEmpty()
+                // Each of the last four quarters against the same one a year before; two half years are not four.
+                val four = Periods.trailingYear(q)?.takeIf { it.size == 4 } ?: return@rule null
+                val up = four.map { now ->
+                    val then = Periods.yearBefore(q, now)?.netProfit ?: return@rule null
+                    (now.netProfit ?: return@rule null) > then
                 }.count { it }
                 val points = when (up) {
                     4 -> 1.0
