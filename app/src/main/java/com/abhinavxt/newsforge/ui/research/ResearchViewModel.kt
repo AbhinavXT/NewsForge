@@ -19,6 +19,7 @@ import com.abhinavxt.newsforge.core.research.CompanyMatch
 import com.abhinavxt.newsforge.core.research.Fundamentals
 import com.abhinavxt.newsforge.core.research.Horizon
 import com.abhinavxt.newsforge.core.research.PriceView
+import com.abhinavxt.newsforge.core.research.ResearchHome
 import com.abhinavxt.newsforge.core.research.ScoreInputs
 import com.abhinavxt.newsforge.core.research.ScoreLedger
 import com.abhinavxt.newsforge.core.research.StockScore
@@ -138,7 +139,8 @@ class ResearchViewModel(
     ) { q, m, s, r, (scores, left) ->
         ResearchUiState(q, if (q.isBlank()) emptyList() else m, s, r, finds(scores, left))
     }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ResearchUiState())
+        // The kept scores from the first frame, so that the page can return to where it was scrolled.
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ResearchUiState(finds = finds(strength.marketScores.value, null)))
 
     init {
         initialSymbol?.takeIf { it.isNotBlank() }?.let { open(it) }
@@ -178,7 +180,7 @@ class ResearchViewModel(
 
     private fun finds(scores: List<StrengthSnapshot>, left: Int?): Finds {
         // A stock the sweep has not reached for days would be recommended on old prices.
-        val oldest = java.time.LocalDate.parse(ScoreLedger.dayOf(clock())).minusDays(4).toString()
+        val oldest = ResearchHome.oldestFresh(java.time.LocalDate.parse(ScoreLedger.dayOf(clock())))
         val fresh = scores.filter { it.day >= oldest }
         return Finds(
             fresh.filter { it.verdict == Verdict.STRONG || it.verdict == Verdict.FAVOURABLE }.sortedByDescending { it.score }.take(MAX_FINDS),

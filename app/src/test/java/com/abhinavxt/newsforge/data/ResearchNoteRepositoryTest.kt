@@ -34,6 +34,46 @@ class ResearchNoteRepositoryTest {
     private fun notes(h: HoldingsRepository = holdings()) = ResearchNoteRepository(prefs(disk), h)
 
     @Test
+    fun aReasonRewordedInHoldingsCountsAsAnEditAndAnAutomaticChangeDoesNot() {
+        var now = 100L
+        val h = holdings()
+        val repo = ResearchNoteRepository(prefs(disk), h) { now }
+        repo.readerEdit("tcs") { h.upsert(Holding("TCS", thesis = "cash")) }
+        assertEquals(100L, repo.writtenAt("TCS"))
+        now = 200L
+        repo.readerEdit("TCS") { h.upsert(Holding("TCS", quantity = 5.0, thesis = "cash")) }
+        h.upsert(Holding("TCS", thesis = "changed by a sync"))
+        repo.adopt()
+        assertEquals(100L, repo.writtenAt("TCS"))
+    }
+
+    @Test
+    fun aRestoreBringsTheTimeANoteWasWritten() {
+        var now = 100L
+        val h = holdings()
+        val source = ResearchNoteRepository(prefs(disk), h) { now }
+        assertTrue(source.save("INFY", "why", "", null, ""))
+        source.readerEdit("TCS") { h.upsert(Holding("TCS", thesis = "cash")) }
+        val file = source.export()
+        val there = HashMap<String, Any?>()
+        val restored = ResearchNoteRepository(prefs(there), HoldingsRepository(prefs(HashMap())))
+        assertEquals(1, restored.restore(file))
+        assertEquals(100L, restored.writtenAt("INFY"))
+        assertEquals(100L, restored.writtenAt("TCS"))
+    }
+
+    @Test
+    fun theDayANoteWasSavedIsKeptAndACheckDoesNotMoveIt() {
+        var now = 100L
+        val repo = ResearchNoteRepository(prefs(disk), holdings()) { now }
+        assertTrue(repo.save("tcs", "why", "", null, "close < 5"))
+        now = 200L
+        assertTrue(repo.update("TCS", "close < 5") { it.copy(checked = 1) })
+        assertEquals(100L, ResearchNoteRepository(prefs(disk), holdings()).writtenAt("tcs"))
+        assertEquals(0L, repo.writtenAt("INFY"))
+    }
+
+    @Test
     fun aNoteOutlivesARestartAndAnUnreadableLineIsKept() {
         disk["notes"] = "not a note"
         assertTrue(notes().save("tcs", "why|\nit", "exit", 10.0, "close < 5"))

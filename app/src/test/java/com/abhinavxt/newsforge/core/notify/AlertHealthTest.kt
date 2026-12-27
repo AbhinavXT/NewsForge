@@ -22,6 +22,14 @@ class AlertHealthTest {
     }
 
     @Test
+    fun aScanAlertThatCannotArriveSaysWhy() {
+        assertEquals(null, AlertHealth.scanSilence(canPost = true, alertsOn = true, channelBlocked = false))
+        assertEquals(AlertHealth.BLOCKED.line, AlertHealth.scanSilence(canPost = false, alertsOn = false, channelBlocked = true))
+        assertEquals(AlertHealth.ALERTS_OFF.line, AlertHealth.scanSilence(canPost = true, alertsOn = false, channelBlocked = true))
+        assertEquals(AlertHealth.SCAN_CHANNEL_BLOCKED, AlertHealth.scanSilence(canPost = true, alertsOn = true, channelBlocked = true))
+    }
+
+    @Test
     fun theLiveWatchIsNotInTheWayOfAlertsCheckedOnceADay() {
         fun daily(canPost: Boolean = true, alertsOn: Boolean = true, watchOn: Boolean = true, refused: Boolean = false, exempt: Boolean = true) =
             AlertHealth.of(canPost, alertsOn, watchOn, refused, exempt, sessionActive = true, live = false)

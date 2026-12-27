@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.research.ChangeKind
+import com.abhinavxt.newsforge.core.research.ResearchChange
 import com.abhinavxt.newsforge.core.research.ResearchChanges
 import com.abhinavxt.newsforge.di.AppContainer
 import com.abhinavxt.newsforge.ui.components.ChipStrip
@@ -149,17 +150,21 @@ fun ChangesScreen(app: AppContainer, onOpen: (String, Int?) -> Unit, onBack: () 
             }
             shown.groupBy { at(it.seenAtMillis).toLocalDate() }.forEach { (day, changes) ->
                 item(key = "day-$day") { SectionTitle("Seen ${DAY.format(day)}", Modifier.semantics(mergeDescendants = true) { heading() }) }
-                items(changes) { change ->
-                    NfCard(
-                        Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp),
-                        onClick = { onOpen(change.symbol, if (change.kind == ChangeKind.SCORE) SCORE_TAB else COMPANY_TAB) },
-                    ) {
-                        Text(change.symbol, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        Text(change.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 4.dp))
-                        Text("Seen ${TIME.format(at(change.seenAtMillis))}", style = MaterialTheme.typography.labelSmall, color = Chalk500)
-                    }
-                }
+                items(changes) { change -> ChangeCard(change, onOpen) }
             }
         }
+    }
+}
+
+/** One change, here and on the research home. */
+@Composable
+internal fun ChangeCard(change: ResearchChange, onOpen: (String, Int?) -> Unit) {
+    NfCard(
+        Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp),
+        onClick = { onOpen(change.symbol, if (change.kind == ChangeKind.SCORE) SCORE_TAB else COMPANY_TAB) },
+    ) {
+        Text(change.symbol, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        Text(change.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 4.dp))
+        Text("Seen ${TIME.format(at(change.seenAtMillis))}", style = MaterialTheme.typography.labelSmall, color = Chalk500)
     }
 }

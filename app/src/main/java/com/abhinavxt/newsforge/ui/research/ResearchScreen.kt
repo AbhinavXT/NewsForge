@@ -20,17 +20,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -55,13 +51,10 @@ import com.abhinavxt.newsforge.ui.components.NfCard
 import com.abhinavxt.newsforge.ui.components.Pill
 import com.abhinavxt.newsforge.ui.components.ScoreBar
 import com.abhinavxt.newsforge.ui.components.ScreenGutter
-import com.abhinavxt.newsforge.ui.components.ScreenHeader
 import com.abhinavxt.newsforge.ui.components.SectionTitle
 import com.abhinavxt.newsforge.ui.components.Stat
 import com.abhinavxt.newsforge.ui.components.StatStrip
-import com.abhinavxt.newsforge.ui.components.TonalButton
 import com.abhinavxt.newsforge.ui.components.moveColor
-import com.abhinavxt.newsforge.ui.feed.SearchField
 import com.abhinavxt.newsforge.ui.theme.Accent
 import com.abhinavxt.newsforge.ui.theme.CatPolicy
 import com.abhinavxt.newsforge.ui.theme.Chalk500
@@ -72,143 +65,6 @@ import com.abhinavxt.newsforge.ui.theme.QuoteUp
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
-
-/** Finds a stock: search by name or ticker, or pick from the best scores. Each opens its own page. */
-@Composable
-fun ResearchScreen(
-    state: ResearchUiState,
-    onQueryChange: (String) -> Unit,
-    onOpenSymbol: (String) -> Unit,
-    onOpenRankings: () -> Unit,
-    onScoreMarket: () -> Unit,
-    onBack: () -> Unit,
-    tuning: com.abhinavxt.newsforge.data.StrengthTuning,
-) {
-    Column(Modifier.fillMaxSize()) {
-        ScreenHeader(
-            title = "Research",
-            subtitle = "Any NSE stock, from public sources",
-            onBack = onBack,
-            actions = { IconCircleButton(R.drawable.ic_rank, "Rankings", onOpenRankings) },
-        )
-        SearchPane(state, onQueryChange, onOpenSymbol, onOpenRankings, tuning, onScoreMarket)
-    }
-}
-
-@Composable
-private fun SearchPane(
-    state: ResearchUiState,
-    onQueryChange: (String) -> Unit,
-    onOpen: (String) -> Unit,
-    onOpenRankings: () -> Unit,
-    tuning: com.abhinavxt.newsforge.data.StrengthTuning,
-    onScoreMarket: () -> Unit,
-) {
-    Column(Modifier.fillMaxSize()) {
-        Box(Modifier.padding(horizontal = ScreenGutter)) {
-            SearchField(state.query, onQueryChange, placeholder = "Search a company or ticker", autoFocus = false)
-        }
-        // A fixed slot, so the bar coming and going between keystrokes never shifts the
-        // results under the reader's finger.
-        Box(Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 6.dp).height(4.dp)) {
-            if (state.searching) LinearProgressIndicator(Modifier.fillMaxWidth())
-        }
-        if (state.query.isBlank()) {
-            FindsPane(state.finds, tuning, onOpen, onScoreMarket, onOpenRankings)
-            return
-        }
-        LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
-            items(state.matches, key = { it.symbol }) { match ->
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clickable { onOpen(match.symbol) }
-                        .padding(horizontal = ScreenGutter + 2.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(match.symbol, style = NumStyle, fontWeight = FontWeight.Bold, modifier = Modifier.width(110.dp))
-                    Text(
-                        match.name,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            if (state.matches.isEmpty() && !state.searching && state.query.trim().length >= 2) {
-                item {
-                    Text(
-                        "No company matches. Try the NSE ticker.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Chalk500,
-                        modifier = Modifier.padding(ScreenGutter),
-                    )
-                }
-            }
-        }
-    }
-}
-
-/** What the app found by itself: the best scores in the Nifty 200, and how such calls have done. */
-@Composable
-private fun FindsPane(
-    finds: Finds,
-    tuning: com.abhinavxt.newsforge.data.StrengthTuning,
-    onOpen: (String) -> Unit,
-    onScoreMarket: () -> Unit,
-    onOpenRankings: () -> Unit,
-) {
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
-        item("title") { SectionTitle("Good scores right now", count = finds.picks.size.takeIf { it > 0 }, accent = QuoteUp) }
-        item("about") {
-            Column(Modifier.padding(horizontal = ScreenGutter + 2.dp)) {
-                Text(
-                    when {
-                        finds.scored == 0 -> "After each close the app scores the Nifty 200 by itself and lists the best here. Nothing is scored yet."
-                        finds.picks.isEmpty() -> "None of the ${finds.scored} stocks scored clears a favourable score. Waiting is a position too."
-                        else -> "The best of ${finds.scored} stocks scored from the Nifty 200. A shortlist to research, not advice."
-                    },
-                    style = MaterialTheme.typography.bodySmall, color = Chalk500,
-                )
-                val (right, wrong) = listOf(Verdict.STRONG, Verdict.FAVOURABLE).mapNotNull { tuning.record[it] }
-                    .fold(0 to 0) { sum, r -> sum.first + r.first to sum.second + r.second }
-                Text(
-                    if (right + wrong > 0) {
-                        "Track record: %d of %d earlier good scores beat the Nifty over the next five sessions.".format(Locale.US, right, right + wrong)
-                    } else {
-                        "Track record: none yet. Each score is checked against the Nifty five sessions later, and the weights learn from it."
-                    },
-                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
-                )
-            }
-        }
-        items(finds.picks, key = { it.symbol }) { s ->
-            NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp), onClick = { onOpen(s.symbol) }, rail = verdictColor(s.verdict)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(s.symbol, style = NumStyle, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    Text("${s.score} ${s.verdict.label}", style = NumStyle, fontWeight = FontWeight.Bold, color = verdictColor(s.verdict))
-                }
-                s.topFor?.let { Text("▲ $it", style = MaterialTheme.typography.bodySmall) }
-                s.topAgainst?.let { Text("▼ $it", style = MaterialTheme.typography.bodySmall, color = Chalk500) }
-            }
-        }
-        item("actions") {
-            Column(Modifier.padding(horizontal = ScreenGutter, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (finds.left != null) {
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
-                    Text(
-                        if (finds.left > 0) "Scoring the Nifty 200: ${finds.left} to go" else "Scoring the Nifty 200…",
-                        style = MaterialTheme.typography.labelSmall, color = Chalk500,
-                    )
-                } else {
-                    TonalButton("Score the Nifty 200 now", onScoreMarket, Modifier.fillMaxWidth(), icon = R.drawable.ic_refresh)
-                }
-                TonalButton("Full rankings", onOpenRankings, Modifier.fillMaxWidth(), icon = R.drawable.ic_rank)
-            }
-        }
-    }
-}
 
 /** The buy-strength score with every point behind it, the rule scores for each horizon, and the technicals they read. */
 internal fun LazyListScope.scoreItems(
