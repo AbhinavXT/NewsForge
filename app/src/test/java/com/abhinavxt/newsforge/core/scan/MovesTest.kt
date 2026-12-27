@@ -190,6 +190,8 @@ class MovesTest {
         val quiet = moves()
         val day = rule("fell-1d")
         assertTrue(results(listOf(day), 50, mapOf("S1" to quiet)).emptyNote(day).startsWith("No match among the 1 of 50 stocks checked."))
+        val none = results(listOf(day), 50, mapOf("S1" to quiet.take(1))).emptyNote(day)
+        assertTrue(none, none.startsWith("None of the 50 stocks could be checked. Their latest price history has not loaded yet"))
         assertEquals("Nothing matches on ${ScanResults.date(quiet.last().openTimeMillis)}.", results(listOf(day), 1, mapOf("S1" to quiet)).emptyNote(day))
         val nifty = rule("beat-nifty")
         assertTrue(results(listOf(nifty), 1, mapOf("S1" to quiet)).emptyNote(nifty).startsWith("The Nifty's prices could not be read"))

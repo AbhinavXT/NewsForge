@@ -51,7 +51,8 @@ private fun SegmentsCard(table: SegmentTable) {
             }
         }
         Text(
-            (if (table.regrouped) "The company has regrouped its businesses since last year, so changes are not shown. " else if (table.lines.any { it.salesYoY != null }) "The small figure is the change on the same quarter a year before. " else "") +
+            (table.unchanged?.let { "$it, so changes are not shown. " }
+                ?: if (table.lines.any { it.salesYoY != null }) "The small figure is the change on the same ${table.noun} a year before. " else "") +
                 "Profit is before interest and tax. Sales include what the businesses sell to each other. From the results filed with NSE.",
             style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(top = 6.dp),
         )

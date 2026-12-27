@@ -11,12 +11,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.abhinavxt.newsforge.core.quote.Silences
 import com.abhinavxt.newsforge.core.quote.SymbolSnapshot
 import com.abhinavxt.newsforge.ui.components.Eyebrow
 import com.abhinavxt.newsforge.ui.components.NfCard
@@ -88,5 +91,21 @@ fun ExchangeLiveCard(snapshot: SymbolSnapshot?, modifier: Modifier = Modifier) {
                 modifier = Modifier.padding(top = 8.dp),
             )
         }
+    }
+}
+
+/** In the live card's place when NSE did not answer, so that its absence does not read as nothing to tell. */
+@Composable
+fun ExchangeSilentCard(atMillis: Long, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+    // "Again" only once a later request has failed too, not as soon as one is asked for.
+    val first = rememberSaveable { atMillis }
+    NfCard(modifier = modifier.padding(horizontal = ScreenGutter, vertical = 6.dp), contentPadding = PaddingValues(14.dp)) {
+        Eyebrow("Exchange live")
+        Text(
+            Silences.line(atMillis, retried = atMillis != first),
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+        TextButton(onClick = onRetry) { Text("Try again") }
     }
 }
