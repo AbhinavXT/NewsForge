@@ -270,6 +270,7 @@ internal fun LazyListScope.accountItems(report: StockReport) {
             }
             item("quarters") { QuartersCard(f) }
         }
+        trendItems(f)
         if (f.pros.isNotEmpty() || f.cons.isNotEmpty()) {
             item("proscons-title") { SectionTitle("Strengths and concerns") }
             item("proscons") { ProsConsCard(f) }

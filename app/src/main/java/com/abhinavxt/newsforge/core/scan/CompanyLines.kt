@@ -178,7 +178,7 @@ object CompanyLines {
     }
 
     /** "Mar 2026" → March 2026; "TTM" and anything with more to it → null. */
-    private fun month(label: String): YearMonth? = LABEL.matchEntire(label.trim())?.let(::yearMonth)
+    internal fun month(label: String): YearMonth? = LABEL.matchEntire(label.trim())?.let(::yearMonth)
 
     /** The month a heading starts with, whatever follows: "Mar 202615m" is still March 2026. */
     private fun leadingMonth(label: String): YearMonth? = LABEL.matchAt(label.trim(), 0)?.let(::yearMonth)
