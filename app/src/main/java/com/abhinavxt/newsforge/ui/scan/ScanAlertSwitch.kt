@@ -35,7 +35,6 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.abhinavxt.newsforge.core.feed.DefaultFeeds
 import com.abhinavxt.newsforge.core.feed.FeedKind
-import com.abhinavxt.newsforge.core.scan.Formula
 import com.abhinavxt.newsforge.NewsForgeApp
 import com.abhinavxt.newsforge.core.notify.NotificationPolicy
 import com.abhinavxt.newsforge.core.scan.AlertTiming
@@ -96,7 +95,7 @@ internal fun ScanAlertSwitch(
         status?.lines?.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = Chalk500) }
         status?.restMegabytes?.let { TextButton(onClick = onLoadRest) { Text("Load the rest (about $it MB)") } }
         InTheWay(live = ScanAlerts.timing(rule, alert.list.alertList) == AlertTiming.LIVE)
-        if (rule.formula?.facts.orEmpty().any { it in Formula.DATE_FACTS }) ResultsFeedOff(onOpenFeeds)
+        ResultsFeedOff(rule, onOpenFeeds)
     }
 }
 
@@ -134,13 +133,13 @@ private fun InTheWay(live: Boolean) {
 
 /** Results dates come from one feed, without which an alert that asks for them goes quiet. */
 @Composable
-private fun ResultsFeedOff(onOpenFeeds: () -> Unit) {
+private fun ResultsFeedOff(rule: ScanRule, onOpenFeeds: () -> Unit) {
     val app = (LocalContext.current.applicationContext as NewsForgeApp).container
     val feeds by remember { app.repository.configuredFeeds() }.collectAsStateWithLifecycle(emptyList())
     val feed = feeds.firstOrNull { it.id == DefaultFeeds.NSE_FEEDS.first { f -> f.kind == FeedKind.NSE_BOARD_MEETING }.id }
-    if (feed == null || feed.enabled) return
+    val note = feed?.let { ScanAlerts.feedOffNote(rule, it.name, it.enabled) } ?: return
     Text(
-        "The feed \"${feed.name}\" is off, so no new results dates are read and this alert can stay silent.",
+        note,
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
     )
     TextButton(onClick = onOpenFeeds) { Text("Open feeds") }

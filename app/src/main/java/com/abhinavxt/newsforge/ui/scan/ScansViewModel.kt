@@ -192,7 +192,7 @@ class ScansViewModel(
 
     private val runner = ScanRunner(news, candles, market, preferences, facts, events, clock, files)
     // Outlives the process, as the scan being edited does.
-    private val selected = saved.getMutableStateFlow("selected", ScanRule.PRESETS.first().id)
+    private val selected = chosenScan(saved)
     private val options = MutableStateFlow<OptionChainSummary?>(null)
     private val optionsSymbol = MutableStateFlow(ScansUiState.OPTION_SYMBOLS.first())
     private val optionsLoading = MutableStateFlow(false)
@@ -603,6 +603,9 @@ class ScansViewModel(
         }
     }
 }
+
+/** The id of the chosen scan, kept in [saved]. */
+internal fun chosenScan(saved: SavedStateHandle) = saved.getMutableStateFlow("selected", ScanRule.PRESETS.first().id)
 
 private const val COUNTING = "Counting how many stocks can be judged."
 private const val UNDATED = "A stock with no results date known counts as outside this scan, so it can ring once a date is announced."
