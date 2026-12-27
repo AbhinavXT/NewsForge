@@ -55,19 +55,31 @@ class TrendsTest {
     }
 
     @Test fun `profit up while cash falls`() {
-        fires("Profit over 2024 to 2026", "Net Profit" to years(100, 100, 100, 101, 100, 100), "Cash from Operating Activity" to years(100, 100, 100, 99, 100, 100))
+        val cash = "Cash from Operating Activity" to years(100, 100, 100, 70, 100, 100)
+        fires("Profit over 2024 to 2026", "Net Profit" to years(100, 100, 100, 101, 100, 100), cash)
+        quiet("Profit over", cash)
         quiet("Profit over", "Net Profit" to years(100, 100, 100, 101, 100, 100))
-        quiet("Profit over", "Cash from Operating Activity" to years(100, 100, 100, 99, 100, 100))
     }
 
-    @Test fun `a shrinking loss is worded as a loss`() {
-        val found = warnings("Net Profit" to years(-300, -300, -300, -100, -100, -100), "Cash from Operating Activity" to years(100, 100, 100, 99, 100, 100))
-        assertTrue("$found", found.any { "a loss of 300 crore, better than a loss of 900 crore" in it })
+    @Test fun `cash must fall by a tenth`() {
+        val profit = "Net Profit" to years(100, 100, 100, 101, 100, 100)
+        fires("Profit over", profit, "Cash from Operating Activity" to years(100, 100, 100, 70, 100, 100))
+        quiet("Profit over", profit, "Cash from Operating Activity" to years(100, 100, 100, 71, 100, 100))
+    }
+
+    @Test fun `a smaller loss is no warning, and an earlier loss is worded as one`() {
+        val cash = "Cash from Operating Activity" to years(100, 100, 100, 50, 100, 100)
+        quiet("Profit over", "Net Profit" to years(-300, -300, -300, -100, -100, -100), cash)
+        val found = warnings("Net Profit" to years(-300, -300, -300, 100, 100, 100), cash)
+        assertTrue("$found", found.any { "up from a loss of 900 crore" in it })
     }
 
     @Test fun `profit not turning into cash`() {
         fires("From 2022 to 2026", "Cash from Operating Activity" to List(6) { 59.0 })
         quiet("From 2022", "Cash from Operating Activity" to List(6) { 60.0 })
+        // Five years of losses leave nothing to turn into cash: not made, as is the share check.
+        val losses = Trends.of(company("Net Profit" to List(6) { -100.0 }, "Dividend Payout %" to List(6) { 0.0 }))
+        assertEquals(2, losses.checksNotMade)
     }
 
     @Test fun `debt growing faster than profit`() {
@@ -98,6 +110,8 @@ class TrendsTest {
     @Test fun `customers paying later`() {
         fires("Customers", "Debtor Days" to years(60, 60, 60, 60, 60, 75))
         quiet("Customers", "Debtor Days" to years(60, 60, 60, 60, 60, 74))
+        // Over a quarter more, but under 15 days.
+        quiet("Customers", "Debtor Days" to years(40, 40, 40, 40, 40, 54))
         // 15 days more, but under a quarter more.
         quiet("Customers", "Debtor Days" to years(100, 100, 100, 100, 100, 115))
     }
@@ -113,9 +127,9 @@ class TrendsTest {
         quiet("Dividends", "Free Cash Flow" to List(6) { 40.0 })
     }
 
-    @Test fun `promoters selling down over twelve quarters`() {
+    @Test fun `the promoters' holding falling over twelve quarters`() {
         fun held(first: Double, last: Double) = Trends.of(company(promoters = listOf(first) + List(10) { 50.0 } + last)).warnings
-        assertEquals(listOf("Promoters' holding fell from 53.00% to 50.00% (Dec 2023 to Sep 2026)."), held(53.0, 50.0))
+        assertEquals(listOf("Promoters' holding fell from 53.00% to 50.00% (Dec 2023 to Sep 2026). New shares issued to others can cause this as well as selling."), held(53.0, 50.0))
         assertEquals(emptyList<String>(), held(52.9, 50.0))
         assertEquals(1, Trends.of(company(promoters = List(8) { 50.0 })).checksNotMade)
     }
@@ -153,6 +167,18 @@ class TrendsTest {
         assertEquals(2, t.checksMade)
         assertEquals(emptyList<String>(), t.warnings)
         assertEquals(listOf("Revenue", "Profit", "Return on equity (ROE)", "Gross bad loans", "Net bad loans"), t.lines.map { it.name })
+    }
+
+    @Test fun `bad loans more than fifteen months old say when they were last known`() {
+        fun note(last: String): String? {
+            val f = company(lender = true).copy(
+                quarterColumns = listOf("Mar 2025", "Jun 2025", "Sep 2026"),
+                quarterlyLines = mapOf("Gross NPA %" to mapOf(last to 2.0)),
+            )
+            return Trends.of(f).lines.first { it.name == "Gross bad loans" }.note
+        }
+        assertEquals("Last known Mar 2025.", note("Mar 2025")) // 18 months
+        assertNull(note("Jun 2025")) // 15 months
     }
 
     @Test fun `TCS shows twelve years and no debt warning`() {

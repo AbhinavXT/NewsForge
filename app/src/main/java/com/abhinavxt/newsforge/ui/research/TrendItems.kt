@@ -81,14 +81,17 @@ private fun Sentence(text: String) = Text(text, style = MaterialTheme.typography
 
 /** Label and value side by side; at large font sizes the value wraps under the label. */
 @Composable
-private fun Figure(label: String, value: String) = FlowRow(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+private fun Figure(label: String, value: String) = FlowRow(
+    Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(vertical = 3.dp),
+    horizontalArrangement = Arrangement.SpaceBetween,
+) {
     Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 12.dp))
     Text(value, style = NumStyle)
 }
 
 @Composable
 private fun LineCard(line: TrendLine) = NfCard(CARD) {
-    Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
+    Column(Modifier.fillMaxWidth()) {
         Text(
             line.name + if (line.quarterly) ", by quarter" else "",
             style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() },
@@ -149,7 +152,7 @@ private fun EveryYear(t: Trends) {
             val periods: List<YearMonth> = lines.flatMap { line -> line.points.map { it.period } }.distinct().sortedDescending()
             periods.forEach { period ->
                 NfCard(CARD) {
-                    Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
+                    Column(Modifier.fillMaxWidth()) {
                         Text(
                             (if (quarterly) "Quarter to " else "Year to ") + period.format(MONTH),
                             style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() },

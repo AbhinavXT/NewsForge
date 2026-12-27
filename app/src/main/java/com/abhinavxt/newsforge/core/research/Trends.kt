@@ -3,8 +3,10 @@ package com.abhinavxt.newsforge.core.research
 import com.abhinavxt.newsforge.core.scan.CompanyLine
 import com.abhinavxt.newsforge.core.scan.CompanyLines
 import java.time.YearMonth
+import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.pow
 
 /** One year, or for bad loans one quarter, of one line. A null value is not known. */
@@ -63,7 +65,7 @@ data class Trends(
                 }
                 add(yearly { years.moreShares() })
                 if (!lender) add(yearly { years.dividendsAboveCash() })
-                add(promotersSelling(f))
+                add(promoterHoldingFall(f))
             }
             return Trends(
                 years = years.known,
@@ -83,13 +85,16 @@ data class Trends(
                 fun badLoans(name: String, row: String): TrendLine {
                     val values = byMonth(f, f.quarterlyLines[row])
                     val quarters = f.quarterColumns.mapNotNull(CompanyLines::month).sorted()
-                    return TrendLine(name, true, quarters.map { TrendPoint(it, values[it]) }, quarterly = true, decimals = 2)
+                    val line = TrendLine(name, true, quarters.map { TrendPoint(it, values[it]) }, quarterly = true, decimals = 2)
+                    val known = line.last?.period ?: return line
+                    if (ChronoUnit.MONTHS.between(known, quarters.last()) <= 15) return line
+                    return line.copy(note = "Last known ${known.format(MONTH)}.")
                 }
                 return listOf(amount("Revenue", CompanyLine.SALES), profit, roe, badLoans("Gross bad loans", "Gross NPA %"), badLoans("Net bad loans", "Net NPA %"))
             }
             val debt = amount("Borrowings", CompanyLine.DEBT).let {
                 if (crossesLeaseChange(it.first?.period, it.last?.period)) {
-                    it.copy(growth = null, note = "No yearly growth is given: the accounting for leases changed in the year to Mar 2020.")
+                    it.copy(growth = null, note = "No yearly growth is given: a change in lease accounting in the year to Mar 2020 may account for part of the change.")
                 } else {
                     it
                 }
@@ -120,20 +125,21 @@ data class Trends(
         private fun crossesLeaseChange(from: YearMonth?, to: YearMonth?): Boolean =
             from != null && to != null && from <= YearMonth.of(2019, 3) && to >= YearMonth.of(2020, 3)
 
-        private fun promotersSelling(f: Fundamentals): String? {
+        private fun promoterHoldingFall(f: Fundamentals): String? {
             val holding = CompanyLines.quarterly(f, CompanyLine.PROMOTER)
             val newest = holding.newest ?: return null
             val now = holding.value() ?: return null
             // Twelve quarters on the page: the newest and the one eleven before it.
             val then = holding.ago(11) ?: return null
             if (then - now < 3 - EPSILON) return CLEAR
-            val month = java.time.format.DateTimeFormatter.ofPattern("MMM yyyy", Locale.US)
-            return "Promoters' holding fell from %.2f%% to %.2f%% (%s to %s).".format(
-                Locale.US, then, now, newest.minusMonths(33).format(month), newest.format(month),
+            return ("Promoters' holding fell from %.2f%% to %.2f%% (%s to %s). " +
+                "New shares issued to others can cause this as well as selling.").format(
+                Locale.US, then, now, newest.minusMonths(33).format(MONTH), newest.format(MONTH),
             )
         }
 
         private const val EPSILON = 1e-9
+        private val MONTH = DateTimeFormatter.ofPattern("MMM yyyy", Locale.US)
     }
 
     /** The full years of the accounts, counted back by month and year so a missing year stays a gap. */
@@ -166,11 +172,11 @@ data class Trends(
             val profitThen = window(CompanyLine.PROFIT, 3, 3)?.sum() ?: return null
             val cash = window(CompanyLine.OCF, 3)?.sum() ?: return null
             val cashThen = window(CompanyLine.OCF, 3, 3)?.sum() ?: return null
-            if (profit <= profitThen || cash >= cashThen) return CLEAR
-            // A shrinking loss is also a sum that went up, and must not read as a profit.
-            fun sum(v: Double) = if (v < 0) "a loss of ${crore(-v)}" else crore(v)
-            val rose = if (profit < 0) "better than" else "up from"
-            return "Profit over ${year(2)} to ${year(0)} added up to ${sum(profit)}, $rose ${sum(profitThen)} in ${year(5)} to ${year(3)}, " +
+            if (profit <= 0) return CLEAR
+            if (profit <= profitThen) return CLEAR
+            if (cash >= cashThen || cashThen - cash < abs(cashThen) * 0.1 - EPSILON) return CLEAR
+            val before = if (profitThen < 0) "a loss of ${crore(-profitThen)}" else crore(profitThen)
+            return "Profit over ${year(2)} to ${year(0)} added up to ${crore(profit)}, up from $before in ${year(5)} to ${year(3)}, " +
                 "while cash from operations fell from ${crore(cashThen)} to ${crore(cash)}."
         }
 
