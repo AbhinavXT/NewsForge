@@ -156,11 +156,14 @@ class ResearchChangesTest {
         StockReading(page, close = close(fair * times, day), actions = { a, b -> events?.takeIf { from <= a }?.filter { it.exDate in a..b } })
 
     @Test
-    fun unknownActionsMakeNoCrossingButTakeTheNewPair() {
-        val earlier = today.minusDays(5)
-        for (second in listOf(sight(0.5, today, null), sight(0.5, today, emptyList(), from = today.minusDays(1)))) {
-            assertEquals(List(3) { emptyList<String>() }, see(sight(1.2, earlier, emptyList()), second, sight(0.5, today, emptyList())).map { r -> r.map { it.text } })
-        }
+    fun aCrossingWaitsUntilTheActionsAreKnown() {
+        val read = tcs.copy(fetchedAtMillis = java.time.Instant.parse("2026-12-14T12:00:00Z").toEpochMilli())
+        val before = sight(1.2, today.minusDays(5), emptyList(), read)
+        val unknown = sight(0.5, today, null, read)
+        val found = see(before, unknown, unknown, sight(0.5, today, emptyList(), read), sight(0.5, today, emptyList(), read))
+        assertEquals(listOf(0, 0, 0, 1, 0), found.map { it.size })
+        // It was a bonus after all: nothing is said.
+        assertEquals(emptyList<ResearchChange>(), see(before, unknown, sight(0.5, today, listOf(bonus), read)).last())
     }
 
     @Test
@@ -168,7 +171,8 @@ class ResearchChangesTest {
         // Read before the ex-date, then a fresh page after it.
         val fresh = tcs.copy(fetchedAtMillis = java.time.Instant.parse("2026-12-23T12:00:00Z").toEpochMilli())
         val then = today.minusDays(20)
-        val memory = ResearchChanges.compare(null, sight(1.2, then, emptyList()), then, 1).first
+        val old = tcs.copy(fetchedAtMillis = java.time.Instant.parse("2026-12-04T12:00:00Z").toEpochMilli())
+        val memory = ResearchChanges.compare(null, sight(1.2, then, emptyList(), old), then, 1).first
         val said = ResearchChanges.compare(memory, sight(0.5, today, listOf(bonus.copy(exDate = today.minusDays(12))), fresh), today, 2)
             .second.single().text
         assertTrue(said, said.startsWith("Price is now below fair value: ") && "It was" !in said && "moved" !in said)

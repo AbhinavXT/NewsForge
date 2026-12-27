@@ -150,7 +150,8 @@ object ResearchChanges {
         val close = now.close?.takeIf { it.day >= today.minusDays(CLOSE_DAYS) } ?: return memory
         // A split or bonus since the page was read: its per-share figures and the close do not match.
         val pageFrom = Instant.ofEpochMilli(page.fetchedAtMillis).atZone(MarketClock.ZONE).toLocalDate().minusDays(7)
-        if (now.actions(pageFrom, close.day).changesPrice()) return memory
+        // Not known yet whether there was one: the old pair is kept, so that a crossing is told once it is.
+        if ((now.actions(pageFrom, close.day) ?: return memory).changesPrice()) return memory
         // A lender's and a loss-maker's fair value is not a sum worth ringing about.
         if (page.isLender) return memory
         val earned = page.statements["EPS in Rs"]?.values?.lastOrNull() ?: page.pe
@@ -161,7 +162,7 @@ object ResearchChanges {
             close.price <= fair * (1 - VALUE_MARGIN) -> -1
             else -> return memory
         }
-        // What happened to the share between the two sights; unknown, and the new pair is only remembered.
+        // What happened to the share between the two sights; when the list begins later than the first, the new pair is only remembered.
         val since = memory.sideDay?.takeIf { memory.side != 0 && side != memory.side }?.let { now.actions(minOf(it, pageFrom), close.day) }
         if (since != null) {
             val price = abs(close.price - memory.sidePrice) / memory.sidePrice >= MOVED
@@ -189,7 +190,7 @@ object ResearchChanges {
         return ResearchChange(change.symbol, ChangeKind.SCORE, text, atMillis)
     }
 
-    private fun List<PriceEvent>?.changesPrice() = orEmpty().any { it.action != PriceAction.RIGHTS }
+    private fun List<PriceEvent>.changesPrice() = any { it.action != PriceAction.RIGHTS }
 
     /**
      * From when "nothing changed" is true of [shown]: no further back than changes are kept, nor than the
