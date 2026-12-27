@@ -7,6 +7,7 @@ import com.abhinavxt.newsforge.core.research.BacktestConfig
 import com.abhinavxt.newsforge.core.research.BacktestReport
 import com.abhinavxt.newsforge.core.research.BuyStrengthScorer
 import com.abhinavxt.newsforge.core.research.CalibrationBucket
+import com.abhinavxt.newsforge.core.research.Horizon
 import com.abhinavxt.newsforge.core.research.Pillar
 import com.abhinavxt.newsforge.core.research.PredictionReport
 import com.abhinavxt.newsforge.core.research.StrengthBacktest
@@ -43,6 +44,8 @@ data class StrengthTuning(
     val calibration: List<CalibrationBucket> = emptyList(),
     val calibrationSessions: Int = 10,
     val calibrationUniverse: String? = null,
+    /** The horizon that backtest scored at; null, so quoted under none, when kept before this was. */
+    val calibrationHorizon: Horizon? = null,
     val lastRunMillis: Long? = null,
     /** Per pillar, what the live scores' own record multiplies its weight by. */
     val learned: Map<Pillar, Double> = emptyMap(),
@@ -50,6 +53,8 @@ data class StrengthTuning(
     val newsTrust: Map<Category, Double> = emptyMap(),
     /** Clear live calls per verdict, right to wrong, for the stock report. */
     val record: Map<Verdict, Pair<Int, Int>> = emptyMap(),
+    /** Scoring days behind each entry of [record]; missing means not known. */
+    val recordDays: Map<Verdict, Int> = emptyMap(),
     /** Whether [learned] and [newsTrust] count; the reader can switch them off. */
     val learning: Boolean = true,
 ) {
@@ -64,24 +69,12 @@ data class StrengthTuning(
         BuyStrengthScorer.newsTrust = newsTrust.takeIf { learning && it.isNotEmpty() }
     }
 
-    /**
-     * How likely a call like [verdict] is to be right, 0–1, from the live record: pulled
-     * toward a coin toss by [PRIOR] imaginary calls, so a lucky start does not read as skill.
-     */
-    fun confidence(verdict: Verdict): Double? {
-        val (right, wrong) = record[verdict] ?: return null
-        if (right + wrong < MIN_CALLS) return null
-        return (right + PRIOR / 2.0) / (right + wrong + PRIOR)
-    }
-
     /** The historical record of scores near [score], when the last backtest has one worth quoting. */
     fun near(score: Int): CalibrationBucket? =
         calibration.firstOrNull { score in it.from..it.to }?.takeIf { it.count >= MIN_BUCKET }
 
     companion object {
         const val MIN_BUCKET = 40
-        const val MIN_CALLS = 10
-        private const val PRIOR = 20
     }
 }
 
@@ -132,7 +125,7 @@ class BacktestRepository(
                 progress(Phase.SCORING, done, total)
             }
         }
-        save(report, universe)
+        save(report, universe, config.horizon)
         report
     }
 
@@ -182,13 +175,14 @@ class BacktestRepository(
 
     /** Keeps the calibration and the suggested weights; leaves the applied ones alone. */
     @Synchronized
-    private fun save(report: BacktestReport, universe: ScanUniverse) {
+    private fun save(report: BacktestReport, universe: ScanUniverse, horizon: Horizon) {
         val next = state.value.copy(
             suggested = report.tuned?.weights.orEmpty(),
             suggestionBeatShipped = report.tuned?.improves == true,
             calibration = report.calibration.takeIf { report.observations >= MIN_OBSERVATIONS } ?: state.value.calibration,
             calibrationSessions = StrengthBacktest.HORIZONS[report.mainHorizon],
             calibrationUniverse = universe.label,
+            calibrationHorizon = horizon.takeIf { report.observations >= MIN_OBSERVATIONS } ?: state.value.calibrationHorizon,
             lastRunMillis = clock(),
         )
         write(next)
@@ -204,11 +198,12 @@ class BacktestRepository(
             learned = report.lessons.filter { it.multiplier != 1.0 }.associate { it.pillar to it.multiplier },
             newsTrust = report.news.filter { it.multiplier != 1.0 }.associate { it.category to it.multiplier },
             record = report.record,
+            recordDays = report.recordDays,
         ),
     )
 
     @Synchronized
-    fun forget() = write(state.value.copy(learned = emptyMap(), newsTrust = emptyMap(), record = emptyMap()))
+    fun forget() = write(state.value.copy(learned = emptyMap(), newsTrust = emptyMap(), record = emptyMap(), recordDays = emptyMap()))
 
     @Synchronized
     fun setLearning(on: Boolean) = write(state.value.copy(learning = on))
@@ -230,6 +225,8 @@ class BacktestRepository(
             .putBoolean(LEARNING, t.learning)
             .putString(NEWS_TRUST, encodeTrust(t.newsTrust))
             .putString(RECORD, encodeRecord(t.record))
+            .putString(RECORD_DAYS, encodeDays(t.recordDays))
+            .putString(CALIBRATION_HORIZON, t.calibrationHorizon?.name)
             .apply()
         state.value = t
         t.switchOn()
@@ -247,6 +244,8 @@ class BacktestRepository(
         learning = prefs.getBoolean(LEARNING, true),
         newsTrust = decodeTrust(prefs.getString(NEWS_TRUST, null)),
         record = decodeRecord(prefs.getString(RECORD, null)),
+        recordDays = decodeDays(prefs.getString(RECORD_DAYS, null)),
+        calibrationHorizon = decodeHorizon(prefs.getString(CALIBRATION_HORIZON, null)),
     )
 
     private suspend fun <T> guard(block: suspend () -> T?): T? = try {
@@ -269,6 +268,8 @@ class BacktestRepository(
         private const val LEARNING = "learning"
         private const val NEWS_TRUST = "news_trust"
         private const val RECORD = "record"
+        private const val RECORD_DAYS = "record_days"
+        private const val CALIBRATION_HORIZON = "calibration_horizon"
         private const val PARALLEL = 3
 
         /** [read] for each of [keys], [parallel] at a time, keeping what was done when the time ran out. */
@@ -336,6 +337,15 @@ class BacktestRepository(
             val v = Verdict.entries.firstOrNull { it.name == kv.substringBefore('=') } ?: return@mapNotNull null
             val n = kv.substringAfter('=', "").split('/').mapNotNull { it.toIntOrNull() }
             if (n.size == 2) v to (n[0] to n[1]) else null
+        }.toMap()
+
+        fun decodeHorizon(raw: String?): Horizon? = Horizon.entries.firstOrNull { it.name == raw }
+
+        fun encodeDays(d: Map<Verdict, Int>): String = d.entries.joinToString(",") { (v, n) -> "${v.name}=$n" }
+
+        fun decodeDays(raw: String?): Map<Verdict, Int> = raw.orEmpty().split(',').mapNotNull { kv ->
+            val v = Verdict.entries.firstOrNull { it.name == kv.substringBefore('=') } ?: return@mapNotNull null
+            kv.substringAfter('=', "").toIntOrNull()?.let { v to it }
         }.toMap()
 
         fun encodeCalibration(c: List<CalibrationBucket>): String = c.joinToString("\n") { b ->

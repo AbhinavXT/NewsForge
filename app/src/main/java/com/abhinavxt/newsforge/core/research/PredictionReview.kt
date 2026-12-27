@@ -71,6 +71,10 @@ data class PredictionReport(
     val record: Map<Verdict, Pair<Int, Int>>
         get() = calls.filter { it.correct != null }.groupBy { it.mark.verdict }
             .mapValues { (_, c) -> c.count { it.correct == true } to c.count { it.correct == false } }
+    /** How many scoring days each band's clear calls came from. */
+    val recordDays: Map<Verdict, Int>
+        get() = calls.filter { it.correct != null }.groupBy { it.mark.verdict }
+            .mapValues { (_, c) -> c.map { it.mark.day }.distinct().size }
     val right: Int get() = calls.count { it.correct == true }
     val wrong: Int get() = calls.count { it.correct == false }
     val wrongByNews: Int get() = calls.count { it.correct == false && it.newsExplains }

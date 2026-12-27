@@ -15,6 +15,9 @@ import com.abhinavxt.newsforge.core.quote.MarketBreadth
 import com.abhinavxt.newsforge.core.quote.ResultsEvent
 import com.abhinavxt.newsforge.core.quote.SectorBreadth
 import com.abhinavxt.newsforge.core.quote.SymbolSnapshot
+import com.abhinavxt.newsforge.core.scan.Formula
+import com.abhinavxt.newsforge.core.scan.ResultsDays
+import com.abhinavxt.newsforge.core.scan.ResultsMeeting
 import com.abhinavxt.newsforge.core.scan.ScanHit
 import com.abhinavxt.newsforge.core.ta.OrderBlocks
 import com.abhinavxt.newsforge.core.tag.Tone
@@ -143,6 +146,10 @@ data class BuyStrength(
     val complete: Boolean = false,
     /** When the price scored on was taken; 0 when only the daily bars gave one. */
     val pricedAtMillis: Long = 0,
+    /** The pillar weights it was scored with, null for the shipped ones. */
+    val weights: Map<Pillar, Double>? = null,
+    /** The next results meeting on the calendar, today's included. */
+    val nextResultsMillis: Long? = null,
 ) {
     val factors: List<Factor> get() = pillars.flatMap { it.factors }
     val reasonsFor: List<Factor>
@@ -207,6 +214,8 @@ data class StrengthInputs(
     val insidersRead: Boolean = false,
     val bulkDeals: List<BulkDeal> = emptyList(),
     val events: List<UpcomingEvent> = emptyList(),
+    /** This stock's results meetings with when each was seen, to tell a moved or called-off one. */
+    val meetings: List<ResultsMeeting> = emptyList(),
     val fnoBan: Boolean = false,
     /** Open interest as a share of the market-wide limit, per cent. */
     val limitUse: Double? = null,
@@ -269,11 +278,39 @@ object BuyStrengthScorer {
     ): BuyStrength {
         val alignment = alignment(i)
         val pillars = Pillar.entries.map { p -> pillar(p, rules(p, i, alignment)) }
+        val flags = redFlags(i)
+        val t = tally(pillars, flags, horizon, weights)
+        return BuyStrength(
+            symbol = i.symbol,
+            score = t.score,
+            verdict = t.verdict,
+            rawScore = t.raw.toInt(),
+            trade = t.trade,
+            invest = t.invest,
+            horizon = horizon,
+            pillars = pillars,
+            redFlags = flags,
+            alignment = alignment,
+            coverage = t.coverage,
+            weights = weights,
+            // Only the verdict's line: the "Results due" flag still reads [events], as scores must not move here.
+            nextResultsMillis = ResultsDays.of(i.meetings, i.nowMillis)[Formula.Fact.RESULTS_IN]
+                ?.let { i.nowMillis + it.toLong() * DAY_MS },
+            pricedAtMillis = i.snapshot?.fetchedAtMillis ?: i.quote?.timestampMillis ?: 0L,
+            complete = i.insidersRead && (i.snapshot != null || i.noQuote) &&
+                (i.noAccounts || i.fundamentals?.let { i.nowMillis - it.fetchedAtMillis <= DAY_MS } == true),
+        )
+    }
+
+    /** What [tally] makes of one set of parts and red flags. */
+    data class Tally(val trade: Int?, val invest: Int?, val raw: Double, val score: Int, val coverage: Double, val verdict: Verdict)
+
+    /** The second half of [score]: parts and flags in, score out. Also answers "what would change this". */
+    fun tally(pillars: List<PillarScore>, flags: List<RedFlag>, horizon: Horizon, weights: Map<Pillar, Double>?): Tally {
         val trade = layer(pillars, StrengthLayer.TRADE, weights)
         val invest = layer(pillars, StrengthLayer.INVEST, weights)
         val share = tradeShare(horizon)
         val raw = blend(trade, invest, share)
-        val flags = redFlags(i)
         val multiplier = flags.fold(1.0) { m, f -> m * f.multiplier }.coerceAtLeast(FLOOR)
         val cap = flags.mapNotNull { it.cap }.minOrNull() ?: 100
         val final = (raw * multiplier).coerceAtMost(cap.toDouble()).toInt().coerceIn(0, 100)
@@ -288,22 +325,7 @@ object BuyStrengthScorer {
             coverage < 0.3 -> Verdict.UNKNOWN
             else -> verdict(final)
         }
-        return BuyStrength(
-            symbol = i.symbol,
-            score = final,
-            verdict = verdict,
-            rawScore = raw.toInt(),
-            trade = trade,
-            invest = invest,
-            horizon = horizon,
-            pillars = pillars,
-            redFlags = flags,
-            alignment = alignment,
-            coverage = coverage,
-            pricedAtMillis = i.snapshot?.fetchedAtMillis ?: i.quote?.timestampMillis ?: 0L,
-            complete = i.insidersRead && (i.snapshot != null || i.noQuote) &&
-                (i.noAccounts || i.fundamentals?.let { i.nowMillis - it.fetchedAtMillis <= DAY_MS } == true),
-        )
+        return Tally(trade, invest, raw, final, coverage, verdict)
     }
 
     /**

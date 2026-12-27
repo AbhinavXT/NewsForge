@@ -175,6 +175,7 @@ class StrengthRepository(
             insidersRead = insiders?.complete == true,
             bulkDeals = derivatives.bulkDeals.filter { it.symbol == key },
             events = eventsJob.await(),
+            meetings = guard { news.resultsMeetings().first()[key] }.orEmpty(),
             fnoBan = key in flags.fnoBan,
             limitUse = flags.limitUse[key],
             surveillance = flags.surveillance[key],

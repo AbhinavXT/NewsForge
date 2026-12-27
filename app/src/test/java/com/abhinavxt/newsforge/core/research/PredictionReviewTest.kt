@@ -150,12 +150,9 @@ class PredictionReviewTest {
     }
 
     @Test
-    fun confidenceIsPulledTowardACoinTossAndSurvivesStorage() {
+    fun theRecordAndNewsTrustSurviveStorage() {
         val record = mapOf(Verdict.STRONG to (9 to 1), Verdict.WEAK to (3 to 0))
         assertEquals(record, BacktestRepository.decodeRecord(BacktestRepository.encodeRecord(record)))
-        val t = StrengthTuning(record = record)
-        assertEquals(19.0 / 30, t.confidence(Verdict.STRONG)!!, 1e-9)
-        assertNull(t.confidence(Verdict.WEAK))
         val trust = mapOf(Category.ORDER_WIN to 1.25)
         assertEquals(trust, BacktestRepository.decodeTrust(BacktestRepository.encodeTrust(trust)))
     }
