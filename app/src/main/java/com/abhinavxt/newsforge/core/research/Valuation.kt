@@ -76,9 +76,13 @@ object Valuations {
 
     /** Yearly growth over the longest of 5, 4 or 3 years: from earnings a share, else profit, else sales. */
     fun pastGrowth(f: Fundamentals): Double? = listOf(f.yearly("EPS in Rs"), f.yearly("Net Profit"), f.yearly("Sales", "Revenue")).firstNotNullOfOrNull { line ->
-        val v = line.values.toList()
+        // By the column's month, so a missing year or a moved year end is not counted as a year.
+        val v = line.mapNotNull { (label, x) -> Periods.month(label)?.let { it to x } }.toMap()
+        val newest = v.keys.maxOrNull() ?: return@firstNotNullOfOrNull null
+        val now = v.getValue(newest)
         listOf(5, 4, 3).firstNotNullOfOrNull { n ->
-            if (v.size <= n || v[v.size - 1 - n] <= 0 || v.last() <= 0) null else (v.last() / v[v.size - 1 - n]).pow(1.0 / n) - 1
+            val then = v[newest.minusYears(n.toLong())]
+            if (then == null || then <= 0 || now <= 0) null else (now / then).pow(1.0 / n) - 1
         }
     }
 

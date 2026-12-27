@@ -102,4 +102,26 @@ class ValuationTest {
             assertEquals(v.fair, grid[v.grid.growths.indexOf(v.growth)][v.grid.requireds.indexOf(v.required)], 1e-6)
         }
     }
+
+    private fun earned(vararg eps: Pair<String, Double>) =
+        tcs.copy(statements = mapOf("Net Profit" to eps.toMap(), "EPS in Rs" to eps.toMap()))
+
+    private fun years(vararg years: Int) = years.map { "Mar $it" to 100 * Math.pow(1.1, it - 2020.0) }.toTypedArray()
+
+    @Test
+    fun `past growth is over the years the accounts are dated, not the columns counted`() {
+        fun growth(vararg eps: Pair<String, Double>) = Valuations.pastGrowth(earned(*eps))
+        assertEquals(0.10, growth(*years(2020, 2021, 2022, 2023, 2024, 2025))!!, 1e-9)
+        // 2021 is missing: five years back is still 2020.
+        assertEquals(0.10, growth(*years(2020, 2022, 2023, 2024, 2025))!!, 1e-9)
+        // Neither five, four nor three years back is there.
+        assertNull(growth(*years(2019, 2023, 2024, 2025)))
+        assertNull(growth(*years(2023, 2024, 2025)))
+    }
+
+    @Test
+    fun `past growth is not read across a moved year end`() {
+        val moved = arrayOf("Dec 2020" to 100.0, "Dec 2021" to 110.0, "Dec 2022" to 121.0, "Mar 2024 15m" to 170.0, "Mar 2025" to 146.0, "Mar 2026" to 161.0)
+        assertNull(Valuations.pastGrowth(earned(*moved)))
+    }
 }
