@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.core.research
 
+import com.abhinavxt.newsforge.core.calendar.CalendarGrouping
 import com.abhinavxt.newsforge.core.calendar.EventType
 import com.abhinavxt.newsforge.core.calendar.UpcomingEvent
 import com.abhinavxt.newsforge.core.desk.DeskPayload
@@ -293,7 +294,6 @@ object BuyStrengthScorer {
             alignment = alignment,
             coverage = t.coverage,
             weights = weights,
-            // Only the verdict's line: the "Results due" flag still reads [events], as scores must not move here.
             nextResultsMillis = ResultsDays.of(i.meetings, i.nowMillis)[Formula.Fact.RESULTS_IN]
                 ?.let { i.nowMillis + it.toLong() * DAY_MS },
             pricedAtMillis = i.snapshot?.fetchedAtMillis ?: i.quote?.timestampMillis ?: 0L,
@@ -992,11 +992,14 @@ object BuyStrengthScorer {
         if ((promoterChange != null && promoterChange <= -5) || sold >= 50 * 1e7) {
             out += RedFlag("Promoters selling", "Heavy promoter selling", 0.85)
         }
-        val soon = i.events.firstOrNull { e ->
-            e.symbol == i.symbol && e.type == EventType.RESULTS &&
-                e.dateMillis in (i.nowMillis - DAY_MS)..(i.nowMillis + 2 * DAY_MS)
+        // [events] are the same calendar rows, read only where no meetings were passed.
+        val meetings = i.meetings.ifEmpty {
+            i.events.filter { it.symbol == i.symbol && it.type == EventType.RESULTS }.map { ResultsMeeting(it.dateMillis, i.nowMillis, it.title) }
         }
-        soon?.let { out += RedFlag("Results due", "${it.title}: a gap either way if held across it", 0.92) }
+        ResultsDays.of(meetings, i.nowMillis)[Formula.Fact.RESULTS_IN]?.takeIf { it <= 2 }?.let { days ->
+            val title = meetings.first { CalendarGrouping.daysAway(it.dateMillis, i.nowMillis) == days.toLong() }.title
+            out += RedFlag("Results due", "$title: a gap either way if held across it", 0.92)
+        }
         return out
     }
 
