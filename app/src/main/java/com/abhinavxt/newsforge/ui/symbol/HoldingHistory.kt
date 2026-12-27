@@ -160,13 +160,16 @@ private fun GroupLine(periods: List<String>, row: HoldingRow) {
         if (known.size < 2) return@Column
         val low = known.min()
         val high = known.max()
+        // At least 5 points of height, centred, so a move of a few tenths does not look like a collapse.
+        val mid = (low + high) / 2
+        val top = maxOf(high, mid + MIN_SPAN / 2)
+        val bottom = minOf(low, mid - MIN_SPAN / 2)
         val color = MaterialTheme.colorScheme.primary
         Canvas(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(36.dp)) {
             val inset = 3.dp.toPx()
             fun at(i: Int, v: Double) = Offset(
                 inset + (size.width - 2 * inset) * i / (oldestFirst.size - 1),
-                // A share that never moved runs through the middle.
-                if (high == low) size.height / 2 else inset + (size.height - 2 * inset) * ((high - v) / (high - low)).toFloat(),
+                inset + (size.height - 2 * inset) * ((top - v) / (top - bottom)).toFloat(),
             )
             oldestFirst.forEachIndexed { i, v ->
                 if (v == null) return@forEachIndexed
@@ -177,3 +180,6 @@ private fun GroupLine(periods: List<String>, row: HoldingRow) {
         Text("Between ${percent(low)} and ${percent(high)}", style = MaterialTheme.typography.labelSmall, color = Chalk500)
     }
 }
+
+/** The least height of a group's line, in percentage points. */
+private const val MIN_SPAN = 5.0
