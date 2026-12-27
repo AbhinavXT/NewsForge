@@ -200,6 +200,18 @@ class SessionRunTest {
         coroutineContext.cancelChildren()
     }
 
+    @Test fun `asking to go on while a stopped load is ending is not lost`() = runBlocking {
+        answer = { if (asked.size > 10) DayFile.NoAnswer else DayFile.Csv(csv(it)) }
+        val files = files()
+        // The page shows the wait before the load has returned; the limit is asked for in between.
+        var tapped = 0
+        files.load(22, limit = { if (files.hold() != null) { tapped++; files.tryNow() }; 22 })
+        assertEquals(1, tapped)
+        assertNull(files.hold())
+        answer = { DayFile.Csv(csv(it)) }
+        assertEquals(22, files.load(22))
+    }
+
     @Test fun `what a missing file says by its status`() {
         val said = listOf(null, -1, 200, 401, 403, 404, 408, 429, 500, 503, 400).map(DayFile::without)
         assertEquals(
