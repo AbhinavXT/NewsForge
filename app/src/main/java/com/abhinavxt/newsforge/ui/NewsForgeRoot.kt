@@ -774,6 +774,7 @@ fun NewsForgeRoot(
                                 files = app.scanFiles,
                                 zerodha = { app.kiteRepository.hasHistory },
                                 unmetered = app.unmetered,
+                                columns = app.columnChoices,
                             ),
                         )
                         // The saved scan this entry shows, kept with it: chosen again after a kill, and replaced by whatever the reader picks next.
@@ -794,8 +795,18 @@ fun NewsForgeRoot(
                         LaunchedEffect(visiting) { scansViewModel.visit(visiting) }
                         val scans by scansViewModel.uiState.collectAsStateWithLifecycle()
                         val preview by scansViewModel.previewCount.collectAsStateWithLifecycle()
+                        val choices by scansViewModel.choices.collectAsStateWithLifecycle()
+                        val table by scansViewModel.table.collectAsStateWithLifecycle()
+                        val grouped by scansViewModel.grouped.collectAsStateWithLifecycle()
                         com.abhinavxt.newsforge.ui.scan.ScansScreen(
                             state = scans,
+                            choices = choices,
+                            table = table,
+                            onSetTable = scansViewModel::setTable,
+                            grouped = grouped,
+                            onGroup = scansViewModel::setGrouped,
+                            onSort = scansViewModel::setSort,
+                            onSetColumns = scansViewModel::setColumns,
                             onSelectRule = scansViewModel::select,
                             onExplain = scansViewModel::explain,
                             onSetUniverse = { visiting = null; scansViewModel.setUniverse(it) },

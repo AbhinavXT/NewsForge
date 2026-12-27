@@ -49,6 +49,7 @@ import com.abhinavxt.newsforge.core.scan.ScanEdit
 import com.abhinavxt.newsforge.core.scan.scanAlertNote
 import com.abhinavxt.newsforge.core.scan.AlertUse
 import com.abhinavxt.newsforge.core.scan.noteAtSwitch
+import com.abhinavxt.newsforge.data.ColumnChoices
 import com.abhinavxt.newsforge.data.ScanPreferences
 import com.abhinavxt.newsforge.ui.components.UndoHost
 import com.abhinavxt.newsforge.ui.components.rememberUndo
@@ -117,6 +118,13 @@ fun ScansScreen(
     onSetPaperTrade: (Boolean) -> Unit,
     onOpenSymbol: (String) -> Unit,
     onBack: () -> Unit,
+    choices: ColumnChoices.Choices,
+    table: HitTable?,
+    onSetTable: (Boolean) -> Unit,
+    grouped: Boolean,
+    onGroup: (Boolean) -> Unit,
+    onSort: (String?, Boolean) -> Unit,
+    onSetColumns: (List<String>) -> Unit,
     onLoadRest: () -> Unit = {},
     onLoadNow: () -> Unit = {},
     onOpenFeeds: () -> Unit = {},
@@ -138,6 +146,11 @@ fun ScansScreen(
     val alerts = state.settings.activeAlerts()
     fun alerting(id: String?) = alerts.any { it.second.ruleId == id }
     fun chip(rule: ScanRule) = if (alerting(rule.id)) "${rule.name} · alert on" else rule.name
+
+    val hitsTable = rememberTableUi(table, state, list)
+    // A kept place is lost if the list is drawn before what was there has come back, as after a process kill.
+    var ready by remember { mutableStateOf(false) }
+    ready = ready || results.loaded && (!choices.table || state.selectedHits.isEmpty() || hitsTable.shown != null)
 
     editing?.let { edit ->
         ScanBuilderScreen(
@@ -177,7 +190,9 @@ fun ScansScreen(
             )
         },
     ) { padding ->
-        LazyColumn(
+        if (!ready && remember { list.firstVisibleItemIndex > 0 }) {
+            Column(Modifier.padding(padding)) { Note("Reading the bars on the phone…") }
+        } else LazyColumn(
             Modifier.padding(padding).fillMaxSize(),
             state = list,
             contentPadding = PaddingValues(bottom = 24.dp),
@@ -311,14 +326,26 @@ fun ScansScreen(
                     )
                 }
             }
-            items(hits, key = { "hit:${it.symbol}" }) { hit ->
-                HitRow(
-                    hit = hit,
-                    session = results.sessionMillis.takeIf { hit.symbol !in results.paged },
-                    followed = hit.symbol in state.followed,
-                    headline = state.headlines[hit.symbol]?.title,
-                    onClick = { onOpenSymbol(hit.symbol) },
-                )
+            if (hits.isNotEmpty()) {
+                item(key = "hits-view") {
+                    SegmentedControl(
+                        listOf("Cards", "Table"), if (choices.table) 1 else 0, { onSetTable(it == 1) },
+                        Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 4.dp), height = 48.dp,
+                    )
+                }
+            }
+            if (choices.table && hits.isNotEmpty()) {
+                scanTableItems(hitsTable, choices, grouped, state, onGroup, onSort, onOpenSymbol)
+            } else {
+                items(hits, key = { "hit:${it.symbol}" }) { hit ->
+                    HitRow(
+                        hit = hit,
+                        session = results.sessionMillis.takeIf { hit.symbol !in results.paged },
+                        followed = hit.symbol in state.followed,
+                        headline = state.headlines[hit.symbol]?.title,
+                        onClick = { onOpenSymbol(hit.symbol) },
+                    )
+                }
             }
 
             state.selected?.let { rule -> item(key = "why") { WhyCard(rule, onExplain) } }
@@ -386,6 +413,8 @@ fun ScansScreen(
             }
         }
     }
+
+    TableDialogs(hitsTable, choices, onSetColumns)
 
     renaming?.let { id ->
         AlertDialog(

@@ -9,6 +9,7 @@ import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.quote.OptionChainSummary
 import com.abhinavxt.newsforge.core.scan.Backtest
 import com.abhinavxt.newsforge.core.scan.MarketMovers
@@ -35,6 +36,11 @@ import com.abhinavxt.newsforge.data.alertSymbols
 import com.abhinavxt.newsforge.work.filesWanted
 import com.abhinavxt.newsforge.work.pageFiles
 import com.abhinavxt.newsforge.data.CandleRepository
+import com.abhinavxt.newsforge.data.ColumnChoices
+import com.abhinavxt.newsforge.data.FactsRepository
+import com.abhinavxt.newsforge.data.PriceEvents
+import com.abhinavxt.newsforge.data.scanTable
+import com.abhinavxt.newsforge.core.scan.ScanTable
 import com.abhinavxt.newsforge.data.LoadState
 import com.abhinavxt.newsforge.data.NotEnoughMemory
 import com.abhinavxt.newsforge.data.ScanFiles
@@ -191,7 +197,16 @@ class ScansViewModel(
     private val zerodha: () -> Boolean = { false },
     private val unmetered: () -> Boolean = { false },
     saved: SavedStateHandle = SavedStateHandle(),
+    private val columns: ColumnChoices,
 ) : ViewModel() {
+
+    /** Whether the table is by industry. */
+    private val byIndustry = saved.getMutableStateFlow("grouped", false)
+    val grouped: StateFlow<Boolean> get() = byIndustry
+
+    fun setGrouped(grouped: Boolean) {
+        byIndustry.value = grouped
+    }
 
     private val runner = ScanRunner(news, candles, market, preferences, facts, events, clock, files)
     // Outlives the process, as the scan being edited does.
@@ -434,6 +449,54 @@ class ScansViewModel(
         .catch { emit(ScansUiState()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ScansUiState())
 
+    val choices: StateFlow<ColumnChoices.Choices> = columns.choices
+
+    /** The selected scan's hits against the columns, worked out only while the reader has the table open. */
+    private val figures: Flow<Figures?> = combine(
+        columns.choices.map { it.table to it.columns }.distinctUntilChanged(),
+        uiState.map {
+            TableAsk(TableKey.of(it.selected, it.list), it.selectedHits, it.results.paged, it.results.sessionMillis)
+        }.distinctUntilChanged(),
+        (facts?.changes ?: flowOf(0)).onStart { emit(0) },
+    ) { (on, words), ask, _ -> (ask to words).takeIf { on && ask.hits.isNotEmpty() } }
+        // A run finishes and then the newest is worked out, so that a running scan cannot starve it.
+        .conflate()
+        .map { wanted ->
+            val (ask, words) = wanted ?: return@map null
+            val known = facts ?: return@map null
+            try {
+                Figures(ask, hitTable(ask.hits.map { it.symbol }, ask.paged, words, series.first().bars, known, heldEvents()))
+            } catch (e: NotEnoughMemory) {
+                Figures(ask, null, e.message)
+            }
+        }
+
+    /** Those figures sorted, grouped and put into words: a new order reads nothing again. */
+    val table: StateFlow<HitTable?> = combine(
+        figures,
+        columns.choices.map { it.sort to it.ascending }.distinctUntilChanged(),
+        byIndustry,
+        followed.onStart { emit(emptySet()) },
+    ) { found, (sort, ascending), grouped, followed ->
+        found?.let { (ask, table, problem) ->
+            HitTable(ask.key, table?.let { TableView.of(it, sort, ascending, grouped, ask.hits, ask.session, followed) }, problem)
+        }
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    fun setTable(table: Boolean) {
+        columns.setTable(table)
+    }
+
+    fun setSort(by: String?, ascending: Boolean) {
+        columns.setSort(by, ascending)
+    }
+
+    fun setColumns(words: List<String>) {
+        columns.setColumns(words)
+    }
+
     init {
         // Days to and since results move at India's midnight, with nothing new arriving.
         viewModelScope.launch {
@@ -605,11 +668,24 @@ class ScansViewModel(
             files: ScanFiles,
             zerodha: () -> Boolean,
             unmetered: () -> Boolean,
+            columns: ColumnChoices,
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { ScansViewModel(news, quotes, volumes, candles, market, preferences, tracked, facts, events, heldEvents = heldEvents, offline = offline, finishEdits = finishEdits, eventsArrived = eventsArrived, files = files, zerodha = zerodha, unmetered = unmetered, saved = createSavedStateHandle()) }
+            initializer { ScansViewModel(news, quotes, volumes, candles, market, preferences, tracked, facts, events, heldEvents = heldEvents, offline = offline, finishEdits = finishEdits, eventsArrived = eventsArrived, files = files, zerodha = zerodha, unmetered = unmetered, saved = createSavedStateHandle(), columns = columns) }
         }
     }
 }
+
+/** What a table is made of; [hits] is here so that new figures of the same stocks make a new one. */
+private data class TableAsk(val key: TableKey, val hits: List<ScanHit>, val paged: Set<String>, val session: Long?)
+
+private data class Figures(val ask: TableAsk, val table: ScanTable?, val problem: String? = null)
+
+/** [view] null when it could not be worked out, and then [problem] says why. */
+data class HitTable(val key: TableKey, val view: TableView?, val problem: String? = null)
+
+/** The scan's hits against close, change and the reader's [words], from what the scan read; no server is asked. */
+suspend fun hitTable(symbols: List<String>, paged: Set<String>, words: List<String>, bars: Map<String, List<Candle>>, facts: FactsRepository, events: PriceEvents?): ScanTable =
+    scanTable(symbols, ScanTable.columns(ScanTable.FIXED + words), bars, facts, events, paged)
 
 /** The id of the chosen scan, kept in [saved]. */
 internal fun chosenScan(saved: SavedStateHandle) = saved.getMutableStateFlow("selected", ScanRule.PRESETS.first().id)
