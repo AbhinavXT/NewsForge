@@ -16,7 +16,11 @@ import java.util.Locale
  * are never two reasons. Their words cannot be had again: every save is committed and answers whether it
  * was, and a line that does not read is kept.
  */
-class ResearchNoteRepository(private val prefs: SharedPreferences, private val holdings: HoldingsRepository) {
+class ResearchNoteRepository(
+    private val prefs: SharedPreferences,
+    private val holdings: HoldingsRepository,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
 
     constructor(context: Context, holdings: HoldingsRepository) :
         this(context.applicationContext.getSharedPreferences("research_notes", Context.MODE_PRIVATE), holdings)
@@ -53,7 +57,11 @@ class ResearchNoteRepository(private val prefs: SharedPreferences, private val h
     fun save(symbol: String, why: String, exitIf: String, target: Double?, condition: String): Boolean {
         val old = record(key(symbol))
         val kept = if (old.condition == condition) old else old.copy(condition = condition).unchecked()
-        return put(kept.copy(why = why, exitIf = exitIf, target = target, alertId = kept.alertId.takeIf { old.target == target }))
+        val next = kept.copy(why = why, exitIf = exitIf, target = target, alertId = kept.alertId.takeIf { old.target == target })
+        if (!put(next)) return false
+        // A new note ends the offer to bring back the one before it.
+        if (!next.isEmpty) prefs.edit().remove(DELETED + key(symbol)).apply()
+        return true
     }
 
     /** Writes a whole note, the texts to the holding where there is one. */
@@ -74,14 +82,26 @@ class ResearchNoteRepository(private val prefs: SharedPreferences, private val h
     @Synchronized
     fun setAlert(symbol: String, id: Long?): Boolean = store(record(key(symbol)).copy(alertId = id))
 
-    /** Takes the note away, a holding's reason with it; null when that could not be written. */
+    /**
+     * Takes the note away, a holding's reason with it; null when that could not be written. It is kept
+     * aside, with its unsaved text, for [deleted]; no backup holds it.
+     */
     @Synchronized
     fun delete(symbol: String): ResearchNote? {
         val n = note(symbol)
+        // Aside first, so that there is no moment with neither.
+        val aside = ResearchNotes.encodeDeleted(n, draft(symbol), clock())
+        if (!prefs.edit().putString(DELETED + n.symbol, aside).commit()) return null
         if (!put(ResearchNote(n.symbol))) return null
         setDraft(symbol, null)
         return n
     }
+
+    /** The note deleted from [symbol] in the last week and not yet replaced, with the unsaved text it had. */
+    fun deleted(symbol: String): Pair<ResearchNote, NoteDraft?>? = prefs.getString(DELETED + key(symbol), null)
+        ?.let(ResearchNotes::decodeDeleted)
+        ?.takeIf { clock() - it.third < KEPT_MS }
+        ?.let { it.first to it.second }
 
     /**
      * Brings back a deleted note and the unsaved text [dropped] with it. What was written since stays, with
@@ -97,6 +117,7 @@ class ResearchNoteRepository(private val prefs: SharedPreferences, private val h
             alertId = if (now.target == null) removed.alertId else now.alertId,
         )
         if (!put(next)) return false
+        prefs.edit().remove(DELETED + next.symbol).apply()
         val saved = NoteDraft.of(next)
         val typed = draft(removed.symbol)
         // Both begun since or before the restore would, on Save, write over what has just come back.
@@ -198,5 +219,7 @@ class ResearchNoteRepository(private val prefs: SharedPreferences, private val h
         const val KEY = "notes"
         const val DRAFT = "draft_"
         const val PROBE = "probe"
+        const val DELETED = "deleted_"
+        const val KEPT_MS = 7L * 24 * 60 * 60 * 1000
     }
 }

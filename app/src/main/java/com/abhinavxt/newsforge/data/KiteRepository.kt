@@ -304,7 +304,8 @@ class KiteRepository(
     }
 
     /** Adds and updates what Zerodha holds, and removes what an earlier copy added and has since been sold. Typed-in holdings and notes stay. */
-    private fun copyToHoldings(held: List<KitePosition>) {
+    private fun copyToHoldings(held: List<KitePosition>) = synchronized(holdings) {
+        // Inside the writers' lock: what is read here is written back.
         val mine = holdings.holdings.value.associateBy { it.symbol }
         val added = prefs.getStringSet(COPIED, emptySet()).orEmpty()
         for (h in held) holdings.upsert((mine[h.symbol] ?: Holding(h.symbol)).copy(quantity = h.quantity.toDouble(), averagePrice = h.averagePrice.takeIf { it > 0 }))

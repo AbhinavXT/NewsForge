@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.ui.health
 
+import com.abhinavxt.newsforge.core.research.ResearchNotes
 import android.content.ContentResolver
 import android.net.Uri
 import androidx.lifecycle.ViewModel
@@ -207,7 +208,7 @@ class FeedManagerViewModel(
                 val rows = books.restore(saved)
                 "Feeds: ${summarise(feeds)}" + (if (rows > 0) ". $rows trades, holdings, notes and chart lines added" else "") +
                     (if (kept) ". The auto trader already started here was left as it is" else "") +
-                    if (notTaken.isEmpty()) "" else ". Your words for ${notTaken.joinToString()} differ from the file's: this phone's were kept, the file's were not taken"
+                    ResearchNotes.notTaken(notTaken).let { if (it.isEmpty()) "" else ". $it" }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

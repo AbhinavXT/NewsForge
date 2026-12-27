@@ -90,9 +90,8 @@ internal suspend fun checkNotes(steps: NoteCheckSteps, only: String? = null, atS
 private suspend fun judgeDue(steps: NoteCheckSteps, stored: ResearchNote, current: LocalDate, atSave: Boolean) {
     val symbol = stored.symbol
     val condition = stored.condition
-    val rule = ResearchNotes.rule(condition)
     // Company figures are today's, so only a condition on prices alone can be judged for a day gone by.
-    val late = rule != null && !rule.needsAccounts && rule.formula?.facts.orEmpty().isEmpty()
+    val late = ResearchNotes.onPricesAlone(condition)
     val judge = attempt { judging(steps, symbol, condition, current) }
     var gap: Long? = null
     for (session in if (late) ResearchNotes.due(stored, current) else listOf(current)) {

@@ -126,4 +126,12 @@ class ResearchNotesTest {
         // No half of a character.
         assertEquals("a".repeat(max - 1), ResearchNotes.typed("a".repeat(max - 1), "a".repeat(max - 1) + "\uD83D\uDE00"))
     }
+
+    @Test
+    fun theImportMessageNamesFiveAndIsTrueOfOneTextAsOfTwo() {
+        assertEquals("", ResearchNotes.notTaken(emptyList()))
+        val one = ResearchNotes.notTaken(listOf("TCS"))
+        assertEquals("Some of your words for TCS differ from the file's: where they differ, this phone's were kept and the file's were not taken", one)
+        assertTrue(ResearchNotes.notTaken(listOf("A", "B", "C", "D", "E", "F", "G")).startsWith("Some of your words for A, B, C, D, E and 2 more differ"))
+    }
 }

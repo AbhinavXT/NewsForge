@@ -28,7 +28,7 @@ data class ResearchNote(
     val checked: Long? = null,
     /** The first session it held; kept until the reader watches it again. */
     val happened: Long? = null,
-    /** Held already when saved. Before [happened] is set: saved, and not yet judged. */
+    /** Held already when saved, or at the first check after it: not rung. */
     val atSave: Boolean = false,
     /** Told, or not to be told. */
     val rung: Boolean = false,
@@ -39,12 +39,14 @@ data class ResearchNote(
     val detail: String = "",
     /** The oldest session still to be judged. */
     val from: Long? = null,
+    /** The session of a save whose check could not answer. */
+    val saved: Long? = null,
 ) {
     val hasText: Boolean get() = why.isNotBlank() || exitIf.isNotBlank()
     val isEmpty: Boolean get() = !hasText && target == null && condition.isEmpty()
 
     /** As never checked. */
-    fun unchecked() = copy(checked = null, happened = null, atSave = false, rung = false, cannot = "", tried = null, detail = "", from = null)
+    fun unchecked() = copy(checked = null, happened = null, atSave = false, rung = false, cannot = "", tried = null, detail = "", from = null, saved = null)
 }
 
 /** The editor's text before it is saved; [kind] is a [NotePreset] name, [FORMULA] or empty. */
@@ -178,22 +180,42 @@ object ResearchNotes {
         }
     }
 
-    /** [note] after a try that answered. */
-    fun answered(note: ResearchNote, holds: Boolean, session: Long, atSave: Boolean, detail: String = ""): ResearchNote = when {
-        note.happened != null -> note
-        holds -> (atSave || note.atSave).let { saved ->
-            note.copy(happened = session, atSave = saved, rung = saved, cannot = "", tried = session, detail = detail, from = null)
+    /** Nothing but prices is read, so a session gone by can still be judged. */
+    fun onPricesAlone(condition: String): Boolean = rule(condition)?.let { !it.needsAccounts && it.formula?.facts.orEmpty().isEmpty() } == true
+
+    /**
+     * [note] after a try that answered; [atSave] for the check made by the save itself. Where that one
+     * could not answer, the save's own session still counts as at the save. For company figures, which
+     * nobody knew then, the first answer does.
+     */
+    fun answered(note: ResearchNote, holds: Boolean, session: Long, atSave: Boolean, detail: String = ""): ResearchNote {
+        if (note.happened != null) return note
+        val prices = onPricesAlone(note.condition)
+        return if (holds) {
+            val already = atSave || note.saved != null && (!prices || session == note.saved)
+            note.copy(happened = session, atSave = already, rung = already, cannot = "", tried = session, detail = detail, from = null)
+        } else {
+            val waits = note.saved.takeIf { prices && session != it }
+            note.copy(checked = session, cannot = "", tried = session, from = null, saved = waits)
         }
-        else -> note.copy(checked = session, atSave = false, cannot = "", tried = session, from = null)
     }
 
     /** [note] after a try that could not judge it: nothing already known is reset. */
     fun unknown(note: ResearchNote, session: Long, why: String, atSave: Boolean = false): ResearchNote =
-        if (note.happened != null) note else note.copy(cannot = why, tried = session, atSave = atSave || note.atSave)
+        if (note.happened != null) note else note.copy(cannot = why, tried = session, saved = if (atSave) session else note.saved)
+
+    /** What an import says of the stocks in [symbols], whose words from the file it did not all take. */
+    fun notTaken(symbols: List<String>): String {
+        if (symbols.isEmpty()) return ""
+        val named = symbols.take(5).joinToString() + if (symbols.size > 5) " and ${symbols.size - 5} more" else ""
+        return "Some of your words for $named differ from the file's: where they differ, this phone's were kept and the file's were not taken"
+    }
 
     fun state(n: ResearchNote): String {
         val happened = n.happened
         return when {
+            happened != null && n.atSave && n.saved != null && !onPricesAlone(n.condition) ->
+                "Already true at the first check, on the close of ${day(happened)}. It will not ring unless you choose “Watch again” and it turns true later."
             happened != null && n.atSave -> "Already true when you saved it, on the close of ${day(happened)}. It will not ring unless you choose “Watch again” and it turns true later."
             happened != null && !n.rung -> "Happened on ${day(happened)}. You have not been told yet: it rings at the next check that can, with notifications on and outside quiet hours."
             happened != null -> "Happened on ${day(happened)}. It will not ring again until you choose “Watch again”."
@@ -221,7 +243,7 @@ object ResearchNotes {
         .put("symbol", n.symbol).put("why", n.why).put("exit", n.exitIf)
         .putOpt("target", n.target).putOpt("alert", n.alertId).put("condition", n.condition)
         .putOpt("checked", n.checked).putOpt("happened", n.happened).put("atSave", n.atSave).put("rung", n.rung)
-        .put("cannot", n.cannot).putOpt("tried", n.tried).put("detail", n.detail).putOpt("from", n.from)
+        .put("cannot", n.cannot).putOpt("tried", n.tried).put("detail", n.detail).putOpt("from", n.from).putOpt("saved", n.saved)
         .toString()
 
     /** Null for a line that does not read, which the store keeps as it is. */
@@ -234,8 +256,17 @@ object ResearchNotes {
             target = if (o.has("target")) o.getDouble("target") else null, alertId = long("alert"),
             condition = o.optString("condition"), checked = long("checked"), happened = long("happened"),
             atSave = o.optBoolean("atSave"), rung = o.optBoolean("rung"),
-            cannot = o.optString("cannot"), tried = long("tried"), detail = o.optString("detail"), from = long("from"),
+            cannot = o.optString("cannot"), tried = long("tried"), detail = o.optString("detail"), from = long("from"), saved = long("saved"),
         ).also { require(it.cannot.isEmpty() || it.tried != null) }
+    }.getOrNull()
+
+    fun encodeDeleted(n: ResearchNote, draft: NoteDraft?, at: Long): String = JSONObject()
+        .put("note", encode(n)).putOpt("draft", draft?.let(::encodeDraft)).put("at", at).toString()
+
+    /** The note, the unsaved text deleted with it, and when. */
+    fun decodeDeleted(text: String): Triple<ResearchNote, NoteDraft?, Long>? = runCatching {
+        val o = JSONObject(text)
+        Triple(decode(o.getString("note"))!!, if (o.has("draft")) decodeDraft(o.getString("draft")) else null, o.getLong("at"))
     }.getOrNull()
 
     fun encodeDraft(d: NoteDraft): String = JSONObject()

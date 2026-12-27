@@ -204,6 +204,23 @@ fun NoteScreen(app: AppContainer, symbol: String, onOpenSymbol: (String) -> Unit
         if (linked != null && d.targetNumber() != saved.target) askMove = linked else commit(d, condition!!, null)
     }
 
+    /** [alert] is one deleted with the note, to be set again. */
+    fun bringBack(removed: ResearchNote, dropped: NoteDraft?, alert: PriceAlertItem?) = run {
+        val newer = !notes.note(symbol).isEmpty || notes.draft(symbol) != null
+        if (!notes.undoDelete(removed, dropped)) {
+            problem = "Could not bring the note back."
+            return@run
+        }
+        draft = notes.draft(symbol)
+        problem = if (newer) "Brought back. What you wrote since is kept, with the old words after it." else null
+        // One that has rung is not armed again.
+        if (alert == null || alert.triggeredAt != null) return@run
+        val rule = alert.rule
+        if (app.priceAlertRepository.alertsFor(symbol).first().any { it.rule.kind == rule.kind && it.rule.threshold == rule.threshold }) return@run
+        val id = app.priceAlertRepository.add(symbol, rule.kind, rule.threshold)
+        if (notes.note(symbol).target == rule.threshold) notes.setAlert(symbol, id)
+    }
+
     fun delete(alert: PriceAlertItem?) = run {
         val dropped = notes.draft(symbol)
         val removed = notes.delete(symbol)
@@ -213,23 +230,7 @@ fun NoteScreen(app: AppContainer, symbol: String, onOpenSymbol: (String) -> Unit
         }
         draft = null
         alert?.let { app.priceAlertRepository.remove(it.rule.id) }
-        undo.offer("$symbol note deleted", stays = true) {
-            run {
-                val newer = !notes.note(symbol).isEmpty || notes.draft(symbol) != null
-                if (!notes.undoDelete(removed, dropped)) {
-                    problem = "Could not bring the note back."
-                    return@run
-                }
-                draft = notes.draft(symbol)
-                if (newer) problem = "Brought back. What you wrote since is kept, with the old words after it."
-                // One that has rung is not armed again.
-                if (alert == null || alert.triggeredAt != null) return@run
-                val rule = alert.rule
-                if (app.priceAlertRepository.alertsFor(symbol).first().any { it.rule.kind == rule.kind && it.rule.threshold == rule.threshold }) return@run
-                val id = app.priceAlertRepository.add(symbol, rule.kind, rule.threshold)
-                if (notes.note(symbol).target == rule.threshold) notes.setAlert(symbol, id)
-            }
-        }
+        undo.offer("$symbol note deleted", stays = true) { bringBack(removed, dropped, alert) }
     }
 
     Scaffold(
@@ -265,6 +266,12 @@ fun NoteScreen(app: AppContainer, symbol: String, onOpenSymbol: (String) -> Unit
                     draft = notes.draft(symbol)
                     discarded = null
                 }) { Text("Undo discard") }
+            }
+            // Still here after a rotation, another page or a restart, when the snackbar is not.
+            if (saved.isEmpty) {
+                notes.deleted(symbol)?.let { (removed, dropped) ->
+                    TextButton(onClick = { undo.dismiss(); bringBack(removed, dropped, null) }) { Text("Undo delete") }
+                }
             }
             val words = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
             ReasonField(shown.why, { edit { copy(why = it) } }, "Why it interests me", Modifier.fillMaxWidth(), minLines = 2, keyboardOptions = words)

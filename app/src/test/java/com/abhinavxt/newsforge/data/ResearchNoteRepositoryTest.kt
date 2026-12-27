@@ -299,4 +299,39 @@ class ResearchNoteRepositoryTest {
         assertEquals(listOf("TCS"), notes.wordsNotTaken(file.joinToString("\n", transform = com.abhinavxt.newsforge.core.research.ResearchNotes::encode)))
         assertEquals(listOf("INFY"), h.wordsNotTaken("INFY|||theirs|\nTCS|||x|"))
     }
+
+    @Test
+    fun aDeletedNoteCanBeBroughtBackForAWeekAndIsInNoBackup() {
+        var now = 0L
+        fun again() = ResearchNoteRepository(prefs(disk), holdings()) { now }
+        again().save("TCS", "words", "exit", 5.0, "close < 2")
+        val typed = NoteDraft(why = "words and more", baseWhy = "words", baseExit = "exit")
+        again().setDraft("TCS", typed)
+        val removed = again().delete("TCS")!!
+        now = 6L * 86_400_000
+        assertEquals(removed to typed, again().deleted("TCS"))
+        assertEquals("", again().export())
+        assertTrue(again().drafts().isEmpty())
+        assertTrue(again().undoDelete(removed, typed))
+        assertEquals(removed, again().note("TCS"))
+        assertNull(again().deleted("TCS"))
+
+        again().delete("TCS")
+        now += 8L * 86_400_000
+        assertNull(again().deleted("TCS"))
+
+        again().save("TCS", "w", "", null, "")
+        again().delete("TCS")
+        again().save("TCS", "newer", "", null, "")
+        assertNull(again().deleted("TCS"))
+    }
+
+    @Test
+    fun aReasonAddedAgainIsNotRepeated() {
+        val h = holdings()
+        h.upsert(Holding("TCS", thesis = "why\nand more"))
+        h.add(Holding("TCS", thesis = "why"))
+        h.add(Holding("TCS", thesis = "why\nand more"))
+        assertEquals("why\nand more", h.holdings.value.single().thesis)
+    }
 }

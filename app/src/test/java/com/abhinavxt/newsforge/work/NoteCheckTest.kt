@@ -293,4 +293,86 @@ class NoteCheckTest {
         run()
         assertEquals(1, reads)
     }
+
+    /** Saved on the 10th, whose close is not yet on the phone. */
+    private fun savedBeforeTheCloseArrived() {
+        closes[9] = 505.0
+        watch("close < 500")
+        check(atSave = true)
+        assertFalse(note().cannot.isEmpty())
+    }
+
+    @Test
+    fun onlyTheSavesOwnSessionCountsAsAtSave() {
+        savedBeforeTheCloseArrived()
+        closes[10] = 505.0
+        closes[11] = 495.0
+        now = millis(11, 19)
+        check()
+        check()
+        assertEquals(epoch(11), note().happened)
+        assertFalse(note().atSave)
+        assertEquals(1, rang.size)
+    }
+
+    @Test
+    fun theSavesSessionJudgedLateDoesNotRing() {
+        savedBeforeTheCloseArrived()
+        closes[10] = 495.0
+        closes[11] = 495.0
+        now = millis(11, 19)
+        check()
+        check()
+        assertEquals(epoch(10), note().happened)
+        assertTrue(rang.isEmpty())
+        assertTrue(ResearchNotes.state(note()).startsWith("Already true when you saved it, on the close of 10 Mar 2026."))
+    }
+
+    @Test
+    fun theSavesSessionIsStillAtSaveAfterALaterNo() {
+        savedBeforeTheCloseArrived()
+        // The 11th is in before the 10th is, and with nothing before it can be judged.
+        closes.remove(9)
+        closes[11] = 505.0
+        now = millis(11, 19)
+        check()
+        closes[10] = 495.0
+        check()
+        assertTrue(note().atSave)
+        assertTrue(rang.isEmpty())
+    }
+
+    @Test
+    fun aPageReadLaterSaysItWasTrueAtTheFirstCheck() {
+        closes[10] = 100.0
+        watch("opm > 1")
+        check(atSave = true)
+        page(now)
+        check()
+        assertTrue(ResearchNotes.state(note()), ResearchNotes.state(note()).startsWith("Already true at the first check, on the close of 10 Mar 2026. It will not ring unless"))
+        assertTrue(rang.isEmpty())
+    }
+
+    @Test
+    fun aNoAtTheFirstCheckRingsAsUsualLater() {
+        closes[10] = 100.0
+        watch("opm > 1000")
+        check(atSave = true)
+        page(now)
+        check()
+        assertEquals(epoch(10), note().checked)
+        val later = note()
+        assertEquals(false, ResearchNotes.answered(later, true, epoch(11), atSave = false).rung)
+    }
+
+    @Test
+    fun aSaveNeverJudgedDoesNotKeepLaterSessionsFromRinging() {
+        savedBeforeTheCloseArrived()
+        closes.clear()
+        closes[27] = 495.0
+        now = millis(27, 19)
+        check()
+        assertEquals(epoch(27), note().happened)
+        assertEquals(1, rang.size)
+    }
 }
