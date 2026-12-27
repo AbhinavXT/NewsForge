@@ -637,6 +637,7 @@ fun NewsForgeRoot(
                                         ),
                                     )
                                 }
+                                item(key = "indices") { com.abhinavxt.newsforge.ui.research.IndexLine(detail.symbol, exchangeLive?.indices) }
                                 report?.let { accountItems(it) { nav = Nav.push(nav, Detail.Accounts(detail.symbol)) } }
                                 segmentItems(segmentBook[detail.symbol].orEmpty()) { app.segmentRepository.ensure(detail.symbol) }
                                 item(key = "insights") { com.abhinavxt.newsforge.ui.research.StockInsights(detail.symbol, report?.fundamentals, app) }
