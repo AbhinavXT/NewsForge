@@ -1,7 +1,9 @@
 package com.abhinavxt.newsforge.work
 
+import android.content.SharedPreferences
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.rank.MarketClock
+import com.abhinavxt.newsforge.core.research.ResearchNotes
 import com.abhinavxt.newsforge.data.FactsRepository
 import com.abhinavxt.newsforge.data.FakePreferences
 import com.abhinavxt.newsforge.data.HoldingsRepository
@@ -42,7 +44,28 @@ class NoteCheckTest {
     private var requests = 0
     private val rang = ArrayList<String>()
     private var mayRing = true
-    private val disk = FakePreferences()
+    private var full = false
+    private val disk = object : SharedPreferences {
+        private val inner = FakePreferences()
+        override fun edit(): SharedPreferences.Editor {
+            val editor = inner.edit()
+            return object : SharedPreferences.Editor by editor {
+                override fun putString(key: String, value: String?) = apply { editor.putString(key, value) }
+                override fun putInt(key: String, value: Int) = apply { editor.putInt(key, value) }
+                override fun commit() = !full && editor.commit()
+            }
+        }
+        override fun getString(key: String, defValue: String?) = inner.getString(key, defValue)
+        override fun getInt(key: String, defValue: Int) = inner.getInt(key, defValue)
+        override fun getAll() = inner.all
+        override fun getStringSet(key: String, defValues: MutableSet<String>?) = inner.getStringSet(key, defValues)
+        override fun getLong(key: String, defValue: Long) = inner.getLong(key, defValue)
+        override fun getFloat(key: String, defValue: Float) = inner.getFloat(key, defValue)
+        override fun getBoolean(key: String, defValue: Boolean) = inner.getBoolean(key, defValue)
+        override fun contains(key: String) = inner.contains(key)
+        override fun registerOnSharedPreferenceChangeListener(l: SharedPreferences.OnSharedPreferenceChangeListener) = Unit
+        override fun unregisterOnSharedPreferenceChangeListener(l: SharedPreferences.OnSharedPreferenceChangeListener) = Unit
+    }
 
     private fun notes() = ResearchNoteRepository(disk, HoldingsRepository(FakePreferences()))
 
@@ -177,5 +200,97 @@ class NoteCheckTest {
         closes[18] = 100.0
         runBlocking { checkNotes(steps) }
         assertEquals("no company page read in the last 7 days. Open TCS to read it", note().cannot)
+    }
+
+    @Test
+    fun savedWithoutAPageAndAlreadyTrueDoesNotRingWhenThePageComes() {
+        closes[10] = 100.0
+        watch("opm > 1")
+        check(atSave = true)
+        now = millis(12, 19)
+        closes[11] = 100.0
+        closes[12] = 100.0
+        page(now)
+        check()
+        assertEquals(epoch(12), note().happened)
+        assertTrue(note().atSave)
+        assertTrue(rang.isEmpty())
+    }
+
+    @Test
+    fun aSessionNotCheckedIsCheckedLaterAndRingsLate() {
+        closes[9] = 505.0
+        watch("close < 500")
+        now = millis(9, 19)
+        check(atSave = true)
+        now = millis(10, 19)
+        check()
+        assertFalse(note().cannot.isEmpty())
+        // The 10th arrives only the next day, after the price has recovered.
+        closes[10] = 495.0
+        closes[11] = 510.0
+        now = millis(11, 19)
+        check()
+        assertEquals(epoch(10), note().happened)
+        assertEquals(1, rang.size)
+    }
+
+    @Test
+    fun aDayWithNoSyncIsCheckedToo() {
+        closes[9] = 505.0
+        watch("close < 500")
+        now = millis(9, 19)
+        check(atSave = true)
+        closes[10] = 495.0
+        closes[11] = 510.0
+        now = millis(11, 19)
+        check()
+        assertEquals(epoch(10), note().happened)
+    }
+
+    @Test
+    fun aRingStillToComeIsNotCalledRung() {
+        closes[10] = 450.0
+        watch("close < 500")
+        mayRing = false
+        check()
+        assertFalse(ResearchNotes.state(note()), "will not ring again" in ResearchNotes.state(note()))
+        mayRing = true
+        check()
+        assertTrue("will not ring again" in ResearchNotes.state(note()))
+    }
+
+    @Test
+    fun aFullDiskDoesNotRingAtEveryCheck() {
+        closes[10] = 450.0
+        watch("close < 500")
+        mayRing = false
+        check()
+        mayRing = true
+        full = true
+        check()
+        check()
+        assertTrue(rang.isEmpty())
+        full = false
+        check()
+        check()
+        assertEquals(1, rang.size)
+    }
+
+    @Test
+    fun exDatesAreReadOnlyForAPriceConditionWhoseListStopsShort() {
+        closes[10] = 450.0
+        var reads = 0
+        fun run() = runBlocking {
+            val s = steps()
+            checkNotes(NoteCheckSteps(s.notes, s.stored, s.files, s.events, { reads++; null }, s.facts, s.research, s.mayRing, s.notify, s.clock))
+        }
+        run()
+        watch("opm > 1")
+        run()
+        assertEquals(0, reads)
+        watch("close < 500")
+        run()
+        assertEquals(1, reads)
     }
 }

@@ -25,7 +25,7 @@ import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
 
-/** What the check of the notes' conditions reads and tells. Nothing here asks a server for anything. */
+/** What the check of the notes' conditions reads and tells. Only [newEvents] may ask a server. */
 internal class NoteCheckSteps(
     val notes: ResearchNoteRepository,
     /** Final daily bars only, from what is held. */
@@ -33,6 +33,8 @@ internal class NoteCheckSteps(
     val files: ScanFiles?,
     /** The ex-dates already held. */
     val events: suspend () -> PriceEvents?,
+    /** The daily reader of ex-dates, with its own limit of tries. */
+    val newEvents: suspend () -> PriceEvents? = events,
     val facts: FactsRepository,
     val research: ResearchRepository,
     /** False while alerts are off, quiet or not permitted. */
@@ -47,6 +49,7 @@ internal fun noteCheckSteps(container: AppContainer) = NoteCheckSteps(
     stored = { container.candleRepository.dailySeries(it, finalOnly = true).first() },
     files = container.scanFiles,
     events = { container.priceEventRepository.held() },
+    newEvents = container::priceEventsNow,
     facts = container.factsRepository,
     research = container.researchRepository,
     mayRing = {
@@ -60,7 +63,8 @@ private val turn = Mutex()
 
 /**
  * Judges each condition once for the last finished session, and tells of one that came true, once. A try
- * that could not judge is made again at the next call.
+ * that could not judge is made again at the next call; a price condition also goes back for the sessions
+ * it missed.
  *
  * With [only], that stock alone. [before] runs first in the same turn, so that a save and the check that
  * says "already true" cannot be parted by the sync; with [atSave] a match is noted and never rung.
@@ -72,26 +76,45 @@ internal suspend fun checkNotes(steps: NoteCheckSteps, only: String? = null, atS
     for (stored in steps.notes.records.value) {
         val condition = stored.condition
         if (condition.isEmpty() || only != null && stored.symbol != only) continue
-        if (stored.happened == null && !(stored.tried == session.toEpochDay() && stored.cannot.isEmpty())) {
-            val tried = try {
-                judge(steps, stored.symbol, condition, session)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                Tried(null, "this phone could not finish the check")
-            }
-            steps.notes.update(stored.symbol, condition) { n ->
-                tried.holds?.let { ResearchNotes.answered(n, it, session.toEpochDay(), atSave, tried.text) }
-                    ?: ResearchNotes.unknown(n, session.toEpochDay(), tried.text)
-            }
-        }
+        val done = stored.tried == session.toEpochDay() && stored.cannot.isEmpty() && stored.from == null
+        if (stored.happened == null && !done) judgeDue(steps, stored, session, atSave)
         val note = steps.notes.note(stored.symbol)
-        if (note.condition == condition && note.happened != null && !note.rung && steps.mayRing() && steps.notify(note.symbol, title(note), text(note))) {
+        if (note.condition == condition && note.happened != null && !note.rung && steps.mayRing() && steps.notes.canWrite() && steps.notify(note.symbol, title(note), text(note))) {
             // Posted before it is marked: a kill between the two rings twice at worst and never loses one.
             steps.notes.update(note.symbol, condition) { it.copy(rung = true) }
         }
     }
     true
+}
+
+private suspend fun judgeDue(steps: NoteCheckSteps, stored: ResearchNote, current: LocalDate, atSave: Boolean) {
+    val symbol = stored.symbol
+    val condition = stored.condition
+    val rule = ResearchNotes.rule(condition)
+    // Company figures are today's, so only a condition on prices alone can be judged for a day gone by.
+    val late = rule != null && !rule.needsAccounts && rule.formula?.facts.orEmpty().isEmpty()
+    val judge = attempt { judging(steps, symbol, condition, current) }
+    var gap: Long? = null
+    for (session in if (late) ResearchNotes.due(stored, current) else listOf(current)) {
+        val tried = judge.value?.let { attempt { it(session) }.value } ?: Tried(null, "this phone could not finish the check")
+        steps.notes.update(symbol, condition) { n ->
+            tried.holds?.let { ResearchNotes.answered(n, it, session.toEpochDay(), atSave, tried.text) }
+                ?: ResearchNotes.unknown(n, session.toEpochDay(), tried.text, atSave)
+        }
+        if (tried.holds == null && gap == null) gap = session.toEpochDay()
+        if (tried.holds == true) break
+    }
+    steps.notes.update(symbol, condition) { if (it.happened == null) it.copy(from = gap) else it }
+}
+
+private class Attempt<T>(val value: T?)
+
+private inline fun <T> attempt(block: () -> T) = try {
+    Attempt(block())
+} catch (e: CancellationException) {
+    throw e
+} catch (_: Exception) {
+    Attempt<T>(null)
 }
 
 private fun title(n: ResearchNote) = "${n.symbol}: what you were watching for happened"
@@ -105,8 +128,10 @@ private fun text(n: ResearchNote) = listOfNotNull(
 /** [text] is why not, when [holds] is null, and else which figures it was judged on. */
 private class Tried(val holds: Boolean?, val text: String = "")
 
-private suspend fun judge(steps: NoteCheckSteps, symbol: String, condition: String, session: LocalDate): Tried {
-    val rule = ResearchNotes.rule(condition) ?: return Tried(null, "this version of the app cannot read the formula")
+/** Reads what the condition needs, once, and answers it for any session up to [current]. */
+private suspend fun judging(steps: NoteCheckSteps, symbol: String, condition: String, current: LocalDate): suspend (LocalDate) -> Tried {
+    fun no(why: String): suspend (LocalDate) -> Tried = { Tried(null, why) }
+    val rule = ResearchNotes.rule(condition) ?: return no("this version of the app cannot read the formula")
     val now = steps.clock()
     var page: Fundamentals? = null
     if (rule.needsAccounts) {
@@ -114,19 +139,25 @@ private suspend fun judge(steps: NoteCheckSteps, symbol: String, condition: Stri
             // A copy held in memory can be older than that.
             ?.takeIf { now - it.fetchedAtMillis <= ResearchRepository.ALERT_PAGE_MAX_AGE_MS }
         if (page == null) {
-            return Tried(
-                null,
+            return no(
                 if (steps.research.isWithoutAccounts(symbol)) "$symbol has no company accounts, as for a fund"
                 else "no company page read in the last 7 days. Open $symbol to read it",
             )
         }
     }
-    val bars = steps.stored(setOf(symbol))
-    val answer = alertAnswers(
-        rule, setOf(symbol), session, finished = true, bars, steps.files, steps.events(), steps.facts, now, heldOnly = true,
-    )[symbol] ?: return Tried(null, whyNot(steps, rule, symbol, session, bars))
-    return Tried(answer, page?.let(::figures).orEmpty())
+    val stored = steps.stored(setOf(symbol))
+    var events = steps.events()
+    // Without ex-dates up to the close, a fall of 5% or more cannot be told from a bonus or split.
+    if (!rule.accountsOnly && (events == null || events.to < current)) events = steps.newEvents() ?: events
+    val bars = steps.files?.read(setOf(symbol))?.over(setOf(symbol), stored, events, now) ?: stored
+    return { session ->
+        val upTo = bars.mapValues { (_, own) -> own.dropLastWhile { day(it) > session } }
+        val answer = alertAnswers(rule, setOf(symbol), session, finished = true, upTo, null, events, steps.facts, now, heldOnly = true)[symbol]
+        if (answer == null) Tried(null, whyNot(steps, rule, symbol, session, upTo)) else Tried(answer, page?.let(::figures).orEmpty())
+    }
 }
+
+private fun day(bar: Candle): LocalDate = Instant.ofEpochMilli(bar.openTimeMillis).atZone(MarketClock.ZONE).toLocalDate()
 
 private fun figures(page: Fundamentals): String {
     val read = Instant.ofEpochMilli(page.fetchedAtMillis).atZone(MarketClock.ZONE).toLocalDate().toEpochDay()
@@ -136,10 +167,8 @@ private fun figures(page: Fundamentals): String {
         listOfNotNull(quarter?.let { "latest quarter $it" }, year?.let { "latest year $it" }).joinToString("") { ", $it" } + "."
 }
 
-private suspend fun whyNot(steps: NoteCheckSteps, rule: ScanRule, symbol: String, session: LocalDate, stored: Map<String, List<Candle>>): String {
-    val bars = steps.files?.read(setOf(symbol))?.over(setOf(symbol), stored, steps.events(), steps.clock()) ?: stored
-    val closed = bars[symbol].orEmpty().any { Instant.ofEpochMilli(it.openTimeMillis).atZone(MarketClock.ZONE).toLocalDate() == session }
-    if (!closed) return "no closing price for ${ResearchNotes.day(session.toEpochDay())} on this phone yet"
+private suspend fun whyNot(steps: NoteCheckSteps, rule: ScanRule, symbol: String, session: LocalDate, bars: Map<String, List<Candle>>): String {
+    if (bars[symbol].orEmpty().none { day(it) == session }) return "no closing price for ${ResearchNotes.day(session.toEpochDay())} on this phone yet"
     val known = steps.facts.of(listOf(rule), bars, heldOnly = true)[symbol].orEmpty()
     val missing = rule.formula?.facts.orEmpty() - known.keys
     return if (missing.isNotEmpty()) missing.joinToString(" and ") { "“${it.label}” is not known" }
