@@ -529,7 +529,7 @@ fun NewsForgeRoot(
                             signals = symbolSignals,
                             planner = plannerLevels,
                             exchangeLive = exchangeLive,
-                            exchangeSilent = detail.symbol.trim().uppercase() in unanswered,
+                            exchangeSilentAt = unanswered[detail.symbol.trim().uppercase()],
                             onRetryExchange = { retryScope.launch { runCatching { marketDataRepository.symbolQuote(detail.symbol) } } },
                             exchangeFacts = com.abhinavxt.newsforge.ui.symbol.SymbolExchangeFacts.of(
                                 detail.symbol, symbolMeta, derivativesDay, tradeFlagsNow,
