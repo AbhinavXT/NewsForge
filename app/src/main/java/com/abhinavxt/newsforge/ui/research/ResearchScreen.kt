@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -114,7 +115,7 @@ internal fun LazyListScope.scoreItems(
 }
 
 /** The company's accounts, results, strengths, concerns and what it does, from Screener. */
-internal fun LazyListScope.accountItems(report: StockReport) {
+internal fun LazyListScope.accountItems(report: StockReport, onAllAccounts: () -> Unit) {
     val f = report.fundamentals
     if (f != null) {
         item("fund-title") { SectionTitle("Fundamentals", trailing = { Pill("Screener.in", Chalk500) }) }
@@ -125,6 +126,9 @@ internal fun LazyListScope.accountItems(report: StockReport) {
                 SectionTitle(title, trailing = { Pill("₹ Cr", Chalk500, monospace = true) })
             }
             item("quarters") { QuartersCard(f) }
+        }
+        if (f.tables.isNotEmpty()) item("accounts-link") {
+            TextButton(onAllAccounts, Modifier.padding(horizontal = ScreenGutter)) { Text("All accounts") }
         }
         trendItems(f)
         if (f.pros.isNotEmpty() || f.cons.isNotEmpty()) {

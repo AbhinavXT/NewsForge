@@ -63,6 +63,8 @@ data class Fundamentals(
     val consolidated: Boolean = true,
     /** Screener's table of others like it; null when the page has none. */
     val peers: PeerTable? = null,
+    /** The accounts table by table, for reading; scores and scans use [statements]. */
+    val tables: List<AccountTable> = emptyList(),
 ) {
     /** A bank or other lender, whose page has a financing profit in place of an operating one. */
     val isLender: Boolean get() = "Financing Profit" in statements
@@ -180,6 +182,7 @@ object ScreenerParser {
             consolidated = doc.selectFirst("[data-consolidated]")?.attr("data-consolidated") != "false",
             // A fault in this one table must not cost the rest of the page.
             peers = runCatching { PeerTable.parse(doc) }.getOrNull(),
+            tables = runCatching { Accounts.parse(doc) }.getOrDefault(emptyList()),
         )
     }
 
