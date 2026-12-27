@@ -77,6 +77,8 @@ class MarketDataRepository(
     private val preferences: ScanPreferences,
     /** Where [SeriesNotes] are kept; null keeps them in memory only. */
     seriesFile: java.io.File? = null,
+    /** The market's ex-dates, asked only when a history has a gap to size. */
+    private val priceEvents: suspend () -> PriceEvents? = { null },
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
 
@@ -109,7 +111,10 @@ class MarketDataRepository(
     suspend fun fetched(symbol: String, bars: Int): FetchedHistory {
         val key = symbol.trim().uppercase()
         val read = read(key, bars)
-        return FetchedHistory(com.abhinavxt.newsforge.core.quote.CorporateActions.adjustDays(read.days), read.complete) {
+        val actions = com.abhinavxt.newsforge.core.quote.CorporateActions
+        val listed = if (actions.actions(read.days.map { it.bar }).isEmpty()) null else priceEvents()
+        val bars = actions.adjustDays(read.days) { from, to -> listed?.between(key, from, to).orEmpty() }
+        return FetchedHistory(bars, read.complete) {
             read.found.forEach { seriesNotes.stored(key, it) }
             if (read.found.isNotEmpty()) seriesNotes.save()
         }
