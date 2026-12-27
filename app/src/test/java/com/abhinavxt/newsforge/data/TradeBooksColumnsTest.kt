@@ -51,7 +51,7 @@ class TradeBooksColumnsTest {
     @Test fun `the columns travel in the backup`() {
         val old = used()
         val new = App()
-        new.books.restore(old.books.export())
+        new.books.restoreChoices(old.books.export())
         assertEquals(old.columns.choices.value, new.columns.choices.value)
     }
 
@@ -72,9 +72,19 @@ class TradeBooksColumnsTest {
         assertEquals(listOf("TCS"), phone.holdings.holdings.value.map { it.symbol })
     }
 
+    @Test fun `restored choices are not counted as rows, and are named`() {
+        val books = used().books.export()
+        val phone = App()
+        assertEquals(1, phone.books.restore(books))
+        assertEquals(2, phone.books.restoreChoices(books))
+        assertEquals(". 1 trades, holdings, notes and chart lines added. Table columns and figures restored", TradeBooks.restoredNote(1, 2))
+        assertEquals(". Table columns and figures restored", TradeBooks.restoredNote(0, 1))
+        assertEquals("", TradeBooks.restoredNote(0, 0))
+    }
+
     @Test fun `the phone's own choice wins a restore`() {
         val phone = App().apply { columns.setColumns(listOf("pb")) }
-        phone.books.restore(used().books.export())
+        phone.books.restoreChoices(used().books.export())
         assertEquals(listOf("pb"), phone.columns.choices.value.columns)
         assertTrue(phone.columns.choices.value.table)
     }

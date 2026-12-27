@@ -35,6 +35,9 @@ class TradeBooks(
         "chartLines" to charts.exportDrawings(),
     ) + listOfNotNull(autoTrader.export()?.let { "autoTrader" to it })
 
+    /** How many of the reader's table and figure choices were taken; they are not rows, so [restore] leaves them. */
+    fun restoreChoices(books: Map<String, String>): Int = books["columns"]?.let(columns::restore) ?: 0
+
     /** Merges, never replaces, like the feeds; returns how many rows were new. */
     fun restore(books: Map<String, String>): Int = books.entries.sumOf { (name, raw) ->
         when (name) {
@@ -45,10 +48,16 @@ class TradeBooks(
             "portfolio" -> portfolio.restore(raw)
             "holdings" -> holdings.restore(raw)
             "notes" -> notes.restore(raw)
-            "columns" -> columns.restore(raw)
             "chartLines" -> charts.restoreDrawings(raw)
             "autoTrader" -> autoTrader.restore(raw)
             else -> 0
         }
+    }
+
+    companion object {
+        /** What a restore says of what it added. */
+        fun restoredNote(rows: Int, choices: Int): String =
+            (if (rows > 0) ". $rows trades, holdings, notes and chart lines added" else "") +
+                (if (choices > 0) ". Table columns and figures restored" else "")
     }
 }

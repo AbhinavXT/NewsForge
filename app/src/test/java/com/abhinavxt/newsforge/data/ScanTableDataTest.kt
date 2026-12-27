@@ -8,6 +8,14 @@ import com.abhinavxt.newsforge.core.scan.ScanRule
 import com.abhinavxt.newsforge.core.scan.ScanTable
 import com.abhinavxt.newsforge.core.scan.ScanValues
 import com.abhinavxt.newsforge.data.net.FeedFetcher
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CompletableDeferred
+import com.abhinavxt.newsforge.core.research.ScreenerParser
+import com.abhinavxt.newsforge.core.research.Quarter
+import com.abhinavxt.newsforge.core.research.Fundamentals
+import com.abhinavxt.newsforge.core.scan.ScanInput
+import com.abhinavxt.newsforge.core.scan.ScanBars
 import com.abhinavxt.newsforge.data.tag.SymbolDirectory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -53,11 +61,12 @@ class ScanTableDataTest {
     private val bars = listOf("TCS", "INFY", "WIPRO", "SBIN", "NOPAGE").mapIndexed { n, s -> s to bars(n) }.toMap()
     private val symbols = bars.keys + "PAGED"
     private lateinit var facts: FactsRepository
+    private lateinit var directory: SymbolDirectory
 
     @Before fun sources() {
         val directoryClass = SymbolDirectory::class.java
         val unsafe = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
-        val directory = unsafe.javaClass.getMethod("allocateInstance", Class::class.java).invoke(unsafe, directoryClass) as SymbolDirectory
+        directory = unsafe.javaClass.getMethod("allocateInstance", Class::class.java).invoke(unsafe, directoryClass) as SymbolDirectory
         val pages = File(folder.root, "screener").apply { mkdirs() }
         for ((symbol, like) in listOf("TCS" to "tcs", "INFY" to "tcs", "WIPRO" to "tcs", "SBIN" to "sbin", "PAGED" to "tcs")) {
             val file = File(pages, "$symbol.html.gz")
@@ -153,6 +162,84 @@ class ScanTableDataTest {
         assertEquals(listOf(false, true, false), table.rows.map { it.olderPage })
         assertEquals(null, table.rows[1].cells.single().value)
         assertEquals(emptyList<String>(), network.toList())
+    }
+
+    @Test fun `from one bar up a column is unknown where the filter says so`() = runBlocking {
+        val long = bars(1)
+        val short = ((1..60) + listOf(64, 150, 221, 242, 243, 253)).associate { "L$it" to long.takeLast(it) }
+        for (value in ScanValues.all) {
+            val text = Formula.format(value.operand())
+            val rule = ScanRule("custom:t", "T", emptyList(), custom = true, formula = (Formula.parse("$text > -999999999999999 sort by $text") as Formula.Parsed.Ok).query)
+            if (rule.needsAccounts) continue
+            val hits = evaluateScans(short.keys, short, listOf(rule), facts, { null }, now, heldOnly = true).hits[rule.id].orEmpty().associateBy { it.symbol }
+            for (row in scanTable(short.keys.toList(), listOf(value), short, facts, null).rows) {
+                assertEquals("$text ${row.symbol}", hits[row.symbol]?.sortValue, row.cells.single().value)
+            }
+        }
+    }
+
+    @Test fun `a group figure holds no more than a few stocks' bars at once`() = runBlocking {
+        val long = bars(1)
+        val live = ArrayList<java.lang.ref.WeakReference<List<Candle>>>()
+        var most = 0
+        val lazy = ScanBars.made((1..60).mapTo(LinkedHashSet()) { "M$it" }) { _ ->
+            System.gc()
+            live.removeAll { it.get() == null }
+            ArrayList(long).also { live += java.lang.ref.WeakReference<List<Candle>>(it); most = maxOf(most, live.size) }
+        }
+        val table = scanTable(listOf("M7"), ScanTable.columns(listOf("rs")), lazy, facts, null)
+        assertTrue(table.rows.single().cells.single().value != null)
+        assertTrue("$most held", most <= 6)
+    }
+
+    @Test fun `periods name the figure's own year, and a half year as one`() {
+        fun row(page: Fundamentals) = ScanTable.row("X", ScanTable.columns(listOf("debtequity", "intcover", "salesyoy")), ScanInput(bars(1).takeLast(1), mapOf(Formula.Fact.DEBT_EQUITY to 1.0, Formula.Fact.INTEREST_COVER to 2.0, Formula.Fact.SALES_YOY to 3.0)), page, paged = false)
+        val years = mapOf("Mar 2024" to 1.0, "Mar 2025" to 2.0)
+        val older = mapOf("Mar 2024" to 1.0)
+        val page = ScreenerParser.parse("TCS", javaClass.getResource("/research/screener-tcs.html")!!.readText(), now)!!.copy(
+            statements = mapOf("Net Profit" to years, "Borrowings" to older, "Interest" to older),
+            quarters = listOf("Sep 2024", "Mar 2025", "Sep 2025").map { Quarter(it, 1.0, 1.0) },
+        )
+        assertEquals(listOf("year to Mar 2024", "year to Mar 2024", "half year to Sep 2025"), row(page).cells.map { it.period })
+    }
+
+    @Test fun `an unknown cell says why, and a row where its price is from`() = runBlocking {
+        val words = listOf("rsi", "pe", "roe")
+        val short = mapOf("NOPAGE" to bars(1).takeLast(3), "TCS" to bars(2))
+        val table = scanTable(listOf("NOPAGE", "TCS", "PAGED"), ScanTable.columns(words), short, facts, null)
+        assertEquals(listOf("too few sessions", ScanTable.NO_PAGE, ScanTable.NO_PAGE), table.rows[0].cells.map { it.why })
+        assertEquals("no price history", table.rows[2].cells[0].why)
+        assertEquals(listOf(false, false, true), table.rows.map { it.priceFromPage })
+        val cold = FactsRepository(
+            ResearchRepository(FeedFetcher(OkHttpClient()), directory, folder.root) { now },
+            MarketDataRepository(FeedFetcher(OkHttpClient()), ScanPreferences(FakePreferences())) { now },
+        ) { now }
+        assertEquals(ScanTable.NO_NIFTY, scanTable(listOf("TCS"), ScanTable.columns(listOf("rs")), short, cold, null).rows.single().cells.single().why)
+    }
+
+    @Test fun `a bonus that may be there marks the row, and a known one says why`() {
+        val flat = days.map { Candle(MarketClock.closeMillis(it), 100.0, 101.0, 99.0, 100.0, 1.0) }
+        val halved = flat.mapIndexed { i, c -> if (i < flat.size - 3) c else c.copy(open = 50.0, high = 51.0, low = 49.0, close = 50.0) }
+        val columns = ScanTable.columns(listOf("ret"))
+        val at = halved.size - 3
+        val doubtful = ScanTable.row("X", columns, ScanInput(halved), null, paged = false, doubtful = setOf(at))
+        assertTrue(doubtful.bonusUnchecked && doubtful.cells.single().value != null)
+        assertEquals(false, ScanTable.row("X", columns, ScanInput(halved), null, paged = false).bonusUnchecked)
+        val known = ScanTable.row("X", columns, ScanInput(halved, breaks = setOf(at)), null, paged = false).cells.single()
+        assertEquals(null to ScanTable.BONUS, known.value to known.why)
+    }
+
+    @Test fun `one stock's figures do not wait for a running scan`() = runBlocking<Unit> {
+        val release = CompletableDeferred<Unit>()
+        val running = CompletableDeferred<Unit>()
+        val scan = launch(Dispatchers.Default) { scanAlone { running.complete(Unit); release.await() } }
+        running.await()
+        try {
+            withTimeout(20_000) { stockFigures("TCS", listOf("pe"), bars.getValue("TCS"), facts, null) }
+        } finally {
+            release.complete(Unit)
+            scan.join()
+        }
     }
 
     private companion object {

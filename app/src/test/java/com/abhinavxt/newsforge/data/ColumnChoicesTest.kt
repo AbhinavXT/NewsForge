@@ -60,6 +60,33 @@ class ColumnChoicesTest {
         assertEquals(listOf("columns=rsi,newword", "sort=newword desc", "widths=1,2", "not a line", "view=table"), store.export().lines())
     }
 
+    @Test fun `two writers at once lose nothing`() {
+        // Slow to read, so that an unguarded read and write would cross.
+        val inner = FakePreferences(disk)
+        val store = ColumnChoices(object : SharedPreferences by inner {
+            override fun getString(key: String, def: String?) = inner.getString(key, def).also { Thread.sleep(2) }
+        })
+        // One change each, so that a lost one is not put right by the next.
+        repeat(5) {
+            disk.clear()
+            val writers = listOf(Thread { store.setTable(true) }, Thread { store.setFigures(listOf("pb")) })
+            writers.forEach { it.start() }
+            writers.forEach { it.join() }
+            val now = ColumnChoices(FakePreferences(disk)).choices.value
+            assertEquals(true to listOf("pb"), now.table to now.figures)
+        }
+    }
+
+    @Test fun `damaged stored data neither crashes nor hides what can be read`() {
+        disk["choices"] = "columns=pe\n\u0000\u0001junk\n=\n==x\nsort=\nview=maybe\nfigures=,,,\ncolumns\nview"
+        val store = choices()
+        assertEquals(ColumnChoices.Choices(listOf("pe"), null, false, false, null), store.choices.value)
+        assertTrue(store.setTable(true))
+        assertEquals(listOf("pe"), choices().choices.value.columns)
+        assertTrue("columns" in store.export().lines())
+        assertEquals(0, choices(HashMap()).restore("junk\ncolumns"))
+    }
+
     @Test fun `a failed write is told and changes nothing`() {
         val store = choices()
         store.setColumns(listOf("pe"))

@@ -47,7 +47,7 @@ class ColumnChoices(private val prefs: SharedPreferences) {
     fun restore(raw: String): Int {
         val here = lines()
         val new = parse(raw).filterKeys { it !in here }
-        return if (new.isNotEmpty() && write(here + new)) new.size else 0
+        return if (new.isNotEmpty() && write(here + new)) new.keys.count { it in NAMES } else 0
     }
 
     /** The known words chosen, at most [MAX]; unknown ones already stored stay after them. */
@@ -56,15 +56,15 @@ class ColumnChoices(private val prefs: SharedPreferences) {
 
     private fun words(value: String?) = value.orEmpty().split(',').filter { it.isNotEmpty() }
 
-    /** A line without "=" is its own name with an empty value, so that it is written back as it was. */
-    private fun parse(raw: String): Map<String, String> = raw.lines().filter { it.isNotBlank() }
-        .associate { it.substringBefore('=') to if ('=' in it) it.substringAfter('=') else "" }
+    /** A line without "=" is kept under a name no setting has, its value null, and written back as it was. */
+    private fun parse(raw: String): Map<String, String?> = raw.lines().filter { it.isNotBlank() }
+        .associate { if ('=' in it) it.substringBefore('=') to it.substringAfter('=') else "\n$it" to null }
 
-    private fun lines(): Map<String, String> = parse(export())
+    private fun lines(): Map<String, String?> = parse(export())
 
-    private fun write(next: Map<String, String>): Boolean {
+    private fun write(next: Map<String, String?>): Boolean {
         val before = prefs.getString(KEY, null)
-        val text = next.entries.joinToString("\n") { (k, v) -> if (v.isEmpty() && k !in NAMES) k else "$k=$v" }
+        val text = next.entries.joinToString("\n") { (k, v) -> if (v == null) k.removePrefix("\n") else "$k=$v" }
         if (!prefs.edit().putString(KEY, text).commit()) {
             // The memory copy changes even when the disk does not.
             prefs.edit().putString(KEY, before).apply()

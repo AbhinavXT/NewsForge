@@ -2,6 +2,7 @@ package com.abhinavxt.newsforge.core.scan
 
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.research.Fundamentals
+import com.abhinavxt.newsforge.core.research.Periods
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -12,14 +13,26 @@ import java.util.Locale
  */
 data class ScanTable(val columns: List<ScanValue>, val rows: List<Row>) {
 
-    /** [value] null is not known, unless [notForLender]. [period] is what the figure is of, where it has one. */
-    data class Cell(val value: Double? = null, val period: String? = null, val notForLender: Boolean = false)
+    /**
+     * [value] null is not known, and then [why] says so in a few words, unless [notForLender]. [period] is what
+     * the figure is of, where it has one.
+     */
+    data class Cell(val value: Double? = null, val period: String? = null, val notForLender: Boolean = false, val why: String? = null)
 
     /**
      * [cells] go with [columns]. [hasFigures] says the company page was used; [olderPage] that the phone has
-     * one too old to use, which opening the stock refreshes.
+     * one too old to use, which opening the stock refreshes. [priceFromPage]: no history, so the price is the
+     * company page's and has no date. [bonusUnchecked]: a fall a figure rests on may have been a bonus.
      */
-    data class Row(val symbol: String, val industry: String?, val cells: List<Cell>, val hasFigures: Boolean, val olderPage: Boolean = false)
+    data class Row(
+        val symbol: String,
+        val industry: String?,
+        val cells: List<Cell>,
+        val hasFigures: Boolean,
+        val olderPage: Boolean = false,
+        val priceFromPage: Boolean = false,
+        val bonusUnchecked: Boolean = false,
+    )
 
     /** A null [industry] is not known. [medians] go with the columns; null under [MEDIAN_FROM] known values. */
     data class Group(val industry: String?, val rows: List<Row>, val medians: List<Double?>)
@@ -76,6 +89,14 @@ data class ScanTable(val columns: List<ScanValue>, val rows: List<Row>) {
         const val BY_SYMBOL = "symbol"
         const val MEDIAN_FROM = 3
         const val NOT_FOR_LENDER = "not for a lender"
+        const val NO_PAGE = "no company page of the last day"
+        const val NO_HISTORY = "no price history"
+        const val FEW_SESSIONS = "too few sessions"
+        const val NO_NIFTY = "Nifty not loaded"
+        const val BONUS = "a bonus or split in between"
+        const val NOT_ON_PAGE = "not filled in on the page"
+
+        private val AGAINST_NIFTY = setOf("rs", "lead", "beta")
 
         /** A lender's accounts have no operating profit, and its borrowing is its raw material. */
         private val NOT_OF_LENDERS = setOf("opprofit", "opm", "roce", "debt", "debtequity", "intcover", "debtordays", "cashcycle", "workingdays")
@@ -96,25 +117,63 @@ data class ScanTable(val columns: List<ScanValue>, val rows: List<Row>) {
 
         /**
          * One stock's row. [input] is null when nothing is held. A [paged] stock has no history, only the
-         * page's price, so no other value can be worked out from its one made-up bar.
+         * page's price, so no other value can be worked out from its one made-up bar. [doubtful] is
+         * [EventGaps.doubtful] of its bars, and [nifty] whether the Nifty's prices are held.
          */
-        fun row(symbol: String, columns: List<ScanValue>, input: ScanInput?, page: Fundamentals?, paged: Boolean): Row {
+        fun row(
+            symbol: String,
+            columns: List<ScanValue>,
+            input: ScanInput?,
+            page: Fundamentals?,
+            paged: Boolean,
+            doubtful: Set<Int> = emptySet(),
+            nifty: Boolean = true,
+        ): Row {
+            val last = (input?.size ?: 0) - 1
+            // What would still be known if every doubtful move were a bonus.
+            val sure = if (input == null || doubtful.isEmpty()) null else ScanInput(input.candles, input.facts, input.breaks + doubtful)
+            var unchecked = sure != null && last in doubtful
             val cells = columns.map { column ->
                 val operand = column.operand()
                 if (page?.isLender == true && column.word in NOT_OF_LENDERS) return@map Cell(notForLender = true)
-                if (input == null || paged && operand is Formula.Operand.Of && operand.series != Formula.Series.CLOSE && operand.series != Formula.Series.CAGR) return@map Cell()
-                val value = Formula.value(operand, input, input.size - 1) ?: return@map Cell()
-                Cell(value, input.asOf(operand) ?: (operand as? Formula.Operand.Known)?.let { page?.let { p -> period(it.fact, p) } })
+                val own = rule(listOf(column))
+                val priceOfPage = paged && operand is Formula.Operand.Of && operand.series != Formula.Series.CLOSE && operand.series != Formula.Series.CAGR
+                // The filter's own minimum history.
+                val short = input != null && last < own.minBars - 1
+                val value = if (input == null || priceOfPage || short) null else Formula.value(operand, input, last)
+                if (value == null) return@map Cell(why = why(column, own.needsAccounts, operand, input, page, priceOfPage, short, nifty))
+                if (sure != null && Formula.value(operand, sure, last) == null) unchecked = true
+                Cell(value, input!!.asOf(operand) ?: (operand as? Formula.Operand.Known)?.let { page?.let { p -> period(it.fact, p) } })
             }
-            return Row(symbol, page?.industry?.takeIf { it.isNotBlank() }, cells, page != null)
+            return Row(symbol, page?.industry?.takeIf { it.isNotBlank() }, cells, page != null, priceFromPage = paged, bonusUnchecked = unchecked)
+        }
+
+        private fun why(
+            column: ScanValue, needsPage: Boolean, operand: Formula.Operand, input: ScanInput?, page: Fundamentals?,
+            priceOfPage: Boolean, short: Boolean, nifty: Boolean,
+        ): String = when {
+            needsPage && page == null -> NO_PAGE
+            input == null || priceOfPage -> NO_HISTORY
+            short -> FEW_SESSIONS
+            column.word in AGAINST_NIFTY && !nifty -> NO_NIFTY
+            input.breaks.isNotEmpty() && Formula.value(operand, input.unguarded, input.size - 1) != null -> BONUS
+            column.word in AGAINST_NIFTY -> FEW_SESSIONS
+            column.word == "delivery" -> "delivery files not loaded"
+            column.word in NEEDS_ALL_SCANNED -> "too few companies to compare"
+            operand is Formula.Operand.Known && operand.fact in Formula.DATE_FACTS -> input.asOf(operand) ?: "no date known"
+            needsPage -> input.asOf(operand)?.takeIf { it.startsWith("too old") } ?: NOT_ON_PAGE
+            else -> "not known"
         }
 
         /** What a company fact off the page is of. */
         private fun period(fact: Formula.Fact, page: Fundamentals): String? = when (fact) {
             Formula.Fact.OPERATING_CASH, Formula.Fact.FREE_CASH, Formula.Fact.CASH_SHARE, Formula.Fact.OPERATING_MARGIN, Formula.Fact.DEBTOR_DAYS,
-            Formula.Fact.CASH_CYCLE, Formula.Fact.PAYOUT, Formula.Fact.INTEREST_COVER, Formula.Fact.DEBT_EQUITY ->
+            Formula.Fact.CASH_CYCLE, Formula.Fact.PAYOUT ->
                 page.statements["Net Profit"]?.keys?.lastOrNull { it != "TTM" }?.let { "year to $it" }
-            Formula.Fact.SALES_YOY, Formula.Fact.PROFIT_YOY -> page.quarters.lastOrNull()?.let { "quarter to ${it.period}" }
+            // These two take the newest year that is filled in.
+            Formula.Fact.INTEREST_COVER -> page.yearly("Interest").keys.lastOrNull()?.let { "year to $it" }
+            Formula.Fact.DEBT_EQUITY -> page.yearly("Borrowings", "Borrowing").keys.lastOrNull()?.let { "year to $it" }
+            Formula.Fact.SALES_YOY, Formula.Fact.PROFIT_YOY -> page.quarters.lastOrNull()?.let { "${Periods.noun(page.quarters)} to ${it.period}" }
             Formula.Fact.PROMOTER -> page.quarterlyHoldings["Promoters"]?.keys?.lastOrNull()?.let { "at $it" }
             Formula.Fact.STRENGTH, Formula.Fact.LEAD, Formula.Fact.RESULTS_IN, Formula.Fact.RESULTS_AGO, Formula.Fact.AGREE -> null
             else -> "page of ${date(page.fetchedAtMillis)}"
