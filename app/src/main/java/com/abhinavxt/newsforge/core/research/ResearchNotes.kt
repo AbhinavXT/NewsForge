@@ -2,6 +2,7 @@ package com.abhinavxt.newsforge.core.research
 
 import com.abhinavxt.newsforge.core.quote.PriceAlertKind
 import com.abhinavxt.newsforge.core.quote.PriceAlertRule
+import com.abhinavxt.newsforge.core.quote.PriceAlerts
 import com.abhinavxt.newsforge.core.scan.Formula
 import com.abhinavxt.newsforge.core.scan.ScanRule
 import org.json.JSONObject
@@ -88,7 +89,7 @@ enum class NotePreset(val label: String, private val left: String, private val o
     fun formula(n: Double) = "$left $op ${ResearchNotes.plain(n)}"
 
     fun words(number: String) = when (unit) {
-        "₹" -> "$label ₹$number"
+        "₹" -> "$label ${ResearchNotes.number(number, signed = true)?.let(PriceAlerts::rupees) ?: "₹$number"}"
         "%" -> "$label $number%"
         else -> "$label $number times"
     }

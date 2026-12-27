@@ -85,7 +85,7 @@ class ResearchNotesTest {
             assertNull(formula, ResearchNotes.refusal(formula))
             assertEquals(preset to "12.5", NotePreset.of(formula))
         }
-        assertEquals("Price closes below ₹500", ResearchNotes.words("close < 500"))
+        assertEquals("Price closes below ₹500.00", ResearchNotes.words("close < 500"))
         assertEquals("Quarterly sales growth below -5%", ResearchNotes.words(NotePreset.SALES.formula(-5.0)))
         assertEquals("close < sma(200)", ResearchNotes.words("close < sma(200)"))
     }

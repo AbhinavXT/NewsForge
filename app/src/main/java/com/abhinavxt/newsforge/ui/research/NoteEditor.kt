@@ -63,12 +63,14 @@ internal fun noteOf(app: AppContainer, symbol: String): ResearchNote {
     return remember(records, holdings, symbol) { app.researchNoteRepository.note(symbol) }
 }
 
-/** Judges the note again from what is on the phone, when a company page has arrived since it could not be. */
+/** Judges the note again as prices or a company page arrive on the phone, so an old "cannot" does not stay. */
 @Composable
 private fun CheckWhenPagesArrive(app: AppContainer, note: ResearchNote) {
     val written by app.researchRepository.written.collectAsStateWithLifecycle()
     LaunchedEffect(note.symbol, note.condition, written) {
-        if (note.condition.isNotEmpty()) checkNotes(noteCheckSteps(app), only = note.symbol)
+        if (note.condition.isNotEmpty()) {
+            app.candleRepository.dailySeries(setOf(note.symbol), finalOnly = true).collect { checkNotes(noteCheckSteps(app), only = note.symbol) }
+        }
     }
 }
 

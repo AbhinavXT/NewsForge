@@ -1,6 +1,6 @@
 package com.abhinavxt.newsforge.data
 
-/** Everything the reader has recorded about their own trades, and their chart lines, for the backup file. */
+/** Everything the reader has recorded about their own trades and stocks, and their chart lines, for the backup file. */
 class TradeBooks(
     private val paper: PaperRepository,
     private val scanPaper: PaperRepository,

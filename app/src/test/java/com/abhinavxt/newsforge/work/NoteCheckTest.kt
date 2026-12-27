@@ -97,7 +97,7 @@ class NoteCheckTest {
         closes[12] = 480.0
         now = millis(12, 19)
         check()
-        assertEquals(listOf("TCS: what you were watching for happened | Price closes below ₹500, on the close of 11 Mar 2026.\nWhat would prove you wrong: it breaks"), rang)
+        assertEquals(listOf("TCS: what you were watching for happened | Price closes below ₹500.00, on the close of 11 Mar 2026.\nWhat would prove you wrong: it breaks"), rang)
         assertEquals(epoch(11), note().happened)
     }
 

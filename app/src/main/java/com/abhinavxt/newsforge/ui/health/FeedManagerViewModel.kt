@@ -175,7 +175,7 @@ class FeedManagerViewModel(
                     resolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray()) }
                         ?: throw IOException("Could not write to the file you chose")
                 }
-                "Feeds, trades, holdings and chart lines backed up"
+                "Feeds, trades, holdings, notes and chart lines backed up"
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -202,7 +202,7 @@ class FeedManagerViewModel(
                 val saved = com.abhinavxt.newsforge.data.net.BackupJson.books(text)
                 val kept = books.keepsOwnTrader(saved)
                 val rows = books.restore(saved)
-                "Feeds: ${summarise(feeds)}" + (if (rows > 0) ". $rows trades, holdings and chart lines added" else "") +
+                "Feeds: ${summarise(feeds)}" + (if (rows > 0) ". $rows trades, holdings, notes and chart lines added" else "") +
                     if (kept) ". The auto trader already started here was left as it is" else ""
             } catch (e: CancellationException) {
                 throw e
