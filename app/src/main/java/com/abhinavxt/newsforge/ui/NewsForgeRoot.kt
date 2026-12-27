@@ -1158,7 +1158,12 @@ fun NewsForgeRoot(
 
                     is Detail.Peers -> com.abhinavxt.newsforge.ui.links.PeersScreen(
                         detail.symbol, app.stockWebRepository,
+                        figures = viewModel(
+                            key = "peers-${detail.symbol}",
+                            factory = com.abhinavxt.newsforge.ui.links.PeerFiguresViewModel.factory(app.researchRepository, detail.symbol),
+                        ),
                         onOpenWeb = { nav = Nav.push(nav, Detail.Web(it)) },
+                        onOpenSymbol = pushSymbol,
                         onBack = { Nav.pop(nav)?.let { nav = it } },
                     )
 
