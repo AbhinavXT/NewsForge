@@ -27,7 +27,7 @@ class IndicatorAlertRepository(context: Context) {
     fun remove(id: String) = write(state.value.filterNot { it.id == id })
 
     @Synchronized
-    fun rearm(id: String) = write(state.value.map { if (it.id == id) it.copy(armed = true, lastHeld = null, lastBarMillis = null) else it })
+    fun rearm(id: String) = write(state.value.map { if (it.id == id) it.copy(armed = true, lastHeld = null, lastBarMillis = null, skippedDay = null) else it })
 
     /** [symbol]'s daily [bars] changed scale: see [IndicatorAlerts.rebased]. */
     @Synchronized
@@ -47,7 +47,7 @@ class IndicatorAlertRepository(context: Context) {
         write(state.value.map { current ->
             val after = byId[current.id] ?: return@map current
             // The check's state, with the reader's own setting kept.
-            current.copy(armed = after.armed, lastHeld = after.lastHeld, lastFiredMillis = after.lastFiredMillis, lastBarMillis = after.lastBarMillis)
+            current.copy(armed = after.armed, lastHeld = after.lastHeld, lastFiredMillis = after.lastFiredMillis, lastBarMillis = after.lastBarMillis, skippedDay = after.skippedDay)
         })
     }
 

@@ -7,11 +7,14 @@ import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.research.StrengthSnapshot
 import com.abhinavxt.newsforge.core.research.Verdict
+import com.abhinavxt.newsforge.core.scan.IndicatorAlert
+import com.abhinavxt.newsforge.core.scan.IndicatorAlerts
 import com.abhinavxt.newsforge.core.scan.ScanDigest
 import com.abhinavxt.newsforge.core.strategy.Strategy
 import com.abhinavxt.newsforge.core.strategy.Watched
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
@@ -56,6 +59,30 @@ class RepairedStateTest {
         // The repair brings today's bar with it, which is not to be taken for judged.
         strategies.rebase("AAA", right)
         assertEquals(listOf(false), strategies.flips(mapOf("AAA" to right)).map { it.buy })
+    }
+
+    @Test fun `an indicator alert that cannot be judged again says so until it is next judged`() {
+        val repo = IndicatorAlertRepository(phone)
+        repo.add(IndicatorAlert("1", "AAA", "", "close > sma(20)", lastHeld = false))
+        // Too few sessions before today on the repaired bars to say where it stood.
+        repo.rebase("AAA", bars(List(10) { 100.0 }, today), null, today)
+        val note = "Not checked on 11 Mar: the price history was corrected for a split or bonus."
+        assertEquals(note, IndicatorAlerts.skippedNote(repo.alerts.value.single()))
+
+        fun check(day: LocalDate): Int {
+            val rising = bars(List(30) { 100.0 + it }, day)
+            val now = day.atTime(11, 0).atZone(MarketClock.ZONE).toInstant().toEpochMilli()
+            val (next, hits) = IndicatorAlerts.check(IndicatorAlertRepository(phone).alerts.value, mapOf("AAA" to rising), emptyMap(), now)
+            repo.applyCheck(next)
+            return hits.size
+        }
+        // Judged first the next day: that is the check passed over, and it does not ring though the formula holds.
+        assertEquals(0, check(today.plusDays(1)))
+        assertEquals(note.replace("11 Mar", "12 Mar"), IndicatorAlerts.skippedNote(IndicatorAlertRepository(phone).alerts.value.single()))
+        assertEquals(0, check(today.plusDays(1)))
+        assertEquals(note.replace("11 Mar", "12 Mar"), IndicatorAlerts.skippedNote(repo.alerts.value.single()))
+        assertEquals(0, check(today.plusDays(2)))
+        assertNull(IndicatorAlerts.skippedNote(IndicatorAlertRepository(phone).alerts.value.single()))
     }
 
     @Test fun `a repaired stock keeps its score and is not compared with it once`() = runBlocking {

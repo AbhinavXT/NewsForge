@@ -210,6 +210,9 @@ fun IndicatorAlertsCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = if (a.armed) MaterialTheme.colorScheme.primary else Chalk500,
                     )
+                    IndicatorAlerts.skippedNote(a)?.let {
+                        Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Repeat", style = MaterialTheme.typography.labelSmall, color = Chalk500)
                         Switch(
