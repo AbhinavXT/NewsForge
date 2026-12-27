@@ -93,7 +93,8 @@ object NseSymbolQuotes {
             dailyVolatility = num(fields["cmDailyVolatility"]),
             sectorIndex = fields["pdSectorInd"]?.trim()?.takeIf { it.isNotEmpty() && it != "null" },
             pe = num(fields["pdSymbolPe"]),
-            sectorPe = num(fields["pdSectorPe"]),
+            // NSE gives 0 for a sector it has no figure for.
+            sectorPe = num(fields["pdSectorPe"])?.takeIf { it > 0 },
             updatedAtMillis = fields["lastUpdateTime"]?.let { stamp(it, zone) },
             series = fields["series"]?.trim(),
         )

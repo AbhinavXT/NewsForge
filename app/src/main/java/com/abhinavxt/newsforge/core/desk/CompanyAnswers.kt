@@ -175,8 +175,8 @@ object CompanyAnswers {
             ).joinToString(", ")
         }
         return (
-            listOf("$symbol by business, quarter to ${QUARTER.format(table.quarter)}:") + more(lines) +
-                listOfNotNull("The businesses have been regrouped since, so there is no year-on-year change.".takeIf { table.regrouped })
+            listOf("$symbol by business, ${table.noun} to ${QUARTER.format(table.quarter)}:") + more(lines) +
+                listOfNotNull(table.unchanged?.let { "$it, so there is no year-on-year change." })
             ).joinToString("\n")
     }
 

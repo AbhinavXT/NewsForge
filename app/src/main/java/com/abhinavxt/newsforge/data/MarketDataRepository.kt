@@ -31,6 +31,7 @@ import com.abhinavxt.newsforge.data.net.NseJson
 import com.abhinavxt.newsforge.data.net.NsePrimer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import java.time.Instant
 
@@ -249,6 +250,11 @@ class MarketDataRepository(
     fun snapshots(): kotlinx.coroutines.flow.StateFlow<Map<String, com.abhinavxt.newsforge.core.quote.SymbolSnapshot>> =
         snapshotState
 
+    private val silent = kotlinx.coroutines.flow.MutableStateFlow(emptyMap<String, Long>())
+
+    /** Symbols whose last quote request NSE did not answer, with when it was asked. */
+    fun unanswered(): kotlinx.coroutines.flow.StateFlow<Map<String, Long>> = silent
+
     /** The day NSE last said it has no quote for a symbol. [symbolQuote] still asks: NSE can say so by mistake. */
     private val noQuote = java.util.concurrent.ConcurrentHashMap<String, java.time.LocalDate>()
 
@@ -286,9 +292,12 @@ class MarketDataRepository(
         snapshot
     }
 
-    private suspend fun quoteFields(key: String, series: String): Map<String, String?>? =
-        get(com.abhinavxt.newsforge.core.quote.NseSymbolQuotes.url(key, series), notFound = { noQuote[key] = today() })
+    private suspend fun quoteFields(key: String, series: String): Map<String, String?>? {
+        val fields = get(com.abhinavxt.newsforge.core.quote.NseSymbolQuotes.url(key, series), notFound = { noQuote[key] = today() })
             ?.let { NseJson.flattenFirst(it, "equityResponse") }
+        silent.update { com.abhinavxt.newsforge.core.quote.Silences.note(it, key, fields != null || hasNoQuote(key), clock()) }
+        return fields
+    }
 
     /** The series a stock trades in as far as the phone knows, without a request. */
     private fun seriesNow(symbol: String): String {

@@ -154,10 +154,20 @@ data class ScanResults(
         }
         val judged = judged(listOf(rule))
         // With too few sessions loaded nothing was looked at, which is not "no match".
-        if (judged == 0 && universe > 0 && loadedSessions != null && rule.minBars > loadedSessions) return "Not checked yet. ${unchecked(rule)}"
-        if (judged < universe) return "No match among the $judged of $universe stocks checked. ${unchecked(rule)}"
+        if (judged == 0 && universe > 0 && loadedSessions != null && rule.minBars > loadedSessions) return "Not checked yet. ${whyNone(rule)}"
+        if (judged < universe) {
+            val said = when {
+                judged > 0 -> "No match among the $judged of $universe stocks checked."
+                universe == 1 -> "The 1 stock could not be checked."
+                else -> "None of the $universe stocks could be checked."
+            }
+            return "$said ${if (judged > 0) unchecked(rule) else whyNone(rule)}"
+        }
         return sessionMillis?.let { "Nothing matches on ${date(it)}." } ?: "Nothing matches."
     }
+
+    /** [unchecked] where none was looked at, so there is no "rest" to speak of. */
+    private fun whyNone(rule: ScanRule) = unchecked(rule).removePrefix(REST_UNCHECKED).removePrefix("For the rest ").replaceFirstChar(Char::uppercase)
 
     /** Why some stocks were not looked at. */
     fun unchecked(rule: ScanRule): String {
@@ -166,7 +176,7 @@ data class ScanResults(
         missingNote(listOf(rule))?.let { return listOfNotNull(LeftOut.note(out), dated, it).joinToString(" ") }
         val strength = rule.formula?.facts.orEmpty().any { it in STRENGTH_FACTS }
         val need = if (strength) maxOf(rule.minBars, STRENGTH_BARS + 1) else rule.minBars
-        val rest = if (rule.needsAccounts && wholeMarket) NOT_FETCHED else "The rest could not be checked: " + if (rule.needsAccounts) {
+        val rest = if (rule.needsAccounts && wholeMarket) NOT_FETCHED else REST_UNCHECKED + if (rule.needsAccounts) {
             "their accounts or price history have not loaded yet. Check again later."
         } else if (wholeMarket && loadedSessions != null && need <= loadedSessions) {
             "they have not traded in the last few days, or they have fewer than the $need sessions this scan needs."
@@ -196,6 +206,8 @@ data class ScanResults(
     companion object {
         /** Bars needed before most scans can judge a name; below this it is "filling in". */
         const val MIN_HISTORY = 60
+
+        private const val REST_UNCHECKED = "The rest could not be checked: "
 
         private const val NOT_FETCHED = "For the rest the company figures are not on this phone, and they are not loaded for all NSE stocks. Choose a Nifty list to load them for its companies."
 

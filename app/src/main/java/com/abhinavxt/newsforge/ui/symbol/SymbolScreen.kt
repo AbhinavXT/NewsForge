@@ -137,6 +137,9 @@ fun SymbolScreen(
     signals: com.abhinavxt.newsforge.core.scan.SymbolSignals = com.abhinavxt.newsforge.core.scan.SymbolSignals(),
     planner: PlannerLevels = PlannerLevels(),
     exchangeLive: com.abhinavxt.newsforge.core.quote.SymbolSnapshot? = null,
+    /** When the last request for the live quote was asked, if NSE did not answer it. */
+    exchangeSilentAt: Long? = null,
+    onRetryExchange: () -> Unit = {},
     /** Listing flags, futures open interest and deals from the exchange's files. */
     exchangeFacts: SymbolExchangeFacts? = null,
     riskRupees: Double = 0.0,
@@ -282,6 +285,7 @@ fun SymbolScreen(
                                 )
                             }
                             if (exchangeLive != null) item(key = "exchange-live") { ExchangeLiveCard(exchangeLive) }
+                            else if (exchangeSilentAt != null) item(key = "exchange-silent") { ExchangeSilentCard(exchangeSilentAt, onRetryExchange) }
                             if (exchangeFacts != null) item(key = "exchange-facts") { ExchangeFactsCard(exchangeFacts) }
                             item(key = "pivots") {
                                 SignalsCard(
@@ -412,7 +416,8 @@ private fun PriceBar(state: SymbolUiState, price: PriceSummary?) {
     val change = quote?.changePercent ?: price?.changePercent
     Row(Modifier.fillMaxWidth().padding(horizontal = ScreenGutter + 2.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            // Stacked at large fonts, where one line has no room for both.
+            FlowRow(itemVerticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("₹${formatPrice(last)}", style = com.abhinavxt.newsforge.ui.theme.PriceStyle, fontWeight = FontWeight.Bold)
                 change?.let { Delta(it, Modifier.padding(bottom = 3.dp), style = NumStyle.copy(fontSize = 14.sp)) }
             }

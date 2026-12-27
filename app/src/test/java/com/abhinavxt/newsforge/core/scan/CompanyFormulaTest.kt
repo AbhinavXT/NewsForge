@@ -204,7 +204,7 @@ class CompanyFormulaTest {
         val facts = DatedFacts(emptyMap(), emptyMap(), data = StockData(delivery = published.map { DeliveryDay(it, 1.0, 40.0, 1.0, 1.0) }, published = published))
         val results = ScanResults.of(setOf("X"), mapOf("X" to bars), emptyMap(), listOf(rule), mapOf("X" to facts), later)
         assertEquals(0, results.judged(listOf(rule)))
-        assertTrue(results.emptyNote(rule), results.emptyNote(rule).startsWith("No match among the 0 of 1 stocks checked."))
+        assertTrue(results.emptyNote(rule), results.emptyNote(rule).startsWith("The 1 stock could not be checked."))
         // A gap further back than the rule looks does not matter to it.
         val short = ScanRule("s", "S", emptyList(), formula = query("delivery(2) > 50"))
         assertEquals(1, results.judged(listOf(short)))
@@ -275,7 +275,7 @@ class CompanyFormulaTest {
     @Test
     fun `delivery files more than a session behind the prices are not today's figure`() {
         val (rule, results) = old(LocalDate.of(2026, 1, 9), LocalDate.of(2026, 1, 19))
-        assertEquals("No match among the 0 of 1 stocks checked. NSE's newest delivery file on the phone is of 9 Jan, too old for these prices.", results.emptyNote(rule))
+        assertEquals("The 1 stock could not be checked. NSE's newest delivery file on the phone is of 9 Jan, too old for these prices.", results.emptyNote(rule))
         val (_, one) = old(LocalDate.of(2026, 1, 16), LocalDate.of(2026, 1, 19))
         assertEquals("Nothing matches on 19 Jan.", one.emptyNote(rule))
         val published = dates.takeLast(22).toSet()
@@ -321,9 +321,9 @@ class CompanyFormulaTest {
             "NSE's delivery files are incomplete or could not be read.",
             notes("close > 0 or delivery(5) > 50", names, names, delivery = false, index = true),
         )
-        val file = "No match among the 0 of 10 stocks checked. NSE's delivery files are incomplete or could not be read."
+        val file = "None of the 10 stocks could be checked. NSE's delivery files are incomplete or could not be read."
         assertEquals(file, notes("delivery(5) > 50", names, names, delivery = false, index = true))
         assertEquals(file, notes("roe > 15 and delivery(5) > 50", names, nine, delivery = false, index = true))
-        assertEquals("No match among the 0 of 10 stocks checked. The Nifty's prices could not be read, so no beta is known.", notes("beta(240) > 0", names, names, delivery = true, index = false))
+        assertEquals("None of the 10 stocks could be checked. The Nifty's prices could not be read, so no beta is known.", notes("beta(240) > 0", names, names, delivery = true, index = false))
     }
 }

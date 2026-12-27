@@ -37,7 +37,8 @@ class SegmentRepository(
         load()
         val key = symbol.trim().uppercase()
         val ended = Segments.ended(Instant.ofEpochMilli(clock()).atZone(IST).toLocalDate())
-        val held = bookState.value[key].orEmpty()
+        // Those kept without their period are read again, once.
+        val held = bookState.value[key].orEmpty().filter { it.months != null }
         if (held.size > 1 && held.any { it.quarter == ended } || !asked.add(key)) return@withContext
         var done = false
         try {
@@ -56,28 +57,32 @@ class SegmentRepository(
     private suspend fun read(filing: ResultFiling): Boolean {
         if (held(filing)) return true
         val bytes = nse.get(filing.url) ?: return false
-        val segments = try {
-            Segments.parse(bytes)
+        val (segments, months) = try {
+            Segments.parse(bytes) to Segments.months(bytes)
         } catch (e: Exception) {
             Log.w(TAG, "unreadable filing for ${filing.symbol} ${filing.quarter}")
             return true
         }
-        val entry = QuarterSegments(filing.symbol, filing.quarter, filing.consolidated, segments)
+        val entry = QuarterSegments(filing.symbol, filing.quarter, filing.consolidated, segments, months)
         loading.withLock {
             if (held(filing)) return true
             folder.mkdirs()
             // A leading newline closes any line the app was stopped in the middle of.
             file.appendText("\n" + Segments.encode(entry))
-            bookState.update { it + (filing.symbol to it[filing.symbol].orEmpty() + entry) }
+            bookState.update { it + (filing.symbol to latest(it[filing.symbol].orEmpty() + entry)) }
         }
         return true
     }
 
-    private fun held(filing: ResultFiling) = bookState.value[filing.symbol].orEmpty().any { it.quarter == filing.quarter && it.consolidated == filing.consolidated }
+    private fun held(filing: ResultFiling) =
+        bookState.value[filing.symbol].orEmpty().any { it.quarter == filing.quarter && it.consolidated == filing.consolidated && it.months != null }
+
+    /** A filing read again is written again: the later line stands. */
+    private fun latest(entries: List<QuarterSegments>) = entries.associateBy { it.quarter to it.consolidated }.values.toList()
 
     private suspend fun load() = loading.withLock {
         if (loaded) return@withLock
-        bookState.value = (if (file.exists()) file.readLines().mapNotNull(Segments::decode) else emptyList()).groupBy { it.symbol }
+        bookState.value = (if (file.exists()) file.readLines().mapNotNull(Segments::decode) else emptyList()).groupBy { it.symbol }.mapValues { latest(it.value) }
         loaded = true
     }
 

@@ -195,6 +195,16 @@ class FactsRepository(
         GroupNames.of(symbols.mapNotNull { research.cachedFundamentals(it) })
     }
 
+    /** The company pages held for [symbols], as old as a scan takes them; none is fetched. */
+    suspend fun pages(symbols: Collection<String>): Map<String, Fundamentals> = withContext(Dispatchers.IO) {
+        symbols.mapNotNull { s -> research.cachedFundamentals(s)?.let { s to it } }.toMap()
+    }
+
+    /** Those of [symbols], none of which [pages] gave, that have a page on the phone too old for it. */
+    suspend fun olderPages(symbols: Collection<String>): Set<String> = withContext(Dispatchers.IO) {
+        symbols.filterTo(HashSet()) { research.hasPage(it) }
+    }
+
     /** One bar each from the price on the company pages held, for stocks whose history is not on the phone. */
     suspend fun pagePrices(symbols: Collection<String>): Map<String, List<Candle>> = withContext(Dispatchers.IO) {
         symbols.mapNotNull { s -> research.cachedFundamentals(s)?.let { page -> page.price?.let { s to listOf(Candle(page.fetchedAtMillis, it, it, it, it, 0.0)) } } }.toMap()

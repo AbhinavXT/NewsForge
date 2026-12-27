@@ -78,6 +78,9 @@ class ResearchRepository(
     /** When [symbol]'s page was last stored, or Screener last said it has none; 0 for never. */
     fun pageAt(symbol: String): Long = symbol.trim().uppercase().let { maxOf(pageFile(it).lastModified(), noneFile(it).lastModified()) }
 
+    /** Whether a company page of any age is on the phone. */
+    fun hasPage(symbol: String): Boolean = pageFile(symbol.trim().uppercase()).exists()
+
     /** Screener answered today that it has no accounts for [symbol]: not a failure, and not worth asking again. */
     fun hasNoAccounts(symbol: String): Boolean = noneFile(symbol.trim().uppercase()).let {
         it.exists() && ScoreLedger.dayOf(it.lastModified()) == ScoreLedger.dayOf(clock())
