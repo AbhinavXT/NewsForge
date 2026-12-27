@@ -335,7 +335,7 @@ class AppContainer(context: Context) {
     }
 
     val tradeBooks: com.abhinavxt.newsforge.data.TradeBooks by lazy {
-        com.abhinavxt.newsforge.data.TradeBooks(paperRepository, scanPaperRepository, strategyPaperRepository, tradingPreferences, portfolioRepository, holdingsRepository, chartPreferences, autoTrader, researchNoteRepository)
+        com.abhinavxt.newsforge.data.TradeBooks(paperRepository, scanPaperRepository, strategyPaperRepository, tradingPreferences, portfolioRepository, holdingsRepository, chartPreferences, autoTrader, researchNoteRepository, columnChoices)
     }
 
     val holidayRepository: com.abhinavxt.newsforge.data.HolidayRepository by lazy {
@@ -349,6 +349,10 @@ class AppContainer(context: Context) {
     /** Alerts on RSI, MACD, averages and any typed formula. */
     val indicatorAlertRepository: com.abhinavxt.newsforge.data.IndicatorAlertRepository by lazy {
         com.abhinavxt.newsforge.data.IndicatorAlertRepository(appContext)
+    }
+
+    val columnChoices: com.abhinavxt.newsforge.data.ColumnChoices by lazy {
+        com.abhinavxt.newsforge.data.ColumnChoices(appContext)
     }
 
     val researchNoteRepository: com.abhinavxt.newsforge.data.ResearchNoteRepository by lazy {
