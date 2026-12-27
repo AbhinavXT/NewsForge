@@ -10,6 +10,7 @@ import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.quote.MarketBreadth
 import com.abhinavxt.newsforge.core.quote.ResultsEvent
 import com.abhinavxt.newsforge.core.quote.SymbolSnapshot
+import com.abhinavxt.newsforge.core.scan.ResultsMeeting
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -162,5 +163,26 @@ class BuyStrengthTest {
         fun scored(series: String) = BuyStrengthScorer.score(strong().copy(snapshot = quote.copy(series = series), deliveryPercent = 100.0)).factors.any { it.label == "Delivery" }
         assertTrue(scored("EQ"))
         assertTrue(!scored("BE"))
+    }
+
+    @Test
+    fun `results due follows the meeting that still stands`() {
+        val day = 86_400_000L
+        fun flag(vararg meetings: ResultsMeeting): String? {
+            val events = meetings.mapIndexed { n, m -> UpcomingEvent("$n", "X", EventType.RESULTS, m.title, m.dateMillis, "f") }
+            return BuyStrengthScorer.redFlags(StrengthInputs("X", now, events = events, meetings = meetings.toList()))
+                .singleOrNull { it.label == "Results due" }?.detail
+        }
+        fun meeting(inDays: Int, seenDaysAgo: Int, title: String = "Board meeting for results") =
+            ResultsMeeting(now + inDays * day, now - seenDaysAgo * day, title)
+
+        assertNull(flag())
+        assertNull("called off", flag(meeting(1, 5), meeting(1, 1, "Board meeting cancelled")))
+        assertNull("moved later", flag(meeting(1, 5), meeting(20, 1)))
+        assertNotNull("moved earlier", flag(meeting(20, 5), meeting(1, 1, "Revised date")))
+        assertTrue(flag(meeting(20, 5), meeting(1, 1, "Revised date"))!!.startsWith("Revised date:"))
+        assertNotNull("today", flag(meeting(0, 5)))
+        assertNotNull(flag(meeting(2, 5)))
+        assertNull(flag(meeting(3, 5)))
     }
 }
