@@ -86,6 +86,9 @@ class SegmentsTest {
         // Unknown on either side, as in a cache written before the periods were kept.
         for (t in listOf(table(6, 3), table(3, null), table(null, 3), table(0, 0))) assertTrue(t.lines.all { it.salesYoY == null && it.profitYoY == null })
         assertFalse(table(3, null).otherPeriod)
+        assertTrue(table(3, null).undated && table(0, 0).unchanged != null)
+        assertNull(table(3, 3).unchanged)
+        assertEquals(listOf("quarter", "half year", "period"), listOf(3, 6, null).map { table(it, it).noun })
         assertEquals(0.0, table(6, 6).lines[0].salesYoY!!, 0.001)
         val old = Segments.decode("""{"s":"X","q":"2026-09-30","c":true,"b":[["A",1.0,null]]}""")!!
         assertNull(old.months)

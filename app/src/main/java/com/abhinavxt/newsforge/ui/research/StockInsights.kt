@@ -136,7 +136,7 @@ private fun ValuationCard(f: Fundamentals) {
             v.models.forEach { (name, x) -> KeyValue(name, rs(x)) }
             v.impliedGrowth?.let { g ->
                 KeyValue("Growth the price needs, 10 years", "%.0f%% a year".format(Locale.US, g * 100), valueColor = if (g > v.growth + 0.03) QuoteDown else if (g < v.growth) QuoteUp else MaterialTheme.colorScheme.onSurface)
-                KeyValue(if (growth == null) "Growth used, from its record" else "Growth used, yours", "%.0f%% a year".format(Locale.US, v.growth * 100))
+                Text(v.growthNote, style = MaterialTheme.typography.bodySmall)
             }
             KeyValue("Return asked for", "%.1f%% a year".format(Locale.US, v.required * 100))
             TextButton(onClick = { guesses = !guesses }) { Text(if (guesses) "Hide other guesses" else "Try other guesses") }

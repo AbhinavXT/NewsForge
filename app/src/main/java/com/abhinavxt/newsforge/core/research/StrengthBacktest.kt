@@ -324,6 +324,7 @@ object StrengthBacktest {
                     ScanHit(symbol, rule, 1, bar.close, input.changePercent(i), bar.openTimeMillis)
                 }
                 val d = bd[i]
+                // No events or meetings: the calendar of past days is not kept, so "Results due" never fires in a replay.
                 val inputs = StrengthInputs(
                     symbol = symbol,
                     nowMillis = bar.openTimeMillis + CLOSE_OFFSET_MS,
