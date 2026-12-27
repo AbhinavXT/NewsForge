@@ -60,6 +60,7 @@ enum class Tool(val group: ToolGroup, val title: String, val blurb: String, @Dra
     STRATEGY(ToolGroup.TRADING, "Strategy tester", "Test 17 trading rules on five years of any stock or a whole index, and get told when one flips", R.drawable.ic_chart),
     DELIVERY(ToolGroup.TRADING, "Delivery spikes", "Shares whose buyers took home far more than usual yesterday", R.drawable.ic_board),
     ASK(ToolGroup.RESEARCH, "Ask NewsForge", "Ask Claude or Gemini about your stocks, the market and the news; it reads the app's own data", R.drawable.ic_send),
+    CHANGES(ToolGroup.RESEARCH, "What changed", "Your followed and held stocks: score, results, owners and fair value since the app last looked", R.drawable.ic_refresh),
     STRENGTH(ToolGroup.RESEARCH, "Buy strength rankings", "Every signal in one score per stock, ranked, with red flags marked", R.drawable.ic_rank),
     VALUE(ToolGroup.RESEARCH, "Cheap and rising", "Below fair value, above their average price and beating the Nifty, ranked by strength", R.drawable.ic_rank),
     COMPARE(ToolGroup.RESEARCH, "Compare", "Up to five stocks rebased to 100 on one chart, with their drawdowns", R.drawable.ic_rank),

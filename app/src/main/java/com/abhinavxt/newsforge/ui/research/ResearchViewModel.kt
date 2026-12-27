@@ -105,6 +105,8 @@ class ResearchViewModel(
     private val quotes: QuoteRepository,
     private val strength: StrengthRepository,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Told of a page read for a stock the reader opened. */
+    private val onPage: suspend (Fundamentals) -> Unit = {},
 ) : ViewModel() {
 
     private val query = MutableStateFlow("")
@@ -212,6 +214,7 @@ class ResearchViewModel(
         }
         rescore(symbol)
         restrength(symbol, bars, deep = false)
+        fundamentals?.let { guard { onPage(it) } }
 
         // Insider filings cost several requests: read them while the web news loads.
         val deepJob = async {
@@ -276,8 +279,9 @@ class ResearchViewModel(
             candles: CandleRepository,
             quotes: QuoteRepository,
             strength: StrengthRepository,
+            onPage: suspend (Fundamentals) -> Unit = {},
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { ResearchViewModel(symbol, research, market, candles, quotes, strength) }
+            initializer { ResearchViewModel(symbol, research, market, candles, quotes, strength, onPage = onPage) }
         }
     }
 }

@@ -59,6 +59,8 @@ data class Fundamentals(
     val quarterColumns: List<String> = emptyList(),
     val holdingColumns: List<String> = emptyList(),
     val fetchedAtMillis: Long,
+    /** False for the parent company's own accounts, which cannot be compared with the group's. */
+    val consolidated: Boolean = true,
 ) {
     /** One line of the accounts, whole years only: a half-year balance sheet has no full year beside it to compare. */
     fun yearly(vararg names: String): Map<String, Double> {
@@ -170,6 +172,7 @@ object ScreenerParser {
             quarterColumns = columns(doc.selectFirst("#quarters table")),
             holdingColumns = columns(doc.selectFirst("#shareholding table")),
             fetchedAtMillis = nowMillis,
+            consolidated = doc.selectFirst("[data-consolidated]")?.attr("data-consolidated") != "false",
         )
     }
 

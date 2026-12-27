@@ -11,7 +11,8 @@ enum class Tab(val label: String) {
 
 /** Something pushed on top of a tab. */
 sealed interface Detail {
-    data class Symbol(val symbol: String) : Detail
+    /** [tab] is the stock page's tab to open on; null for the last one used. */
+    data class Symbol(val symbol: String, val tab: Int? = null) : Detail
 
     /** One company's chart over the whole screen, with drawing tools. */
     data class Chart(val symbol: String) : Detail
@@ -33,6 +34,9 @@ sealed interface Detail {
 
     /** Find a stock, or pick from the best scores. */
     data object Research : Detail
+
+    /** What changed at the followed and held stocks. */
+    data object Changes : Detail
 
     /** A universe of stocks ranked on a rule-based score. */
     data object Rankings : Detail
