@@ -35,6 +35,8 @@ fun AlertHealthLine(
     onTurnOn: (() -> Unit)? = null,
     /** As [AlertHealth.of] has it. */
     live: Boolean = true,
+    /** Which alerts this is about, where the screen has other checks too. */
+    prefix: String = "",
 ) {
     val context = LocalContext.current
     val app = (context.applicationContext as NewsForgeApp).container
@@ -57,7 +59,7 @@ fun AlertHealthLine(
     val shown = health ?: return
     NfCard(modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(shown.line, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+            Text(prefix + shown.line, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
             TextButton(onClick = {
                 when (shown) {
                     AlertHealth.BLOCKED -> context.startActivity(

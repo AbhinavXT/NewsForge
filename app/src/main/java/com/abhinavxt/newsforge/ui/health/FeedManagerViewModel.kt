@@ -175,7 +175,9 @@ class FeedManagerViewModel(
                     resolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray()) }
                         ?: throw IOException("Could not write to the file you chose")
                 }
-                "Feeds, trades, holdings, notes and chart lines backed up"
+                val unsaved = books.unsavedNotes()
+                "Feeds, trades, holdings, notes and chart lines backed up" +
+                    if (unsaved.isEmpty()) "" else ". Unsaved note text for ${unsaved.joinToString()} is not in the file: save it, then export again"
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -201,9 +203,11 @@ class FeedManagerViewModel(
                 val feeds = repository.importFeeds(text)
                 val saved = com.abhinavxt.newsforge.data.net.BackupJson.books(text)
                 val kept = books.keepsOwnTrader(saved)
+                val notTaken = books.wordsNotTaken(saved)
                 val rows = books.restore(saved)
                 "Feeds: ${summarise(feeds)}" + (if (rows > 0) ". $rows trades, holdings, notes and chart lines added" else "") +
-                    if (kept) ". The auto trader already started here was left as it is" else ""
+                    (if (kept) ". The auto trader already started here was left as it is" else "") +
+                    if (notTaken.isEmpty()) "" else ". Your words for ${notTaken.joinToString()} differ from the file's: this phone's were kept, the file's were not taken"
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

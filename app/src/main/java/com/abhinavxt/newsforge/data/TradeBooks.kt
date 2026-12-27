@@ -15,6 +15,13 @@ class TradeBooks(
     /** Whether restoring [books] would leave this phone's auto trader as it is although they carry one. */
     fun keepsOwnTrader(books: Map<String, String>): Boolean = "autoTrader" in books && autoTrader.started
 
+    /** Stocks whose words in [books] restoring them would leave out; to be asked before [restore]. */
+    fun wordsNotTaken(books: Map<String, String>): List<String> =
+        (holdings.wordsNotTaken(books["holdings"].orEmpty()) + notes.wordsNotTaken(books["notes"].orEmpty())).distinct().sorted()
+
+    /** Stocks with note text typed and not saved, which no backup holds. */
+    fun unsavedNotes(): List<String> = notes.drafts().sorted()
+
     fun export(): Map<String, String> = mapOf(
         "paper" to paper.export(),
         "scanPaper" to scanPaper.export(),

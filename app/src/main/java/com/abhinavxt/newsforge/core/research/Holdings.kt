@@ -100,8 +100,27 @@ object Holdings {
     }.distinctBy { it.symbol }.toList()
 
     /** Adds or replaces [h] by symbol. */
-    fun upsert(list: List<Holding>, h: Holding): List<Holding> =
-        list.filterNot { it.symbol == h.symbol } + h.copy(symbol = h.symbol.trim().uppercase(Locale.US))
+    fun upsert(list: List<Holding>, h: Holding): List<Holding> {
+        val named = h.copy(symbol = h.symbol.trim().uppercase(Locale.US))
+        return list.filterNot { it.symbol == named.symbol } + named
+    }
+
+    /** "Add a holding", which may name one already held: what is left empty stays, and no reason is replaced. */
+    fun add(list: List<Holding>, h: Holding): List<Holding> {
+        val old = list.firstOrNull { it.symbol == h.symbol.trim().uppercase(Locale.US) } ?: return upsert(list, h)
+        return upsert(list, merge(h, old, ResearchNotes.join(old.thesis, h.thesis), ResearchNotes.join(old.exitIf, h.exitIf)))
+    }
+
+    /** Undo of a removal: what was entered for the stock since stays, with the old words added after it. */
+    fun bringBack(list: List<Holding>, removed: Holding): List<Holding> {
+        val now = list.firstOrNull { it.symbol == removed.symbol } ?: return upsert(list, removed)
+        return upsert(list, merge(now, removed, ResearchNotes.join(now.thesis, removed.thesis), ResearchNotes.join(now.exitIf, removed.exitIf)))
+    }
+
+    private fun merge(first: Holding, other: Holding, thesis: String, exitIf: String) = first.copy(
+        quantity = first.quantity ?: other.quantity, averagePrice = first.averagePrice ?: other.averagePrice,
+        thesis = thesis, exitIf = exitIf,
+    )
 
     // The two marks that would break a line are stood in for, by characters an older version still shows as
     // a bar and a line break.

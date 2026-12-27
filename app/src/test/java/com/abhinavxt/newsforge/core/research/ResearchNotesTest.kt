@@ -72,7 +72,7 @@ class ResearchNotesTest {
 
     @Test
     fun formulasThatNeedAListAreRefused() {
-        for (formula in listOf("close > 1 top 3", "close > 1 sort by rsi(14)", "rs > 80", "pe < sectorpe", "pe < industrype", "agree > 10", "close >")) {
+        for (formula in listOf("close > 1 top 3", "close > 1 sort by rsi(14)", "rs > 80", "pe < sectorpe", "pe < industrype", "agree > 10", "close >", "lead > 0", "beta > 1", "delivery > 50")) {
             assertNotNull(formula, ResearchNotes.refusal(formula))
         }
         assertNull(ResearchNotes.refusal("close < sma(200) and debtequity > 1"))
@@ -107,5 +107,23 @@ class ResearchNotesTest {
         assertEquals(false, ResearchNotes.isItsAlert(n, PriceAlertRule(4, "TCS", PriceAlertKind.ABOVE, 90.0)))
         assertEquals(PriceAlertKind.BELOW, ResearchNotes.alertKind(90.0, 100.0))
         assertEquals(PriceAlertKind.ABOVE, ResearchNotes.alertKind(110.0, 100.0))
+    }
+
+    @Test
+    fun aPasteKeepsWhatFitsAndWhatWasThere() {
+        val max = ResearchNotes.MAX_TEXT
+        assertEquals("short", ResearchNotes.typed("", "short"))
+        assertEquals("a".repeat(max), ResearchNotes.typed("", "a".repeat(max + 5)))
+        // Pasted at the start of a nearly full text: its end is not pushed off.
+        val old = "x".repeat(max - 3) + "END"
+        assertEquals(old, ResearchNotes.typed(old, "x".repeat(10) + old))
+        assertEquals("ab123" + "y".repeat(max - 8) + "END", ResearchNotes.typed("ab" + "y".repeat(max - 8) + "END", "ab123456" + "y".repeat(max - 8) + "END"))
+        // A joined text stays whole, and can be edited.
+        val joined = "a".repeat(max) + "\n" + "b".repeat(max)
+        assertEquals(joined.dropLast(1), ResearchNotes.typed(joined, joined.dropLast(1)))
+        assertEquals("c" + joined.drop(1), ResearchNotes.typed(joined, "c" + joined.drop(1)))
+        assertEquals(joined, ResearchNotes.typed(joined, joined + "more"))
+        // No half of a character.
+        assertEquals("a".repeat(max - 1), ResearchNotes.typed("a".repeat(max - 1), "a".repeat(max - 1) + "\uD83D\uDE00"))
     }
 }

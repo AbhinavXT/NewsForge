@@ -1,6 +1,5 @@
 package com.abhinavxt.newsforge.ui.research
 
-import com.abhinavxt.newsforge.core.research.ResearchNotes
 import com.abhinavxt.newsforge.NewsForgeApp
 import androidx.compose.ui.platform.LocalContext
 import com.abhinavxt.newsforge.ui.components.AlertHealthLine
@@ -159,6 +158,10 @@ class HoldingsViewModel(
     }
 
     fun save(h: Holding) = holdings.upsert(h)
+
+    fun add(h: Holding) = holdings.add(h)
+
+    fun bringBack(removed: Holding) = holdings.bringBack(removed)
 
     /** Returns what was typed in for [symbol], or null when there was nothing to remove. */
     fun remove(symbol: String): Holding? =
@@ -363,11 +366,11 @@ fun HoldingsScreen(
             initial = h,
             onDismiss = { editing = null },
             // A pending Undo would overwrite what was just typed.
-            onSave = { undo.dismiss(); vm.save(it); editing = null },
+            onSave = { undo.dismiss(); if (h.symbol.isEmpty()) vm.add(it) else vm.save(it); editing = null },
             onRemove = if (h.symbol.isNotEmpty()) ({
                 // A written reason is not deleted without asking.
                 if (h.reasonText != null) removing = h
-                else vm.remove(h.symbol)?.let { removed -> undo.offer("${removed.symbol} holding removed") { vm.save(removed) } }
+                else vm.remove(h.symbol)?.let { removed -> undo.offer("${removed.symbol} holding removed") { vm.bringBack(removed) } }
                 keepFailed = false
                 editing = null
             }) else null,
@@ -375,7 +378,7 @@ fun HoldingsScreen(
     }
     removing?.let { h ->
         fun done(message: String) {
-            undo.offer(message, stays = true) { vm.save(h) }
+            undo.offer(message, stays = true) { vm.bringBack(h) }
             removing = null
         }
         AlertDialog(
@@ -520,8 +523,8 @@ private fun HoldingDialog(initial: Holding, onDismiss: () -> Unit, onSave: (Hold
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 )
-                OutlinedTextField(thesis, { thesis = if (it.length <= ResearchNotes.MAX_TEXT || it.length < thesis.length) it else thesis }, label = { Text("Why you own it (optional)") }, maxLines = 4)
-                OutlinedTextField(exitIf, { exitIf = if (it.length <= ResearchNotes.MAX_TEXT || it.length < exitIf.length) it else exitIf }, label = { Text("What would make you sell (optional)") }, maxLines = 4)
+                ReasonField(thesis, { thesis = it }, "Why you own it (optional)", maxLines = 4)
+                ReasonField(exitIf, { exitIf = it }, "What would make you sell (optional)", maxLines = 4)
                 Text("Shown back to you when results, big news or a score change arrives.", style = MaterialTheme.typography.labelSmall, color = Chalk500)
             }
         },

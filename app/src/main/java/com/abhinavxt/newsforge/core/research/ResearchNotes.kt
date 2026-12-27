@@ -3,6 +3,7 @@ package com.abhinavxt.newsforge.core.research
 import com.abhinavxt.newsforge.core.quote.PriceAlertKind
 import com.abhinavxt.newsforge.core.quote.PriceAlertRule
 import com.abhinavxt.newsforge.core.quote.PriceAlerts
+import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.scan.Formula
 import com.abhinavxt.newsforge.core.scan.ScanRule
 import org.json.JSONObject
@@ -27,6 +28,7 @@ data class ResearchNote(
     val checked: Long? = null,
     /** The first session it held; kept until the reader watches it again. */
     val happened: Long? = null,
+    /** Held already when saved. Before [happened] is set: saved, and not yet judged. */
     val atSave: Boolean = false,
     /** Told, or not to be told. */
     val rung: Boolean = false,
@@ -35,12 +37,14 @@ data class ResearchNote(
     val tried: Long? = null,
     /** Which figures it held on. */
     val detail: String = "",
+    /** The oldest session still to be judged. */
+    val from: Long? = null,
 ) {
     val hasText: Boolean get() = why.isNotBlank() || exitIf.isNotBlank()
     val isEmpty: Boolean get() = !hasText && target == null && condition.isEmpty()
 
     /** As never checked. */
-    fun unchecked() = copy(checked = null, happened = null, atSave = false, rung = false, cannot = "", tried = null, detail = "")
+    fun unchecked() = copy(checked = null, happened = null, atSave = false, rung = false, cannot = "", tried = null, detail = "", from = null)
 }
 
 /** The editor's text before it is saved; [kind] is a [NotePreset] name, [FORMULA] or empty. */
@@ -57,6 +61,13 @@ data class NoteDraft(
     fun sameAs(other: NoteDraft) = copy(baseWhy = "", baseExit = "") == other.copy(baseWhy = "", baseExit = "")
 
     fun targetNumber(): Double? = ResearchNotes.number(target)
+
+    /** This draft with [older]'s words added, and its other fields where this one has none. */
+    fun with(older: NoteDraft) = copy(
+        why = ResearchNotes.join(why, older.why), exitIf = ResearchNotes.join(exitIf, older.exitIf),
+        target = target.ifBlank { older.target },
+        kind = kind.ifEmpty { older.kind }, value = if (kind.isEmpty()) older.value else value,
+    )
 
     /** The formula this asks to watch; null when a preset still lacks its number. */
     fun condition(): String? = when (kind) {
@@ -105,6 +116,33 @@ object ResearchNotes {
 
     const val MAX_TEXT = 2000
 
+    /** How many missed sessions are judged late. */
+    private const val MAX_LATE = 10
+
+    /**
+     * What an edit of [old] into [new] leaves: all of it, or as much of what was put in as fits. What was
+     * already there stays, a longer joined text included.
+     */
+    fun typed(old: String, new: String): String {
+        if (new.length <= MAX_TEXT || new.length <= old.length) return new
+        val head = old.commonPrefixWith(new).length
+        val tail = old.substring(head).commonSuffixWith(new.substring(head)).length
+        val replaced = old.length - head - tail
+        var put = new.substring(head, new.length - tail).take(maxOf(MAX_TEXT - head - tail, replaced))
+        if (put.lastOrNull()?.isHighSurrogate() == true) put = put.dropLast(1)
+        return old.take(head) + put + old.takeLast(tail)
+    }
+
+    /** Whether [other] holds words that would be lost were [own] kept alone. */
+    fun differs(own: String, other: String): Boolean = own.isNotBlank() && other.isNotBlank() && !own.contains(other)
+
+    /** The sessions up to [current] still to be judged, oldest first. */
+    fun due(n: ResearchNote, current: LocalDate): List<LocalDate> {
+        val from = n.from ?: n.checked?.plus(1) ?: current.toEpochDay()
+        return generateSequence(current) { day -> generateSequence(day.minusDays(1)) { it.minusDays(1) }.first(MarketClock::isTradingDay) }
+            .take(MAX_LATE).takeWhile { it == current || it.toEpochDay() >= from }.toList().asReversed()
+    }
+
     private val DAY = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.US)
 
     fun day(epochDay: Long): String = DAY.format(LocalDate.ofEpochDay(epochDay))
@@ -132,6 +170,10 @@ object ResearchNotes {
             Formula.Fact.SECTOR_PE in query.facts || Formula.Fact.INDUSTRY_PE in query.facts ->
                 "Sector and industry P/E are worked out from a list of companies, and a note watches one stock."
             Formula.Fact.AGREE in query.facts -> "agree needs prices during the day, and a note is checked after the close."
+            Formula.Fact.LEAD in query.facts || query.uses(Formula.Series.BETA) ->
+                "lead and beta compare with the Nifty, whose prices only other screens load, so the condition could go unchecked."
+            query.uses(Formula.Series.DELIVERY) ->
+                "delivery reads NSE's daily files, which only the scans load, so the condition could go unchecked."
             else -> null
         }
     }
@@ -139,18 +181,21 @@ object ResearchNotes {
     /** [note] after a try that answered. */
     fun answered(note: ResearchNote, holds: Boolean, session: Long, atSave: Boolean, detail: String = ""): ResearchNote = when {
         note.happened != null -> note
-        holds -> note.copy(happened = session, atSave = atSave, rung = atSave, cannot = "", tried = session, detail = detail)
-        else -> note.copy(checked = session, cannot = "", tried = session)
+        holds -> (atSave || note.atSave).let { saved ->
+            note.copy(happened = session, atSave = saved, rung = saved, cannot = "", tried = session, detail = detail, from = null)
+        }
+        else -> note.copy(checked = session, atSave = false, cannot = "", tried = session, from = null)
     }
 
     /** [note] after a try that could not judge it: nothing already known is reset. */
-    fun unknown(note: ResearchNote, session: Long, why: String): ResearchNote =
-        if (note.happened != null) note else note.copy(cannot = why, tried = session)
+    fun unknown(note: ResearchNote, session: Long, why: String, atSave: Boolean = false): ResearchNote =
+        if (note.happened != null) note else note.copy(cannot = why, tried = session, atSave = atSave || note.atSave)
 
     fun state(n: ResearchNote): String {
         val happened = n.happened
         return when {
             happened != null && n.atSave -> "Already true when you saved it, on the close of ${day(happened)}. It will not ring unless you choose “Watch again” and it turns true later."
+            happened != null && !n.rung -> "Happened on ${day(happened)}. You have not been told yet: it rings at the next check that can, with notifications on and outside quiet hours."
             happened != null -> "Happened on ${day(happened)}. It will not ring again until you choose “Watch again”."
             n.cannot.isNotEmpty() -> "Cannot be checked: ${n.cannot}. Tried for ${day(n.tried!!)}." +
                 n.checked?.let { " Last checked ${day(it)}: not so far." }.orEmpty()
@@ -176,7 +221,7 @@ object ResearchNotes {
         .put("symbol", n.symbol).put("why", n.why).put("exit", n.exitIf)
         .putOpt("target", n.target).putOpt("alert", n.alertId).put("condition", n.condition)
         .putOpt("checked", n.checked).putOpt("happened", n.happened).put("atSave", n.atSave).put("rung", n.rung)
-        .put("cannot", n.cannot).putOpt("tried", n.tried).put("detail", n.detail)
+        .put("cannot", n.cannot).putOpt("tried", n.tried).put("detail", n.detail).putOpt("from", n.from)
         .toString()
 
     /** Null for a line that does not read, which the store keeps as it is. */
@@ -189,7 +234,7 @@ object ResearchNotes {
             target = if (o.has("target")) o.getDouble("target") else null, alertId = long("alert"),
             condition = o.optString("condition"), checked = long("checked"), happened = long("happened"),
             atSave = o.optBoolean("atSave"), rung = o.optBoolean("rung"),
-            cannot = o.optString("cannot"), tried = long("tried"), detail = o.optString("detail"),
+            cannot = o.optString("cannot"), tried = long("tried"), detail = o.optString("detail"), from = long("from"),
         ).also { require(it.cannot.isEmpty() || it.tried != null) }
     }.getOrNull()
 

@@ -21,7 +21,7 @@ class ResearchNoteRepository(private val prefs: SharedPreferences, private val h
     constructor(context: Context, holdings: HoldingsRepository) :
         this(context.applicationContext.getSharedPreferences("research_notes", Context.MODE_PRIVATE), holdings)
 
-    private val unread: List<String>
+    private var unread: List<String>
     private val state: MutableStateFlow<List<ResearchNote>>
 
     init {
@@ -78,8 +78,49 @@ class ResearchNoteRepository(private val prefs: SharedPreferences, private val h
     @Synchronized
     fun delete(symbol: String): ResearchNote? {
         val n = note(symbol)
-        return n.takeIf { put(ResearchNote(n.symbol)) }
+        if (!put(ResearchNote(n.symbol))) return null
+        setDraft(symbol, null)
+        return n
     }
+
+    /**
+     * Brings back a deleted note and the unsaved text [dropped] with it. What was written since stays, with
+     * the old words added after it.
+     */
+    @Synchronized
+    fun undoDelete(removed: ResearchNote, dropped: NoteDraft?): Boolean {
+        val now = note(removed.symbol)
+        val next = (if (now.condition.isEmpty()) removed else now).copy(
+            why = ResearchNotes.join(now.why, removed.why),
+            exitIf = ResearchNotes.join(now.exitIf, removed.exitIf),
+            target = now.target ?: removed.target,
+            alertId = if (now.target == null) removed.alertId else now.alertId,
+        )
+        if (!put(next)) return false
+        val saved = NoteDraft.of(next)
+        val typed = draft(removed.symbol)
+        // Both begun since or before the restore would, on Save, write over what has just come back.
+        val newer = typed?.with(saved) ?: saved.takeIf { !now.isEmpty }
+        val draft = if (dropped == null) newer.takeIf { typed != null } else newer?.with(dropped) ?: dropped
+        if (draft != null) setDraft(removed.symbol, draft.copy(baseWhy = next.why, baseExit = next.exitIf).takeUnless { it.sameAs(saved) })
+        return true
+    }
+
+    /** After a save of [done]: drops the draft that was saved. One typed since stays as unsaved. */
+    @Synchronized
+    fun dropSaved(symbol: String, done: NoteDraft) {
+        val typed = draft(symbol) ?: return
+        val now = note(symbol)
+        setDraft(symbol, if (typed.sameAs(done)) null else typed.copy(baseWhy = now.why, baseExit = now.exitIf))
+    }
+
+    /** Puts back a discarded draft, adding to anything typed since. */
+    @Synchronized
+    fun undoDiscard(symbol: String, old: NoteDraft) = setDraft(symbol, draft(symbol)?.with(old) ?: old)
+
+    /** Whether the disk takes a write: what is rung and cannot be marked so would ring again and again. */
+    @Synchronized
+    fun canWrite(): Boolean = prefs.edit().putInt(PROBE, prefs.getInt(PROBE, 0) + 1).commit()
 
     /** Removes the holding and keeps its reason as a note; the holding stays when the note cannot be written. */
     @Synchronized
@@ -106,27 +147,48 @@ class ResearchNoteRepository(private val prefs: SharedPreferences, private val h
 
     fun drafts(): Set<String> = prefs.all.keys.filter { it.startsWith(DRAFT) }.mapTo(HashSet()) { it.removePrefix(DRAFT) }
 
-    fun export(): String = state.value.joinToString("\n", transform = ResearchNotes::encode)
+    fun export(): String = (state.value.map(ResearchNotes::encode) + unread).joinToString("\n")
 
-    /** Adds notes for stocks without one here; as the other books, what is on this phone wins. */
+    /** Stocks whose words in [raw] a restore leaves out, because this phone has other words. */
+    fun wordsNotTaken(raw: String): List<String> = raw.lines().mapNotNull(ResearchNotes::decode).filter {
+        val here = note(it.symbol)
+        ResearchNotes.differs(here.why, it.why) || ResearchNotes.differs(here.exitIf, it.exitIf)
+    }.map { it.symbol }
+
+    /** As the other books, what is on this phone wins; the file's words are taken where it has none. */
     @Synchronized
-    fun restore(raw: String): Int = raw.lines().mapNotNull(ResearchNotes::decode).distinctBy { it.symbol }.count { n ->
-        if (state.value.any { it.symbol == n.symbol }) return@count false
-        val h = held(n.symbol)
-        val next = if (h?.reasonText == null) n else n.copy(why = h.thesis, exitIf = h.exitIf)
-        !next.isEmpty && next != note(n.symbol) && put(next)
+    fun restore(raw: String): Int {
+        val lines = raw.lines().filter { it.isNotBlank() }.map { it to ResearchNotes.decode(it) }
+        val odd = lines.filter { it.second == null && it.first !in unread }.map { it.first }.distinct()
+        if (odd.isNotEmpty()) {
+            val before = unread
+            unread = unread + odd
+            if (!write(state.value)) unread = before
+        }
+        return lines.mapNotNull { it.second }.distinctBy { it.symbol }.count { n ->
+            val here = note(n.symbol)
+            // Only a stock with nothing noted here takes the file's target and condition.
+            val base = if (state.value.any { it.symbol == n.symbol }) here else n
+            val next = base.copy(why = here.why.ifBlank { n.why }, exitIf = here.exitIf.ifBlank { n.exitIf })
+            !next.isEmpty && next != here && put(next)
+        }
     }
 
     private fun store(n: ResearchNote): Boolean {
         val next = state.value.filterNot { it.symbol == n.symbol } + listOfNotNull(n.takeUnless { it.isEmpty })
         if (next == state.value) return true
+        if (!write(next)) return false
+        state.value = next
+        return true
+    }
+
+    private fun write(next: List<ResearchNote>): Boolean {
         val before = prefs.getString(KEY, null)
         if (!prefs.edit().putString(KEY, (next.map(ResearchNotes::encode) + unread).joinToString("\n")).commit()) {
             // The memory copy changes even when the disk does not.
             prefs.edit().putString(KEY, before).apply()
             return false
         }
-        state.value = next
         return true
     }
 
@@ -135,5 +197,6 @@ class ResearchNoteRepository(private val prefs: SharedPreferences, private val h
     private companion object {
         const val KEY = "notes"
         const val DRAFT = "draft_"
+        const val PROBE = "probe"
     }
 }

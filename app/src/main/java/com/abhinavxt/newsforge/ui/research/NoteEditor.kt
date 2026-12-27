@@ -23,6 +23,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
@@ -30,6 +31,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.abhinavxt.newsforge.core.quote.PriceAlerts
@@ -54,6 +56,31 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 private const val NOT_SAVED = "Could not save. Your text is still here; free some space and try again."
+
+/** One of the two texts of a note or a holding. Says so when not all that was put in fitted. */
+@Composable
+internal fun ReasonField(
+    value: String,
+    onValue: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    minLines: Int = 1,
+    maxLines: Int = Int.MAX_VALUE,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+) {
+    var full by rememberSaveable { mutableStateOf(false) }
+    OutlinedTextField(
+        value,
+        {
+            val next = ResearchNotes.typed(value, it)
+            full = next != it
+            if (next != value) onValue(next)
+        },
+        modifier, label = { Text(label) }, minLines = minLines, maxLines = maxLines, keyboardOptions = keyboardOptions,
+        isError = full,
+        supportingText = if (full) ({ Text("Not all of that fitted: a text holds 2,000 characters.") }) else null,
+    )
+}
 
 /** The note as shown, holding's reason included, kept current. */
 @Composable
@@ -97,8 +124,8 @@ internal fun NoteCard(app: AppContainer, symbol: String, onEdit: () -> Unit) {
 @Composable
 internal fun NoteSummary(note: ResearchNote, unsaved: Boolean) {
     if (unsaved) Text("Unsaved changes", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-    if (note.why.isNotBlank()) Text("Why it interests me: ${note.why}", style = MaterialTheme.typography.bodyMedium, maxLines = 6)
-    if (note.exitIf.isNotBlank()) Text("Proves me wrong: ${note.exitIf}", style = MaterialTheme.typography.bodyMedium, maxLines = 6)
+    if (note.why.isNotBlank()) Text("Why it interests me: ${note.why}", style = MaterialTheme.typography.bodyMedium, maxLines = 6, overflow = TextOverflow.Ellipsis)
+    if (note.exitIf.isNotBlank()) Text("Proves me wrong: ${note.exitIf}", style = MaterialTheme.typography.bodyMedium, maxLines = 6, overflow = TextOverflow.Ellipsis)
     note.target?.let { Text("Target price ${PriceAlerts.rupees(it)}", style = MaterialTheme.typography.bodyMedium) }
     if (note.condition.isNotEmpty()) {
         Text("Watching: ${ResearchNotes.words(note.condition)}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
@@ -116,6 +143,7 @@ fun NoteScreen(app: AppContainer, symbol: String, onOpenSymbol: (String) -> Unit
     var problem by remember { mutableStateOf<String?>(null) }
     var askMove by remember { mutableStateOf<PriceAlertItem?>(null) }
     var askDelete by remember { mutableStateOf<PriceAlertItem?>(null) }
+    var discarded by rememberSaveable(symbol) { mutableStateOf<String?>(null) }
     val undo = rememberUndo()
     val shown = draft ?: NoteDraft.of(saved)
     val linked = alerts.firstOrNull { ResearchNotes.isItsAlert(saved, it.rule) }
@@ -146,14 +174,18 @@ fun NoteScreen(app: AppContainer, symbol: String, onOpenSymbol: (String) -> Unit
         val target = d.targetNumber()
         val old = notes.note(symbol)
         val done = checkNotes(noteCheckSteps(app), only = symbol, atSave = old.condition != condition) {
-            notes.save(symbol, d.why.trim(), d.exitIf.trim(), target, condition)
+            notes.save(symbol, d.why.trim(), d.exitIf.trim(), target, condition).also {
+                // Here, not after the check: what is typed while that runs is not this draft.
+                if (it) {
+                    notes.dropSaved(symbol, d)
+                    draft = notes.draft(symbol)
+                }
+            }
         }
         if (!done) {
             problem = NOT_SAVED
             return@run
         }
-        draft = null
-        notes.setDraft(symbol, null)
         removeAlert?.let { app.priceAlertRepository.remove(it.rule.id) }
         if (target != null && target != old.target) setAlert(target)
     }
@@ -173,19 +205,29 @@ fun NoteScreen(app: AppContainer, symbol: String, onOpenSymbol: (String) -> Unit
     }
 
     fun delete(alert: PriceAlertItem?) = run {
+        val dropped = notes.draft(symbol)
         val removed = notes.delete(symbol)
         if (removed == null) {
             problem = "Could not delete. The note is unchanged."
             return@run
         }
         draft = null
-        notes.setDraft(symbol, null)
         alert?.let { app.priceAlertRepository.remove(it.rule.id) }
         undo.offer("$symbol note deleted", stays = true) {
             run {
-                if (!notes.put(removed)) problem = "Could not bring the note back."
+                val newer = !notes.note(symbol).isEmpty || notes.draft(symbol) != null
+                if (!notes.undoDelete(removed, dropped)) {
+                    problem = "Could not bring the note back."
+                    return@run
+                }
+                draft = notes.draft(symbol)
+                if (newer) problem = "Brought back. What you wrote since is kept, with the old words after it."
                 // One that has rung is not armed again.
-                else if (alert != null && alert.triggeredAt == null) notes.setAlert(symbol, app.priceAlertRepository.add(symbol, alert.rule.kind, alert.rule.threshold))
+                if (alert == null || alert.triggeredAt != null) return@run
+                val rule = alert.rule
+                if (app.priceAlertRepository.alertsFor(symbol).first().any { it.rule.kind == rule.kind && it.rule.threshold == rule.threshold }) return@run
+                val id = app.priceAlertRepository.add(symbol, rule.kind, rule.threshold)
+                if (notes.note(symbol).target == rule.threshold) notes.setAlert(symbol, id)
             }
         }
     }
@@ -209,17 +251,24 @@ fun NoteScreen(app: AppContainer, symbol: String, onOpenSymbol: (String) -> Unit
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
-                TextButton(onClick = { draft = null; notes.setDraft(symbol, null); problem = null }) { Text("Discard changes") }
+                TextButton(onClick = {
+                    discarded = ResearchNotes.encodeDraft(d)
+                    draft = null
+                    notes.setDraft(symbol, null)
+                    problem = null
+                }) { Text("Discard changes") }
+            }
+            // Here and not in the snackbar, which a delete's Undo may be in.
+            discarded?.let { old ->
+                TextButton(onClick = {
+                    ResearchNotes.decodeDraft(old)?.let { notes.undoDiscard(symbol, it) }
+                    draft = notes.draft(symbol)
+                    discarded = null
+                }) { Text("Undo discard") }
             }
             val words = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
-            OutlinedTextField(
-                shown.why, { if (it.length <= ResearchNotes.MAX_TEXT || it.length < shown.why.length) edit { copy(why = it) } },
-                Modifier.fillMaxWidth(), label = { Text("Why it interests me") }, minLines = 2, keyboardOptions = words,
-            )
-            OutlinedTextField(
-                shown.exitIf, { if (it.length <= ResearchNotes.MAX_TEXT || it.length < shown.exitIf.length) edit { copy(exitIf = it) } },
-                Modifier.fillMaxWidth(), label = { Text("What would prove me wrong") }, minLines = 2, keyboardOptions = words,
-            )
+            ReasonField(shown.why, { edit { copy(why = it) } }, "Why it interests me", Modifier.fillMaxWidth(), minLines = 2, keyboardOptions = words)
+            ReasonField(shown.exitIf, { edit { copy(exitIf = it) } }, "What would prove me wrong", Modifier.fillMaxWidth(), minLines = 2, keyboardOptions = words)
             if (holdings.any { it.symbol == symbol }) {
                 Text("$symbol is in your holdings: these two texts are also its reason there.", style = MaterialTheme.typography.bodySmall)
             }
@@ -238,8 +287,16 @@ fun NoteScreen(app: AppContainer, symbol: String, onOpenSymbol: (String) -> Unit
                 }
             }
 
+            // Under the target, and named, so that its "every 15 minutes" is not read as the condition's.
+            if (saved.target != null || shown.target.isNotBlank()) {
+                AlertHealthLine(Modifier, prefix = "Target price alert: ")
+                if (app.notifier.channelBlocked(Notifier.CHANNEL_PRICE)) {
+                    Text("“Price alerts” notifications are off in the phone's settings, so the target will not ring.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                }
+            }
+
             Text("Watch for it (optional)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
-            Text("Checked once a day, after the close, from what is on this phone. It rings once.", style = MaterialTheme.typography.bodySmall)
+            Text("The condition is checked once a day, after the close, from what is on this phone. It rings once.", style = MaterialTheme.typography.bodySmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val kinds = listOf("" to "Nothing") + NotePreset.entries.map { it.name to it.label } + (NoteDraft.FORMULA to "A formula")
                 for ((kind, label) in kinds) {
@@ -290,13 +347,11 @@ fun NoteScreen(app: AppContainer, symbol: String, onOpenSymbol: (String) -> Unit
                     if (saved.happened == null && saved.cannot.isNotEmpty()) TextButton(onClick = { onOpenSymbol(symbol) }) { Text("Open $symbol") }
                 }
             }
-            if (saved.condition.isNotEmpty() || saved.target != null || shown.kind.isNotEmpty() || shown.target.isNotBlank()) {
-                AlertHealthLine(Modifier, live = saved.target != null || shown.target.isNotBlank())
-                if ((saved.condition.isNotEmpty() || shown.kind.isNotEmpty()) && app.notifier.channelBlocked(Notifier.CHANNEL_NOTES)) {
+            if (saved.condition.isNotEmpty() || shown.kind.isNotEmpty()) {
+                // With a target the line above already says when alerts are off altogether.
+                if (saved.target == null && shown.target.isBlank()) AlertHealthLine(Modifier, live = false)
+                if (app.notifier.channelBlocked(Notifier.CHANNEL_NOTES)) {
                     Text("“Your notes' conditions” notifications are off in the phone's settings, so the condition will not ring.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
-                }
-                if ((saved.target != null || shown.target.isNotBlank()) && app.notifier.channelBlocked(Notifier.CHANNEL_PRICE)) {
-                    Text("“Price alerts” notifications are off in the phone's settings, so the target will not ring.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
                 }
             }
 
