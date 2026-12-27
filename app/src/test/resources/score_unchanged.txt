@@ -1,0 +1,1500 @@
+0 INTRADAY 35 WEAK 48 49 45 0.5980410838660233 29,54,null,76,33,53,75,17,10,61,50 Near F&O ban,2% circuit band,Promoters selling
+0 SWING 35 WEAK 47 49 45 0.6048023418777432 29,54,null,76,33,53,75,17,10,61,50 Near F&O ban,2% circuit band,Promoters selling
+0 LONG_TERM 34 WEAK 45 49 45 0.6141272364880757 29,54,null,76,33,53,75,17,10,61,50 Near F&O ban,2% circuit band,Promoters selling
+1 INTRADAY 49 NEUTRAL 60 64 39 0.6032652173913043 50,57,null,97,null,66,20,25,75,null,50 Pledged shares,2% circuit band
+1 SWING 44 NEUTRAL 54 64 39 0.6340695652173913 50,57,null,97,null,66,20,25,75,null,50 Pledged shares,2% circuit band
+1 LONG_TERM 36 WEAK 44 64 39 0.6833565217391304 50,57,null,97,null,66,20,25,75,null,50 Pledged shares,2% circuit band
+2 INTRADAY 42 WEAK 50 54 28 0.8490000000000001 80,40,50,null,46,20,10,42,100,6,50 Promoters selling
+2 SWING 37 WEAK 43 54 28 0.8473333333333335 80,40,50,null,46,20,10,42,100,6,50 Promoters selling
+2 LONG_TERM 28 AVOID 33 54 28 0.8446666666666668 80,40,50,null,46,20,10,42,100,6,50 Promoters selling
+3 INTRADAY 29 AVOID 29 29 null 0.4193179587546541 50,30,null,13,null,53,50,93,100,null,65 
+3 SWING 29 AVOID 29 29 null 0.4055660763489621 50,30,null,13,null,53,50,93,100,null,65 
+3 LONG_TERM 29 AVOID 29 29 null 0.37954754106162014 50,30,null,13,null,53,50,93,100,null,65 
+4 INTRADAY 43 NEUTRAL 61 61 null 0.8746666666666668 91,62,35,34,62,55,null,9,null,22,null Heavy pledge,Near F&O ban
+4 SWING 43 NEUTRAL 61 61 null 0.7213333333333334 91,62,35,34,62,55,null,9,null,22,null Heavy pledge,Near F&O ban
+4 LONG_TERM 43 NEUTRAL 61 61 null 0.47600000000000003 91,62,35,34,62,55,null,9,null,22,null Heavy pledge,Near F&O ban
+5 INTRADAY 38 WEAK 55 57 48 0.6624472079388803 63,51,null,84,33,68,25,46,10,61,30 Heavy pledge,2% circuit band
+5 SWING 36 WEAK 53 57 48 0.5981550530387798 63,51,null,84,33,68,25,46,10,61,30 Heavy pledge,2% circuit band
+5 LONG_TERM 34 WEAK 49 57 48 0.4952876051986192 63,51,null,84,33,68,25,46,10,61,30 Heavy pledge,2% circuit band
+6 INTRADAY 36 WEAK 50 46 75 0.44333126145202506 null,57,null,28,53,69,90,36,100,77,100 2% circuit band,Promoters selling,Results due
+6 SWING 41 WEAK 57 46 75 0.45903223785513725 null,57,null,28,53,69,90,36,100,77,100 2% circuit band,Promoters selling,Results due
+6 LONG_TERM 49 NEUTRAL 69 46 75 0.48417880648217476 null,57,null,28,53,69,90,36,100,77,100 2% circuit band,Promoters selling,Results due
+7 INTRADAY 43 UNKNOWN 43 null 43 0.21191449275362323 null,42,null,null,null,72,10,47,10,null,30 
+7 SWING 43 NEUTRAL 43 null 43 0.3114821256038648 null,42,null,null,null,72,10,47,10,null,30 
+7 LONG_TERM 43 NEUTRAL 43 null 43 0.47079033816425114 null,42,null,null,null,72,10,47,10,null,30 
+8 INTRADAY 28 AVOID 34 32 51 0.5317321975869135 null,22,42,37,33,53,41,23,100,61,null Pledged shares,Results due
+8 SWING 32 WEAK 39 32 51 0.5201993594569995 null,22,42,37,33,53,41,23,100,61,null Pledged shares,Results due
+8 LONG_TERM 39 WEAK 47 32 51 0.5017468184491368 null,22,42,37,33,53,41,23,100,61,null Pledged shares,Results due
+9 INTRADAY 39 WEAK 39 44 12 0.8714959349292764 8,71,50,61,32,78,25,40,50,7,null 
+9 SWING 31 WEAK 31 44 12 0.7975539338415131 8,71,50,61,32,78,25,40,50,7,null 
+9 LONG_TERM 18 AVOID 18 44 12 0.6655538412093271 8,71,50,61,32,78,25,40,50,7,null 
+10 INTRADAY 42 WEAK 54 58 33 0.897509966249752 80,67,50,28,55,23,48,12,36,61,50 2% circuit band,Promoters selling
+10 SWING 37 WEAK 48 58 33 0.8353888955065847 80,67,50,28,55,23,48,12,36,61,50 2% circuit band,Promoters selling
+10 LONG_TERM 29 AVOID 38 58 33 0.7359951823175171 80,67,50,28,55,23,48,12,36,61,50 2% circuit band,Promoters selling
+11 INTRADAY 36 WEAK 52 52 null 0.38953664596273296 14,80,null,45,null,80,null,21,75,null,null Pledged shares,F&O ban,Results due
+11 SWING 36 WEAK 52 52 null 0.3577775017253279 14,80,null,45,null,80,null,21,75,null,null Pledged shares,F&O ban,Results due
+11 LONG_TERM 36 WEAK 52 52 null 0.30696287094547964 14,80,null,45,null,80,null,21,75,null,null Pledged shares,F&O ban,Results due
+12 INTRADAY 35 WEAK 54 56 49 0.6387113567992868 48,58,null,45,64,34,100,35,null,77,null Heavy pledge,Promoters selling
+12 SWING 33 WEAK 53 56 49 0.5877744877396162 48,58,null,45,64,34,100,35,null,77,null Heavy pledge,Promoters selling
+12 LONG_TERM 32 WEAK 50 56 49 0.5152511426807694 48,58,null,45,64,34,100,35,null,77,null Heavy pledge,Promoters selling
+13 INTRADAY 19 AVOID 29 29 null 0.3911652173913044 33,24,null,null,null,51,null,null,null,null,null Heavy pledge,Near F&O ban,Results due
+13 SWING 19 AVOID 29 29 null 0.31846956521739134 33,24,null,null,null,51,null,null,null,null,null Heavy pledge,Near F&O ban,Results due
+13 LONG_TERM 19 UNKNOWN 29 29 null 0.20215652173913043 33,24,null,null,null,51,null,null,null,null,null Heavy pledge,Near F&O ban,Results due
+14 INTRADAY 16 AVOID 33 33 null 0.5106911256700417 null,0,50,37,33,11,100,60,10,61,null Heavy pledge,F&O ban,5% circuit band,Promoters selling,Results due
+14 SWING 16 AVOID 33 33 null 0.4669154655548938 null,0,50,37,33,11,100,60,10,61,null Heavy pledge,F&O ban,5% circuit band,Promoters selling,Results due
+14 LONG_TERM 16 AVOID 33 33 null 0.39687440937065716 null,0,50,37,33,11,100,60,10,61,null Heavy pledge,F&O ban,5% circuit band,Promoters selling,Results due
+15 INTRADAY 22 AVOID 38 38 null 0.9010351044888439 12,51,57,61,26,51,null,30,null,23,65 Heavy pledge,2% circuit band,Promoters selling
+15 SWING 22 AVOID 38 38 null 0.7700004129679329 12,51,57,61,26,51,null,30,null,23,65 Heavy pledge,2% circuit band,Promoters selling
+15 LONG_TERM 22 AVOID 38 38 null 0.5011655756848487 12,51,57,61,26,51,null,30,null,23,65 Heavy pledge,2% circuit band,Promoters selling
+16 INTRADAY 49 NEUTRAL 52 53 47 0.7038302561048243 70,61,null,28,48,66,23,31,100,77,30 Near F&O ban
+16 SWING 48 NEUTRAL 50 53 47 0.7138372046853289 70,61,null,28,48,66,23,31,100,77,30 Near F&O ban
+16 LONG_TERM 45 NEUTRAL 48 53 47 0.7298483224141354 70,61,null,28,48,66,23,31,100,77,30 Near F&O ban
+17 INTRADAY 25 AVOID 33 31 45 0.9186062893081761 28,45,57,2,20,58,12,15,100,90,30 F&O ban,5% circuit band
+17 SWING 28 AVOID 36 31 45 0.8332645702306081 28,45,57,2,20,58,12,15,100,90,30 F&O ban,5% circuit band
+17 LONG_TERM 33 WEAK 42 31 45 0.696717819706499 28,45,57,2,20,58,12,15,100,90,30 F&O ban,5% circuit band
+18 INTRADAY 68 FAVOURABLE 74 74 null 0.6252442843649566 91,53,null,97,64,25,null,9,null,77,30 Results due
+18 SWING 68 FAVOURABLE 74 74 null 0.5434311464356182 91,53,null,97,64,25,null,9,null,77,30 Results due
+18 LONG_TERM 68 FAVOURABLE 74 74 null 0.39973082155652306 91,53,null,97,64,25,null,9,null,77,30 Results due
+19 INTRADAY 50 NEUTRAL 66 70 46 0.7391731132476814 77,89,50,100,53,28,66,20,10,41,100 Pledged shares,Promoters selling
+19 SWING 46 NEUTRAL 60 70 46 0.6731641888123128 77,89,50,100,53,28,66,20,10,41,100 Pledged shares,Promoters selling
+19 LONG_TERM 38 WEAK 50 70 46 0.5675499097157227 77,89,50,100,53,28,66,20,10,41,100 Pledged shares,Promoters selling
+20 INTRADAY 28 AVOID 44 null 44 0.3840902691511388 78,23,null,81,null,60,35,21,100,null,null Heavy pledge,Near F&O ban,2% circuit band
+20 SWING 28 AVOID 44 null 44 0.4326258109040719 78,23,null,81,null,60,35,21,100,null,null Heavy pledge,Near F&O ban,2% circuit band
+20 LONG_TERM 28 AVOID 44 null 44 0.5102826777087646 78,23,null,81,null,60,35,21,100,null,null Heavy pledge,Near F&O ban,2% circuit band
+21 INTRADAY 45 NEUTRAL 72 76 54 0.7097126528924911 79,83,null,89,53,65,75,28,64,77,30 Heavy pledge,2% circuit band
+21 SWING 45 NEUTRAL 67 76 54 0.6876958056878365 79,83,null,89,53,65,75,28,64,77,30 Heavy pledge,2% circuit band
+21 LONG_TERM 40 WEAK 58 76 54 0.6547006014838572 79,83,null,89,53,65,75,28,64,77,30 Heavy pledge,2% circuit band
+22 INTRADAY 41 UNKNOWN 50 null null 0.22175248744198595 null,35,null,null,33,20,null,null,null,61,50 Pledged shares,2% circuit band
+22 SWING 41 UNKNOWN 50 null null 0.1996254464135211 null,35,null,null,33,20,null,null,null,61,50 Pledged shares,2% circuit band
+22 LONG_TERM 41 UNKNOWN 50 null null 0.16422218076797734 null,35,null,null,33,20,null,null,null,61,50 Pledged shares,2% circuit band
+23 INTRADAY 22 AVOID 35 35 null 0.7451302561048243 9,60,50,46,40,50,null,50,10,61,null Surveillance,5% circuit band
+23 SWING 22 AVOID 35 35 null 0.6295260935742175 9,60,50,46,40,50,null,50,10,61,null Surveillance,5% circuit band
+23 LONG_TERM 22 AVOID 35 35 null 0.4445594335252465 9,60,50,46,40,50,null,50,10,61,null Surveillance,5% circuit band
+24 INTRADAY 54 NEUTRAL 61 61 null 0.7711026810244289 88,61,42,34,70,66,null,10,null,77,50 Pledged shares
+24 SWING 54 NEUTRAL 61 61 null 0.621051426945172 88,61,42,34,70,66,null,10,null,77,50 Pledged shares
+24 LONG_TERM 54 NEUTRAL 61 61 null 0.3729946640018971 88,61,42,34,70,66,null,10,null,77,50 Pledged shares
+25 INTRADAY 48 NEUTRAL 67 71 46 0.7381099662497519 89,61,null,90,48,81,15,46,75,77,50 Near upper circuit,Promoters selling
+25 SWING 44 NEUTRAL 61 71 46 0.7158777843954736 89,61,null,90,48,81,15,46,75,77,50 Near upper circuit,Promoters selling
+25 LONG_TERM 36 WEAK 51 71 46 0.6803062934286283 89,61,null,90,48,81,15,46,75,77,50 Near upper circuit,Promoters selling
+26 INTRADAY 18 AVOID 26 22 55 0.6245829222245947 6,32,null,null,37,41,83,46,100,61,50 Surveillance
+26 SWING 24 AVOID 35 22 55 0.6578979101816372 6,32,null,null,37,41,83,46,100,61,50 Surveillance
+26 LONG_TERM 33 WEAK 48 22 55 0.711201890912905 6,32,null,null,37,41,83,46,100,61,50 Surveillance
+27 INTRADAY 50 NEUTRAL 50 50 null 0.43930345172120794 null,47,57,61,37,69,null,null,null,41,50 
+27 SWING 50 NEUTRAL 50 50 null 0.3765716221492394 null,47,57,61,37,69,null,null,null,41,50 
+27 LONG_TERM 50 NEUTRAL 50 50 null 0.3000623762785257 null,47,57,61,37,69,null,null,null,41,50 
+28 INTRADAY 38 WEAK 44 42 56 0.7285698787463337 31,52,42,50,53,65,77,35,10,77,50 Near F&O ban,2% circuit band
+28 SWING 41 WEAK 47 42 56 0.7190128860270478 31,52,42,50,53,65,77,35,10,77,50 Near F&O ban,2% circuit band
+28 LONG_TERM 46 NEUTRAL 53 42 56 0.7037216976761899 31,52,42,50,53,65,77,35,10,77,50 Near F&O ban,2% circuit band
+29 INTRADAY 24 AVOID 49 50 44 0.5187971014492755 34,57,null,78,null,53,35,37,46,null,50 Surveillance,Heavy pledge,F&O ban,2% circuit band
+29 SWING 23 AVOID 47 50 44 0.573072463768116 34,57,null,78,null,53,35,37,46,null,50 Surveillance,Heavy pledge,F&O ban,2% circuit band
+29 LONG_TERM 22 AVOID 45 50 44 0.6599130434782609 34,57,null,78,null,53,35,37,46,null,50 Surveillance,Heavy pledge,F&O ban,2% circuit band
+30 INTRADAY 26 AVOID 52 52 55 0.8090969094194059 26,58,50,74,70,36,100,20,50,77,65 Surveillance,Heavy pledge,Promoters selling
+30 SWING 26 AVOID 53 52 55 0.6995593124431075 26,58,50,74,70,36,100,20,50,77,65 Surveillance,Heavy pledge,Promoters selling
+30 LONG_TERM 27 AVOID 54 52 55 0.5306247277230047 26,58,50,74,70,36,100,20,50,77,65 Surveillance,Heavy pledge,Promoters selling
+31 INTRADAY 47 NEUTRAL 52 52 null 0.46841273588919086 36,60,null,null,70,30,null,16,null,77,65 2% circuit band
+31 SWING 47 NEUTRAL 52 52 null 0.4458954257095874 36,60,null,null,70,30,null,16,null,77,65 2% circuit band
+31 LONG_TERM 47 NEUTRAL 52 52 null 0.4098677294222216 36,60,null,null,70,30,null,16,null,77,65 2% circuit band
+32 INTRADAY 55 NEUTRAL 55 57 48 0.6341404961773444 null,61,42,29,83,48,50,34,9,90,30 
+32 SWING 53 NEUTRAL 53 57 48 0.6290369479686797 null,61,42,29,83,48,50,34,9,90,30 
+32 LONG_TERM 49 NEUTRAL 49 57 48 0.6208712708348161 null,61,42,29,83,48,50,34,9,90,30 
+33 INTRADAY 45 NEUTRAL 69 69 null 0.8317638431936266 95,52,50,94,83,0,null,10,null,86,50 Heavy pledge,2% circuit band
+33 SWING 45 NEUTRAL 69 69 null 0.6956487709006388 95,52,50,94,83,0,null,10,null,86,50 Heavy pledge,2% circuit band
+33 LONG_TERM 45 NEUTRAL 69 69 null 0.4636640414087528 95,52,50,94,83,0,null,10,null,86,50 Heavy pledge,2% circuit band
+34 INTRADAY 35 WEAK 50 null 50 0.40635217391304357 68,78,null,null,null,57,55,42,34,null,50 F&O ban,2% circuit band,Results due
+34 SWING 35 WEAK 50 null 50 0.5038956521739132 68,78,null,null,null,57,55,42,34,null,50 F&O ban,2% circuit band,Results due
+34 LONG_TERM 35 WEAK 50 null 50 0.6599652173913044 68,78,null,null,null,57,55,42,34,null,50 F&O ban,2% circuit band,Results due
+35 INTRADAY 52 NEUTRAL 61 64 49 0.6418040138687995 100,61,40,80,62,51,90,40,10,77,50 F&O ban
+35 SWING 49 NEUTRAL 58 64 49 0.598942863760553 100,61,40,80,62,51,90,40,10,77,50 F&O ban
+35 LONG_TERM 44 NEUTRAL 52 64 49 0.5303650235873583 100,61,40,80,62,51,90,40,10,77,50 F&O ban
+36 INTRADAY 35 WEAK 48 51 34 0.8377344779602435 70,57,50,46,37,50,29,25,34,41,null F&O ban,Promoters selling
+36 SWING 31 WEAK 44 51 34 0.7329961159458117 70,57,50,46,37,50,29,25,34,41,null F&O ban,Promoters selling
+36 LONG_TERM 27 AVOID 37 51 34 0.5655911330859487 70,57,50,46,37,50,29,25,34,41,null F&O ban,Promoters selling
+37 INTRADAY 42 WEAK 49 54 26 0.9208062893081762 73,55,35,36,58,11,23,19,10,46,65 Promoters selling
+37 SWING 36 WEAK 42 54 26 0.8946867924528302 73,55,35,36,58,11,23,19,10,46,65 Promoters selling
+37 LONG_TERM 26 AVOID 31 54 26 0.8528955974842768 73,55,35,36,58,11,23,19,10,46,65 Promoters selling
+38 INTRADAY 36 WEAK 43 43 null 0.6427826086956523 null,48,42,67,22,33,null,null,null,30,null Pledged shares,Near F&O ban
+38 SWING 36 WEAK 43 43 null 0.5184347826086958 null,48,42,67,22,33,null,null,null,30,null Pledged shares,Near F&O ban
+38 LONG_TERM 36 WEAK 43 43 null 0.31947826086956527 null,48,42,67,22,33,null,null,null,30,null Pledged shares,Near F&O ban
+39 INTRADAY 33 UNKNOWN 50 null 50 0.2866427268405512 null,57,null,3,null,26,69,36,46,null,65 Pledged shares,Near F&O ban,5% circuit band,Promoters selling
+39 SWING 33 WEAK 50 null 50 0.44889478263985205 null,57,null,3,null,26,69,36,46,null,65 Pledged shares,Near F&O ban,5% circuit band,Promoters selling
+39 LONG_TERM 33 WEAK 50 null 50 0.6132366826523211 null,57,null,3,null,26,69,36,46,null,65 Pledged shares,Near F&O ban,5% circuit band,Promoters selling
+40 INTRADAY 33 WEAK 47 47 null 0.753813874605547 49,24,57,92,33,29,null,50,null,41,0 Pledged shares,5% circuit band,Promoters selling
+40 SWING 33 WEAK 47 47 null 0.6473550530387799 49,24,57,92,33,29,null,50,null,41,0 Pledged shares,5% circuit band,Promoters selling
+40 LONG_TERM 33 WEAK 47 47 null 0.4770209385319525 49,24,57,92,33,29,null,50,null,41,0 Pledged shares,5% circuit band,Promoters selling
+41 INTRADAY 25 AVOID 46 45 58 0.9229245541483589 51,36,42,77,27,33,96,26,34,85,null Heavy pledge,F&O ban,2% circuit band,Results due
+41 SWING 27 AVOID 50 45 58 0.844779943137762 51,36,42,77,27,33,96,26,34,85,null Heavy pledge,F&O ban,2% circuit band,Results due
+41 LONG_TERM 29 AVOID 55 45 58 0.7197485655208063 51,36,42,77,27,33,96,26,34,85,null Heavy pledge,F&O ban,2% circuit band,Results due
+42 INTRADAY 33 WEAK 44 48 22 0.7374863683347022 37,67,50,34,20,15,10,28,9,54,null Pledged shares,Promoters selling
+42 SWING 28 AVOID 37 48 22 0.6911056308034066 37,67,50,34,20,15,10,28,9,54,null Pledged shares,Promoters selling
+42 LONG_TERM 20 AVOID 27 48 22 0.627967478950327 37,67,50,34,20,15,10,28,9,54,null Pledged shares,Promoters selling
+43 INTRADAY 22 AVOID 44 44 null 0.6698257793674518 52,35,null,58,33,22,null,23,null,61,65 Heavy pledge,F&O ban,5% circuit band,Promoters selling
+43 SWING 22 AVOID 44 44 null 0.5880693387530657 52,35,null,58,33,22,null,23,null,61,65 Heavy pledge,F&O ban,5% circuit band,Promoters selling
+43 LONG_TERM 22 AVOID 44 44 null 0.4572590337700477 52,35,null,58,33,22,null,23,null,61,65 Heavy pledge,F&O ban,5% circuit band,Promoters selling
+44 INTRADAY 59 FAVOURABLE 59 62 43 0.5519742753623189 null,72,50,null,59,45,23,30,25,86,null 
+44 SWING 54 NEUTRAL 54 62 43 0.5887792270531401 null,72,50,null,59,45,23,30,25,86,null 
+44 LONG_TERM 46 NEUTRAL 46 62 43 0.6476671497584542 null,72,50,null,59,45,23,30,25,86,null 
+45 INTRADAY 46 NEUTRAL 70 70 null 0.681235944059902 52,72,null,83,53,45,null,23,85,77,null Pledged shares,Near F&O ban,2% circuit band,Promoters selling
+45 SWING 46 NEUTRAL 70 70 null 0.5787365803589233 52,72,null,83,53,45,null,23,85,77,null Pledged shares,Near F&O ban,2% circuit band,Promoters selling
+45 LONG_TERM 46 NEUTRAL 70 70 null 0.41985877224938317 52,72,null,83,53,45,null,23,85,77,null Pledged shares,Near F&O ban,2% circuit band,Promoters selling
+46 INTRADAY 25 UNKNOWN 50 null null 0.31394474885844753 null,null,null,56,62,0,100,42,46,77,null Heavy pledge,Near F&O ban,5% circuit band,Promoters selling,Results due
+46 SWING 25 UNKNOWN 50 null null 0.33718599695586005 null,null,null,56,62,0,100,42,46,77,null Heavy pledge,Near F&O ban,5% circuit band,Promoters selling,Results due
+46 LONG_TERM 25 UNKNOWN 50 null null 0.37437199391172 null,null,null,56,62,0,100,42,46,77,null Heavy pledge,Near F&O ban,5% circuit band,Promoters selling,Results due
+47 INTRADAY 33 WEAK 44 41 63 0.6570008735358349 null,41,50,61,26,91,88,30,10,11,null Heavy pledge
+47 SWING 37 WEAK 49 41 63 0.611905711071405 null,41,50,61,26,91,88,30,10,11,null Heavy pledge
+47 LONG_TERM 43 NEUTRAL 58 41 63 0.5397534511283172 null,41,50,61,26,91,88,30,10,11,null Heavy pledge
+48 INTRADAY 44 NEUTRAL 51 51 null 0.579725542529505 null,54,42,89,24,75,null,null,null,6,null Near F&O ban,5% circuit band
+48 SWING 44 NEUTRAL 51 51 null 0.44890821610268306 null,54,42,89,24,75,null,null,null,6,null Near F&O ban,5% circuit band
+48 LONG_TERM 44 UNKNOWN 51 51 null 0.24540173282152458 null,54,42,89,24,75,null,null,null,6,null Near F&O ban,5% circuit band
+49 INTRADAY 24 UNKNOWN 41 null 41 0.2623144927536233 null,27,null,65,null,30,49,48,50,null,null Heavy pledge,5% circuit band,Promoters selling
+49 SWING 24 AVOID 41 null 41 0.3347710144927537 null,27,null,65,null,30,49,48,50,null,null Heavy pledge,5% circuit band,Promoters selling
+49 LONG_TERM 24 AVOID 41 null 41 0.4507014492753623 null,27,null,65,null,30,49,48,50,null,null Heavy pledge,5% circuit band,Promoters selling
+50 INTRADAY 61 FAVOURABLE 74 78 54 0.4470985507246377 80,77,null,null,null,25,100,52,50,null,30 Pledged shares,5% circuit band
+50 SWING 56 NEUTRAL 68 78 54 0.46762512077294693 80,77,null,null,null,25,100,52,50,null,30 Pledged shares,5% circuit band
+50 LONG_TERM 48 NEUTRAL 58 78 54 0.5004676328502415 80,77,null,null,null,25,100,52,50,null,30 Pledged shares,5% circuit band
+51 INTRADAY 36 WEAK 43 41 57 0.8882401624584648 11,43,35,45,83,43,83,47,46,86,50 Promoters selling
+51 SWING 40 WEAK 47 41 57 0.8207778113380507 11,43,35,45,83,43,83,47,46,86,50 Promoters selling
+51 LONG_TERM 45 NEUTRAL 53 41 57 0.7331308246240968 11,43,35,45,83,43,83,47,46,86,50 Promoters selling
+52 INTRADAY 33 WEAK 36 35 47 0.5303032120796671 34,37,null,null,37,46,69,15,10,61,65 2% circuit band
+52 SWING 36 WEAK 39 35 47 0.5514128860270477 34,37,null,null,37,46,69,15,10,61,65 2% circuit band
+52 LONG_TERM 41 WEAK 44 35 47 0.5851883643428565 34,37,null,null,37,46,69,15,10,61,65 2% circuit band
+53 INTRADAY 25 AVOID 33 33 null 0.3745033126293996 20,14,null,78,null,100,null,93,null,null,null Pledged shares,5% circuit band,Results due
+53 SWING 25 AVOID 33 33 null 0.31768861283643895 20,14,null,78,null,100,null,93,null,null,null Pledged shares,5% circuit band,Results due
+53 LONG_TERM 25 UNKNOWN 33 33 null 0.2267850931677019 20,14,null,78,null,100,null,93,null,null,null Pledged shares,5% circuit band,Results due
+54 INTRADAY 33 WEAK 48 48 null 0.6435428733473543 null,35,42,null,59,4,null,null,null,61,null Surveillance
+54 SWING 33 WEAK 48 48 null 0.5151149499476488 null,35,42,null,59,4,null,null,null,61,null Surveillance
+54 LONG_TERM 33 WEAK 48 48 null 0.302327534446364 null,35,42,null,59,4,null,null,null,61,null Surveillance
+55 INTRADAY 43 NEUTRAL 43 44 39 0.48738582077531917 null,20,57,61,33,8,100,34,49,61,null 
+55 SWING 42 WEAK 42 44 39 0.4635365575246322 null,20,57,61,33,8,100,34,49,61,null 
+55 LONG_TERM 40 WEAK 40 44 39 0.42537773632353293 null,20,57,61,33,8,100,34,49,61,null 
+56 INTRADAY 50 NEUTRAL 50 50 null 0.8019312893081761 24,56,50,45,83,18,null,null,null,86,0 
+56 SWING 50 NEUTRAL 50 50 null 0.6401867924528304 24,56,50,45,83,18,null,null,null,86,0 
+56 LONG_TERM 50 NEUTRAL 50 50 null 0.3813955974842768 24,56,50,45,83,18,null,null,null,86,0 
+57 INTRADAY 41 WEAK 44 41 67 0.8118663935003122 58,38,42,36,33,48,83,70,80,61,null 5% circuit band
+57 SWING 47 NEUTRAL 51 41 67 0.7325585740880105 58,38,42,36,33,48,83,70,80,61,null 5% circuit band
+57 LONG_TERM 56 NEUTRAL 61 41 67 0.5918438890694719 58,38,42,36,33,48,83,70,80,61,null 5% circuit band
+58 INTRADAY 45 UNKNOWN 50 null null 0.32852590827873746 null,72,null,null,68,36,null,null,null,61,50 Pledged shares
+58 SWING 45 UNKNOWN 50 null null 0.28911256700416915 null,72,null,null,68,36,null,null,null,61,50 Pledged shares
+58 LONG_TERM 45 UNKNOWN 50 null null 0.22605122096486008 null,72,null,null,68,36,null,null,null,61,50 Pledged shares
+59 INTRADAY 55 NEUTRAL 60 62 49 0.5601853031769756 100,65,null,36,70,16,100,25,10,77,50 5% circuit band
+59 SWING 52 NEUTRAL 56 62 49 0.5635518784356054 100,65,null,36,70,16,100,25,10,77,50 5% circuit band
+59 LONG_TERM 47 NEUTRAL 51 62 49 0.5689383988494128 100,65,null,36,70,16,100,25,10,77,50 5% circuit band
+60 INTRADAY 37 UNKNOWN 50 null null 0.2714653357162818 100,64,null,null,null,50,null,36,25,null,null Heavy pledge
+60 SWING 37 UNKNOWN 50 null null 0.2592331341311598 100,64,null,null,null,50,null,36,25,null,null Heavy pledge
+60 LONG_TERM 37 UNKNOWN 50 null null 0.24674933385865466 100,64,null,null,null,50,null,36,25,null,null Heavy pledge
+61 INTRADAY 34 WEAK 44 44 null 0.5754495888912612 null,28,50,67,37,50,null,30,null,41,null Pledged shares,Near F&O ban,2% circuit band
+61 SWING 34 WEAK 44 44 null 0.4435423546260816 null,28,50,67,37,50,null,30,null,41,null Pledged shares,Near F&O ban,2% circuit band
+61 LONG_TERM 34 UNKNOWN 44 44 null 0.23249077980179378 null,28,50,67,37,50,null,30,null,41,null Pledged shares,Near F&O ban,2% circuit band
+62 INTRADAY 20 AVOID 41 41 43 0.6819302561048243 20,56,null,67,42,38,63,25,null,61,50 Surveillance,Heavy pledge,Near F&O ban,5% circuit band
+62 SWING 20 AVOID 41 41 43 0.6554372046853286 20,56,null,67,42,38,63,25,null,61,50 Surveillance,Heavy pledge,Near F&O ban,5% circuit band
+62 LONG_TERM 21 AVOID 42 41 43 0.6130483224141353 20,56,null,67,42,38,63,25,null,61,50 Surveillance,Heavy pledge,Near F&O ban,5% circuit band
+63 INTRADAY 32 UNKNOWN 35 null 35 0.15474864668236676 null,29,null,50,null,47,41,36,null,null,0 Results due
+63 SWING 32 UNKNOWN 35 null 35 0.22464227428419944 null,29,null,50,null,47,41,36,null,null,0 Results due
+63 LONG_TERM 32 WEAK 35 null 35 0.36692083068440634 null,29,null,50,null,47,41,36,null,null,0 Results due
+64 INTRADAY 42 WEAK 57 57 null 0.49070083112728613 44,67,null,50,70,83,null,16,null,77,null Heavy pledge
+64 SWING 42 WEAK 57 57 null 0.42398113999530174 44,67,null,50,70,83,null,16,null,77,null Heavy pledge
+64 LONG_TERM 42 WEAK 57 57 null 0.3172296341841264 44,67,null,50,70,83,null,16,null,77,null Heavy pledge
+65 INTRADAY 33 WEAK 42 45 27 0.6679738295106777 null,41,57,67,24,17,25,40,75,5,50 5% circuit band,Promoters selling
+65 SWING 29 AVOID 37 45 27 0.6359258368575685 null,41,57,67,24,17,25,40,75,5,50 5% circuit band,Promoters selling
+65 LONG_TERM 23 AVOID 30 45 27 0.5846490486125939 null,41,57,67,24,17,25,40,75,5,50 5% circuit band,Promoters selling
+66 INTRADAY 44 NEUTRAL 48 45 69 0.5289995522671038 0,63,null,56,37,70,80,56,100,41,50 2% circuit band
+66 SWING 50 NEUTRAL 54 45 69 0.545280256764129 0,63,null,56,37,70,80,56,100,41,50 2% circuit band
+66 LONG_TERM 59 FAVOURABLE 64 45 69 0.5807674004262173 0,63,null,56,37,70,80,56,100,41,50 2% circuit band
+67 INTRADAY 27 AVOID 54 null 54 0.3503033126293996 50,33,null,null,null,35,55,86,10,null,100 Surveillance,Heavy pledge,Promoters selling
+67 SWING 27 AVOID 54 null 54 0.4475997239475501 50,33,null,null,null,35,55,86,10,null,100 Surveillance,Heavy pledge,Promoters selling
+67 LONG_TERM 27 AVOID 54 null 54 0.6032739820565908 50,33,null,null,null,35,55,86,10,null,100 Surveillance,Heavy pledge,Promoters selling
+68 INTRADAY 24 AVOID 36 35 45 0.7988924460341185 40,17,42,0,70,62,59,21,10,77,50 Pledged shares,Near F&O ban,2% circuit band,Promoters selling
+68 SWING 26 AVOID 39 35 45 0.737802672086399 40,17,42,0,70,62,59,21,10,77,50 Pledged shares,Near F&O ban,2% circuit band,Promoters selling
+68 LONG_TERM 28 AVOID 43 35 45 0.6400590337700477 40,17,42,0,70,62,59,21,10,77,50 Pledged shares,Near F&O ban,2% circuit band,Promoters selling
+69 INTRADAY 33 UNKNOWN 44 null 44 0.21413354847223245 null,100,null,34,null,51,60,25,10,null,30 Pledged shares,Promoters selling
+69 SWING 33 WEAK 44 null 44 0.34063773897936683 null,100,null,34,null,51,60,25,10,null,30 Pledged shares,Promoters selling
+69 LONG_TERM 33 WEAK 44 null 44 0.5657849026036368 null,100,null,34,null,51,60,25,10,null,30 Pledged shares,Promoters selling
+70 INTRADAY 40 WEAK 47 52 24 0.8399265791632485 54,60,42,100,20,21,23,25,64,19,null Promoters selling
+70 SWING 34 WEAK 40 52 24 0.8239351016315742 54,60,42,100,20,21,23,25,64,19,null Promoters selling
+70 LONG_TERM 25 AVOID 29 52 24 0.7983487375808952 54,60,42,100,20,21,23,25,64,19,null Promoters selling
+71 INTRADAY 27 UNKNOWN 50 null null 0.23957691511387164 100,76,null,34,null,67,null,43,null,null,null Heavy pledge,F&O ban,Near upper circuit
+71 SWING 27 UNKNOWN 50 null null 0.24126997929606628 100,76,null,34,null,67,null,43,null,null,null Heavy pledge,F&O ban,Near upper circuit
+71 LONG_TERM 27 UNKNOWN 50 null null 0.2439788819875776 100,76,null,34,null,67,null,43,null,null,null Heavy pledge,F&O ban,Near upper circuit
+72 INTRADAY 40 WEAK 64 64 null 0.48956874383559135 69,59,null,null,64,100,null,null,null,77,50 Heavy pledge,Near upper circuit
+72 SWING 40 WEAK 64 64 null 0.43741504496866096 69,59,null,null,64,100,null,null,null,77,50 Heavy pledge,Near upper circuit
+72 LONG_TERM 40 WEAK 64 64 null 0.32305648202363435 69,59,null,null,64,100,null,null,null,77,50 Heavy pledge,Near upper circuit
+73 INTRADAY 39 WEAK 57 60 44 0.6113592416120708 null,57,42,100,55,43,41,48,46,61,null Heavy pledge,Results due
+73 SWING 36 WEAK 53 60 44 0.598890344781947 null,57,42,100,55,43,41,48,46,61,null Heavy pledge,Results due
+73 LONG_TERM 32 WEAK 47 60 44 0.5789401098537489 null,57,42,100,55,43,41,48,46,61,null Heavy pledge,Results due
+74 INTRADAY 43 NEUTRAL 56 60 38 0.8787039083557953 37,85,57,97,24,0,71,38,100,6,null Pledged shares,Promoters selling
+74 SWING 39 WEAK 51 60 38 0.8161439353099732 37,85,57,97,24,0,71,38,100,6,null Pledged shares,Promoters selling
+74 LONG_TERM 32 WEAK 42 60 38 0.7160479784366577 37,85,57,97,24,0,71,38,100,6,null Pledged shares,Promoters selling
+75 INTRADAY 38 WEAK 38 38 43 0.6508369588431542 8,26,50,null,68,66,null,9,null,61,50 
+75 SWING 40 WEAK 40 38 43 0.5616200446457317 8,26,50,null,68,66,null,9,null,61,50 
+75 LONG_TERM 42 WEAK 42 38 43 0.44916560817083157 8,26,50,null,68,66,null,9,null,61,50 
+76 INTRADAY 39 WEAK 59 59 null 0.8757333333333335 91,22,35,100,62,6,null,90,null,72,50 Pledged shares,Near F&O ban,5% circuit band,Promoters selling
+76 SWING 39 WEAK 59 59 null 0.7241777777777779 91,22,35,100,62,6,null,90,null,72,50 Pledged shares,Near F&O ban,5% circuit band,Promoters selling
+76 LONG_TERM 39 WEAK 59 59 null 0.48168888888888894 91,22,35,100,62,6,null,90,null,72,50 Pledged shares,Near F&O ban,5% circuit band,Promoters selling
+77 INTRADAY 35 WEAK 39 39 null 0.5578655309202469 null,22,50,12,70,0,null,null,null,77,50 2% circuit band
+77 SWING 35 WEAK 39 39 null 0.4509993594569995 null,22,50,12,70,0,null,null,null,77,50 2% circuit band
+77 LONG_TERM 35 UNKNOWN 39 39 null 0.2800134851158035 null,22,50,12,70,0,null,null,null,77,50 2% circuit band
+78 INTRADAY 14 AVOID 23 20 45 0.5563962665511005 31,23,null,9,null,63,10,65,50,null,65 Heavy pledge,Near F&O ban,2% circuit band,Results due
+78 SWING 18 AVOID 30 20 45 0.5226404795955526 31,23,null,9,null,63,10,65,50,null,65 Heavy pledge,Near F&O ban,2% circuit band,Results due
+78 LONG_TERM 24 AVOID 40 20 45 0.48504970810864173 31,23,null,9,null,63,10,65,50,null,65 Heavy pledge,Near F&O ban,2% circuit band,Results due
+79 INTRADAY 45 NEUTRAL 49 45 74 0.43715807453416156 0,51,null,67,null,72,75,78,65,null,null 2% circuit band
+79 SWING 52 NEUTRAL 56 45 74 0.45897432712215325 0,51,null,67,null,72,75,78,65,null,null 2% circuit band
+79 LONG_TERM 62 FAVOURABLE 68 45 74 0.49388033126293995 0,51,null,67,null,72,75,78,65,null,null 2% circuit band
+80 INTRADAY 48 NEUTRAL 54 53 60 0.6989675402025016 null,61,42,67,43,49,100,60,9,81,50 Pledged shares
+80 SWING 50 NEUTRAL 55 53 60 0.6682612666269605 null,61,42,67,43,49,100,60,9,81,50 Pledged shares
+80 LONG_TERM 52 NEUTRAL 58 53 60 0.619131228906095 null,61,42,67,43,49,100,60,9,81,50 Pledged shares
+81 INTRADAY 19 AVOID 36 34 50 0.5383125250696053 null,50,42,35,20,69,97,54,25,7,null Surveillance,Pledged shares,Promoters selling
+81 SWING 21 AVOID 40 34 50 0.6087506535139694 null,50,42,35,20,69,97,54,25,7,null Surveillance,Pledged shares,Promoters selling
+81 LONG_TERM 25 AVOID 46 34 50 0.7217148764374967 null,50,42,35,20,69,97,54,25,7,null Surveillance,Pledged shares,Promoters selling
+82 INTRADAY 24 AVOID 34 36 29 0.8294158131177 15,55,42,50,20,0,null,40,50,9,65 Pledged shares,5% circuit band,Promoters selling
+82 SWING 23 AVOID 33 36 29 0.7105026654687033 15,55,42,50,20,0,null,40,50,9,65 Pledged shares,5% circuit band,Promoters selling
+82 LONG_TERM 21 AVOID 30 36 29 0.5202416292303085 15,55,42,50,20,0,null,40,50,9,65 Pledged shares,5% circuit band,Promoters selling
+83 INTRADAY 45 NEUTRAL 62 64 57 0.847522173195978 43,80,35,100,66,50,83,33,9,74,null Near upper circuit,Promoters selling
+83 SWING 44 NEUTRAL 61 64 57 0.7885481971060159 43,80,35,100,66,50,83,33,9,74,null Near upper circuit,Promoters selling
+83 LONG_TERM 42 WEAK 58 64 57 0.6941898353620762 43,80,35,100,66,50,83,33,9,74,null Near upper circuit,Promoters selling
+84 INTRADAY 50 UNKNOWN 50 null null 0.021971217308580704 null,null,null,null,null,100,null,null,null,null,30 
+84 SWING 50 UNKNOWN 50 null null 0.04629953413754171 null,null,null,null,null,100,null,null,null,null,30 
+84 LONG_TERM 50 UNKNOWN 50 null null 0.06932981540873515 null,null,null,null,null,100,null,null,null,null,30 
+85 INTRADAY 33 WEAK 43 45 37 0.8256869565217391 50,40,42,34,55,81,null,19,null,6,50 Pledged shares,2% circuit band,Results due
+85 SWING 31 WEAK 41 45 37 0.735648309178744 50,40,42,34,55,81,null,19,null,6,50 Pledged shares,2% circuit band,Results due
+85 LONG_TERM 29 AVOID 38 45 37 0.5915864734299517 50,40,42,34,55,81,null,19,null,6,50 Pledged shares,2% circuit band,Results due
+86 INTRADAY 51 NEUTRAL 51 null 51 0.36024474885844754 null,null,42,null,55,82,15,30,75,41,null 
+86 SWING 51 NEUTRAL 51 null 51 0.3773193302891934 null,null,42,null,55,82,15,30,75,41,null 
+86 LONG_TERM 51 NEUTRAL 51 null 51 0.4046386605783866 null,null,42,null,55,82,15,30,75,41,null 
+87 INTRADAY 57 NEUTRAL 63 63 null 0.5563272556116419 80,30,null,null,null,25,20,9,46,null,50 5% circuit band
+87 SWING 57 NEUTRAL 63 63 null 0.48912927032618364 80,30,null,null,null,25,20,9,46,null,50 5% circuit band
+87 LONG_TERM 57 NEUTRAL 63 63 null 0.3933863874970233 80,30,null,null,null,25,20,9,46,null,50 5% circuit band
+88 INTRADAY 26 AVOID 34 32 46 0.516428806829462 23,66,null,null,40,63,33,35,100,61,30 Pledged shares,Near F&O ban,5% circuit band
+88 SWING 29 AVOID 37 32 46 0.5727956587916089 23,66,null,null,40,63,33,35,100,61,30 Pledged shares,Near F&O ban,5% circuit band
+88 LONG_TERM 33 WEAK 43 32 46 0.6629826219310436 23,66,null,null,40,63,33,35,100,61,30 Pledged shares,Near F&O ban,5% circuit band
+89 INTRADAY 26 AVOID 41 39 53 0.6993635894381577 27,36,57,null,44,71,63,35,9,18,50 Pledged shares,Near upper circuit,5% circuit band,Results due
+89 SWING 28 AVOID 44 39 53 0.7019260935742176 27,36,57,null,44,71,63,35,9,18,50 Pledged shares,Near upper circuit,5% circuit band,Results due
+89 LONG_TERM 32 WEAK 50 39 53 0.7060261001919131 27,36,57,null,44,71,63,35,9,18,50 Pledged shares,Near upper circuit,5% circuit band,Results due
+90 INTRADAY 22 AVOID 30 30 33 0.6691851088813245 17,44,null,42,41,52,15,36,64,61,null Heavy pledge
+90 SWING 23 AVOID 31 30 33 0.6215661596600938 17,44,null,42,41,52,15,36,64,61,null Heavy pledge
+90 LONG_TERM 24 AVOID 32 30 33 0.5673956114036632 17,44,null,42,41,52,15,36,64,61,null Heavy pledge
+91 INTRADAY 42 UNKNOWN 50 null null 0.05423333333333335 null,null,null,null,null,50,50,30,9,null,null Pledged shares,Near F&O ban
+91 SWING 42 UNKNOWN 50 null null 0.1446222222222222 null,null,null,null,null,50,50,30,9,null,null Pledged shares,Near F&O ban
+91 LONG_TERM 42 UNKNOWN 50 null null 0.2892444444444444 null,null,null,null,null,50,50,30,9,null,null Pledged shares,Near F&O ban
+92 INTRADAY 47 NEUTRAL 55 59 37 0.5991790138687995 100,31,null,67,68,11,61,26,64,61,null Promoters selling
+92 SWING 42 WEAK 50 59 37 0.6172206415383307 100,31,null,67,68,11,61,26,64,61,null Promoters selling
+92 LONG_TERM 35 WEAK 41 59 37 0.6460872458095805 100,31,null,67,68,11,61,26,64,61,null Promoters selling
+93 INTRADAY 28 AVOID 57 58 54 0.5183191657293684 37,77,null,79,33,22,88,50,49,61,50 Heavy pledge,F&O ban,5% circuit band,Promoters selling,Results due
+93 SWING 28 AVOID 56 58 54 0.5764639633290556 37,77,null,79,33,22,88,50,49,61,50 Heavy pledge,F&O ban,5% circuit band,Promoters selling,Results due
+93 LONG_TERM 27 AVOID 54 58 54 0.6571206592876192 37,77,null,79,33,22,88,50,49,61,50 Heavy pledge,F&O ban,5% circuit band,Promoters selling,Results due
+94 INTRADAY 54 NEUTRAL 66 66 null 0.5509317317484042 92,64,50,100,53,100,null,null,null,77,65 Pledged shares,5% circuit band
+94 SWING 54 NEUTRAL 66 66 null 0.4366931482768752 92,64,50,100,53,100,null,null,null,77,65 Pledged shares,5% circuit band
+94 LONG_TERM 54 UNKNOWN 66 66 null 0.25391141472242873 92,64,50,100,53,100,null,null,null,77,65 Pledged shares,5% circuit band
+95 INTRADAY 53 NEUTRAL 70 70 null 0.6429495888912613 91,59,null,100,33,75,null,36,34,61,null Pledged shares,F&O ban
+95 SWING 53 NEUTRAL 70 70 null 0.5124312435149704 91,59,null,100,33,75,null,36,34,61,null Pledged shares,F&O ban
+95 LONG_TERM 53 NEUTRAL 70 70 null 0.3036018909129049 91,59,null,100,33,75,null,36,34,61,null Pledged shares,F&O ban
+96 INTRADAY 44 NEUTRAL 52 52 54 0.8750850086069764 50,60,42,85,22,71,100,86,64,6,0 Near upper circuit
+96 SWING 44 NEUTRAL 52 52 54 0.8232532032722711 50,60,42,85,22,71,100,86,64,6,0 Near upper circuit
+96 LONG_TERM 45 NEUTRAL 53 52 54 0.743496995255751 50,60,42,85,22,71,100,86,64,6,0 Near upper circuit
+97 INTRADAY 35 WEAK 64 67 47 0.5056925749454041 null,72,null,89,48,15,50,36,100,77,65 Surveillance,Pledged shares,Near F&O ban,5% circuit band
+97 SWING 32 WEAK 59 67 47 0.5115570114486137 null,72,null,89,48,15,50,36,100,77,65 Surveillance,Pledged shares,Near F&O ban,5% circuit band
+97 LONG_TERM 28 AVOID 51 67 47 0.520940109853749 null,72,null,89,48,15,50,36,100,77,65 Surveillance,Pledged shares,Near F&O ban,5% circuit band
+98 INTRADAY 46 NEUTRAL 50 51 46 0.8638631469979297 42,62,50,97,20,55,75,47,10,6,30 Results due
+98 SWING 45 NEUTRAL 49 51 46 0.8414197377501726 42,62,50,97,20,55,75,47,10,6,30 Results due
+98 LONG_TERM 43 NEUTRAL 47 51 46 0.8055102829537613 42,62,50,97,20,55,75,47,10,6,30 Results due
+99 INTRADAY 61 FAVOURABLE 61 62 61 0.7716122678808505 null,34,50,100,66,50,100,44,null,86,null 
+99 SWING 61 FAVOURABLE 61 62 61 0.6856675139908671 null,34,50,100,66,50,100,44,null,86,null 
+99 LONG_TERM 61 FAVOURABLE 61 62 61 0.5514942298932816 null,34,50,100,66,50,100,44,null,86,null 
+100 INTRADAY 70 STRONG 70 70 null 0.4914161256700417 null,100,50,97,48,25,null,null,null,77,30 
+100 SWING 70 STRONG 70 70 null 0.39468213222156057 null,100,50,97,48,25,null,null,null,77,30 
+100 LONG_TERM 70 UNKNOWN 70 70 null 0.2399077427039905 null,100,50,97,48,25,null,null,null,77,30 
+101 INTRADAY 32 WEAK 51 51 null 0.7789039083557953 16,65,42,44,83,100,null,null,null,88,30 Heavy pledge,2% circuit band,Results due
+101 SWING 32 WEAK 51 51 null 0.6333439353099732 16,65,42,44,83,100,null,null,null,88,30 Heavy pledge,2% circuit band,Results due
+101 LONG_TERM 32 WEAK 51 51 null 0.4004479784366577 16,65,42,44,83,100,null,null,null,88,30 Heavy pledge,2% circuit band,Results due
+102 INTRADAY 42 WEAK 60 62 55 0.7834942325357289 48,73,42,100,70,100,null,23,null,61,50 Heavy pledge,Results due
+102 SWING 40 WEAK 59 62 55 0.688553592227611 48,73,42,100,70,100,null,23,null,61,50 Heavy pledge,Results due
+102 LONG_TERM 38 WEAK 56 62 55 0.5084464710214597 48,73,42,100,70,100,null,23,null,61,50 Heavy pledge,Results due
+103 INTRADAY 18 AVOID 18 15 40 0.4368699792960663 0,28,null,9,null,54,66,19,9,null,30 
+103 SWING 25 AVOID 25 15 40 0.4839997239475502 0,28,null,9,null,54,66,19,9,null,30 
+103 LONG_TERM 35 WEAK 35 15 40 0.559407315389924 0,28,null,9,null,54,66,19,9,null,30 
+104 INTRADAY 26 AVOID 40 37 62 0.4893592416120707 null,22,null,47,43,60,75,48,50,61,null Heavy pledge,Near F&O ban,2% circuit band
+104 SWING 30 AVOID 47 37 62 0.5235570114486137 null,22,null,47,43,60,75,48,50,61,null Heavy pledge,Near F&O ban,2% circuit band
+104 LONG_TERM 37 WEAK 57 37 62 0.5782734431870824 null,22,null,47,43,60,75,48,50,61,null Heavy pledge,Near F&O ban,2% circuit band
+105 INTRADAY 22 AVOID 44 47 29 0.7758297387354637 59,39,50,97,50,38,15,30,10,77,null Surveillance,Heavy pledge,Near F&O ban,2% circuit band,Promoters selling
+105 SWING 19 AVOID 39 47 29 0.6801318406824346 59,39,50,97,50,38,15,30,10,77,null Surveillance,Heavy pledge,Near F&O ban,2% circuit band,Promoters selling
+105 LONG_TERM 16 AVOID 32 47 29 0.567457082266614 59,39,50,97,50,38,15,30,10,77,null Surveillance,Heavy pledge,Near F&O ban,2% circuit band,Promoters selling
+106 INTRADAY 42 UNKNOWN 50 null null 0.23834782608695657 null,72,null,53,null,60,null,null,null,null,65 F&O ban
+106 SWING 42 UNKNOWN 50 null null 0.215304347826087 null,72,null,53,null,60,null,null,null,null,65 F&O ban
+106 LONG_TERM 42 UNKNOWN 50 null null 0.17843478260869566 null,72,null,53,null,60,null,null,null,null,65 F&O ban
+107 INTRADAY 39 WEAK 42 39 64 0.5144592416120708 null,14,65,null,41,48,97,42,64,41,null 2% circuit band
+107 SWING 45 NEUTRAL 49 39 64 0.5349347892263914 null,14,65,null,41,48,97,42,64,41,null 2% circuit band
+107 LONG_TERM 54 NEUTRAL 59 39 64 0.5676956654093045 null,14,65,null,41,48,97,42,64,41,null 2% circuit band
+108 INTRADAY 35 WEAK 38 39 38 0.8832710701117439 17,56,42,67,27,49,48,19,80,6,null 2% circuit band
+108 SWING 35 WEAK 38 39 38 0.7684604977530002 17,56,42,67,27,49,48,19,80,6,null 2% circuit band
+108 LONG_TERM 35 WEAK 38 39 38 0.621542758910695 17,56,42,67,27,49,48,19,80,6,null 2% circuit band
+109 INTRADAY 24 AVOID 35 null 35 0.38555248744198606 null,20,null,61,37,49,23,25,9,61,50 Surveillance
+109 SWING 24 AVOID 35 null 35 0.44198100196907675 null,20,null,61,37,49,23,25,9,61,50 Surveillance
+109 LONG_TERM 24 AVOID 35 null 35 0.5322666252124217 null,20,null,61,37,49,23,25,9,61,50 Surveillance
+110 INTRADAY 35 WEAK 45 46 45 0.8216000000000001 34,67,57,null,29,47,80,41,75,6,65 Pledged shares,Promoters selling
+110 SWING 34 WEAK 45 46 45 0.7742666666666668 34,67,57,null,29,47,80,41,75,6,65 Pledged shares,Promoters selling
+110 LONG_TERM 34 WEAK 45 46 45 0.6985333333333333 34,67,57,null,29,47,80,41,75,6,65 Pledged shares,Promoters selling
+111 INTRADAY 20 AVOID 36 null 36 0.3412412480346672 null,47,null,null,37,10,75,46,null,41,30 Surveillance,Pledged shares,Results due
+111 SWING 20 AVOID 36 null 36 0.3905652599747487 null,47,null,null,37,10,75,46,null,41,30 Surveillance,Pledged shares,Results due
+111 LONG_TERM 20 AVOID 36 null 36 0.4756310356781496 null,47,null,null,37,10,75,46,null,41,30 Surveillance,Pledged shares,Results due
+112 INTRADAY 34 WEAK 41 44 27 0.8065357924137662 22,75,50,61,20,33,23,19,9,37,null Pledged shares,5% circuit band
+112 SWING 30 AVOID 37 44 27 0.7879468338606977 22,75,50,61,20,33,23,19,9,37,null Pledged shares,5% circuit band
+112 LONG_TERM 25 AVOID 30 44 27 0.7582045001757882 22,75,50,61,20,33,23,19,9,37,null Pledged shares,5% circuit band
+113 INTRADAY 40 WEAK 67 67 null 0.4157091878589009 null,75,42,null,83,100,null,null,null,86,null Surveillance,Pledged shares
+113 SWING 40 WEAK 67 67 null 0.35814766201804765 null,75,42,null,83,100,null,null,null,86,null Surveillance,Pledged shares
+113 LONG_TERM 40 UNKNOWN 67 67 null 0.26604922067268255 null,75,42,null,83,100,null,null,null,86,null Surveillance,Pledged shares
+114 INTRADAY 34 UNKNOWN 50 null null 0.1825136213600079 null,0,null,87,null,15,null,null,null,null,50 Heavy pledge,Results due
+114 SWING 34 UNKNOWN 50 null null 0.17750718157444972 null,0,null,87,null,15,null,null,null,null,50 Heavy pledge,Results due
+114 LONG_TERM 34 UNKNOWN 50 null null 0.17098929916235334 null,0,null,87,null,15,null,null,null,null,50 Heavy pledge,Results due
+115 INTRADAY 28 AVOID 39 36 62 0.5552555646704951 null,45,35,null,27,61,88,37,10,76,null 2% circuit band,Promoters selling,Results due
+115 SWING 33 WEAK 46 36 62 0.5853437972837481 null,45,35,null,27,61,88,37,10,76,null 2% circuit band,Promoters selling,Results due
+115 LONG_TERM 40 WEAK 56 36 62 0.6334849694649531 null,45,35,null,27,61,88,37,10,76,null 2% circuit band,Promoters selling,Results due
+116 INTRADAY 51 NEUTRAL 61 null 61 0.391892574945404 null,72,null,null,49,59,75,40,100,61,50 Promoters selling
+116 SWING 51 NEUTRAL 61 null 61 0.45809034478194705 null,72,null,null,49,59,75,40,100,61,50 Promoters selling
+116 LONG_TERM 51 NEUTRAL 61 null 61 0.5640067765204155 null,72,null,null,49,59,75,40,100,61,50 Promoters selling
+117 INTRADAY 41 WEAK 41 41 null 0.703195103753403 25,61,65,null,24,65,null,null,null,5,0 
+117 SWING 41 WEAK 41 41 null 0.5294449535278997 25,61,65,null,24,65,null,null,null,5,0 
+117 LONG_TERM 41 WEAK 41 41 null 0.302802878086086 25,61,65,null,24,65,null,null,null,5,0 
+118 INTRADAY 61 FAVOURABLE 61 61 66 0.8534635546952554 89,70,40,28,59,60,63,86,80,82,30 
+118 SWING 63 FAVOURABLE 63 61 66 0.8166636820858979 89,70,40,28,59,60,63,86,80,82,30 
+118 LONG_TERM 65 FAVOURABLE 65 61 66 0.7577838859109258 89,70,40,28,59,60,63,86,80,82,30 
+119 INTRADAY 29 UNKNOWN 54 null 54 0.20541449275362328 null,57,null,null,null,51,60,56,10,null,null Heavy pledge,2% circuit band,Promoters selling,Results due
+119 SWING 29 UNKNOWN 54 null 54 0.2941487922705314 null,57,null,null,null,51,60,56,10,null,null Heavy pledge,2% circuit band,Promoters selling,Results due
+119 LONG_TERM 29 AVOID 54 null 54 0.43612367149758446 null,57,null,null,null,51,60,56,10,null,null Heavy pledge,2% circuit band,Promoters selling,Results due
+120 INTRADAY 19 UNKNOWN 26 null 26 0.270435831714695 0,67,null,67,null,50,10,12,64,null,null Pledged shares,Promoters selling
+120 SWING 19 AVOID 26 null 26 0.32289230145095493 0,67,null,67,null,50,10,12,64,null,null Pledged shares,Promoters selling
+120 LONG_TERM 19 AVOID 26 null 26 0.40388929957765757 0,67,null,67,null,50,10,12,64,null,null Pledged shares,Promoters selling
+121 INTRADAY 27 AVOID 33 33 null 0.8461432995830853 31,24,50,34,33,36,null,16,null,61,65 Pledged shares,5% circuit band
+121 SWING 27 AVOID 33 33 null 0.6984111177288069 31,24,50,34,33,36,null,16,null,61,65 Pledged shares,5% circuit band
+121 LONG_TERM 27 AVOID 33 33 null 0.4620396267619615 31,24,50,34,33,36,null,16,null,61,65 Pledged shares,5% circuit band
+122 INTRADAY 22 AVOID 23 19 52 0.7594099662497518 9,33,null,0,33,35,83,34,64,61,65 5% circuit band
+122 SWING 29 AVOID 32 19 52 0.7726777843954735 9,33,null,0,33,35,83,34,64,61,65 5% circuit band
+122 LONG_TERM 41 WEAK 45 19 52 0.7939062934286283 9,33,null,0,33,35,83,34,64,61,65 5% circuit band
+123 INTRADAY 49 UNKNOWN 58 null 58 0.25568874385939916 0,48,null,0,null,100,50,53,80,null,null 2% circuit band,Results due
+123 SWING 49 NEUTRAL 58 null 58 0.3834567367994373 0,48,null,0,null,100,50,53,80,null,null 2% circuit band,Results due
+123 LONG_TERM 49 NEUTRAL 58 null 58 0.5609753990594346 0,48,null,0,null,100,50,53,80,null,null 2% circuit band,Results due
+124 INTRADAY 37 UNKNOWN 50 null null 0.18927971014492753 null,50,null,55,null,28,50,23,100,null,null Near F&O ban,Promoters selling,Results due
+124 SWING 37 UNKNOWN 50 null null 0.24870724637681163 null,50,null,55,null,28,50,23,100,null,null Near F&O ban,Promoters selling,Results due
+124 LONG_TERM 37 UNKNOWN 50 null null 0.3437913043478261 null,50,null,55,null,28,50,23,100,null,null Near F&O ban,Promoters selling,Results due
+125 INTRADAY 53 NEUTRAL 70 75 45 0.44099855072463784 80,69,null,null,null,52,90,25,9,null,50 Pledged shares,2% circuit band,Results due
+125 SWING 47 NEUTRAL 63 75 45 0.4513584541062803 80,69,null,null,null,52,90,25,9,null,50 Pledged shares,2% circuit band,Results due
+125 LONG_TERM 38 WEAK 51 75 45 0.4679342995169082 80,69,null,null,null,52,90,25,9,null,50 Pledged shares,2% circuit band,Results due
+126 INTRADAY 32 WEAK 42 42 null 0.5097169007950259 12,14,null,61,41,5,null,9,null,32,null Pledged shares,Promoters selling
+126 SWING 32 WEAK 42 42 null 0.41596595470887054 12,14,null,61,41,5,null,9,null,32,null Pledged shares,Promoters selling
+126 LONG_TERM 32 UNKNOWN 42 42 null 0.27816476462697687 12,14,null,61,41,5,null,9,null,32,null Pledged shares,Promoters selling
+127 INTRADAY 37 WEAK 41 40 48 0.9215000000000001 34,53,42,61,22,52,null,19,64,60,65 Pledged shares
+127 SWING 38 WEAK 43 40 48 0.8462222222222223 34,53,42,61,22,52,null,19,64,60,65 Pledged shares
+127 LONG_TERM 41 WEAK 46 40 48 0.7257777777777779 34,53,42,61,22,52,null,19,64,60,65 Pledged shares
+128 INTRADAY 58 FAVOURABLE 58 60 48 0.8188302213619217 50,54,60,83,62,25,35,36,10,93,50 
+128 SWING 55 NEUTRAL 55 60 48 0.7243081265303422 50,54,60,83,62,25,35,36,10,93,50 
+128 LONG_TERM 50 NEUTRAL 50 60 48 0.5730727747998148 50,54,60,83,62,25,35,36,10,93,50 
+129 INTRADAY 30 AVOID 41 41 null 0.5619829113918611 46,39,null,38,null,61,null,null,null,null,null Heavy pledge
+129 SWING 30 AVOID 41 41 null 0.4494762463623704 46,39,null,38,null,61,null,null,null,null,null Heavy pledge
+129 LONG_TERM 30 UNKNOWN 41 41 null 0.24645376476346445 46,39,null,38,null,61,null,null,null,null,null Heavy pledge
+130 INTRADAY 30 AVOID 44 44 null 0.5926742519640376 64,16,null,50,50,0,null,93,null,77,50 Surveillance
+130 SWING 30 AVOID 44 44 null 0.5006682605859498 64,16,null,50,50,0,null,93,null,77,50 Surveillance
+130 LONG_TERM 30 AVOID 44 44 null 0.3534586743810091 64,16,null,50,50,0,null,93,null,77,50 Surveillance
+131 INTRADAY 49 NEUTRAL 58 58 null 0.64979454181911 75,56,42,43,64,0,null,null,null,77,null 5% circuit band,Results due
+131 SWING 49 NEUTRAL 58 58 null 0.4923610142091382 75,56,42,43,64,0,null,null,null,77,null 5% circuit band,Results due
+131 LONG_TERM 49 UNKNOWN 58 58 null 0.24046737003318305 75,56,42,43,64,0,null,null,null,77,null 5% circuit band,Results due
+132 INTRADAY 30 AVOID 39 40 39 0.5369795919865764 0,42,null,65,42,30,50,30,10,61,50 Pledged shares,Promoters selling
+132 SWING 30 AVOID 39 40 39 0.5092179880734966 0,42,null,65,42,30,50,30,10,61,50 Pledged shares,Promoters selling
+132 LONG_TERM 29 AVOID 39 40 39 0.45949789451363987 0,42,null,65,42,30,50,30,10,61,50 Pledged shares,Promoters selling
+133 INTRADAY 27 AVOID 30 26 56 0.7239432995830851 12,28,null,47,33,100,63,15,100,61,65 Pledged shares
+133 SWING 34 WEAK 38 26 56 0.6781000066176958 12,28,null,47,33,100,63,15,100,61,65 Pledged shares
+133 LONG_TERM 45 NEUTRAL 50 26 56 0.6047507378730725 12,28,null,47,33,100,63,15,100,61,65 Pledged shares
+134 INTRADAY 50 UNKNOWN 50 null 50 0.194068115942029 null,35,null,100,null,73,48,40,9,null,30 
+134 SWING 50 UNKNOWN 50 null 50 0.29770821256038654 null,35,null,100,null,73,48,40,9,null,30 
+134 LONG_TERM 50 NEUTRAL 50 null 50 0.4635323671497585 null,35,null,100,null,73,48,40,9,null,30 
+135 INTRADAY 30 UNKNOWN 55 null 55 0.29541758072744184 40,83,null,null,null,43,97,31,10,null,null Heavy pledge,Near F&O ban,Promoters selling,Results due
+135 SWING 30 AVOID 55 null 55 0.40318426907748717 40,83,null,null,null,43,97,31,10,null,null Heavy pledge,Near F&O ban,Promoters selling,Results due
+135 LONG_TERM 30 AVOID 55 null 55 0.5748685383783657 40,83,null,null,null,43,97,31,10,null,null Heavy pledge,Near F&O ban,Promoters selling,Results due
+136 INTRADAY 42 WEAK 46 49 35 0.7582381733661471 65,55,50,null,20,33,50,35,100,6,50 Pledged shares
+136 SWING 39 WEAK 43 49 35 0.7643119132257772 65,55,50,null,20,33,50,35,100,6,50 Pledged shares
+136 LONG_TERM 34 WEAK 37 49 35 0.774029897001185 65,55,50,null,20,33,50,35,100,6,50 Pledged shares
+137 INTRADAY 40 WEAK 47 44 68 0.43650331262939956 50,50,null,34,null,70,80,60,100,null,50 5% circuit band,Results due
+137 SWING 45 NEUTRAL 53 44 68 0.42746639061421676 50,50,null,34,null,70,80,60,100,null,50 5% circuit band,Results due
+137 LONG_TERM 53 NEUTRAL 63 44 68 0.4130073153899241 50,50,null,34,null,70,80,60,100,null,50 5% circuit band,Results due
+138 INTRADAY 23 AVOID 43 43 44 0.9079958563057243 31,23,57,67,41,65,96,28,100,32,30 Surveillance,F&O ban,2% circuit band
+138 SWING 23 AVOID 43 43 44 0.8392946170064528 31,23,57,67,41,65,96,28,100,32,30 Surveillance,F&O ban,2% circuit band
+138 LONG_TERM 23 AVOID 43 43 44 0.699459103095359 31,23,57,67,41,65,96,28,100,32,30 Surveillance,F&O ban,2% circuit band
+139 INTRADAY 30 AVOID 44 43 50 0.6532847074505801 11,81,null,63,42,58,25,30,100,41,50 Surveillance
+139 SWING 32 WEAK 45 43 50 0.6023410004065156 11,81,null,63,42,58,25,30,100,41,50 Surveillance
+139 LONG_TERM 34 WEAK 48 43 50 0.5208310691360125 11,81,null,63,42,58,25,30,100,41,50 Surveillance
+140 INTRADAY 23 AVOID 31 29 46 0.7144075852973709 12,20,50,null,41,61,19,61,100,41,0 Near F&O ban,Promoters selling,Results due
+140 SWING 26 AVOID 35 29 46 0.6864015939192831 12,20,50,null,41,61,19,61,100,41,0 Near F&O ban,Promoters selling,Results due
+140 LONG_TERM 31 WEAK 42 29 46 0.6415920077143424 12,20,50,null,41,61,19,61,100,41,0 Near F&O ban,Promoters selling,Results due
+141 INTRADAY 29 AVOID 46 44 61 0.7982997678500225 32,59,50,42,24,75,96,33,100,4,null Surveillance,5% circuit band
+141 SWING 32 WEAK 50 44 61 0.6674429756994754 32,59,50,42,24,75,96,33,100,4,null Surveillance,5% circuit band
+141 LONG_TERM 37 WEAK 57 44 61 0.5101412076225266 32,59,50,42,24,75,96,33,100,4,null Surveillance,5% circuit band
+142 INTRADAY 42 WEAK 55 55 null 0.42316553092024684 null,85,null,28,53,37,null,null,null,77,null Pledged shares,Promoters selling
+142 SWING 42 WEAK 55 55 null 0.34179935945699935 null,85,null,28,53,37,null,null,null,77,null Pledged shares,Promoters selling
+142 LONG_TERM 42 UNKNOWN 55 55 null 0.21161348511580344 null,85,null,28,53,37,null,null,null,77,null Pledged shares,Promoters selling
+143 INTRADAY 25 UNKNOWN 50 null null 0.34417953146714314 null,65,null,90,62,6,null,null,null,77,null Surveillance,Heavy pledge,Results due
+143 SWING 25 UNKNOWN 50 null null 0.2813386539606909 null,65,null,90,62,6,null,null,null,77,null Surveillance,Heavy pledge,Results due
+143 LONG_TERM 25 UNKNOWN 50 null null 0.18079324995036733 null,65,null,90,62,6,null,null,null,77,null Surveillance,Heavy pledge,Results due
+144 INTRADAY 40 WEAK 60 60 null 0.5121844814979969 null,35,42,81,68,66,null,null,null,61,null Surveillance
+144 SWING 40 WEAK 60 60 null 0.41474898771748797 null,35,42,81,68,66,null,null,null,61,null Surveillance
+144 LONG_TERM 40 UNKNOWN 60 60 null 0.25764011168539913 null,35,42,81,68,66,null,null,null,61,null Surveillance
+145 INTRADAY 52 NEUTRAL 58 60 50 0.6649528233926091 42,80,null,60,64,50,66,35,34,77,50 Pledged shares
+145 SWING 50 NEUTRAL 56 60 50 0.6636492129669023 42,80,null,60,64,50,66,35,34,77,50 Pledged shares
+145 LONG_TERM 46 NEUTRAL 52 60 50 0.6615634362857711 42,80,null,60,64,50,66,35,34,77,50 Pledged shares
+146 INTRADAY 23 AVOID 46 46 null 0.6938432995830852 31,59,null,67,37,83,null,null,null,41,null Surveillance,Heavy pledge,Near F&O ban
+146 SWING 23 AVOID 46 46 null 0.5422777843954735 31,59,null,67,37,83,null,null,null,41,null Surveillance,Heavy pledge,Near F&O ban
+146 LONG_TERM 23 UNKNOWN 46 46 null 0.2997729600952948 31,59,null,67,37,83,null,null,null,41,null Surveillance,Heavy pledge,Near F&O ban
+147 INTRADAY 29 UNKNOWN 50 null null 0.1285830180747459 100,46,null,null,null,43,null,93,null,null,50 Heavy pledge,2% circuit band,Promoters selling
+147 SWING 29 UNKNOWN 50 null null 0.1772795140946489 100,46,null,null,null,43,null,93,null,null,50 Heavy pledge,2% circuit band,Promoters selling
+147 LONG_TERM 29 UNKNOWN 50 null null 0.2610565337170094 100,46,null,null,null,43,null,93,null,null,50 Heavy pledge,2% circuit band,Promoters selling
+148 INTRADAY 21 AVOID 33 33 null 0.6965969227714909 20,23,50,50,38,51,null,9,null,61,null Near upper circuit,Promoters selling,Results due
+148 SWING 21 AVOID 33 33 null 0.5834372046853287 20,23,50,50,38,51,null,9,null,61,null Near upper circuit,Promoters selling,Results due
+148 LONG_TERM 21 AVOID 33 33 null 0.4023816557474687 20,23,50,50,38,51,null,9,null,61,null Near upper circuit,Promoters selling,Results due
+149 INTRADAY 37 WEAK 39 43 18 0.5209188405797102 42,70,null,28,null,19,15,25,34,null,0 Near F&O ban
+149 SWING 31 WEAK 33 43 18 0.5594067632850243 42,70,null,28,null,19,15,25,34,null,0 Near F&O ban
+149 LONG_TERM 21 AVOID 23 43 18 0.6209874396135265 42,70,null,28,null,19,15,25,34,null,0 Near F&O ban
+150 INTRADAY 43 NEUTRAL 47 47 null 0.60804792582543 38,71,null,71,41,61,null,20,null,77,50 2% circuit band
+150 SWING 43 NEUTRAL 47 47 null 0.5184185794744127 38,71,null,71,41,61,null,20,null,77,50 2% circuit band
+150 LONG_TERM 43 NEUTRAL 47 47 null 0.402849431274783 38,71,null,71,41,61,null,20,null,77,50 2% circuit band
+151 INTRADAY 21 AVOID 39 43 21 0.7329194900592757 15,39,null,63,64,16,10,16,9,61,50 Pledged shares,F&O ban,2% circuit band,Promoters selling,Results due
+151 SWING 18 AVOID 34 43 21 0.7060047685224579 15,39,null,63,64,16,10,16,9,61,50 Pledged shares,F&O ban,2% circuit band,Promoters selling,Results due
+151 LONG_TERM 13 AVOID 25 43 21 0.6629412140635488 15,39,null,63,64,16,10,16,9,61,50 Pledged shares,F&O ban,2% circuit band,Promoters selling,Results due
+152 INTRADAY 34 WEAK 49 null 49 0.33885103816662365 null,null,null,97,51,38,66,56,10,77,null Pledged shares,5% circuit band,Promoters selling
+152 SWING 34 WEAK 49 null 49 0.4261394560753569 null,null,null,97,51,38,66,56,10,77,null Pledged shares,5% circuit band,Promoters selling
+152 LONG_TERM 34 WEAK 49 null 49 0.5658009247293301 null,null,null,97,51,38,66,56,10,77,null Pledged shares,5% circuit band,Promoters selling
+153 INTRADAY 34 WEAK 41 43 30 0.5549678042694008 32,51,null,50,70,10,19,40,9,77,50 Promoters selling
+153 SWING 32 WEAK 37 43 30 0.5316412771265258 32,51,null,50,70,10,19,40,9,77,50 Promoters selling
+153 LONG_TERM 27 AVOID 32 43 30 0.4920057229789648 32,51,null,50,70,10,19,40,9,77,50 Promoters selling
+154 INTRADAY 50 UNKNOWN 50 null null 0.31892590827873746 null,66,null,null,55,66,null,null,null,61,null 
+154 SWING 50 UNKNOWN 50 null null 0.2635125670041692 null,66,null,null,55,66,null,null,null,61,null 
+154 LONG_TERM 50 UNKNOWN 50 null null 0.17485122096486005 null,66,null,null,55,66,null,null,null,61,null 
+155 INTRADAY 55 NEUTRAL 55 58 44 0.7774652173913044 80,35,57,null,53,46,75,43,10,6,null 
+155 SWING 52 NEUTRAL 52 58 44 0.7652695652173912 80,35,57,null,53,46,75,43,10,6,null 
+155 LONG_TERM 46 NEUTRAL 46 58 44 0.7457565217391304 80,35,57,null,53,46,75,43,10,6,null 
+156 INTRADAY 34 WEAK 52 52 null 0.5242304430907289 42,48,null,91,null,75,null,9,null,null,null Surveillance,Near F&O ban
+156 SWING 34 WEAK 52 52 null 0.41899001140103503 42,48,null,91,null,75,null,9,null,null,null Surveillance,Near F&O ban
+156 LONG_TERM 34 UNKNOWN 52 52 null 0.26278954353385925 42,48,null,91,null,75,null,9,null,null,null Surveillance,Near F&O ban
+157 INTRADAY 45 NEUTRAL 60 59 70 0.820759912496582 63,59,50,34,83,58,75,86,10,91,65 Heavy pledge
+157 SWING 45 NEUTRAL 63 59 70 0.7728239905204631 63,59,50,34,83,58,75,86,10,91,65 Heavy pledge
+157 LONG_TERM 45 NEUTRAL 67 59 70 0.696126515358673 63,59,50,34,83,58,75,86,10,91,65 Heavy pledge
+158 INTRADAY 59 FAVOURABLE 59 60 57 0.6088071628440109 null,67,35,39,83,84,19,10,36,70,50 
+158 SWING 58 FAVOURABLE 58 60 57 0.6170369479686797 null,67,35,39,83,84,19,10,36,70,50 
+158 LONG_TERM 57 NEUTRAL 57 60 57 0.6302046041681495 null,67,35,39,83,84,19,10,36,70,50 
+159 INTRADAY 21 AVOID 30 26 53 0.468873907951392 null,8,null,null,41,80,29,28,10,61,50 Pledged shares,F&O ban,2% circuit band
+159 SWING 25 AVOID 36 26 53 0.5176457625488923 null,8,null,null,41,80,29,28,10,61,50 Pledged shares,F&O ban,2% circuit band
+159 LONG_TERM 33 WEAK 47 26 53 0.5809016686329094 null,8,null,null,41,80,29,28,10,61,50 Pledged shares,F&O ban,2% circuit band
+160 INTRADAY 57 NEUTRAL 57 61 38 0.7298099662497519 59,41,null,100,62,12,59,40,64,77,30 
+160 SWING 51 NEUTRAL 51 61 38 0.6937444510621402 59,41,null,100,62,12,59,40,64,77,30 
+160 LONG_TERM 42 WEAK 42 61 38 0.6360396267619614 59,41,null,100,62,12,59,40,64,77,30 
+161 INTRADAY 15 UNKNOWN 18 null 18 0.2884450310559007 98,82,null,50,null,19,23,15,10,null,null Promoters selling
+161 SWING 15 AVOID 18 null 18 0.34622263630089717 98,82,null,50,null,19,23,15,10,null,null Promoters selling
+161 LONG_TERM 15 AVOID 18 null 18 0.43866680469289165 98,82,null,50,null,19,23,15,10,null,null Promoters selling
+162 INTRADAY 29 AVOID 40 38 54 0.4573406702967497 34,16,null,50,null,32,60,86,49,null,null F&O ban,Near upper circuit
+162 SWING 32 WEAK 44 38 54 0.4497291416875314 34,16,null,50,null,32,60,86,49,null,null F&O ban,Near upper circuit
+162 LONG_TERM 36 WEAK 50 38 54 0.4397388095092819 34,16,null,50,null,32,60,86,49,null,null F&O ban,Near upper circuit
+163 INTRADAY 39 WEAK 42 42 48 0.7260075505544685 29,36,50,null,61,53,12,86,9,82,null Results due
+163 SWING 40 WEAK 44 42 48 0.6711391824309633 29,36,50,null,61,53,12,86,9,82,null Results due
+163 LONG_TERM 43 NEUTRAL 46 42 48 0.583349793433355 29,36,50,null,61,53,12,86,9,82,null Results due
+164 INTRADAY 40 WEAK 52 52 56 0.6365032120796671 59,38,null,78,33,51,66,30,70,61,50 Pledged shares,Promoters selling
+164 SWING 41 WEAK 53 52 56 0.6401684415826033 59,38,null,78,33,51,66,30,70,61,50 Pledged shares,Promoters selling
+164 LONG_TERM 42 WEAK 55 52 56 0.6460328087873011 59,38,null,78,33,51,66,30,70,61,50 Pledged shares,Promoters selling
+165 INTRADAY 41 WEAK 45 45 null 0.566417744334149 57,24,null,null,50,null,null,null,null,77,30 2% circuit band
+165 SWING 41 WEAK 45 45 null 0.518130948448124 57,24,null,null,50,null,null,null,null,77,30 2% circuit band
+165 LONG_TERM 41 WEAK 45 45 null 0.33246167486835243 57,24,null,null,50,null,null,null,null,77,30 2% circuit band
+166 INTRADAY 41 WEAK 53 53 null 0.6885099662497519 89,35,42,null,33,10,null,10,null,61,null 2% circuit band,Promoters selling
+166 SWING 41 WEAK 53 53 null 0.5280555621732513 89,35,42,null,33,10,null,10,null,61,null 2% circuit band,Promoters selling
+166 LONG_TERM 41 UNKNOWN 53 53 null 0.2713285156508504 89,35,42,null,33,10,null,10,null,61,null 2% circuit band,Promoters selling
+167 INTRADAY 46 NEUTRAL 59 58 67 0.5287985507246378 88,12,null,70,null,82,100,48,9,null,null Pledged shares,Near F&O ban,Results due
+167 SWING 48 NEUTRAL 61 58 67 0.518825120772947 88,12,null,70,null,82,100,48,9,null,null Pledged shares,Near F&O ban,Results due
+167 LONG_TERM 51 NEUTRAL 65 58 67 0.5028676328502415 88,12,null,70,null,82,100,48,9,null,null Pledged shares,Near F&O ban,Results due
+168 INTRADAY 45 NEUTRAL 80 80 null 0.5490839303566045 80,82,null,null,null,50,null,30,null,null,null Heavy pledge
+168 SWING 45 NEUTRAL 80 80 null 0.43828905413784 80,82,null,null,null,50,null,30,null,null,null Heavy pledge
+168 LONG_TERM 45 UNKNOWN 80 80 null 0.2568343355274934 80,82,null,null,null,50,null,30,null,null,null Heavy pledge
+169 INTRADAY 47 NEUTRAL 70 75 48 0.6885148062825657 93,36,null,97,58,47,83,30,85,77,0 F&O ban,Promoters selling,Results due
+169 SWING 42 WEAK 64 75 48 0.6870785865101396 93,36,null,97,58,47,83,30,85,77,0 F&O ban,Promoters selling,Results due
+169 LONG_TERM 35 WEAK 53 75 48 0.6847806348742576 93,36,null,97,58,47,83,30,85,77,0 F&O ban,Promoters selling,Results due
+170 INTRADAY 17 AVOID 27 27 null 0.4053911256700417 null,50,null,2,37,16,null,null,null,61,65 Heavy pledge,Promoters selling
+170 SWING 17 AVOID 27 27 null 0.3527821322215605 null,50,null,2,37,16,null,null,null,61,65 Heavy pledge,Promoters selling
+170 LONG_TERM 17 UNKNOWN 27 27 null 0.26860774270399046 null,50,null,2,37,16,null,null,null,61,65 Heavy pledge,Promoters selling
+171 INTRADAY 49 NEUTRAL 52 52 56 0.7923194790762691 null,45,50,92,66,69,48,38,null,82,null Near F&O ban
+171 SWING 50 NEUTRAL 53 52 56 0.7260812571674651 null,45,50,92,66,69,48,38,null,82,null Near F&O ban
+171 LONG_TERM 52 NEUTRAL 55 52 56 0.6361460459578338 null,45,50,92,66,69,48,38,null,82,null Near F&O ban
+172 INTRADAY 28 AVOID 34 34 null 0.6388075852973708 8,26,null,61,53,25,96,10,34,61,null F&O ban
+172 SWING 28 AVOID 34 34 null 0.5403571494748387 8,26,null,61,53,25,96,10,34,61,null F&O ban
+172 LONG_TERM 28 AVOID 34 34 null 0.3828364521587869 8,26,null,61,53,25,96,10,34,61,null F&O ban
+173 INTRADAY 38 WEAK 49 50 47 0.88348612198304 42,52,50,32,73,40,50,21,100,82,null Pledged shares,Near F&O ban,5% circuit band
+173 SWING 38 WEAK 48 50 47 0.8113201348119158 42,52,50,32,73,40,50,21,100,82,null Pledged shares,Near F&O ban,5% circuit band
+173 LONG_TERM 37 WEAK 47 50 47 0.695854555338117 42,52,50,32,73,40,50,21,100,82,null Pledged shares,Near F&O ban,5% circuit band
+174 INTRADAY 28 AVOID 40 43 29 0.8725421070351995 35,43,50,78,27,57,15,72,null,6,65 Heavy pledge,2% circuit band
+174 SWING 25 AVOID 37 43 29 0.8306715011548151 35,43,50,78,27,57,15,72,null,6,65 Heavy pledge,2% circuit band
+174 LONG_TERM 21 AVOID 31 43 29 0.7540507517513585 35,43,50,78,27,57,15,72,null,6,65 Heavy pledge,2% circuit band
+175 INTRADAY 50 NEUTRAL 65 67 59 0.6068394927536234 null,60,50,97,61,74,23,38,90,86,null Pledged shares,Promoters selling
+175 SWING 48 NEUTRAL 63 67 59 0.5937821256038648 null,60,50,97,61,74,23,38,90,86,null Pledged shares,Promoters selling
+175 LONG_TERM 46 NEUTRAL 60 67 59 0.5728903381642513 null,60,50,97,61,74,23,38,90,86,null Pledged shares,Promoters selling
+176 INTRADAY 39 WEAK 39 37 51 0.7525642857142857 16,22,42,null,76,36,90,21,100,82,null 
+176 SWING 42 WEAK 42 37 51 0.6794571428571429 16,22,42,null,76,36,90,21,100,82,null 
+176 LONG_TERM 48 NEUTRAL 48 37 51 0.5624857142857143 16,22,42,null,76,36,90,21,100,82,null 
+177 INTRADAY 32 WEAK 35 30 64 0.7390663536206473 18,65,null,4,41,67,75,68,36,61,65 5% circuit band
+177 SWING 40 WEAK 43 30 64 0.6624229739957841 18,65,null,4,41,67,75,68,36,61,65 5% circuit band
+177 LONG_TERM 52 NEUTRAL 57 30 64 0.5767499948436101 18,65,null,4,41,67,75,68,36,61,65 5% circuit band
+178 INTRADAY 45 NEUTRAL 65 69 43 0.6125652173913044 44,87,null,91,null,40,55,27,46,null,65 Pledged shares,5% circuit band,Promoters selling
+178 SWING 41 WEAK 58 69 43 0.6588695652173914 44,87,null,91,null,40,55,27,46,null,65 Pledged shares,5% circuit band,Promoters selling
+178 LONG_TERM 33 WEAK 48 69 43 0.7329565217391305 44,87,null,91,null,40,55,27,46,null,65 Pledged shares,5% circuit band,Promoters selling
+179 INTRADAY 35 UNKNOWN 45 null 45 0.2938569358178054 0,35,null,50,null,32,59,46,36,null,50 2% circuit band,Promoters selling
+179 SWING 35 WEAK 45 null 45 0.3308924775707385 0,35,null,50,null,32,59,46,36,null,50 2% circuit band,Promoters selling
+179 LONG_TERM 35 WEAK 45 null 45 0.39014934437543125 0,35,null,50,null,32,59,46,36,null,50 2% circuit band,Promoters selling
+180 INTRADAY 46 NEUTRAL 52 52 null 0.3864786086569645 null,65,null,37,55,22,null,null,null,77,null Pledged shares
+180 SWING 46 NEUTRAL 52 52 null 0.35616852060853765 null,65,null,37,55,22,null,null,null,77,null Pledged shares
+180 LONG_TERM 46 UNKNOWN 52 52 null 0.2927970460699382 null,65,null,37,55,22,null,null,null,77,null Pledged shares
+181 INTRADAY 50 NEUTRAL 55 55 null 0.37436521739130435 72,32,null,null,null,100,null,null,null,null,null 5% circuit band
+181 SWING 50 UNKNOWN 55 55 null 0.27366956521739133 72,32,null,null,null,100,null,null,null,null,null 5% circuit band
+181 LONG_TERM 50 UNKNOWN 55 55 null 0.11255652173913043 72,32,null,null,null,100,null,null,null,null,null 5% circuit band
+182 INTRADAY 26 AVOID 45 44 51 0.9107666666666668 9,45,42,61,79,47,10,33,100,86,65 Surveillance,Promoters selling
+182 SWING 27 AVOID 46 44 51 0.8176000000000002 9,45,42,61,79,47,10,33,100,86,65 Surveillance,Promoters selling
+182 LONG_TERM 29 AVOID 49 44 51 0.6685333333333334 9,45,42,61,79,47,10,33,100,86,65 Surveillance,Promoters selling
+183 INTRADAY 35 WEAK 52 52 null 0.8041012126565774 55,48,50,57,83,0,null,90,null,82,null Heavy pledge,5% circuit band
+183 SWING 35 WEAK 52 52 null 0.6098245738547107 55,48,50,57,83,0,null,90,null,82,null Heavy pledge,5% circuit band
+183 LONG_TERM 35 WEAK 52 52 null 0.34888179101345296 55,48,50,57,83,0,null,90,null,82,null Heavy pledge,5% circuit band
+184 INTRADAY 39 WEAK 52 55 36 0.841234966249752 90,35,50,35,50,70,15,36,10,77,null Pledged shares,5% circuit band,Results due
+184 SWING 36 WEAK 47 55 36 0.747822228839918 90,35,50,35,50,70,15,36,10,77,null Pledged shares,5% circuit band,Results due
+184 LONG_TERM 30 AVOID 39 55 36 0.5983618489841837 90,35,50,35,50,70,15,36,10,77,null Pledged shares,5% circuit band,Results due
+185 INTRADAY 39 WEAK 67 70 50 0.45879855072463777 78,61,null,null,null,80,20,40,90,null,50 Heavy pledge,Promoters selling,Results due
+185 SWING 36 WEAK 62 70 50 0.498825120772947 78,61,null,null,null,80,20,40,90,null,50 Heavy pledge,Promoters selling,Results due
+185 LONG_TERM 31 WEAK 54 70 50 0.5628676328502416 78,61,null,null,null,80,20,40,90,null,50 Heavy pledge,Promoters selling,Results due
+186 INTRADAY 32 WEAK 47 45 62 0.5392596263456817 null,20,57,50,37,72,77,48,9,41,null Heavy pledge,5% circuit band
+186 SWING 35 WEAK 51 45 62 0.5343562389903815 null,20,57,50,37,72,77,48,9,41,null Heavy pledge,5% circuit band
+186 LONG_TERM 40 WEAK 58 45 62 0.5261681697514492 null,20,57,50,37,72,77,48,9,41,null Heavy pledge,5% circuit band
+187 INTRADAY 34 WEAK 47 44 66 0.821413874605547 15,31,50,67,70,50,86,64,100,77,50 Near upper circuit,Promoters selling
+187 SWING 38 WEAK 52 44 66 0.7720661641498912 15,31,50,67,70,50,86,64,100,77,50 Near upper circuit,Promoters selling
+187 LONG_TERM 44 NEUTRAL 61 44 66 0.6931098274208414 15,31,50,67,70,50,86,64,100,77,50 Near upper circuit,Promoters selling
+188 INTRADAY 27 AVOID 39 32 83 0.7429265791632486 9,50,42,null,41,61,97,90,100,90,null Heavy pledge,2% circuit band
+188 SWING 36 WEAK 52 32 83 0.759712879409352 9,50,42,null,41,61,97,90,100,90,null Heavy pledge,2% circuit band
+188 LONG_TERM 45 NEUTRAL 72 32 83 0.7865709598031172 9,50,42,null,41,61,97,90,100,90,null Heavy pledge,2% circuit band
+189 INTRADAY 28 AVOID 47 47 null 0.6516279558246597 null,67,50,43,41,51,null,null,null,41,null Heavy pledge,Near F&O ban,Promoters selling
+189 SWING 28 AVOID 47 47 null 0.4983620033171595 null,67,50,43,41,51,null,null,null,41,null Heavy pledge,Near F&O ban,Promoters selling
+189 LONG_TERM 28 UNKNOWN 47 47 null 0.2803697025356912 null,67,50,43,41,51,null,null,null,41,null Heavy pledge,Near F&O ban,Promoters selling
+190 INTRADAY 66 FAVOURABLE 74 74 null 0.6622495888912613 90,73,null,100,37,30,null,9,null,61,50 Pledged shares
+190 SWING 66 FAVOURABLE 74 74 null 0.5638979101816372 90,73,null,100,37,30,null,9,null,61,50 Pledged shares
+190 LONG_TERM 66 FAVOURABLE 74 74 null 0.4065352242462382 90,73,null,100,37,30,null,9,null,61,50 Pledged shares
+191 INTRADAY 29 AVOID 55 57 46 0.45435807453416155 60,55,null,58,null,55,49,46,10,null,null Heavy pledge,F&O ban,Promoters selling
+191 SWING 28 AVOID 52 57 46 0.50484099378882 60,55,null,58,null,55,49,46,10,null,null Heavy pledge,F&O ban,Promoters selling
+191 LONG_TERM 26 AVOID 48 57 46 0.5856136645962732 60,55,null,58,null,55,49,46,10,null,null Heavy pledge,F&O ban,Promoters selling
+192 INTRADAY 26 AVOID 35 30 68 0.4365681173300377 50,42,null,2,null,61,83,50,64,null,100 Heavy pledge
+192 SWING 33 WEAK 45 30 68 0.48094524188010424 50,42,null,2,null,61,83,50,64,null,100 Heavy pledge
+192 LONG_TERM 45 NEUTRAL 60 30 68 0.5459365904418223 50,42,null,2,null,61,83,50,64,null,100 Heavy pledge
+193 INTRADAY 43 NEUTRAL 55 53 70 0.5441790138687995 100,33,null,100,33,45,90,91,80,61,null F&O ban,Results due
+193 SWING 46 NEUTRAL 59 53 70 0.5261095304272195 100,33,null,100,33,45,90,91,80,61,null F&O ban,Results due
+193 LONG_TERM 52 NEUTRAL 66 53 70 0.4971983569206916 100,33,null,100,33,45,90,91,80,61,null F&O ban,Results due
+194 INTRADAY 29 UNKNOWN 42 null 42 0.2930478260869566 null,29,null,3,null,41,48,36,49,null,null Pledged shares,Promoters selling,Results due
+194 SWING 29 AVOID 42 null 42 0.36117101449275363 null,29,null,3,null,41,48,36,49,null,null Pledged shares,Promoters selling,Results due
+194 LONG_TERM 29 AVOID 42 null 42 0.47016811594202906 null,29,null,3,null,41,48,36,49,null,null Pledged shares,Promoters selling,Results due
+195 INTRADAY 43 NEUTRAL 57 57 58 0.8914484740502098 40,46,42,66,83,46,32,19,36,92,null Pledged shares,Promoters selling
+195 SWING 43 NEUTRAL 57 57 58 0.8399694383339467 40,46,42,66,83,46,32,19,36,92,null Pledged shares,Promoters selling
+195 LONG_TERM 44 NEUTRAL 57 57 58 0.7793001157391393 40,46,42,66,83,46,32,19,36,92,null Pledged shares,Promoters selling
+196 INTRADAY 30 AVOID 42 40 59 0.5003988642535802 null,22,null,67,33,50,66,57,64,61,65 Pledged shares,5% circuit band,Promoters selling
+196 SWING 33 WEAK 47 40 59 0.547754915012555 null,22,null,67,33,50,66,57,64,61,65 Pledged shares,5% circuit band,Promoters selling
+196 LONG_TERM 38 WEAK 55 40 59 0.6235245962269146 null,22,null,67,33,50,66,57,64,61,65 Pledged shares,5% circuit band,Promoters selling
+197 INTRADAY 21 UNKNOWN 32 null 32 0.27883426501035197 0,23,null,null,null,22,25,25,100,null,50 F&O ban,Promoters selling,Results due
+197 SWING 21 AVOID 32 null 32 0.3463013112491374 0,23,null,null,null,22,25,25,100,null,50 F&O ban,Promoters selling,Results due
+197 LONG_TERM 21 AVOID 32 null 32 0.4542485852311939 0,23,null,null,null,22,25,25,100,null,50 F&O ban,Promoters selling,Results due
+198 INTRADAY 23 AVOID 35 32 56 0.6383757353109175 27,22,57,null,44,60,80,25,49,32,30 Heavy pledge,Near F&O ban,2% circuit band
+198 SWING 27 AVOID 41 32 56 0.6459640742362469 27,22,57,null,44,60,80,25,49,32,30 Heavy pledge,Near F&O ban,2% circuit band
+198 LONG_TERM 33 WEAK 51 32 56 0.6612017214051998 27,22,57,null,44,60,80,25,49,32,30 Heavy pledge,Near F&O ban,2% circuit band
+199 INTRADAY 40 WEAK 61 67 32 0.544431884057971 59,57,null,100,null,25,32,36,9,null,50 Heavy pledge,Near F&O ban,5% circuit band
+199 SWING 34 WEAK 53 67 32 0.532736231884058 59,57,null,100,null,25,32,36,9,null,50 Heavy pledge,Near F&O ban,5% circuit band
+199 LONG_TERM 25 AVOID 39 67 32 0.5140231884057971 59,57,null,100,null,25,32,36,9,null,50 Heavy pledge,Near F&O ban,5% circuit band
+200 INTRADAY 44 NEUTRAL 44 44 46 0.7959472079388803 22,31,42,67,70,21,71,16,75,77,null 
+200 SWING 44 NEUTRAL 44 44 46 0.70415505303878 22,31,42,67,70,21,71,16,75,77,null 
+200 LONG_TERM 45 NEUTRAL 45 44 46 0.5572876051986192 22,31,42,67,70,21,71,16,75,77,null 
+201 INTRADAY 62 FAVOURABLE 79 79 null 0.673718302802065 91,77,null,100,31,29,null,null,null,61,30 Pledged shares,Near F&O ban,Results due
+201 SWING 62 FAVOURABLE 79 79 null 0.5444635556830641 91,77,null,100,31,29,null,null,null,61,30 Pledged shares,Near F&O ban,Results due
+201 LONG_TERM 62 FAVOURABLE 79 79 null 0.30791545207998483 91,77,null,100,31,29,null,null,null,61,30 Pledged shares,Near F&O ban,Results due
+202 INTRADAY 32 UNKNOWN 50 null null 0.3565009316770187 0,41,null,28,null,78,null,null,null,null,100 Surveillance,2% circuit band
+202 SWING 32 UNKNOWN 50 null null 0.30341242236024846 0,41,null,28,null,78,null,null,null,null,100 Surveillance,2% circuit band
+202 LONG_TERM 32 UNKNOWN 50 null null 0.21847080745341615 0,41,null,28,null,78,null,null,null,null,100 Surveillance,2% circuit band
+203 INTRADAY 38 WEAK 56 56 null 0.6743162555579278 70,64,50,null,33,66,null,20,null,41,null Heavy pledge,2% circuit band
+203 SWING 38 WEAK 56 56 null 0.5405201324038593 70,64,50,null,33,66,null,20,null,41,null Heavy pledge,2% circuit band
+203 LONG_TERM 38 WEAK 56 56 null 0.32644633535734935 70,64,50,null,33,66,null,20,null,41,null Heavy pledge,2% circuit band
+204 INTRADAY 61 FAVOURABLE 61 62 60 0.5465235304621102 100,53,null,null,62,25,83,87,9,77,30 
+204 SWING 61 FAVOURABLE 61 62 60 0.5874414245462298 100,53,null,null,62,25,83,87,9,77,30 
+204 LONG_TERM 60 FAVOURABLE 60 62 60 0.6349408423824475 100,53,null,null,62,25,83,87,9,77,30 
+205 INTRADAY 52 NEUTRAL 52 53 50 0.8240495888912613 39,67,42,100,37,19,100,42,25,41,100 
+205 SWING 51 NEUTRAL 51 53 50 0.7453645768483038 39,67,42,100,37,19,100,42,25,41,100 
+205 LONG_TERM 50 NEUTRAL 50 53 50 0.6194685575795716 39,67,42,100,37,19,100,42,25,41,100 
+206 INTRADAY 40 WEAK 45 45 null 0.736316255557928 31,73,50,50,33,33,null,50,null,61,30 Pledged shares
+206 SWING 40 WEAK 45 45 null 0.5947423546260816 31,73,50,50,33,33,null,50,null,61,30 Pledged shares
+206 LONG_TERM 40 WEAK 45 45 null 0.3682241131351271 31,73,50,50,33,33,null,50,null,61,30 Pledged shares
+207 INTRADAY 39 WEAK 58 59 57 0.7675649107251598 80,47,null,83,48,45,97,87,10,77,50 Near upper circuit,2% circuit band,Promoters selling
+207 SWING 38 WEAK 58 59 57 0.7319570337461151 80,47,null,83,48,45,97,87,10,77,50 Near upper circuit,2% circuit band,Promoters selling
+207 LONG_TERM 38 WEAK 57 59 57 0.6790502933633337 80,47,null,83,48,45,97,87,10,77,50 Near upper circuit,2% circuit band,Promoters selling
+208 INTRADAY 26 AVOID 35 32 52 0.6242766329164186 23,38,null,null,40,36,25,91,100,61,30 Near F&O ban,5% circuit band,Promoters selling
+208 SWING 29 AVOID 40 32 52 0.6067666732843624 23,38,null,null,40,36,25,91,100,61,30 Near F&O ban,5% circuit band,Promoters selling
+208 LONG_TERM 35 WEAK 48 32 52 0.5787507378730726 23,38,null,null,40,36,25,91,100,61,30 Near F&O ban,5% circuit band,Promoters selling
+209 INTRADAY 22 AVOID 44 42 56 0.9139309523809525 12,65,42,67,27,54,43,75,10,62,null Surveillance,F&O ban,Promoters selling
+209 SWING 24 AVOID 47 42 56 0.8597682539682541 12,65,42,67,27,54,43,75,10,62,null Surveillance,F&O ban,Promoters selling
+209 LONG_TERM 26 AVOID 53 42 56 0.7731079365079365 12,65,42,67,27,54,43,75,10,62,null Surveillance,F&O ban,Promoters selling
+210 INTRADAY 53 NEUTRAL 58 58 null 0.773200376456519 59,42,50,94,48,18,50,19,10,77,null 5% circuit band
+210 SWING 53 NEUTRAL 58 58 null 0.6554195005621379 59,42,50,94,48,18,50,19,10,77,null 5% circuit band
+210 LONG_TERM 53 NEUTRAL 58 58 null 0.43911646269668847 59,42,50,94,48,18,50,19,10,77,null 5% circuit band
+211 INTRADAY 30 AVOID 34 30 61 0.4426699792960662 25,52,null,0,null,87,83,19,25,null,null Near F&O ban,Results due
+211 SWING 37 WEAK 42 30 61 0.49946639061421677 25,52,null,0,null,87,83,19,25,null,null Near F&O ban,Results due
+211 LONG_TERM 47 NEUTRAL 54 30 61 0.5903406487232574 25,52,null,0,null,87,83,19,25,null,null Near F&O ban,Results due
+212 INTRADAY 65 FAVOURABLE 78 82 59 0.4496247412008283 80,81,null,85,null,64,100,25,100,null,50 Pledged shares,2% circuit band
+212 SWING 60 FAVOURABLE 72 82 59 0.49221877156659777 80,81,null,85,null,64,100,25,100,null,50 Pledged shares,2% circuit band
+212 LONG_TERM 52 NEUTRAL 63 82 59 0.5603692201518288 80,81,null,85,null,64,100,25,100,null,50 Pledged shares,2% circuit band
+213 INTRADAY 48 NEUTRAL 48 48 53 0.7738022554992775 89,49,50,34,59,57,null,20,null,86,50 
+213 SWING 50 NEUTRAL 50 48 53 0.6130837201805152 89,49,50,34,59,57,null,20,null,86,50 
+213 LONG_TERM 52 NEUTRAL 52 48 53 0.4629258457420979 89,49,50,34,59,57,null,20,null,86,50 
+214 INTRADAY 32 WEAK 62 62 null 0.5386652173913045 70,24,null,97,null,63,null,33,null,null,null Surveillance,Heavy pledge
+214 SWING 32 WEAK 62 62 null 0.46180289855072465 70,24,null,97,null,63,null,33,null,null,null Surveillance,Heavy pledge
+214 LONG_TERM 32 WEAK 62 62 null 0.33882318840579706 70,24,null,97,null,63,null,33,null,null,null Surveillance,Heavy pledge
+215 INTRADAY 33 WEAK 47 48 45 0.5362652173913043 50,14,null,100,null,44,75,15,10,null,null Pledged shares,F&O ban,5% circuit band
+215 SWING 32 WEAK 46 48 45 0.5109584541062803 50,14,null,100,null,44,75,15,10,null,null Pledged shares,F&O ban,5% circuit band
+215 LONG_TERM 32 WEAK 45 48 45 0.47046763285024157 50,14,null,100,null,44,75,15,10,null,null Pledged shares,F&O ban,5% circuit band
+216 INTRADAY 46 NEUTRAL 54 54 56 0.5643307168543026 60,40,57,null,37,57,75,42,50,18,null Promoters selling
+216 SWING 46 NEUTRAL 54 54 56 0.5858665530724101 60,40,57,null,37,57,75,42,50,18,null Promoters selling
+216 LONG_TERM 47 NEUTRAL 55 54 56 0.6151071336414456 60,40,57,null,37,57,75,42,50,18,null Promoters selling
+217 INTRADAY 47 NEUTRAL 56 56 null 0.6360829222245946 65,69,null,54,33,30,null,93,null,61,null Pledged shares,Near F&O ban
+217 SWING 47 NEUTRAL 56 56 null 0.5218979101816371 65,69,null,54,33,30,null,93,null,61,null Pledged shares,Near F&O ban
+217 LONG_TERM 47 NEUTRAL 56 56 null 0.33920189091290487 65,69,null,54,33,30,null,93,null,61,null Pledged shares,Near F&O ban
+218 INTRADAY 63 FAVOURABLE 63 67 45 0.6204432995830853 70,70,null,null,62,37,96,15,9,77,50 
+218 SWING 58 FAVOURABLE 58 67 45 0.5965444510621403 70,70,null,null,62,37,96,15,9,77,50 
+218 LONG_TERM 49 NEUTRAL 49 67 45 0.5583062934286281 70,70,null,null,62,37,96,15,9,77,50 
+219 INTRADAY 36 WEAK 44 null 44 0.32320657245929213 75,71,null,null,null,40,15,42,64,null,50 Pledged shares,Results due
+219 SWING 36 WEAK 44 null 44 0.3469832976084374 75,71,null,null,null,40,15,42,64,null,50 Pledged shares,Results due
+219 LONG_TERM 36 WEAK 44 null 44 0.403476748036029 75,71,null,null,null,40,15,42,64,null,50 Pledged shares,Results due
+220 INTRADAY 37 WEAK 53 56 39 0.8090829222245947 80,37,42,50,58,29,48,34,50,61,50 Pledged shares,5% circuit band,Promoters selling
+220 SWING 34 WEAK 49 56 39 0.7887867990705261 80,37,42,50,58,29,48,34,50,61,50 Pledged shares,5% circuit band,Promoters selling
+220 LONG_TERM 29 AVOID 42 56 39 0.7563130020240162 80,37,42,50,58,29,48,34,50,61,50 Pledged shares,5% circuit band,Promoters selling
+221 INTRADAY 43 NEUTRAL 43 43 null 0.6196194900592756 40,50,null,57,37,23,50,32,49,32,null 
+221 SWING 43 NEUTRAL 43 43 null 0.5427603240780132 40,50,null,57,37,23,50,32,49,32,null 
+221 LONG_TERM 43 NEUTRAL 43 43 null 0.41978565850799326 40,50,null,57,37,23,50,32,49,32,null 
+222 INTRADAY 46 NEUTRAL 46 42 69 0.5918985068105225 16,76,null,18,58,10,83,64,100,77,100 
+222 SWING 52 NEUTRAL 52 42 69 0.563205842770301 16,76,null,18,58,10,83,64,100,77,100 
+222 LONG_TERM 63 FAVOURABLE 63 42 69 0.5178614399500828 16,76,null,18,58,10,83,64,100,77,100 
+223 INTRADAY 35 WEAK 46 null 46 0.42175807453416153 43,61,null,61,null,80,31,28,64,null,65 F&O ban,2% circuit band
+223 SWING 35 WEAK 46 null 46 0.47346321601104224 43,61,null,61,null,80,31,28,64,null,65 F&O ban,2% circuit band
+223 LONG_TERM 35 WEAK 46 null 46 0.556191442374051 43,61,null,61,null,80,31,28,64,null,65 F&O ban,2% circuit band
+224 INTRADAY 44 NEUTRAL 44 44 47 0.8414194900592757 42,52,57,31,40,52,50,25,90,61,null 
+224 SWING 45 NEUTRAL 45 44 47 0.7453381018557911 42,52,57,31,40,52,50,25,90,61,null 
+224 LONG_TERM 46 NEUTRAL 46 44 47 0.5916078807302154 42,52,57,31,40,52,50,25,90,61,null 
+225 INTRADAY 44 NEUTRAL 44 44 null 0.6436146796802875 27,43,null,61,41,60,null,16,null,77,50 
+225 SWING 44 NEUTRAL 44 44 null 0.5658861350340454 27,43,null,61,41,60,null,16,null,77,50 
+225 LONG_TERM 44 NEUTRAL 44 44 null 0.4166994561131277 27,43,null,61,41,60,null,16,null,77,50 
+226 INTRADAY 31 WEAK 63 63 65 0.5589795314671432 null,35,42,97,64,28,97,40,85,77,null Surveillance,Heavy pledge,Promoters selling
+226 SWING 31 WEAK 63 63 65 0.5485830984051353 null,35,42,97,64,28,97,40,85,77,null Surveillance,Heavy pledge,Promoters selling
+226 LONG_TERM 32 WEAK 64 63 65 0.5319488055059228 null,35,42,97,64,28,97,40,85,77,null Surveillance,Heavy pledge,Promoters selling
+227 INTRADAY 46 NEUTRAL 51 51 null 0.5270040138687996 0,57,50,null,62,44,null,50,null,77,50 Results due
+227 SWING 46 NEUTRAL 51 51 null 0.48725397487166405 0,57,50,null,62,44,null,50,null,77,50 Results due
+227 LONG_TERM 46 NEUTRAL 51 51 null 0.4236539124762471 0,57,50,null,62,44,null,50,null,77,50 Results due
+228 INTRADAY 43 NEUTRAL 61 63 56 0.7915007590158891 89,35,40,83,62,26,100,68,9,77,null Pledged shares,5% circuit band,Promoters selling
+228 SWING 42 WEAK 60 63 56 0.7148896536108198 89,35,40,83,62,26,100,68,9,77,null Pledged shares,5% circuit band,Promoters selling
+228 LONG_TERM 40 WEAK 57 63 56 0.6135881584624949 89,35,40,83,62,26,100,68,9,77,null Pledged shares,5% circuit band,Promoters selling
+229 INTRADAY 19 AVOID 26 26 null 0.46964461994716195 15,0,null,50,37,61,null,9,null,61,50 Pledged shares,Near upper circuit
+229 SWING 19 AVOID 26 26 null 0.44676499092697874 15,0,null,50,37,61,null,9,null,61,50 Pledged shares,Near upper circuit
+229 LONG_TERM 19 AVOID 26 26 null 0.4101575844946854 15,0,null,50,37,61,null,9,null,61,50 Pledged shares,Near upper circuit
+230 INTRADAY 38 WEAK 60 null 60 0.42345807453416157 100,38,null,54,null,62,50,93,60,null,30 Heavy pledge,Near upper circuit
+230 SWING 38 WEAK 60 null 60 0.5057743271221533 100,38,null,54,null,62,50,93,60,null,30 Heavy pledge,Near upper circuit
+230 LONG_TERM 38 WEAK 60 null 60 0.6374803312629399 100,38,null,54,null,62,50,93,60,null,30 Heavy pledge,Near upper circuit
+231 INTRADAY 36 WEAK 46 46 null 0.6013730853146617 91,12,null,84,48,67,null,76,null,77,null Pledged shares,Near F&O ban,5% circuit band
+231 SWING 36 WEAK 46 46 null 0.44675626193052953 91,12,null,84,48,67,null,76,null,77,null Pledged shares,Near F&O ban,5% circuit band
+231 LONG_TERM 36 UNKNOWN 46 46 null 0.266438560232378 91,12,null,84,48,67,null,76,null,77,null Pledged shares,Near F&O ban,5% circuit band
+232 INTRADAY 44 NEUTRAL 59 58 68 0.645192574945404 null,53,42,84,55,56,83,70,100,61,50 Heavy pledge
+232 SWING 45 NEUTRAL 62 58 68 0.6335570114486136 null,53,42,84,55,56,83,70,100,61,50 Heavy pledge
+232 LONG_TERM 45 NEUTRAL 66 58 68 0.614940109853749 null,53,42,84,55,56,83,70,100,61,50 Heavy pledge
+233 INTRADAY 30 AVOID 47 49 37 0.8354599124965821 56,45,57,66,24,26,83,25,9,12,null Heavy pledge,Near F&O ban,5% circuit band
+233 SWING 28 AVOID 44 49 37 0.8120239905204631 56,45,57,66,24,26,83,25,9,12,null Heavy pledge,Near F&O ban,5% circuit band
+233 LONG_TERM 25 AVOID 39 49 37 0.7745265153586729 56,45,57,66,24,26,83,25,9,12,null Heavy pledge,Near F&O ban,5% circuit band
+234 INTRADAY 25 AVOID 28 28 null 0.6331424093123583 27,13,50,6,40,100,null,20,null,61,30 Results due
+234 SWING 25 AVOID 28 28 null 0.5054570250238621 27,13,50,6,40,100,null,20,null,61,30 Results due
+234 LONG_TERM 25 AVOID 28 28 null 0.3458308422294866 27,13,50,6,40,100,null,20,null,61,30 Results due
+235 INTRADAY 30 AVOID 38 41 26 0.8471742519640376 12,38,57,66,42,35,23,22,10,18,50 Near upper circuit,2% circuit band
+235 SWING 27 AVOID 35 41 26 0.7904460383637277 12,38,57,66,42,35,23,22,10,18,50 Near upper circuit,2% circuit band
+235 LONG_TERM 22 AVOID 29 41 26 0.6996808966032313 12,38,57,66,42,35,23,22,10,18,50 Near upper circuit,2% circuit band
+236 INTRADAY 43 NEUTRAL 49 47 66 0.587992574945404 null,47,65,40,37,25,88,62,100,41,null Near F&O ban,2% circuit band
+236 SWING 47 NEUTRAL 54 47 66 0.5643570114486136 null,47,65,40,37,25,88,62,100,41,null Near F&O ban,2% circuit band
+236 LONG_TERM 54 NEUTRAL 62 47 66 0.526540109853749 null,47,65,40,37,25,88,62,100,41,null Near F&O ban,2% circuit band
+237 INTRADAY 30 AVOID 39 39 43 0.6580289450070702 44,15,50,61,50,53,49,16,46,77,null 2% circuit band,Promoters selling
+237 SWING 31 WEAK 40 39 43 0.5736055841312353 44,15,50,61,50,53,49,16,46,77,null 2% circuit band,Promoters selling
+237 LONG_TERM 33 WEAK 42 39 43 0.4761459417880666 44,15,50,61,50,53,49,16,46,77,null 2% circuit band,Promoters selling
+238 INTRADAY 40 WEAK 70 72 60 0.5083985507246377 80,71,null,50,null,55,100,26,100,null,65 Surveillance,2% circuit band,Results due
+238 SWING 39 WEAK 67 72 60 0.5199806763285025 80,71,null,50,null,55,100,26,100,null,65 Surveillance,2% circuit band,Results due
+238 LONG_TERM 36 WEAK 62 72 60 0.5385120772946861 80,71,null,50,null,55,100,26,100,null,65 Surveillance,2% circuit band,Results due
+239 INTRADAY 47 NEUTRAL 62 64 51 0.6011571975869135 null,65,50,67,70,41,50,54,100,61,65 Pledged shares,Promoters selling
+239 SWING 44 NEUTRAL 58 64 51 0.6289438039014439 null,65,50,67,70,41,50,54,100,61,65 Pledged shares,Promoters selling
+239 LONG_TERM 41 WEAK 53 64 51 0.6734023740046924 null,65,50,67,70,41,50,54,100,61,65 Pledged shares,Promoters selling
+240 INTRADAY 15 AVOID 31 null 31 0.30226803805364477 null,67,null,null,46,31,15,22,100,61,50 Surveillance,Heavy pledge,F&O ban,5% circuit band
+240 SWING 15 AVOID 31 null 31 0.35140121200721436 null,67,null,null,46,31,15,22,100,61,50 Surveillance,Heavy pledge,F&O ban,5% circuit band
+240 LONG_TERM 15 AVOID 31 null 31 0.4392503468059626 null,67,null,null,46,31,15,22,100,61,50 Surveillance,Heavy pledge,F&O ban,5% circuit band
+241 INTRADAY 63 FAVOURABLE 63 63 67 0.9192396226415096 57,56,42,88,83,74,49,44,100,86,null 
+241 SWING 64 FAVOURABLE 64 63 67 0.8349534591194969 57,56,42,88,83,74,49,44,100,86,null 
+241 LONG_TERM 66 FAVOURABLE 66 63 67 0.7000955974842767 57,56,42,88,83,74,49,44,100,86,null 
+242 INTRADAY 38 WEAK 45 47 35 0.5151855072463769 34,60,null,62,null,5,36,32,100,null,50 Promoters selling
+242 SWING 35 WEAK 42 47 35 0.5441178743961353 34,60,null,62,null,5,36,32,100,null,50 Promoters selling
+242 LONG_TERM 31 WEAK 37 47 35 0.5904096618357487 34,60,null,62,null,5,36,32,100,null,50 Promoters selling
+243 INTRADAY 48 NEUTRAL 53 56 36 0.5575190931203614 null,27,42,100,55,48,15,34,10,61,50 Results due
+243 SWING 44 NEUTRAL 48 56 36 0.5826628188346868 null,27,42,100,55,48,15,34,10,61,50 Results due
+243 LONG_TERM 36 WEAK 40 56 36 0.6080227651789046 null,27,42,100,55,48,15,34,10,61,50 Results due
+244 INTRADAY 48 NEUTRAL 59 60 54 0.6011674977939527 45,82,null,58,70,64,70,30,25,77,30 Pledged shares,Results due
+244 SWING 47 NEUTRAL 57 60 54 0.5796700288841906 45,82,null,58,70,64,70,30,25,77,30 Pledged shares,Results due
+244 LONG_TERM 45 NEUTRAL 55 60 54 0.5452740786285709 45,82,null,58,70,64,70,30,25,77,30 Pledged shares,Results due
+245 INTRADAY 32 WEAK 55 56 52 0.8519976190476193 64,51,35,44,76,28,75,48,10,86,30 Heavy pledge,5% circuit band,Promoters selling
+245 SWING 31 WEAK 54 56 52 0.8335015873015874 64,51,35,44,76,28,75,48,10,86,30 Heavy pledge,5% circuit band,Promoters selling
+245 LONG_TERM 30 AVOID 52 56 52 0.8039079365079366 64,51,35,44,76,28,75,48,10,86,30 Heavy pledge,5% circuit band,Promoters selling
+246 INTRADAY 40 WEAK 42 40 57 0.8220939727329175 17,38,57,0,26,59,88,17,85,5,null Near F&O ban
+246 SWING 44 NEUTRAL 46 40 57 0.6584795031538208 17,38,57,0,26,59,88,17,85,5,null Near F&O ban
+246 LONG_TERM 50 NEUTRAL 53 40 57 0.5068140697402631 17,38,57,0,26,59,88,17,85,5,null Near F&O ban
+247 INTRADAY 54 NEUTRAL 70 72 60 0.6678076086956523 null,85,50,89,59,23,71,36,100,86,null 2% circuit band,Promoters selling
+247 SWING 52 NEUTRAL 67 72 60 0.6476681159420291 null,85,50,89,59,23,71,36,100,86,null 2% circuit band,Promoters selling
+247 LONG_TERM 48 NEUTRAL 62 72 60 0.6154449275362319 null,85,50,89,59,23,71,36,100,86,null 2% circuit band,Promoters selling
+248 INTRADAY 44 NEUTRAL 50 52 42 0.46698582077531925 null,35,42,50,70,60,23,40,null,77,50 Near F&O ban,5% circuit band
+248 SWING 41 WEAK 48 52 42 0.49246989085796566 null,35,42,50,70,60,23,40,null,77,50 Near F&O ban,5% circuit band
+248 LONG_TERM 38 WEAK 44 52 42 0.5332444029901996 null,35,42,50,70,60,23,40,null,77,50 Near F&O ban,5% circuit band
+249 INTRADAY 19 AVOID 38 null 38 0.39051178600304715 null,55,null,28,33,14,43,30,100,61,30 Surveillance,Heavy pledge,2% circuit band,Promoters selling
+249 SWING 19 AVOID 38 null 38 0.4344564464161345 null,55,null,28,33,14,43,30,100,61,30 Surveillance,Heavy pledge,2% circuit band,Promoters selling
+249 LONG_TERM 19 AVOID 38 null 38 0.520255737973581 null,55,null,28,33,14,43,30,100,61,30 Surveillance,Heavy pledge,2% circuit band,Promoters selling
+250 INTRADAY 75 STRONG 75 75 null 0.5655064465810148 77,100,null,100,48,100,null,10,null,61,100 
+250 SWING 75 STRONG 75 75 null 0.4600530777012017 77,100,null,100,48,100,null,10,null,61,100 
+250 LONG_TERM 75 UNKNOWN 75 75 null 0.29132768749350046 77,100,null,100,48,100,null,10,null,61,100 
+251 INTRADAY 44 NEUTRAL 56 56 null 0.549631884057971 51,44,null,81,null,56,null,90,10,null,30 Pledged shares,Near F&O ban,5% circuit band
+251 SWING 44 NEUTRAL 56 56 null 0.4910473429951691 51,44,null,81,null,56,null,90,10,null,30 Pledged shares,Near F&O ban,5% circuit band
+251 LONG_TERM 44 NEUTRAL 56 56 null 0.397312077294686 51,44,null,81,null,56,null,90,10,null,30 Pledged shares,Near F&O ban,5% circuit band
+252 INTRADAY 28 AVOID 45 null 45 0.3305649667724909 null,100,null,96,null,44,50,30,100,null,null Heavy pledge,Promoters selling
+252 SWING 28 AVOID 45 null 45 0.43803313564632673 null,100,null,96,null,44,50,30,100,null,null Heavy pledge,Promoters selling
+252 LONG_TERM 28 AVOID 45 null 45 0.5930438496672414 null,100,null,96,null,44,50,30,100,null,null Heavy pledge,Promoters selling
+253 INTRADAY 23 AVOID 46 49 33 0.829024554148359 45,67,57,null,24,48,37,19,64,8,30 Heavy pledge,Near upper circuit,2% circuit band,Promoters selling,Results due
+253 SWING 21 AVOID 42 49 33 0.8443799431377619 45,67,57,null,24,48,37,19,64,8,30 Heavy pledge,Near upper circuit,2% circuit band,Promoters selling,Results due
+253 LONG_TERM 18 AVOID 36 49 33 0.8689485655208066 45,67,57,null,24,48,37,19,64,8,30 Heavy pledge,Near upper circuit,2% circuit band,Promoters selling,Results due
+254 INTRADAY 34 WEAK 41 38 58 0.6631635894381577 31,29,57,null,40,43,80,40,100,61,null Promoters selling
+254 SWING 39 WEAK 46 38 58 0.6053927602408842 31,29,57,null,40,43,80,40,100,61,null Promoters selling
+254 LONG_TERM 45 NEUTRAL 54 38 58 0.5129594335252464 31,29,57,null,40,43,80,40,100,61,null Promoters selling
+255 INTRADAY 42 WEAK 42 42 47 0.6023209773333285 null,48,35,0,26,86,83,30,46,25,30 
+255 SWING 44 NEUTRAL 44 42 47 0.6496383872987265 null,48,35,0,26,86,83,30,46,25,30 
+255 LONG_TERM 46 NEUTRAL 46 42 47 0.7019500632175569 null,48,35,0,26,86,83,30,46,25,30 
+256 INTRADAY 46 NEUTRAL 59 null 59 0.3978188405797102 50,43,null,null,null,32,96,82,64,null,30 Pledged shares,Near F&O ban,2% circuit band
+256 SWING 46 NEUTRAL 59 null 59 0.48114009661835766 50,43,null,null,null,32,96,82,64,null,30 Pledged shares,Near F&O ban,2% circuit band
+256 LONG_TERM 46 NEUTRAL 59 null 59 0.6144541062801933 50,43,null,null,null,32,96,82,64,null,30 Pledged shares,Near F&O ban,2% circuit band
+257 INTRADAY 30 AVOID 44 44 null 0.7623257793674517 11,53,42,61,70,52,null,20,null,77,50 Surveillance
+257 SWING 30 AVOID 44 44 null 0.6402915609752879 11,53,42,61,70,52,null,20,null,77,50 Surveillance
+257 LONG_TERM 30 AVOID 44 44 null 0.4450368115478255 11,53,42,61,70,52,null,20,null,77,50 Surveillance
+258 INTRADAY 31 WEAK 41 41 47 0.8648104457923539 9,48,57,61,42,50,20,70,100,32,null Near F&O ban,Near upper circuit,5% circuit band
+258 SWING 32 WEAK 43 41 47 0.7822682204521886 9,48,57,61,42,50,20,70,100,32,null Near F&O ban,Near upper circuit,5% circuit band
+258 LONG_TERM 34 WEAK 45 41 47 0.6377101212053213 9,48,57,61,42,50,20,70,100,32,null Near F&O ban,Near upper circuit,5% circuit band
+259 INTRADAY 30 AVOID 48 50 39 0.6664495888912613 31,59,null,50,70,48,29,25,64,77,30 Heavy pledge,2% circuit band,Results due
+259 SWING 28 AVOID 45 50 39 0.6584312435149705 31,59,null,50,70,48,29,25,64,77,30 Heavy pledge,2% circuit band,Results due
+259 LONG_TERM 26 AVOID 41 50 39 0.645601890912905 31,59,null,50,70,48,29,25,64,77,30 Heavy pledge,2% circuit band,Results due
+260 INTRADAY 33 WEAK 33 33 38 0.8107309523809525 12,31,57,60,32,44,96,20,9,4,null 
+260 SWING 35 WEAK 35 33 38 0.7234571428571429 12,31,57,60,32,44,96,20,9,4,null 
+260 LONG_TERM 37 WEAK 37 33 38 0.5838190476190477 12,31,57,60,32,44,96,20,9,4,null 
+261 INTRADAY 34 WEAK 43 null 43 0.3720579599969917 27,67,null,null,58,28,83,57,10,77,null Near F&O ban,5% circuit band,Results due
+261 SWING 34 WEAK 43 null 43 0.3884417957504372 27,67,null,null,58,28,83,57,10,77,null Near F&O ban,5% circuit band,Results due
+261 LONG_TERM 34 WEAK 43 null 43 0.4148947388873935 27,67,null,null,58,28,83,57,10,77,null Near F&O ban,5% circuit band,Results due
+262 INTRADAY 37 WEAK 45 48 32 0.7206432995830852 40,73,null,50,37,51,15,19,100,61,null Pledged shares,5% circuit band
+262 SWING 34 WEAK 41 48 32 0.6970777843954735 40,73,null,50,37,51,15,19,100,61,null Pledged shares,5% circuit band
+262 LONG_TERM 29 AVOID 35 48 32 0.6593729600952948 40,73,null,50,37,51,15,19,100,61,null Pledged shares,5% circuit band
+263 INTRADAY 35 WEAK 46 45 56 0.7055365454130005 38,26,42,50,70,50,83,33,10,77,50 Pledged shares,Promoters selling
+263 SWING 37 WEAK 49 45 56 0.6575906638048254 38,26,42,50,70,50,83,33,10,77,50 Pledged shares,Promoters selling
+263 LONG_TERM 41 WEAK 53 45 56 0.5808772532317454 38,26,42,50,70,50,83,33,10,77,50 Pledged shares,Promoters selling
+264 INTRADAY 77 STRONG 77 81 59 0.6431335621945106 91,72,null,100,37,58,50,62,100,61,null 
+264 SWING 72 STRONG 72 81 59 0.577098046412703 91,72,null,100,37,58,50,62,100,61,null 
+264 LONG_TERM 63 FAVOURABLE 63 81 59 0.49218119190214654 91,72,null,100,37,58,50,62,100,61,null 
+265 INTRADAY 38 WEAK 48 48 null 0.6227722079388803 60,33,50,null,53,27,null,50,null,77,50 Near F&O ban,Promoters selling
+265 SWING 38 WEAK 48 48 null 0.5548550530387799 60,33,50,null,53,27,null,50,null,77,50 Near F&O ban,Promoters selling
+265 LONG_TERM 38 WEAK 48 48 null 0.44618760519861916 60,33,50,null,53,27,null,50,null,77,50 Near F&O ban,Promoters selling
+266 INTRADAY 65 FAVOURABLE 71 76 44 0.6665698787463338 96,36,null,79,70,66,36,19,85,77,null Results due
+266 SWING 58 FAVOURABLE 63 76 44 0.6647906638048255 96,36,null,79,70,66,36,19,85,77,null Results due
+266 LONG_TERM 46 NEUTRAL 50 76 44 0.6619439198984121 96,36,null,79,70,66,36,19,85,77,null Results due
+267 INTRADAY 34 WEAK 40 40 null 0.6744410874332687 50,66,42,null,22,50,null,30,null,6,null Near F&O ban,Results due
+267 SWING 34 WEAK 40 40 null 0.4990738085816623 50,66,42,null,22,50,null,30,null,6,null Near F&O ban,Results due
+267 LONG_TERM 34 UNKNOWN 40 40 null 0.29584780823203527 50,66,42,null,22,50,null,30,null,6,null Near F&O ban,Results due
+268 INTRADAY 33 WEAK 52 null 52 0.37861884057971024 25,56,null,null,null,29,75,72,10,null,30 Surveillance,5% circuit band
+268 SWING 33 WEAK 52 null 52 0.4299400966183575 25,56,null,null,null,29,75,72,10,null,30 Surveillance,5% circuit band
+268 LONG_TERM 33 WEAK 52 null 52 0.5120541062801932 25,56,null,null,null,29,75,72,10,null,30 Surveillance,5% circuit band
+269 INTRADAY 31 WEAK 31 31 null 0.7581075852973709 12,32,50,28,37,100,null,33,null,32,100 
+269 SWING 31 WEAK 31 31 null 0.6362682605859499 12,32,50,28,37,100,null,33,null,32,100 
+269 LONG_TERM 31 WEAK 31 31 null 0.44132534104767573 12,32,50,28,37,100,null,33,null,32,100 
+270 INTRADAY 27 UNKNOWN 37 null 37 0.24660614357252753 null,50,null,67,37,50,36,36,10,41,null Heavy pledge
+270 SWING 27 AVOID 37 null 37 0.33441296517831165 null,50,null,67,37,50,36,36,10,41,null Heavy pledge
+270 LONG_TERM 27 AVOID 37 null 37 0.43285141783968634 null,50,null,67,37,50,36,36,10,41,null Heavy pledge
+271 INTRADAY 36 WEAK 57 57 60 0.8263162555579281 54,67,42,100,37,86,66,60,100,41,0 Heavy pledge,Promoters selling
+271 SWING 37 WEAK 58 57 60 0.7514090212927483 54,67,42,100,37,86,66,60,100,41,0 Heavy pledge,Promoters selling
+271 LONG_TERM 37 WEAK 59 57 60 0.6315574464684603 54,67,42,100,37,86,66,60,100,41,0 Heavy pledge,Promoters selling
+272 INTRADAY 43 NEUTRAL 47 49 36 0.6297300988319857 32,70,50,null,24,54,50,35,49,6,30 2% circuit band
+272 SWING 40 WEAK 43 49 36 0.6700709194369574 32,70,50,null,24,54,50,35,49,6,30 2% circuit band
+272 LONG_TERM 35 WEAK 38 49 36 0.7346162324049118 32,70,50,null,24,54,50,35,49,6,30 2% circuit band
+273 INTRADAY 22 AVOID 38 36 52 0.8134342472753524 11,46,42,10,43,45,43,75,10,61,null Pledged shares,F&O ban,5% circuit band,Promoters selling
+273 SWING 25 AVOID 42 36 52 0.7784170206020977 11,46,42,10,43,45,43,75,10,61,null Pledged shares,F&O ban,5% circuit band,Promoters selling
+273 LONG_TERM 29 AVOID 48 36 52 0.7242922964371958 11,46,42,10,43,45,43,75,10,61,null Pledged shares,F&O ban,5% circuit band,Promoters selling
+274 INTRADAY 22 AVOID 34 36 26 0.6705404961773445 null,52,57,8,24,38,10,28,null,8,65 Surveillance,Near F&O ban
+274 SWING 21 AVOID 32 36 26 0.642770281302013 null,52,57,8,24,38,10,28,null,8,65 Surveillance,Near F&O ban
+274 LONG_TERM 18 AVOID 28 36 26 0.5983379375014827 null,52,57,8,24,38,10,28,null,8,65 Surveillance,Near F&O ban
+275 INTRADAY 48 NEUTRAL 61 64 49 0.7753646226415095 70,66,50,null,66,33,61,19,75,86,50 F&O ban,5% circuit band
+275 SWING 45 NEUTRAL 58 64 49 0.7637867924528303 70,66,50,null,66,33,61,19,75,86,50 F&O ban,5% circuit band
+275 LONG_TERM 40 WEAK 52 64 49 0.7452622641509434 70,66,50,null,66,33,61,19,75,86,50 F&O ban,5% circuit band
+276 INTRADAY 59 FAVOURABLE 74 74 null 0.5564988777724412 null,27,null,100,70,43,null,null,null,77,null Near F&O ban,Promoters selling
+276 SWING 59 FAVOURABLE 74 74 null 0.3390580635741982 null,27,null,100,70,43,null,null,null,77,null Near F&O ban,Promoters selling
+276 LONG_TERM 59 UNKNOWN 74 74 null 0.12747445263208027 null,27,null,100,70,43,null,null,null,77,null Near F&O ban,Promoters selling
+277 INTRADAY 28 AVOID 43 44 41 0.7143257793674519 18,70,65,null,33,53,23,50,9,61,50 Pledged shares,Near upper circuit,2% circuit band,Results due
+277 SWING 27 AVOID 42 44 41 0.7067360054197324 18,70,65,null,33,53,23,50,9,61,50 Pledged shares,Near upper circuit,2% circuit band,Results due
+277 LONG_TERM 26 AVOID 41 44 41 0.694592367103381 18,70,65,null,33,53,23,50,9,61,50 Pledged shares,Near upper circuit,2% circuit band,Results due
+278 INTRADAY 48 NEUTRAL 62 66 41 0.7827731396158989 86,1,50,97,70,50,47,21,null,77,null 2% circuit band,Promoters selling
+278 SWING 43 NEUTRAL 56 66 41 0.7509341420656952 86,1,50,97,70,50,47,21,null,77,null 2% circuit band,Promoters selling
+278 LONG_TERM 35 WEAK 46 66 41 0.6999917459853687 86,1,50,97,70,50,47,21,null,77,null 2% circuit band,Promoters selling
+279 INTRADAY 28 AVOID 45 45 null 0.8022259264712336 34,12,35,67,41,69,null,null,null,61,65 Surveillance,5% circuit band
+279 SWING 28 AVOID 45 45 null 0.6298778152605996 34,12,35,67,41,69,null,null,null,61,65 Surveillance,5% circuit band
+279 LONG_TERM 28 AVOID 45 45 null 0.3762055603841017 34,12,35,67,41,69,null,null,null,61,65 Surveillance,5% circuit band
+280 INTRADAY 52 NEUTRAL 52 52 55 0.6837071628440112 null,67,42,81,20,65,75,60,100,8,30 
+280 SWING 53 NEUTRAL 53 52 55 0.6778813924131242 null,67,42,81,20,65,75,60,100,8,30 
+280 LONG_TERM 54 NEUTRAL 54 52 55 0.668560159723705 null,67,42,81,20,65,75,60,100,8,30 
+281 INTRADAY 50 NEUTRAL 50 49 62 0.4404914078674949 0,69,null,54,null,41,57,91,49,null,null 
+281 SWING 54 NEUTRAL 54 49 62 0.4678632160110422 0,69,null,54,null,41,57,91,49,null,null 
+281 LONG_TERM 59 FAVOURABLE 59 49 62 0.5116581090407177 0,69,null,54,null,41,57,91,49,null,null 
+282 INTRADAY 34 WEAK 49 49 null 0.6724572656671906 50,48,50,null,48,60,null,30,null,77,50 Surveillance
+282 SWING 34 WEAK 49 49 null 0.5356219912613469 50,48,50,null,48,60,null,30,null,77,50 Surveillance
+282 LONG_TERM 34 WEAK 49 49 null 0.3336193606674241 50,48,50,null,48,60,null,30,null,77,50 Surveillance
+283 INTRADAY 50 NEUTRAL 53 52 62 0.6276341644606195 54,93,null,40,37,45,83,57,100,61,null Near F&O ban
+283 SWING 53 NEUTRAL 56 52 62 0.6502478066619685 54,93,null,40,37,45,83,57,100,61,null Near F&O ban
+283 LONG_TERM 57 NEUTRAL 60 52 62 0.6864296341841265 54,93,null,40,37,45,83,57,100,61,null Near F&O ban
+284 INTRADAY 42 WEAK 55 54 67 0.5219921091068946 100,37,50,null,64,65,96,40,10,77,null Pledged shares,5% circuit band,Results due
+284 SWING 45 NEUTRAL 59 54 67 0.5036508002684894 100,37,50,null,64,65,96,40,10,77,null Pledged shares,5% circuit band,Results due
+284 LONG_TERM 49 NEUTRAL 64 54 67 0.47430470612704084 100,37,50,null,64,65,96,40,10,77,null Pledged shares,5% circuit band,Results due
+285 INTRADAY 41 WEAK 44 46 37 0.7182915428211649 null,52,50,67,22,80,33,30,75,6,0 5% circuit band
+285 SWING 39 WEAK 42 46 37 0.6973253355929363 null,52,50,67,22,80,33,30,75,6,0 5% circuit band
+285 LONG_TERM 35 WEAK 38 46 37 0.6560079980310538 null,52,50,67,22,80,33,30,75,6,0 5% circuit band
+286 INTRADAY 33 WEAK 33 32 44 0.8180536231884058 12,43,57,50,26,29,48,86,10,4,null 
+286 SWING 36 WEAK 36 32 44 0.7986260869565217 12,43,57,50,26,29,48,86,10,4,null 
+286 LONG_TERM 41 WEAK 41 32 44 0.7675420289855073 12,43,57,50,26,29,48,86,10,4,null 
+287 INTRADAY 29 AVOID 49 51 43 0.6419528233926091 52,34,null,59,64,40,31,46,100,77,null Pledged shares,F&O ban,2% circuit band,Promoters selling
+287 SWING 28 AVOID 47 51 43 0.6023158796335688 52,34,null,59,64,40,31,46,100,77,null Pledged shares,F&O ban,2% circuit band,Promoters selling
+287 LONG_TERM 26 AVOID 44 51 43 0.5388967696191043 52,34,null,59,64,40,31,46,100,77,null Pledged shares,F&O ban,2% circuit band,Promoters selling
+288 INTRADAY 34 WEAK 40 42 31 0.6024386640628746 null,53,42,28,33,5,50,34,64,41,65 Promoters selling
+288 SWING 31 WEAK 37 42 31 0.5576187520602406 null,53,42,28,33,5,50,34,64,41,65 Promoters selling
+288 LONG_TERM 28 AVOID 33 42 31 0.48468625339431987 null,53,42,28,33,5,50,34,64,41,65 Promoters selling
+289 INTRADAY 27 AVOID 35 35 39 0.794624554148359 21,51,50,null,20,33,63,46,36,8,30 F&O ban,5% circuit band
+289 SWING 28 AVOID 36 35 39 0.7526466098044285 21,51,50,null,20,33,63,46,36,8,30 F&O ban,5% circuit band
+289 LONG_TERM 29 AVOID 38 35 39 0.6854818988541399 21,51,50,null,20,33,63,46,36,8,30 F&O ban,5% circuit band
+290 INTRADAY 30 AVOID 51 51 53 0.45626392636538143 62,47,50,null,53,38,66,42,64,77,null Heavy pledge,Near upper circuit,5% circuit band
+290 SWING 30 AVOID 51 51 53 0.4938557431699049 62,47,50,null,53,38,66,42,64,77,null Heavy pledge,Near upper circuit,5% circuit band
+290 LONG_TERM 30 AVOID 52 51 53 0.5540026500571423 62,47,50,null,53,38,66,42,64,77,null Heavy pledge,Near upper circuit,5% circuit band
+291 INTRADAY 23 UNKNOWN 47 null 47 0.1899908811274175 73,35,null,50,null,16,85,28,64,null,50 Heavy pledge,Near upper circuit,5% circuit band,Promoters selling
+291 SWING 23 AVOID 47 null 47 0.3352650828628698 73,35,null,50,null,16,85,28,64,null,50 Heavy pledge,Near upper circuit,5% circuit band,Promoters selling
+291 LONG_TERM 23 AVOID 47 null 47 0.5486021304831586 73,35,null,50,null,16,85,28,64,null,50 Heavy pledge,Near upper circuit,5% circuit band,Promoters selling
+292 INTRADAY 39 WEAK 52 null 52 0.37285248744198596 null,20,null,62,37,57,49,32,9,32,100 Pledged shares,Promoters selling
+292 SWING 39 WEAK 52 null 52 0.4358921130801878 null,20,null,62,37,57,49,32,9,32,100 Pledged shares,Promoters selling
+292 LONG_TERM 39 WEAK 52 null 52 0.5367555141013106 null,20,null,62,37,57,49,32,9,32,100 Pledged shares,Promoters selling
+293 INTRADAY 35 WEAK 49 48 60 0.9508396226415096 41,66,65,45,20,45,96,81,85,13,65 Pledged shares,5% circuit band,Promoters selling
+293 SWING 37 WEAK 52 48 60 0.9192201257861636 41,66,65,45,20,45,96,81,85,13,65 Pledged shares,5% circuit band,Promoters selling
+293 LONG_TERM 40 WEAK 57 48 60 0.8686289308176102 41,66,65,45,20,45,96,81,85,13,65 Pledged shares,5% circuit band,Promoters selling
+294 INTRADAY 57 NEUTRAL 57 57 null 0.6022921517006248 null,65,65,64,44,100,null,null,null,41,50 
+294 SWING 57 NEUTRAL 57 57 null 0.43723771500078285 null,65,65,64,44,100,null,null,null,41,50 
+294 LONG_TERM 57 UNKNOWN 57 57 null 0.24614042956065857 null,65,65,64,44,100,null,null,null,41,50 
+295 INTRADAY 27 AVOID 30 30 null 0.4523698787463338 16,30,null,null,53,50,null,null,null,77,null 5% circuit band
+295 SWING 27 AVOID 30 30 null 0.3435906638048255 16,30,null,null,53,50,null,null,null,77,null 5% circuit band
+295 LONG_TERM 27 UNKNOWN 30 30 null 0.16954391989841214 16,30,null,null,53,50,null,null,null,77,null 5% circuit band
+296 INTRADAY 32 WEAK 35 33 47 0.5678077385835385 null,50,57,18,20,60,36,38,10,44,100 Results due
+296 SWING 35 WEAK 38 33 47 0.6224394494576613 null,50,57,18,20,60,36,38,10,44,100 Results due
+296 LONG_TERM 40 WEAK 44 33 47 0.7098501868562574 null,50,57,18,20,60,36,38,10,44,100 Results due
+297 INTRADAY 34 WEAK 46 45 53 0.707870616588187 37,72,50,null,33,50,75,45,50,61,null Near F&O ban,Near upper circuit,Results due
+297 SWING 35 WEAK 48 45 53 0.672338716015897 37,72,50,null,33,50,75,45,50,61,null Near F&O ban,Near upper circuit,Results due
+297 LONG_TERM 38 WEAK 51 45 53 0.6209810410791329 37,72,50,null,33,50,75,45,50,61,null Near F&O ban,Near upper circuit,Results due
+298 INTRADAY 30 AVOID 48 48 53 0.5458592416120708 null,22,42,61,68,52,null,40,100,61,null Heavy pledge,2% circuit band,Results due
+298 SWING 31 WEAK 50 48 53 0.5075570114486136 null,22,42,61,68,52,null,40,100,61,null Heavy pledge,2% circuit band,Results due
+298 LONG_TERM 33 WEAK 52 48 53 0.44627344318708234 null,22,42,61,68,52,null,40,100,61,null Heavy pledge,2% circuit band,Results due
+299 INTRADAY 55 NEUTRAL 55 54 66 0.8514599124965819 31,44,50,76,83,48,83,40,49,94,null 
+299 SWING 58 FAVOURABLE 58 54 66 0.7991351016315742 31,44,50,76,83,48,83,40,49,94,null 
+299 LONG_TERM 63 FAVOURABLE 63 54 66 0.7154154042475618 31,44,50,76,83,48,83,40,49,94,null 
+300 INTRADAY 67 FAVOURABLE 88 94 56 0.6921923562466453 93,89,null,97,33,37,75,38,100,61,65 Pledged shares,Promoters selling
+300 SWING 60 FAVOURABLE 78 94 56 0.6869560222587726 93,89,null,97,33,37,75,38,100,61,65 Pledged shares,Promoters selling
+300 LONG_TERM 48 NEUTRAL 63 94 56 0.6799612856914993 93,89,null,97,33,37,75,38,100,61,65 Pledged shares,Promoters selling
+301 INTRADAY 50 NEUTRAL 52 54 46 0.4522366459627329 17,52,null,84,null,66,49,19,100,null,50 Near F&O ban
+301 SWING 48 NEUTRAL 50 54 46 0.46942194616977223 17,52,null,84,null,66,49,19,100,null,50 Near F&O ban
+301 LONG_TERM 45 NEUTRAL 47 54 46 0.4969184265010352 17,52,null,84,null,66,49,19,100,null,50 Near F&O ban
+302 INTRADAY 35 WEAK 45 47 35 0.4389510381666236 null,null,57,58,33,42,33,30,9,61,null Pledged shares,Near F&O ban,Results due
+302 SWING 33 WEAK 42 47 35 0.44307278940869027 null,null,57,58,33,42,33,30,9,61,null Pledged shares,Near F&O ban,Results due
+302 LONG_TERM 29 AVOID 37 47 35 0.44966759139599666 null,null,57,58,33,42,33,30,9,61,null Pledged shares,Near F&O ban,Results due
+303 INTRADAY 43 NEUTRAL 61 61 null 0.5087360456329829 null,75,42,87,83,59,null,null,null,90,null F&O ban,5% circuit band,Results due
+303 SWING 43 NEUTRAL 61 61 null 0.41415502959915707 null,75,42,87,83,59,null,null,null,90,null F&O ban,5% circuit band,Results due
+303 LONG_TERM 43 UNKNOWN 61 61 null 0.28166942734419065 null,75,42,87,83,59,null,null,null,90,null F&O ban,5% circuit band,Results due
+304 INTRADAY 30 AVOID 36 38 28 0.5214017628043047 40,16,null,50,37,50,23,16,75,61,null Pledged shares,Results due
+304 SWING 28 AVOID 34 38 28 0.5252602290222168 40,16,null,50,37,50,23,16,75,61,null Pledged shares,Results due
+304 LONG_TERM 24 AVOID 30 38 28 0.531433774970876 40,16,null,50,37,50,23,16,75,61,null Pledged shares,Results due
+305 INTRADAY 50 NEUTRAL 55 56 50 0.7199495888912614 70,27,null,97,33,50,57,28,64,61,null Results due
+305 SWING 49 NEUTRAL 53 56 50 0.6622090212927482 70,27,null,97,33,50,57,28,64,61,null Results due
+305 LONG_TERM 47 NEUTRAL 51 56 50 0.5698241131351272 70,27,null,97,33,50,57,28,64,61,null Results due
+306 INTRADAY 63 FAVOURABLE 63 63 null 0.7967946016888472 59,78,50,100,33,68,25,23,50,41,30 
+306 SWING 63 FAVOURABLE 63 63 null 0.6566626275740646 59,78,50,100,33,68,25,23,50,41,30 
+306 LONG_TERM 63 FAVOURABLE 63 63 null 0.4616009833082996 59,78,50,100,33,68,25,23,50,41,30 
+307 INTRADAY 45 NEUTRAL 61 60 68 0.8152472079388804 73,35,42,84,70,87,97,31,49,77,null Heavy pledge
+307 SWING 45 NEUTRAL 63 60 68 0.7556217197054467 73,35,42,84,70,87,97,31,49,77,null Heavy pledge
+307 LONG_TERM 45 NEUTRAL 66 60 68 0.6602209385319524 73,35,42,84,70,87,97,31,49,77,null Heavy pledge
+308 INTRADAY 29 UNKNOWN 36 null 36 0.29441169772256737 100,43,null,50,null,31,36,36,64,null,null Pledged shares,5% circuit band
+308 SWING 29 AVOID 36 null 36 0.36213374741200827 100,43,null,50,null,31,36,36,64,null,null Pledged shares,5% circuit band
+308 LONG_TERM 29 AVOID 36 null 36 0.47048902691511396 100,43,null,50,null,31,36,36,64,null,null Pledged shares,5% circuit band
+309 INTRADAY 41 UNKNOWN 50 null null 0.26742367408841106 null,20,null,null,33,100,null,null,null,61,null Pledged shares,Results due
+309 SWING 41 UNKNOWN 50 null null 0.22449917791460813 null,20,null,null,33,100,null,null,null,61,null Pledged shares,Results due
+309 LONG_TERM 41 UNKNOWN 50 null null 0.16581489971474775 null,20,null,null,33,100,null,null,null,61,null Pledged shares,Results due
+310 INTRADAY 42 WEAK 67 72 42 0.8875536231884058 100,63,50,95,46,90,50,28,100,6,0 Heavy pledge,2% circuit band,Results due
+310 SWING 38 WEAK 60 72 42 0.8450705314009663 100,63,50,95,46,90,50,28,100,6,0 Heavy pledge,2% circuit band,Results due
+310 LONG_TERM 30 AVOID 48 72 42 0.7770975845410628 100,63,50,95,46,90,50,28,100,6,0 Heavy pledge,2% circuit band,Results due
+311 INTRADAY 35 WEAK 35 35 null 0.6530257793674518 27,20,42,null,58,100,null,16,null,77,30 
+311 SWING 35 WEAK 35 35 null 0.5432693387530657 27,20,42,null,58,100,null,16,null,77,30 
+311 LONG_TERM 35 WEAK 35 35 null 0.36765903377004766 27,20,42,null,58,100,null,16,null,77,30 
+312 INTRADAY 40 WEAK 47 50 33 0.5972383836731258 47,49,null,61,53,30,25,36,50,77,30 Promoters selling
+312 SWING 36 WEAK 43 50 33 0.5566889137135571 47,49,null,61,53,30,25,36,50,77,30 Promoters selling
+312 LONG_TERM 30 AVOID 36 50 33 0.5154814189980707 47,49,null,61,53,30,25,36,50,77,30 Promoters selling
+313 INTRADAY 37 WEAK 37 37 null 0.7103753369272239 0,27,57,63,24,null,null,50,null,6,65 
+313 SWING 37 WEAK 37 37 null 0.6053629829290208 0,27,57,63,24,null,null,50,null,6,65 
+313 LONG_TERM 37 WEAK 37 37 null 0.43734321653189573 0,27,57,63,24,null,null,50,null,6,65 
+314 INTRADAY 34 WEAK 44 45 41 0.8604599124965819 55,60,50,38,20,37,63,38,75,6,65 Promoters selling,Results due
+314 SWING 33 WEAK 43 45 41 0.8231351016315743 55,60,50,38,20,37,63,38,75,6,65 Promoters selling,Results due
+314 LONG_TERM 32 WEAK 41 45 41 0.7634154042475617 55,60,50,38,20,37,63,38,75,6,65 Promoters selling,Results due
+315 INTRADAY 45 NEUTRAL 45 45 null 0.5597525925523258 28,66,42,null,33,0,null,30,null,41,30 
+315 SWING 45 NEUTRAL 45 45 null 0.46155662986596446 28,66,42,null,33,0,null,30,null,41,30 
+315 LONG_TERM 45 UNKNOWN 45 45 null 0.2487641808183062 28,66,42,null,33,0,null,30,null,41,30 
+316 INTRADAY 29 UNKNOWN 50 null null 0.3628911256700417 null,67,null,54,44,16,null,null,null,32,100 Heavy pledge,2% circuit band,Promoters selling
+316 SWING 29 UNKNOWN 50 null null 0.32278213222156055 null,67,null,54,44,16,null,null,null,32,100 Heavy pledge,2% circuit band,Promoters selling
+316 LONG_TERM 29 UNKNOWN 50 null null 0.2586077427039905 null,67,null,54,44,16,null,null,null,32,100 Heavy pledge,2% circuit band,Promoters selling
+317 INTRADAY 32 WEAK 55 58 44 0.8951912208150257 90,71,42,34,24,54,25,50,100,5,50 Surveillance,Pledged shares,5% circuit band
+317 SWING 30 AVOID 52 58 44 0.8263799431377619 90,71,42,34,24,54,25,50,100,5,50 Surveillance,Pledged shares,5% circuit band
+317 LONG_TERM 27 AVOID 46 58 44 0.7162818988541398 90,71,42,34,24,54,25,50,100,5,50 Surveillance,Pledged shares,5% circuit band
+318 INTRADAY 36 WEAK 47 48 43 0.6549751553752132 52,24,null,54,64,60,15,10,10,77,30 5% circuit band,Promoters selling
+318 SWING 35 WEAK 46 48 43 0.5825285144240395 52,24,null,54,64,60,15,10,10,77,30 5% circuit band,Promoters selling
+318 LONG_TERM 34 WEAK 44 48 43 0.47275069864441494 52,24,null,54,64,60,15,10,10,77,30 5% circuit band,Promoters selling
+319 INTRADAY 52 NEUTRAL 57 null 57 0.39976997929606634 100,20,null,56,null,79,90,25,100,null,50 2% circuit band
+319 SWING 52 NEUTRAL 57 null 57 0.41284416839199456 100,20,null,56,null,79,90,25,100,null,50 2% circuit band
+319 LONG_TERM 52 NEUTRAL 57 null 57 0.4337628709454796 100,20,null,56,null,79,90,25,100,null,50 2% circuit band
+320 INTRADAY 25 AVOID 35 32 54 0.8429495888912614 9,12,57,67,37,75,75,33,10,41,null F&O ban,Near upper circuit
+320 SWING 29 AVOID 40 32 54 0.7402090212927481 9,12,57,67,37,75,75,33,10,41,null F&O ban,Near upper circuit
+320 LONG_TERM 35 WEAK 49 32 54 0.5758241131351272 9,12,57,67,37,75,75,33,10,41,null F&O ban,Near upper circuit
+321 INTRADAY 39 WEAK 76 76 null 0.39682716092965725 80,74,null,null,null,74,25,46,100,null,null Surveillance,Heavy pledge
+321 SWING 39 WEAK 76 76 null 0.3771531141176479 80,74,null,null,null,74,25,46,100,null,null Surveillance,Heavy pledge
+321 LONG_TERM 39 WEAK 76 76 null 0.3549300707278684 80,74,null,null,null,74,25,46,100,null,null Surveillance,Heavy pledge
+322 INTRADAY 33 WEAK 55 55 56 0.5315307483115512 null,25,42,100,53,81,83,15,9,77,0 Surveillance,Near F&O ban,5% circuit band
+322 SWING 33 WEAK 55 55 56 0.5450244802299463 null,25,42,100,53,81,83,15,9,77,0 Surveillance,Near F&O ban,5% circuit band
+322 LONG_TERM 34 WEAK 55 55 56 0.5666144512993783 null,25,42,100,53,81,83,15,9,77,0 Surveillance,Near F&O ban,5% circuit band
+323 INTRADAY 30 UNKNOWN 40 null 40 0.2481478260869566 null,42,null,50,null,40,29,34,null,null,65 Heavy pledge
+323 SWING 30 UNKNOWN 40 null 40 0.2969932367149759 null,42,null,50,null,40,29,34,null,null,65 Heavy pledge
+323 LONG_TERM 30 AVOID 40 null 40 0.3751458937198068 null,42,null,50,null,40,29,34,null,null,65 Heavy pledge
+324 INTRADAY 18 AVOID 26 26 null 0.8351336356522762 11,62,42,2,40,73,100,50,100,61,null Heavy pledge,Near F&O ban
+324 SWING 18 AVOID 26 26 null 0.7009896943747955 11,62,42,2,40,73,100,50,100,61,null Heavy pledge,Near F&O ban
+324 LONG_TERM 18 AVOID 26 26 null 0.4774523495046985 11,62,42,2,40,73,100,50,100,61,null Heavy pledge,Near F&O ban
+325 INTRADAY 50 NEUTRAL 68 70 62 0.48056553092024684 null,57,null,97,58,21,97,86,10,77,30 Pledged shares,Near F&O ban,Promoters selling
+325 SWING 48 NEUTRAL 66 70 62 0.4948660261236661 null,57,null,97,58,21,97,86,10,77,30 Pledged shares,Near F&O ban,Promoters selling
+325 LONG_TERM 46 NEUTRAL 63 70 62 0.5177468184491368 null,57,null,97,58,21,97,86,10,77,30 Pledged shares,Near F&O ban,Promoters selling
+326 INTRADAY 22 AVOID 39 36 58 0.839692411291216 15,36,50,0,83,82,48,26,64,77,50 Surveillance,Pledged shares,5% circuit band
+326 SWING 25 AVOID 44 36 58 0.8004069272647458 15,36,50,0,83,82,48,26,64,77,50 Surveillance,Pledged shares,5% circuit band
+326 LONG_TERM 31 WEAK 53 36 58 0.7375501528223937 15,36,50,0,83,82,48,26,64,77,50 Surveillance,Pledged shares,5% circuit band
+327 INTRADAY 22 UNKNOWN 29 null 29 0.2540984235937917 null,100,null,92,70,36,12,40,46,77,30 F&O ban,5% circuit band
+327 SWING 22 AVOID 29 null 29 0.33240481454716714 null,100,null,92,70,36,12,40,46,77,30 F&O ban,5% circuit band
+327 LONG_TERM 22 AVOID 29 null 29 0.49040573736255266 null,100,null,92,70,36,12,40,46,77,30 F&O ban,5% circuit band
+328 INTRADAY 48 NEUTRAL 57 null 57 0.3715521739130435 26,80,null,null,null,66,50,35,34,null,100 5% circuit band,Results due
+328 SWING 48 NEUTRAL 57 null 57 0.41109565217391314 26,80,null,null,null,66,50,35,34,null,100 5% circuit band,Results due
+328 LONG_TERM 48 NEUTRAL 57 null 57 0.47436521739130433 26,80,null,null,null,66,50,35,34,null,100 5% circuit band,Results due
+329 INTRADAY 56 NEUTRAL 67 67 72 0.5459456805354661 100,58,null,100,48,71,50,93,10,77,null Pledged shares,Results due
+329 SWING 57 NEUTRAL 69 67 72 0.5308206415383306 100,58,null,100,48,71,50,93,10,77,null Pledged shares,Results due
+329 LONG_TERM 58 FAVOURABLE 71 67 72 0.5066205791429139 100,58,null,100,48,71,50,93,10,77,null Pledged shares,Results due
+330 INTRADAY 17 AVOID 34 34 null 0.5300615287810286 9,41,null,67,null,27,null,null,null,null,null Surveillance,Heavy pledge,5% circuit band,Promoters selling
+330 SWING 17 AVOID 34 34 null 0.3926922345925754 9,41,null,67,null,27,null,null,null,null,null Surveillance,Heavy pledge,5% circuit band,Promoters selling
+330 LONG_TERM 17 UNKNOWN 34 34 null 0.14216290335732631 9,41,null,67,null,27,null,null,null,null,null Surveillance,Heavy pledge,5% circuit band,Promoters selling
+331 INTRADAY 70 STRONG 70 70 null 0.8713095238095239 90,82,57,31,73,70,null,30,null,11,30 
+331 SWING 70 STRONG 70 70 null 0.7163492063492064 90,82,57,31,73,70,null,30,null,11,30 
+331 LONG_TERM 70 STRONG 70 70 null 0.4684126984126984 90,82,57,31,73,70,null,30,null,11,30 
+332 INTRADAY 37 UNKNOWN 50 null null 0.3532259082787374 null,22,null,null,42,87,null,46,100,32,null Heavy pledge
+332 SWING 37 UNKNOWN 50 null null 0.35497923367083584 null,22,null,null,42,87,null,46,100,32,null Heavy pledge
+332 LONG_TERM 37 UNKNOWN 50 null null 0.3577845542981934 null,22,null,null,42,87,null,46,100,32,null Heavy pledge
+333 INTRADAY 27 AVOID 43 43 null 0.5906815079600385 null,45,35,35,58,50,null,null,null,9,65 Surveillance,Results due
+333 SWING 27 AVOID 43 43 null 0.4887332006414002 null,45,35,35,58,50,null,null,null,9,65 Surveillance,Results due
+333 LONG_TERM 27 UNKNOWN 43 43 null 0.2892373628274599 null,45,35,35,58,50,null,null,null,9,65 Surveillance,Results due
+334 INTRADAY 31 WEAK 52 51 59 0.7719099315068494 59,26,50,null,73,0,75,54,10,93,65 Surveillance,Near F&O ban,5% circuit band
+334 SWING 33 WEAK 54 51 59 0.7042598173515984 59,26,50,null,73,0,75,54,10,93,65 Surveillance,Near F&O ban,5% circuit band
+334 LONG_TERM 35 WEAK 57 51 59 0.5960196347031964 59,26,50,null,73,0,75,54,10,93,65 Surveillance,Near F&O ban,5% circuit band
+335 INTRADAY 31 WEAK 50 50 null 0.522331884057971 44,29,null,100,null,91,null,16,null,null,65 Heavy pledge,2% circuit band,Results due
+335 SWING 31 WEAK 50 50 null 0.47380289855072466 44,29,null,100,null,91,null,16,null,null,65 Heavy pledge,2% circuit band,Results due
+335 LONG_TERM 31 WEAK 50 50 null 0.3961565217391304 44,29,null,100,null,91,null,16,null,null,65 Heavy pledge,2% circuit band,Results due
+336 INTRADAY 59 FAVOURABLE 70 74 50 0.5928908219288131 91,100,null,87,53,73,10,30,46,77,30 F&O ban
+336 SWING 54 NEUTRAL 64 74 50 0.5871322915657721 91,100,null,87,53,73,10,30,46,77,30 F&O ban
+336 LONG_TERM 46 NEUTRAL 54 74 50 0.5801963930880969 91,100,null,87,53,73,10,30,46,77,30 F&O ban
+337 INTRADAY 31 WEAK 31 31 null 0.4460341644606195 30,32,null,null,33,66,null,93,null,61,65 
+337 SWING 31 WEAK 31 31 null 0.4159811399953017 30,32,null,null,33,66,null,93,null,61,65 
+337 LONG_TERM 31 WEAK 31 31 null 0.3678963008507931 30,32,null,null,33,66,null,93,null,61,65 
+338 INTRADAY 25 AVOID 30 26 54 0.5842318840579711 34,36,null,2,null,65,48,37,100,null,null Pledged shares,Results due
+338 SWING 30 AVOID 37 26 54 0.5833140096618358 34,36,null,2,null,65,48,37,100,null,null Pledged shares,Results due
+338 LONG_TERM 40 WEAK 48 26 54 0.5818454106280193 34,36,null,2,null,65,48,37,100,null,null Pledged shares,Results due
+339 INTRADAY 36 WEAK 53 56 37 0.6093387749073267 54,64,null,78,33,57,96,27,10,77,null Heavy pledge,Results due
+339 SWING 33 WEAK 48 56 37 0.5800101655203134 54,64,null,78,33,57,96,27,10,77,null Heavy pledge,Results due
+339 LONG_TERM 28 AVOID 40 56 37 0.5383553781215114 54,64,null,78,33,57,96,27,10,77,null Heavy pledge,Results due
+340 INTRADAY 61 FAVOURABLE 72 72 null 0.5120307483115512 null,100,35,97,70,38,null,null,null,77,50 F&O ban
+340 SWING 61 FAVOURABLE 72 72 null 0.4374689246743907 null,100,35,97,70,38,null,null,null,77,50 F&O ban
+340 LONG_TERM 61 FAVOURABLE 72 72 null 0.3181700068549339 null,100,35,97,70,38,null,null,null,77,50 F&O ban
+341 INTRADAY 26 AVOID 33 32 45 0.7883472079388804 17,18,50,51,33,100,70,15,10,61,50 Near upper circuit,Results due
+341 SWING 29 AVOID 37 32 45 0.6838883863721134 17,18,50,51,33,100,70,15,10,61,50 Near upper circuit,Results due
+341 LONG_TERM 33 WEAK 42 32 45 0.5167542718652859 17,18,50,51,33,100,70,15,10,61,50 Near upper circuit,Results due
+342 INTRADAY 66 FAVOURABLE 78 null 78 0.33771894296788485 null,57,null,3,null,50,100,36,100,null,null 2% circuit band,Results due
+342 SWING 66 FAVOURABLE 78 null 78 0.3936534995657739 null,57,null,3,null,50,100,36,100,null,null 2% circuit band,Results due
+342 LONG_TERM 66 FAVOURABLE 78 null 78 0.453295715462731 null,57,null,3,null,50,100,36,100,null,null 2% circuit band,Results due
+343 INTRADAY 31 WEAK 45 46 41 0.44769112567004177 null,25,null,67,41,41,15,36,90,61,50 Heavy pledge,2% circuit band
+343 SWING 30 AVOID 44 46 41 0.46558213222156053 null,25,null,67,41,41,15,36,90,61,50 Heavy pledge,2% circuit band
+343 LONG_TERM 28 AVOID 42 46 41 0.4942077427039905 null,25,null,67,41,41,15,36,90,61,50 Heavy pledge,2% circuit band
+344 INTRADAY 37 UNKNOWN 50 null null 0.16294782608695657 null,42,null,null,null,52,null,null,null,null,30 Heavy pledge
+344 SWING 37 UNKNOWN 50 null null 0.180904347826087 null,42,null,null,null,52,null,null,null,null,30 Heavy pledge
+344 LONG_TERM 37 UNKNOWN 50 null null 0.20963478260869564 null,42,null,null,null,52,null,null,null,null,30 Heavy pledge
+345 INTRADAY 25 AVOID 48 48 null 0.5287881819444455 100,12,40,93,64,29,null,50,null,77,null Heavy pledge,F&O ban,5% circuit band,Results due
+345 SWING 25 AVOID 48 48 null 0.4362920132413506 100,12,40,93,64,29,null,50,null,77,null Heavy pledge,F&O ban,5% circuit band,Results due
+345 LONG_TERM 25 AVOID 48 48 null 0.30021912866017364 100,12,40,93,64,29,null,50,null,77,null Heavy pledge,F&O ban,5% circuit band,Results due
+346 INTRADAY 32 WEAK 39 38 47 0.6310222313371616 null,61,50,10,20,59,25,34,9,60,null Pledged shares,5% circuit band
+346 SWING 34 WEAK 41 38 47 0.5929437972837481 null,61,50,10,20,59,25,34,9,60,null Pledged shares,5% circuit band
+346 LONG_TERM 37 WEAK 45 38 47 0.5320183027982864 null,61,50,10,20,59,25,34,9,60,null Pledged shares,5% circuit band
+347 INTRADAY 20 AVOID 34 36 27 0.7705428571428571 15,46,42,null,43,16,23,76,75,11,null Heavy pledge,Promoters selling,Results due
+347 SWING 19 AVOID 32 36 27 0.6976380952380953 15,46,42,null,43,16,23,76,75,11,null Heavy pledge,Promoters selling,Results due
+347 LONG_TERM 16 AVOID 28 36 27 0.5809904761904763 15,46,42,null,43,16,23,76,75,11,null Heavy pledge,Promoters selling,Results due
+348 INTRADAY 18 AVOID 20 20 null 0.4094715892739753 50,18,null,10,null,38,96,40,46,null,null Results due
+348 SWING 18 AVOID 20 20 null 0.38810901085426047 50,18,null,10,null,38,96,40,46,null,null Results due
+348 LONG_TERM 18 AVOID 20 20 null 0.3448094943020829 50,18,null,10,null,38,96,40,46,null,null Results due
+349 INTRADAY 39 WEAK 53 52 60 0.6457592416120708 null,29,42,94,46,9,96,57,50,41,100 Heavy pledge
+349 SWING 41 WEAK 55 52 60 0.6350681225597249 null,29,42,94,46,9,96,57,50,41,100 Heavy pledge
+349 LONG_TERM 43 NEUTRAL 58 52 60 0.6179623320759711 null,29,42,94,46,9,96,57,50,41,100 Heavy pledge
+350 INTRADAY 37 WEAK 41 38 60 0.4630652173913044 22,62,null,null,null,76,23,93,10,null,100 Results due
+350 SWING 43 NEUTRAL 46 38 60 0.5102028985507248 22,62,null,null,null,76,23,93,10,null,100 Results due
+350 LONG_TERM 51 NEUTRAL 55 38 60 0.5856231884057971 22,62,null,null,null,76,23,93,10,null,100 Results due
+351 INTRADAY 36 WEAK 43 null 43 0.37157745974278106 null,56,null,96,null,75,15,30,100,null,null 2% circuit band,Results due
+351 SWING 36 WEAK 43 null 43 0.46196818288328695 null,56,null,96,null,75,15,30,100,null,null 2% circuit band,Results due
+351 LONG_TERM 36 WEAK 43 null 43 0.5433272312924686 null,56,null,96,null,75,15,30,100,null,null 2% circuit band,Results due
+352 INTRADAY 47 NEUTRAL 55 56 54 0.6426158648775343 70,34,50,null,66,30,33,75,9,89,null Promoters selling
+352 SWING 46 NEUTRAL 55 56 54 0.6440033555998281 70,34,50,null,66,30,33,75,9,89,null Promoters selling
+352 LONG_TERM 46 NEUTRAL 54 56 54 0.6462233407554983 70,34,50,null,66,30,33,75,9,89,null Promoters selling
+353 INTRADAY 50 UNKNOWN 50 null null 0.08066666666666668 null,null,null,46,null,45,null,null,null,null,100 
+353 SWING 50 UNKNOWN 50 null null 0.104 null,null,null,46,null,45,null,null,null,null,100 
+353 LONG_TERM 50 UNKNOWN 50 null null 0.14133333333333334 null,null,null,46,null,45,null,null,null,null,100 
+354 INTRADAY 53 NEUTRAL 62 66 43 0.823510878684602 91,21,null,100,37,45,37,25,80,32,65 Pledged shares,Near F&O ban
+354 SWING 48 NEUTRAL 56 66 43 0.7880511223804494 91,21,null,100,37,45,37,25,80,32,65 Pledged shares,Near F&O ban
+354 LONG_TERM 40 WEAK 47 66 43 0.7380186800289387 91,21,null,100,37,45,37,25,80,32,65 Pledged shares,Near F&O ban
+355 INTRADAY 47 NEUTRAL 51 49 68 0.7929824797843666 70,26,50,null,58,87,56,82,80,32,65 5% circuit band
+355 SWING 52 NEUTRAL 56 49 68 0.8077915543575922 70,26,50,null,58,87,56,82,80,32,65 5% circuit band
+355 LONG_TERM 59 FAVOURABLE 64 49 68 0.8314860736747529 70,26,50,null,58,87,56,82,80,32,65 5% circuit band
+356 INTRADAY 30 AVOID 37 37 null 0.48763188405797103 37,38,null,39,null,66,null,30,null,null,50 Pledged shares,2% circuit band
+356 SWING 30 AVOID 37 37 null 0.40904734299516915 37,38,null,39,null,66,null,30,null,null,50 Pledged shares,2% circuit band
+356 LONG_TERM 30 UNKNOWN 37 37 null 0.283312077294686 37,38,null,39,null,66,null,30,null,null,50 Pledged shares,2% circuit band
+357 INTRADAY 29 UNKNOWN 43 null 43 0.1399207939369257 null,27,null,100,null,50,43,34,10,null,65 Near F&O ban,2% circuit band,Promoters selling,Results due
+357 SWING 29 UNKNOWN 43 null 43 0.25152826318359084 null,27,null,100,null,50,43,34,10,null,65 Near F&O ban,2% circuit band,Promoters selling,Results due
+357 LONG_TERM 29 AVOID 43 null 43 0.37328183935870246 null,27,null,100,null,50,43,34,10,null,65 Near F&O ban,2% circuit band,Promoters selling,Results due
+358 INTRADAY 60 FAVOURABLE 60 null 60 0.3136009316770187 59,30,null,null,null,66,80,16,75,null,100 
+358 SWING 60 FAVOURABLE 60 null 60 0.4390124223602485 59,30,null,null,null,66,80,16,75,null,100 
+358 LONG_TERM 60 FAVOURABLE 60 null 60 0.6396708074534162 59,30,null,null,null,66,80,16,75,null,100 
+359 INTRADAY 35 WEAK 37 33 63 0.6958829222245946 9,51,null,61,33,54,58,65,100,61,null Near F&O ban
+359 SWING 42 WEAK 45 33 63 0.6535867990705259 9,51,null,61,33,54,58,65,100,61,null Near F&O ban
+359 LONG_TERM 54 NEUTRAL 57 33 63 0.585913002024016 9,51,null,61,33,54,58,65,100,61,null Near F&O ban
+360 INTRADAY 23 AVOID 43 43 48 0.6023993480238625 58,39,null,28,null,19,75,26,85,null,null Surveillance,Promoters selling,Results due
+360 SWING 24 AVOID 45 43 48 0.5721182224141363 58,39,null,28,null,19,75,26,85,null,null Surveillance,Promoters selling,Results due
+360 LONG_TERM 25 AVOID 47 43 48 0.5282343170583133 58,39,null,28,null,19,75,26,85,null,null Surveillance,Promoters selling,Results due
+361 INTRADAY 55 NEUTRAL 55 55 58 0.860370575022462 39,39,50,81,83,23,75,30,46,86,50 
+361 SWING 56 NEUTRAL 56 55 58 0.7672550464210841 39,39,50,81,83,23,75,30,46,86,50 
+361 LONG_TERM 57 NEUTRAL 57 55 58 0.6182702006588799 39,39,50,81,83,23,75,30,46,86,50 
+362 INTRADAY 42 WEAK 61 61 null 0.493531884057971 72,66,null,34,null,100,null,9,null,null,null Heavy pledge,5% circuit band
+362 SWING 42 WEAK 61 61 null 0.3970028985507247 72,66,null,34,null,100,null,9,null,null,null Heavy pledge,5% circuit band
+362 LONG_TERM 42 UNKNOWN 61 61 null 0.24255652173913042 72,66,null,34,null,100,null,9,null,null,null Heavy pledge,5% circuit band
+363 INTRADAY 40 WEAK 44 null 44 0.34691346892151353 0,27,null,0,null,55,80,19,64,null,0 5% circuit band
+363 SWING 40 WEAK 44 null 44 0.42245428247965705 0,27,null,0,null,55,80,19,64,null,0 5% circuit band
+363 LONG_TERM 40 WEAK 44 null 44 0.5470469569244961 0,27,null,0,null,55,80,19,64,null,0 5% circuit band
+364 INTRADAY 18 AVOID 36 36 null 0.8143495888912613 35,30,35,51,33,44,null,90,null,61,50 Surveillance,Heavy pledge,5% circuit band
+364 SWING 18 AVOID 36 36 null 0.6639423546260814 35,30,35,51,33,44,null,90,null,61,50 Surveillance,Heavy pledge,5% circuit band
+364 LONG_TERM 18 AVOID 36 36 null 0.42329077980179375 35,30,35,51,33,44,null,90,null,61,50 Surveillance,Heavy pledge,5% circuit band
+365 INTRADAY 46 NEUTRAL 52 52 null 0.7946095238095239 42,65,57,50,46,74,null,93,null,6,null Pledged shares
+365 SWING 46 NEUTRAL 52 52 null 0.6507047619047619 42,65,57,50,46,74,null,93,null,6,null Pledged shares
+365 LONG_TERM 46 NEUTRAL 52 52 null 0.4204571428571429 42,65,57,50,46,74,null,93,null,6,null Pledged shares
+366 INTRADAY 49 NEUTRAL 63 60 82 0.8410110134018398 22,67,42,50,79,66,100,61,null,86,null Near upper circuit,5% circuit band
+366 SWING 53 NEUTRAL 68 60 82 0.7591348929023175 22,67,42,50,79,66,100,61,null,86,null Near upper circuit,5% circuit band
+366 LONG_TERM 60 FAVOURABLE 77 60 82 0.6447555111019692 22,67,42,50,79,66,100,61,null,86,null Near upper circuit,5% circuit band
+367 INTRADAY 26 AVOID 53 56 37 0.9164396226415096 77,66,50,48,24,63,50,25,64,6,50 Heavy pledge,Near upper circuit,2% circuit band,Promoters selling
+367 SWING 24 AVOID 48 56 37 0.8274867924528303 77,66,50,48,24,63,50,25,64,6,50 Heavy pledge,Near upper circuit,2% circuit band,Promoters selling
+367 LONG_TERM 20 AVOID 40 56 37 0.6851622641509434 77,66,50,48,24,63,50,25,64,6,50 Heavy pledge,Near upper circuit,2% circuit band,Promoters selling
+368 INTRADAY 30 AVOID 47 50 31 0.870734966249752 70,35,40,28,62,18,43,19,10,77,50 Heavy pledge,Promoters selling
+368 SWING 27 AVOID 42 50 31 0.8264888955065847 70,35,40,28,62,18,43,19,10,77,50 Heavy pledge,Promoters selling
+368 LONG_TERM 22 AVOID 34 50 31 0.7556951823175172 70,35,40,28,62,18,43,19,10,77,50 Heavy pledge,Promoters selling
+369 INTRADAY 15 AVOID 24 23 32 0.48547057474792116 36,23,null,11,null,0,50,31,10,null,50 Heavy pledge,Near F&O ban,2% circuit band
+369 SWING 17 AVOID 26 23 32 0.4791608969258851 36,23,null,11,null,0,50,31,10,null,50 Heavy pledge,Near F&O ban,2% circuit band
+369 LONG_TERM 19 AVOID 30 23 32 0.46798478829239615 36,23,null,11,null,0,50,31,10,null,50 Heavy pledge,Near F&O ban,2% circuit band
+370 INTRADAY 25 AVOID 35 38 19 0.5355652173913044 38,26,null,61,null,22,null,19,46,null,0 Near upper circuit,Promoters selling
+370 SWING 21 AVOID 30 38 19 0.5090917874396136 38,26,null,61,null,22,null,19,46,null,0 Near upper circuit,Promoters selling
+370 LONG_TERM 16 AVOID 22 38 19 0.4667342995169082 38,26,null,61,null,22,null,19,46,null,0 Near upper circuit,Promoters selling
+371 INTRADAY 34 WEAK 69 74 47 0.7512432995830853 100,34,null,97,62,52,36,36,100,77,50 Surveillance,Heavy pledge,F&O ban,Promoters selling
+371 SWING 31 WEAK 63 74 47 0.6953444510621402 100,34,null,97,62,52,36,36,100,77,50 Surveillance,Heavy pledge,F&O ban,Promoters selling
+371 LONG_TERM 26 AVOID 52 74 47 0.6059062934286282 100,34,null,97,62,52,36,36,100,77,50 Surveillance,Heavy pledge,F&O ban,Promoters selling
+372 INTRADAY 71 STRONG 79 84 57 0.5917202277013676 85,37,null,97,null,69,80,33,49,null,30 Pledged shares
+372 SWING 65 FAVOURABLE 73 84 57 0.5956266036918437 85,37,null,97,null,69,80,33,49,null,30 Pledged shares
+372 LONG_TERM 56 NEUTRAL 62 84 57 0.6027200348309957 85,37,null,97,null,69,80,33,49,null,30 Pledged shares
+373 INTRADAY 18 AVOID 37 38 37 0.5495302561048243 31,46,null,null,43,36,29,40,36,61,null Surveillance,Near F&O ban,5% circuit band,Promoters selling,Results due
+373 SWING 18 AVOID 37 38 37 0.552370538018662 31,46,null,null,43,36,29,40,36,61,null Surveillance,Near F&O ban,5% circuit band,Promoters selling,Results due
+373 LONG_TERM 18 AVOID 37 38 37 0.5569149890808021 31,46,null,null,43,36,29,40,36,61,null Surveillance,Near F&O ban,5% circuit band,Promoters selling,Results due
+374 INTRADAY 29 AVOID 41 36 72 0.6761597592104145 12,23,57,43,43,60,100,90,10,61,30 Pledged shares,2% circuit band,Promoters selling
+374 SWING 35 WEAK 50 36 72 0.6713639127598628 12,23,57,43,43,60,100,90,10,61,30 Pledged shares,2% circuit band,Promoters selling
+374 LONG_TERM 45 NEUTRAL 64 36 72 0.6636905584389803 12,23,57,43,43,60,100,90,10,61,30 Pledged shares,2% circuit band,Promoters selling
+375 INTRADAY 49 NEUTRAL 53 54 53 0.6852927444858867 null,78,50,null,40,77,12,30,100,82,50 5% circuit band
+375 SWING 49 NEUTRAL 53 54 53 0.7056394858418541 null,78,50,null,40,77,12,30,100,82,50 5% circuit band
+375 LONG_TERM 48 NEUTRAL 53 54 53 0.7285207697477112 null,78,50,null,40,77,12,30,100,82,50 5% circuit band
+376 INTRADAY 23 AVOID 25 25 null 0.480731884057971 20,40,null,16,null,55,null,null,null,null,null 2% circuit band
+376 SWING 23 AVOID 25 25 null 0.36286956521739133 20,40,null,16,null,55,null,null,null,null,null 2% circuit band
+376 LONG_TERM 23 UNKNOWN 25 25 null 0.17428985507246378 20,40,null,16,null,55,null,null,null,null,null 2% circuit band
+377 INTRADAY 20 AVOID 27 27 28 0.7600761904761905 11,20,57,null,32,35,null,20,null,7,65 Near F&O ban,Promoters selling,Results due
+377 SWING 20 AVOID 27 27 28 0.6697269841269842 11,20,57,null,32,35,null,20,null,7,65 Near F&O ban,Promoters selling,Results due
+377 LONG_TERM 20 AVOID 27 27 28 0.525168253968254 11,20,57,null,32,35,null,20,null,7,65 Near F&O ban,Promoters selling,Results due
+378 INTRADAY 45 NEUTRAL 55 58 39 0.5062480579602402 null,74,null,62,41,20,55,32,10,61,50 Pledged shares,5% circuit band
+378 SWING 41 WEAK 50 58 39 0.5239923033660825 null,74,null,62,41,20,55,32,10,61,50 Pledged shares,5% circuit band
+378 LONG_TERM 35 WEAK 42 58 39 0.5605678382903092 null,74,null,62,41,20,55,32,10,61,50 Pledged shares,5% circuit band
+379 INTRADAY 20 AVOID 37 35 54 0.5814461981338099 null,40,57,2,44,48,83,34,75,32,65 Heavy pledge,F&O ban,2% circuit band,Results due
+379 SWING 22 AVOID 42 35 54 0.6084942095162466 null,40,57,2,44,48,83,34,75,32,65 Heavy pledge,F&O ban,2% circuit band,Results due
+379 LONG_TERM 27 AVOID 50 35 54 0.6517710277281451 null,40,57,2,44,48,83,34,75,32,65 Heavy pledge,F&O ban,2% circuit band,Results due
+380 INTRADAY 44 NEUTRAL 52 54 45 0.4398914078674949 63,75,null,23,null,95,33,24,100,null,65 2% circuit band,Results due
+380 SWING 42 WEAK 50 54 45 0.4662632160110422 63,75,null,23,null,95,33,24,100,null,65 2% circuit band,Results due
+380 LONG_TERM 39 WEAK 46 54 45 0.5084581090407176 63,75,null,23,null,95,33,24,100,null,65 2% circuit band,Results due
+381 INTRADAY 37 WEAK 41 44 25 0.6681514138510287 16,13,42,null,58,14,36,12,10,61,30 Pledged shares
+381 SWING 32 WEAK 36 44 25 0.6447070666309629 16,13,42,null,58,14,36,12,10,61,30 Pledged shares
+381 LONG_TERM 25 AVOID 28 44 25 0.6098315202144596 16,13,42,null,58,14,36,12,10,61,30 Pledged shares
+382 INTRADAY 26 AVOID 37 37 null 0.7522742519640375 12,44,57,40,41,40,null,null,null,61,50 Pledged shares,Near upper circuit,5% circuit band
+382 SWING 26 AVOID 37 37 null 0.5929349272526164 12,44,57,40,41,40,null,null,null,61,50 Pledged shares,Near upper circuit,5% circuit band
+382 LONG_TERM 26 AVOID 37 37 null 0.33799200771434246 12,44,57,40,41,40,null,null,null,61,50 Pledged shares,Near upper circuit,5% circuit band
+383 INTRADAY 44 NEUTRAL 48 44 75 0.6961924460341186 40,71,null,0,53,92,75,75,60,77,50 2% circuit band
+383 SWING 51 NEUTRAL 56 44 75 0.7139360054197323 40,71,null,0,53,92,75,75,60,77,50 2% circuit band
+383 LONG_TERM 63 FAVOURABLE 68 44 75 0.7423257004367144 40,71,null,0,53,92,75,75,60,77,50 2% circuit band
+384 INTRADAY 21 AVOID 36 35 45 0.8270263289947515 null,31,57,42,24,33,58,87,46,4,null Heavy pledge,2% circuit band,Promoters selling
+384 SWING 22 AVOID 39 35 45 0.6984737838422679 null,31,57,42,24,33,58,87,46,4,null Heavy pledge,2% circuit band,Promoters selling
+384 LONG_TERM 25 AVOID 43 35 45 0.5139683197856376 null,31,57,42,24,33,58,87,46,4,null Heavy pledge,2% circuit band,Promoters selling
+385 INTRADAY 49 NEUTRAL 54 57 37 0.4404914078674949 0,77,null,67,null,62,15,25,100,null,null Results due
+385 SWING 45 NEUTRAL 49 57 37 0.4678632160110422 0,77,null,67,null,62,15,25,100,null,null Results due
+385 LONG_TERM 37 WEAK 41 57 37 0.5116581090407177 0,77,null,67,null,62,15,25,100,null,null Results due
+386 INTRADAY 50 UNKNOWN 50 null 50 0.2856144927536233 null,71,null,44,null,65,50,34,100,null,50 
+386 SWING 50 NEUTRAL 50 null 50 0.34134879227053144 null,71,null,44,null,65,50,34,100,null,50 
+386 LONG_TERM 50 NEUTRAL 50 null 50 0.4305236714975845 null,71,null,44,null,65,50,34,100,null,50 
+387 INTRADAY 42 UNKNOWN 50 null null 0.2663578076749133 null,35,null,67,33,26,null,null,null,61,null Promoters selling
+387 SWING 42 UNKNOWN 50 null null 0.21641223814227714 null,35,null,67,33,26,null,null,null,61,null Promoters selling
+387 LONG_TERM 42 UNKNOWN 50 null null 0.17147589635913443 null,35,null,67,33,26,null,null,null,61,null Promoters selling
+388 INTRADAY 33 WEAK 55 55 null 0.6354257793674518 16,78,null,67,70,25,null,null,null,77,50 Surveillance,Near F&O ban,5% circuit band
+388 SWING 33 WEAK 55 55 null 0.4963360054197324 16,78,null,67,70,25,null,null,null,77,50 Surveillance,Near F&O ban,5% circuit band
+388 LONG_TERM 33 UNKNOWN 55 55 null 0.27379236710338106 16,78,null,67,70,25,null,null,null,77,50 Surveillance,Near F&O ban,5% circuit band
+389 INTRADAY 55 NEUTRAL 61 62 58 0.49983786480047654 null,65,50,100,48,75,63,86,46,77,0 Pledged shares
+389 SWING 54 NEUTRAL 60 62 58 0.5089275428495799 null,65,50,100,48,75,63,86,46,77,0 Pledged shares
+389 LONG_TERM 52 NEUTRAL 58 62 58 0.5234710277281451 null,65,50,100,48,75,63,86,46,77,0 Pledged shares
+390 INTRADAY 38 WEAK 53 55 45 0.8309358939423491 80,29,50,49,50,37,58,19,46,77,65 F&O ban,Promoters selling
+390 SWING 36 WEAK 51 55 45 0.7746994798413387 80,29,50,49,50,37,58,19,46,77,65 F&O ban,Promoters selling
+390 LONG_TERM 33 WEAK 47 55 45 0.6680988930559479 80,29,50,49,50,37,58,19,46,77,65 F&O ban,Promoters selling
+391 INTRADAY 17 AVOID 22 22 null 0.5743432995830852 9,18,null,null,44,10,null,76,null,41,null F&O ban,5% circuit band
+391 SWING 17 AVOID 22 22 null 0.4736111177288069 9,18,null,null,44,10,null,76,null,41,null F&O ban,5% circuit band
+391 LONG_TERM 17 AVOID 22 22 null 0.31243962676196146 9,18,null,null,44,10,null,76,null,41,null F&O ban,5% circuit band
+392 INTRADAY 24 AVOID 48 51 35 0.8813976190476189 75,47,50,72,22,0,58,52,75,6,null Surveillance,Heavy pledge,Results due
+392 SWING 22 AVOID 44 51 35 0.7730126984126985 75,47,50,72,22,0,58,52,75,6,null Surveillance,Heavy pledge,Results due
+392 LONG_TERM 19 AVOID 38 51 35 0.5995968253968255 75,47,50,72,22,0,58,52,75,6,null Surveillance,Heavy pledge,Results due
+393 INTRADAY 55 NEUTRAL 55 null 55 0.4035875566988221 null,81,null,100,null,84,83,36,46,null,30 
+393 SWING 55 NEUTRAL 55 null 55 0.4304271034329294 null,81,null,100,null,84,83,36,46,null,30 
+393 LONG_TERM 55 NEUTRAL 55 null 55 0.4580813779163983 null,81,null,100,null,84,83,36,46,null,30 
+394 INTRADAY 51 NEUTRAL 59 59 null 0.5410652173913044 43,61,null,86,null,55,null,9,null,null,30 Near F&O ban,Results due
+394 SWING 51 NEUTRAL 59 59 null 0.4682028985507247 43,61,null,86,null,55,null,9,null,null,30 Near F&O ban,Results due
+394 LONG_TERM 51 NEUTRAL 59 59 null 0.3516231884057971 43,61,null,86,null,55,null,9,null,null,30 Near F&O ban,Results due
+395 INTRADAY 27 AVOID 39 35 64 0.6862341644606195 12,60,35,50,41,82,83,32,100,77,null Heavy pledge,5% circuit band
+395 SWING 32 WEAK 46 35 64 0.6398478066619684 12,60,35,50,41,82,83,32,100,77,null Heavy pledge,5% circuit band
+395 LONG_TERM 40 WEAK 58 35 64 0.5656296341841265 12,60,35,50,41,82,83,32,100,77,null Heavy pledge,5% circuit band
+396 INTRADAY 48 NEUTRAL 56 61 33 0.8365371753222217 72,51,50,87,50,38,31,21,25,77,30 Promoters selling
+396 SWING 42 WEAK 49 61 33 0.8144473139983637 72,51,50,87,50,38,31,21,25,77,30 Promoters selling
+396 LONG_TERM 32 WEAK 38 61 33 0.7718615698338569 72,51,50,87,50,38,31,21,25,77,30 Promoters selling
+397 INTRADAY 42 UNKNOWN 50 null null 0.2239478260869566 null,42,null,89,null,100,null,null,null,null,null 2% circuit band,Results due
+397 SWING 42 UNKNOWN 50 null null 0.176904347826087 null,42,null,89,null,100,null,null,null,null,null 2% circuit band,Results due
+397 LONG_TERM 42 UNKNOWN 50 null null 0.10163478260869567 null,42,null,89,null,100,null,null,null,null,null 2% circuit band,Results due
+398 INTRADAY 50 NEUTRAL 55 58 39 0.7690888398626446 75,39,42,null,83,27,43,19,64,82,30 2% circuit band
+398 SWING 46 NEUTRAL 50 58 39 0.7738370859949045 75,39,42,null,83,27,43,19,64,82,30 2% circuit band
+398 LONG_TERM 39 WEAK 42 58 39 0.7814342798065208 75,39,42,null,83,27,43,19,64,82,30 2% circuit band
+399 INTRADAY 40 WEAK 85 85 null 0.412123575491348 83,49,null,97,null,21,null,93,null,null,50 Surveillance,Near F&O ban,2% circuit band,Promoters selling
+399 SWING 40 WEAK 85 85 null 0.3989543306769185 83,49,null,97,null,21,null,93,null,null,50 Surveillance,Near F&O ban,2% circuit band,Promoters selling
+399 LONG_TERM 40 WEAK 85 85 null 0.38677999319623624 83,49,null,97,null,21,null,93,null,null,50 Surveillance,Near F&O ban,2% circuit band,Promoters selling
+400 INTRADAY 38 WEAK 48 50 42 0.5590492753623189 null,48,50,null,53,15,29,36,46,82,null 5% circuit band,Promoters selling
+400 SWING 36 WEAK 46 50 42 0.5451458937198068 null,48,50,null,53,15,29,36,46,82,null 5% circuit band,Promoters selling
+400 LONG_TERM 34 WEAK 43 50 42 0.5229004830917875 null,48,50,null,53,15,29,36,46,82,null 5% circuit band,Promoters selling
+401 INTRADAY 66 FAVOURABLE 79 82 63 0.5154855072463769 72,87,null,97,null,75,69,34,100,null,null 5% circuit band,Results due
+401 SWING 62 FAVOURABLE 74 82 63 0.5449178743961354 72,87,null,97,null,75,69,34,100,null,null 5% circuit band,Results due
+401 LONG_TERM 56 NEUTRAL 66 82 63 0.5920096618357489 72,87,null,97,null,75,69,34,100,null,null 5% circuit band,Results due
+402 INTRADAY 55 NEUTRAL 62 64 52 0.7971872660712236 64,47,50,100,73,50,100,37,49,94,50 Pledged shares
+402 SWING 53 NEUTRAL 59 64 52 0.794146235824646 64,47,50,100,73,50,100,37,49,94,50 Pledged shares
+402 LONG_TERM 48 NEUTRAL 54 64 52 0.7890977324685264 64,47,50,100,73,50,100,37,49,94,50 Pledged shares
+403 INTRADAY 37 WEAK 43 null 43 0.3387783643892341 0,33,null,61,null,50,43,30,49,null,50 Near F&O ban,2% circuit band
+403 SWING 37 WEAK 43 null 43 0.39711152518978615 0,33,null,61,null,50,43,30,49,null,50 Near F&O ban,2% circuit band
+403 LONG_TERM 37 WEAK 43 null 43 0.49044458247066947 0,33,null,61,null,50,43,30,49,null,50 Near F&O ban,2% circuit band
+404 INTRADAY 50 NEUTRAL 55 61 23 0.8900976190476192 75,60,42,81,55,22,23,33,46,6,null 2% circuit band
+404 SWING 42 WEAK 45 61 23 0.8517682539682541 75,60,42,81,55,22,23,33,46,6,null 2% circuit band
+404 LONG_TERM 28 AVOID 30 61 23 0.79044126984127 75,60,42,81,55,22,23,33,46,6,null 2% circuit band
+405 INTRADAY 25 UNKNOWN 50 null null 0.17608571666826467 null,53,null,null,null,47,75,40,46,null,null Heavy pledge,Near F&O ban,2% circuit band,Promoters selling,Results due
+405 SWING 25 UNKNOWN 50 null null 0.2242872593558259 null,53,null,null,null,47,75,40,46,null,null Heavy pledge,Near F&O ban,2% circuit band,Promoters selling,Results due
+405 LONG_TERM 25 UNKNOWN 50 null null 0.32483093647203287 null,53,null,null,null,47,75,40,46,null,null Heavy pledge,Near F&O ban,2% circuit band,Promoters selling,Results due
+406 INTRADAY 26 AVOID 34 35 32 0.5267731132476815 36,23,null,null,41,10,23,63,10,41,50 Pledged shares,Promoters selling
+406 SWING 25 AVOID 33 35 32 0.5512086332567572 36,23,null,null,41,10,23,63,10,41,50 Pledged shares,Promoters selling
+406 LONG_TERM 24 AVOID 32 35 32 0.5903054652712783 36,23,null,null,41,10,23,63,10,41,50 Pledged shares,Promoters selling
+407 INTRADAY 36 WEAK 40 40 null 0.4341874487284661 null,21,42,null,58,55,null,null,null,6,null 2% circuit band
+407 SWING 36 WEAK 40 40 null 0.3711911402789172 null,21,42,null,58,55,null,null,null,6,null 2% circuit band
+407 LONG_TERM 36 UNKNOWN 40 40 null 0.27039704675963905 null,21,42,null,58,55,null,null,null,6,null 2% circuit band
+408 INTRADAY 41 WEAK 45 45 null 0.5643385146809871 null,31,50,50,37,70,null,null,null,61,null 5% circuit band
+408 SWING 41 WEAK 45 45 null 0.4373484439448895 null,31,50,50,37,70,null,null,null,61,null 5% circuit band
+408 LONG_TERM 41 UNKNOWN 45 45 null 0.24943219523965632 null,31,50,50,37,70,null,null,null,61,null 5% circuit band
+409 INTRADAY 19 AVOID 27 27 null 0.3972580745341615 0,61,null,2,null,5,null,9,null,null,null Heavy pledge,Near F&O ban
+409 SWING 19 AVOID 27 27 null 0.35257432712215325 0,61,null,2,null,5,null,9,null,null,null Heavy pledge,Near F&O ban
+409 LONG_TERM 19 UNKNOWN 27 27 null 0.2810803312629399 0,61,null,2,null,5,null,9,null,null,null Heavy pledge,Near F&O ban
+410 INTRADAY 17 AVOID 30 29 36 0.49733043478260874 27,4,null,61,null,26,12,33,64,null,100 Surveillance,F&O ban
+410 SWING 18 AVOID 31 29 36 0.5158280193236715 27,4,null,61,null,26,12,33,64,null,100 Surveillance,F&O ban
+410 LONG_TERM 20 AVOID 34 29 36 0.545424154589372 27,4,null,61,null,26,12,33,64,null,100 Surveillance,F&O ban
+411 INTRADAY 60 FAVOURABLE 76 83 42 0.7429445463631127 100,79,50,null,28,28,58,53,100,6,null F&O ban,5% circuit band
+411 SWING 52 NEUTRAL 66 83 42 0.7561629951501169 100,79,50,null,28,28,58,53,100,6,null F&O ban,5% circuit band
+411 LONG_TERM 39 WEAK 50 83 42 0.7765466814552971 100,79,50,null,28,28,58,53,100,6,null F&O ban,5% circuit band
+412 INTRADAY 44 NEUTRAL 44 42 57 0.6758226708074535 0,46,57,61,29,81,null,80,46,4,50 
+412 SWING 48 NEUTRAL 48 42 57 0.6633911663216012 0,46,57,61,29,81,null,80,46,4,50 
+412 LONG_TERM 54 NEUTRAL 54 42 57 0.6435007591442374 0,46,57,61,29,81,null,80,46,4,50 
+413 INTRADAY 34 WEAK 46 46 48 0.6434404961773443 null,48,57,61,24,44,55,80,60,5,null Heavy pledge
+413 SWING 35 WEAK 46 46 48 0.6260591701909018 null,48,57,61,24,44,55,80,60,5,null Heavy pledge
+413 LONG_TERM 35 WEAK 47 46 48 0.5982490486125939 null,48,57,61,24,44,55,80,60,5,null Heavy pledge
+414 INTRADAY 57 NEUTRAL 60 null 60 0.40448916577497174 null,67,null,61,42,55,86,48,65,41,50 Near F&O ban
+414 SWING 57 NEUTRAL 60 null 60 0.5071178079634313 null,67,null,61,42,55,86,48,65,41,50 Near F&O ban
+414 LONG_TERM 57 NEUTRAL 60 null 60 0.6507605536907266 null,67,null,61,42,55,86,48,65,41,50 Near F&O ban
+415 INTRADAY 42 WEAK 46 48 38 0.6100829222245946 37,78,null,null,33,40,75,19,10,77,30 2% circuit band
+415 SWING 40 WEAK 44 48 38 0.6192312435149705 37,78,null,null,33,40,75,19,10,77,30 2% circuit band
+415 LONG_TERM 36 WEAK 40 48 38 0.6338685575795716 37,78,null,null,33,40,75,19,10,77,30 2% circuit band
+416 INTRADAY 24 AVOID 47 50 36 0.7298888398626446 66,30,42,null,70,0,70,35,85,15,null Surveillance,5% circuit band,Promoters selling,Results due
+416 SWING 22 AVOID 44 50 36 0.6693037526615714 66,30,42,null,70,0,70,35,85,15,null Surveillance,5% circuit band,Promoters selling,Results due
+416 LONG_TERM 19 AVOID 38 50 36 0.5723676131398541 66,30,42,null,70,0,70,35,85,15,null Surveillance,5% circuit band,Promoters selling,Results due
+417 INTRADAY 67 FAVOURABLE 67 69 60 0.5686773847190556 null,100,42,78,70,62,88,30,10,77,50 
+417 SWING 65 FAVOURABLE 65 69 60 0.539785425236273 null,100,42,78,70,62,88,30,10,77,50 
+417 LONG_TERM 61 FAVOURABLE 61 69 60 0.49600166833349857 null,100,42,78,70,62,88,30,10,77,50 
+418 INTRADAY 35 WEAK 42 42 45 0.8063698787463339 25,46,50,69,37,57,50,38,10,41,30 2% circuit band,Results due
+418 SWING 36 WEAK 43 42 45 0.7875906638048257 25,46,50,69,37,57,50,38,10,41,30 2% circuit band,Results due
+418 LONG_TERM 37 WEAK 44 42 45 0.7575439198984121 25,46,50,69,37,57,50,38,10,41,30 2% circuit band,Results due
+419 INTRADAY 35 UNKNOWN 50 null null 0.19561304347826092 null,50,null,20,null,28,null,86,46,null,null 2% circuit band,Promoters selling,Results due
+419 SWING 35 UNKNOWN 50 null null 0.21004057971014498 null,50,null,20,null,28,null,86,46,null,null 2% circuit band,Promoters selling,Results due
+419 LONG_TERM 35 UNKNOWN 50 null null 0.23312463768115943 null,50,null,20,null,28,null,86,46,null,null 2% circuit band,Promoters selling,Results due
+420 INTRADAY 45 UNKNOWN 50 null null 0.2936088836243145 31,43,null,58,null,58,90,26,10,null,null Pledged shares
+420 SWING 45 UNKNOWN 50 null null 0.30743319306187294 31,43,null,58,null,58,90,26,10,null,null Pledged shares
+420 LONG_TERM 45 UNKNOWN 50 null null 0.3225388137573015 31,43,null,58,null,58,90,26,10,null,null Pledged shares
+421 INTRADAY 31 WEAK 54 null 54 0.38428582077531925 null,40,null,29,37,43,83,30,10,61,50 Heavy pledge,Promoters selling,Results due
+421 SWING 31 WEAK 54 null 54 0.4663810019690767 null,40,null,29,37,43,83,30,10,61,50 Heavy pledge,Promoters selling,Results due
+421 LONG_TERM 31 WEAK 54 null 54 0.5977332918790885 null,40,null,29,37,43,83,30,10,61,50 Heavy pledge,Promoters selling,Results due
+422 INTRADAY 26 AVOID 36 36 null 0.5151318840579711 27,39,null,55,null,55,null,16,null,null,50 Near F&O ban,Near upper circuit,5% circuit band
+422 SWING 26 AVOID 36 36 null 0.4546028985507247 27,39,null,55,null,55,null,16,null,null,50 Near F&O ban,Near upper circuit,5% circuit band
+422 LONG_TERM 26 AVOID 36 36 null 0.3577565217391305 27,39,null,55,null,55,null,16,null,null,50 Near F&O ban,Near upper circuit,5% circuit band
+423 INTRADAY 40 WEAK 69 77 29 0.4178527728342916 50,87,null,100,null,43,null,25,10,null,null Heavy pledge,F&O ban,5% circuit band
+423 SWING 33 WEAK 57 77 29 0.4146640213610607 50,87,null,100,null,43,null,25,10,null,null Heavy pledge,F&O ban,5% circuit band
+423 LONG_TERM 22 AVOID 38 77 29 0.4097395323385083 50,87,null,100,null,43,null,25,10,null,null Heavy pledge,F&O ban,5% circuit band
+424 INTRADAY 45 UNKNOWN 50 null null 0.26931169772256736 100,43,null,38,null,76,null,9,null,null,50 Pledged shares
+424 SWING 45 UNKNOWN 50 null null 0.295200414078675 100,43,null,38,null,76,null,9,null,null,50 Pledged shares
+424 LONG_TERM 45 UNKNOWN 50 null null 0.33662236024844716 100,43,null,38,null,76,null,9,null,null,50 Pledged shares
+425 INTRADAY 41 WEAK 55 59 34 0.7603302561048244 97,42,50,49,33,35,10,34,100,61,50 Heavy pledge
+425 SWING 36 WEAK 49 59 34 0.6978372046853287 97,42,50,49,33,35,10,34,100,61,50 Heavy pledge
+425 LONG_TERM 29 AVOID 39 59 34 0.5978483224141354 97,42,50,49,33,35,10,34,100,61,50 Heavy pledge
+426 INTRADAY 45 NEUTRAL 62 68 32 0.821503976503108 90,52,42,86,22,32,50,46,null,6,null F&O ban,Near upper circuit
+426 SWING 38 WEAK 53 68 32 0.7839205616870766 90,52,42,86,22,32,50,46,null,6,null F&O ban,Near upper circuit
+426 LONG_TERM 28 AVOID 39 68 32 0.7122016767801925 90,52,42,86,22,32,50,46,null,6,null F&O ban,Near upper circuit
+427 INTRADAY 49 NEUTRAL 49 48 57 0.9645000000000001 31,70,50,67,26,44,66,93,100,17,50 
+427 SWING 51 NEUTRAL 51 48 57 0.9053333333333334 31,70,50,67,26,44,66,93,100,17,50 
+427 LONG_TERM 55 NEUTRAL 55 48 57 0.8106666666666666 31,70,50,67,26,44,66,93,100,17,50 
+428 INTRADAY 39 WEAK 51 51 null 0.5839389263653814 0,46,42,63,70,33,50,35,10,77,null 2% circuit band,Promoters selling
+428 SWING 39 WEAK 51 51 null 0.5218224098365716 0,46,42,63,70,33,50,35,10,77,null 2% circuit band,Promoters selling
+428 LONG_TERM 39 WEAK 51 51 null 0.42243598339047567 0,46,42,63,70,33,50,35,10,77,null 2% circuit band,Promoters selling
+429 INTRADAY 42 WEAK 54 59 30 0.48179522734222874 58,80,null,100,null,26,12,40,34,null,50 5% circuit band,Promoters selling
+429 SWING 37 WEAK 47 59 30 0.481080974810902 58,80,null,100,null,26,12,40,34,null,50 5% circuit band,Promoters selling
+429 LONG_TERM 27 AVOID 35 59 30 0.48011472763796803 58,80,null,100,null,26,12,40,34,null,50 5% circuit band,Promoters selling
+430 INTRADAY 35 WEAK 41 41 null 0.40205807453416154 95,26,null,28,null,100,null,9,null,null,50 Near F&O ban,5% circuit band
+430 SWING 35 WEAK 41 41 null 0.36537432712215334 95,26,null,28,null,100,null,9,null,null,50 Near F&O ban,5% circuit band
+430 LONG_TERM 35 WEAK 41 41 null 0.3066803312629399 95,26,null,28,null,100,null,9,null,null,50 Near F&O ban,5% circuit band
+431 INTRADAY 16 AVOID 26 27 22 0.5594985507246377 12,16,null,67,null,30,25,19,10,null,null Surveillance,Pledged shares
+431 SWING 15 AVOID 25 27 22 0.5173584541062801 12,16,null,67,null,30,25,19,10,null,null Surveillance,Pledged shares
+431 LONG_TERM 14 AVOID 23 27 22 0.4499342995169082 12,16,null,67,null,30,25,19,10,null,null Surveillance,Pledged shares
+432 INTRADAY 34 WEAK 38 38 null 0.5631391076076503 19,26,null,50,53,23,90,76,10,77,null Pledged shares
+432 SWING 34 WEAK 38 38 null 0.4706567828084537 19,26,null,50,53,23,90,76,10,77,null Pledged shares
+432 LONG_TERM 34 WEAK 38 38 null 0.30986094890021537 19,26,null,50,53,23,90,76,10,77,null Pledged shares
+433 INTRADAY 35 WEAK 51 53 46 0.8148265791632486 45,46,42,50,83,42,29,19,49,94,50 Heavy pledge,Results due
+433 SWING 34 WEAK 50 53 46 0.7847795460760187 45,46,42,50,83,42,29,19,49,94,50 Heavy pledge,Results due
+433 LONG_TERM 32 WEAK 47 53 46 0.7367042931364507 45,46,42,50,83,42,29,19,49,94,50 Heavy pledge,Results due
+434 INTRADAY 24 AVOID 37 34 57 0.9040309523809524 12,22,57,67,29,33,75,91,64,4,null F&O ban,Near upper circuit,Results due
+434 SWING 28 AVOID 43 34 57 0.833368253968254 12,22,57,67,29,33,75,91,64,4,null F&O ban,Near upper circuit,Results due
+434 LONG_TERM 34 WEAK 52 34 57 0.7203079365079366 12,22,57,67,29,33,75,91,64,4,null F&O ban,Near upper circuit,Results due
+435 INTRADAY 30 AVOID 36 36 null 0.5723718394622299 null,14,50,55,37,52,36,50,10,41,null Pledged shares,Near F&O ban
+435 SWING 30 AVOID 36 36 null 0.5430649737517208 null,14,50,55,37,52,36,50,10,41,null Pledged shares,Near F&O ban
+435 LONG_TERM 30 AVOID 36 36 null 0.460100972244029 null,14,50,55,37,52,36,50,10,41,null Pledged shares,Near F&O ban
+436 INTRADAY 28 AVOID 44 44 null 0.6242871401627953 20,39,50,50,70,78,null,30,null,61,null Heavy pledge,Near F&O ban,5% circuit band
+436 SWING 28 AVOID 44 44 null 0.5062512143471644 20,39,50,50,70,78,null,30,null,61,null Heavy pledge,Near F&O ban,5% circuit band
+436 LONG_TERM 28 AVOID 44 44 null 0.3173937330421548 20,39,50,50,70,78,null,30,null,61,null Heavy pledge,Near F&O ban,5% circuit band
+437 INTRADAY 29 AVOID 35 37 28 0.6166432995830852 29,40,null,null,46,21,10,21,100,61,null Pledged shares,5% circuit band
+437 SWING 27 AVOID 33 37 28 0.5864111177288069 29,40,null,null,46,21,10,21,100,61,null Pledged shares,5% circuit band
+437 LONG_TERM 24 AVOID 29 37 28 0.5380396267619615 29,40,null,null,46,21,10,21,100,61,null Pledged shares,5% circuit band
+438 INTRADAY 25 AVOID 34 34 40 0.8955431285170169 6,28,57,67,32,11,100,38,25,8,65 Near F&O ban,2% circuit band,Promoters selling
+438 SWING 27 AVOID 36 34 40 0.8960897333177638 6,28,57,67,32,11,100,38,25,8,65 Near F&O ban,2% circuit band,Promoters selling
+438 LONG_TERM 28 AVOID 38 34 40 0.8972614322723844 6,28,57,67,32,11,100,38,25,8,65 Near F&O ban,2% circuit band,Promoters selling
+439 INTRADAY 19 AVOID 33 33 null 0.5564612084857767 16,46,null,48,37,null,null,16,null,41,65 Surveillance,F&O ban
+439 SWING 19 AVOID 33 33 null 0.4656943475424715 16,46,null,48,37,null,null,16,null,41,65 Surveillance,F&O ban
+439 LONG_TERM 19 AVOID 33 33 null 0.320467370033183 16,46,null,48,37,null,null,16,null,41,65 Surveillance,F&O ban
+440 INTRADAY 45 NEUTRAL 45 42 64 0.5727652173913045 72,12,null,30,null,62,96,36,100,null,50 
+440 SWING 50 NEUTRAL 50 42 64 0.5527362318840582 72,12,null,30,null,62,96,36,100,null,50 
+440 LONG_TERM 59 FAVOURABLE 59 42 64 0.5206898550724638 72,12,null,30,null,62,96,36,100,null,50 
+441 INTRADAY 21 AVOID 31 27 54 0.5365829357684164 25,22,null,null,37,50,36,91,75,61,null Pledged shares,F&O ban,2% circuit band
+441 SWING 26 AVOID 37 27 54 0.5479792227508115 25,22,null,null,37,50,36,91,75,61,null Pledged shares,F&O ban,2% circuit band
+441 LONG_TERM 34 WEAK 48 27 54 0.5671916570362789 25,22,null,null,37,50,36,91,75,61,null Pledged shares,F&O ban,2% circuit band
+442 INTRADAY 52 NEUTRAL 52 55 37 0.9119396226415095 67,47,42,97,27,65,25,23,100,11,50 
+442 SWING 47 NEUTRAL 47 55 37 0.8154867924528302 67,47,42,97,27,65,25,23,100,11,50 
+442 LONG_TERM 40 WEAK 40 55 37 0.6611622641509435 67,47,42,97,27,65,25,23,100,11,50 
+443 INTRADAY 61 FAVOURABLE 68 68 null 0.4486994052502051 null,50,50,94,66,46,null,null,null,86,null Pledged shares
+443 SWING 61 FAVOURABLE 68 68 null 0.36731722723543897 null,50,50,94,66,46,null,null,null,86,null Pledged shares
+443 LONG_TERM 61 UNKNOWN 68 68 null 0.23710574241181298 null,50,50,94,66,46,null,null,null,86,null Pledged shares
+444 INTRADAY 40 WEAK 68 73 41 0.6164000738277561 91,52,null,null,null,34,29,50,49,null,null Surveillance
+444 SWING 40 WEAK 60 73 41 0.6077380556825009 91,52,null,null,null,34,29,50,49,null,null Surveillance
+444 LONG_TERM 33 WEAK 47 73 41 0.5983085687273814 91,52,null,null,null,34,29,50,49,null,null Surveillance
+445 INTRADAY 34 WEAK 39 39 null 0.625552823392609 15,24,null,61,68,null,null,null,null,77,65 Near F&O ban,2% circuit band
+445 SWING 34 WEAK 39 39 null 0.47524921296690215 15,24,null,61,68,null,null,null,null,77,65 Near F&O ban,2% circuit band
+445 LONG_TERM 34 UNKNOWN 39 39 null 0.23476343628577098 15,24,null,61,68,null,null,null,null,77,65 Near F&O ban,2% circuit band
+446 INTRADAY 61 FAVOURABLE 61 61 61 0.684452823392609 52,61,null,100,48,29,77,76,100,77,null 
+446 SWING 61 FAVOURABLE 61 61 61 0.6323158796335688 52,61,null,100,48,29,77,76,100,77,null 
+446 LONG_TERM 61 FAVOURABLE 61 61 61 0.5488967696191043 52,61,null,100,48,29,77,76,100,77,null 
+447 INTRADAY 18 AVOID 29 29 34 0.672097536684303 25,43,57,null,20,14,58,54,9,8,null Heavy pledge,Promoters selling
+447 SWING 19 AVOID 31 29 34 0.6278948231734932 25,43,57,null,20,14,58,54,9,8,null Heavy pledge,Promoters selling
+447 LONG_TERM 21 AVOID 33 29 34 0.5576835649954226 25,43,57,null,20,14,58,54,9,8,null Heavy pledge,Promoters selling
+448 INTRADAY 57 NEUTRAL 62 62 null 0.7407245541483589 66,65,42,null,72,0,null,63,null,32,null 2% circuit band
+448 SWING 57 NEUTRAL 62 62 null 0.6089132764710952 66,65,42,null,72,0,null,63,null,32,null 2% circuit band
+448 LONG_TERM 57 NEUTRAL 62 62 null 0.39801523218747303 66,65,42,null,72,0,null,63,null,32,null 2% circuit band
+449 INTRADAY 58 FAVOURABLE 62 62 null 0.6175302561048244 70,23,null,97,48,75,null,null,null,77,50 Near F&O ban
+449 SWING 58 FAVOURABLE 62 62 null 0.4837038713519954 70,23,null,97,48,75,null,null,null,77,50 Near F&O ban
+449 LONG_TERM 58 UNKNOWN 62 62 null 0.26958165574746873 70,23,null,97,48,75,null,null,null,77,50 Near F&O ban
+450 INTRADAY 33 WEAK 44 48 23 0.6867110913871497 34,56,null,41,68,29,10,12,64,77,null Pledged shares,Promoters selling
+450 SWING 29 AVOID 38 48 23 0.5935418924008133 34,56,null,41,68,29,10,12,64,77,null Pledged shares,Promoters selling
+450 LONG_TERM 21 AVOID 28 48 23 0.4614404571226671 34,56,null,41,68,29,10,12,64,77,null Pledged shares,Promoters selling
+451 INTRADAY 21 AVOID 37 null 37 0.33403664596273297 93,29,null,null,null,23,59,25,64,null,50 Surveillance,2% circuit band,Results due
+451 SWING 21 AVOID 37 null 37 0.4042219461697723 93,29,null,null,null,23,59,25,64,null,50 Surveillance,2% circuit band,Results due
+451 LONG_TERM 21 AVOID 37 null 37 0.5165184265010352 93,29,null,null,null,23,59,25,64,null,50 Surveillance,2% circuit band,Results due
+452 INTRADAY 49 NEUTRAL 53 58 29 0.8474099662497518 100,18,50,54,53,39,19,15,null,61,null 2% circuit band
+452 SWING 42 WEAK 46 58 29 0.7573444510621403 100,18,50,54,53,39,19,15,null,61,null 2% circuit band
+452 LONG_TERM 32 WEAK 34 58 29 0.6132396267619614 100,18,50,54,53,39,19,15,null,61,null 2% circuit band
+453 INTRADAY 25 AVOID 35 34 46 0.5110347623017877 34,13,null,57,null,61,57,24,64,null,null Heavy pledge,Near F&O ban
+453 SWING 27 AVOID 38 34 46 0.5879143423482189 34,13,null,57,null,61,57,24,64,null,null Heavy pledge,Near F&O ban
+453 LONG_TERM 31 WEAK 43 34 46 0.6922416047380137 34,13,null,57,null,61,57,24,64,null,null Heavy pledge,Near F&O ban
+454 INTRADAY 25 AVOID 50 48 63 0.7228678571428571 42,39,40,null,73,91,null,16,null,80,null Surveillance,Heavy pledge,Results due
+454 SWING 27 AVOID 54 48 63 0.633004761904762 42,39,40,null,73,91,null,16,null,80,null Surveillance,Heavy pledge,Results due
+454 LONG_TERM 30 AVOID 60 48 63 0.48922380952380956 42,39,40,null,73,91,null,16,null,80,null Surveillance,Heavy pledge,Results due
+455 INTRADAY 45 NEUTRAL 69 71 60 0.6239731132476815 65,100,null,100,48,48,90,40,100,77,100 Pledged shares,F&O ban,Near upper circuit
+455 SWING 43 NEUTRAL 66 71 60 0.6159641888123127 65,100,null,100,48,48,90,40,100,77,100 Pledged shares,F&O ban,Near upper circuit
+455 LONG_TERM 40 WEAK 62 71 60 0.6031499097157227 65,100,null,100,48,48,90,40,100,77,100 Pledged shares,F&O ban,Near upper circuit
+456 INTRADAY 37 WEAK 40 38 56 0.7258312676625509 9,43,50,null,70,70,60,46,25,61,50 5% circuit band
+456 SWING 41 WEAK 45 38 56 0.672745332393252 9,43,50,null,70,70,60,46,25,61,50 5% circuit band
+456 LONG_TERM 48 NEUTRAL 52 38 56 0.5985770393689221 9,43,50,null,70,70,60,46,25,61,50 5% circuit band
+457 INTRADAY 33 WEAK 33 29 58 0.4654652173913044 33,24,null,null,null,36,88,36,90,null,50 
+457 SWING 40 WEAK 40 29 58 0.5166028985507248 33,24,null,null,null,36,88,36,90,null,50 
+457 LONG_TERM 52 NEUTRAL 52 29 58 0.5984231884057971 33,24,null,null,null,36,88,36,90,null,50 
+458 INTRADAY 36 WEAK 52 56 35 0.8017432995830852 59,68,42,50,55,20,23,34,100,61,null Heavy pledge,5% circuit band
+458 SWING 32 WEAK 47 56 35 0.7189000066176958 59,68,42,50,55,20,23,34,100,61,null Heavy pledge,5% circuit band
+458 LONG_TERM 27 AVOID 39 56 35 0.5863507378730726 59,68,42,50,55,20,23,34,100,61,null Heavy pledge,5% circuit band
+459 INTRADAY 23 AVOID 40 40 43 0.6904125667073189 37,62,null,7,37,32,50,21,60,61,50 Heavy pledge,5% circuit band,Promoters selling
+459 SWING 24 AVOID 41 40 43 0.6637375534669052 37,62,null,7,37,32,50,21,60,61,50 Heavy pledge,5% circuit band,Promoters selling
+459 LONG_TERM 24 AVOID 42 40 43 0.6188641858009974 37,62,null,7,37,32,50,21,60,61,50 Heavy pledge,5% circuit band,Promoters selling
+460 INTRADAY 40 WEAK 57 58 55 0.6556888980038283 null,45,42,65,83,33,25,90,10,86,65 Pledged shares,5% circuit band,Promoters selling
+460 SWING 39 WEAK 56 58 55 0.6031660195059704 null,45,42,65,83,33,25,90,10,86,65 Pledged shares,5% circuit band,Promoters selling
+460 LONG_TERM 39 WEAK 55 58 55 0.5191294139093976 null,45,42,65,83,33,25,90,10,86,65 Pledged shares,5% circuit band,Promoters selling
+461 INTRADAY 31 WEAK 34 34 null 0.5602655309202469 null,47,50,2,37,6,null,null,null,32,50 5% circuit band
+461 SWING 31 WEAK 34 34 null 0.45739935945699944 null,47,50,2,37,6,null,null,null,32,50 5% circuit band
+461 LONG_TERM 31 UNKNOWN 34 34 null 0.29281348511580346 null,47,50,2,37,6,null,null,null,32,50 5% circuit band
+462 INTRADAY 32 UNKNOWN 43 null 43 0.27398331974500023 34,12,null,null,null,12,71,10,10,null,null Pledged shares,Promoters selling
+462 SWING 32 WEAK 43 null 43 0.32201253162122123 34,12,null,null,null,12,71,10,10,null,null Pledged shares,Promoters selling
+462 LONG_TERM 32 WEAK 43 null 43 0.38436431106883606 34,12,null,null,null,12,71,10,10,null,null Pledged shares,Promoters selling
+463 INTRADAY 29 AVOID 48 50 39 0.887624554148359 59,60,57,40,24,62,43,31,64,8,null Heavy pledge,Near F&O ban,2% circuit band,Results due
+463 SWING 27 AVOID 45 50 39 0.8339799431377618 59,60,57,40,24,62,43,31,64,8,null Heavy pledge,Near F&O ban,2% circuit band,Results due
+463 LONG_TERM 24 AVOID 41 50 39 0.7481485655208064 59,60,57,40,24,62,43,31,64,8,null Heavy pledge,Near F&O ban,2% circuit band,Results due
+464 INTRADAY 34 WEAK 48 48 null 0.7717194900592759 36,71,50,41,43,0,null,50,null,61,65 Heavy pledge,Near F&O ban
+464 SWING 34 WEAK 48 48 null 0.61502699074468 36,71,50,41,43,0,null,50,null,61,65 Heavy pledge,Near F&O ban
+464 LONG_TERM 34 WEAK 48 48 null 0.36431899184132654 36,71,50,41,43,0,null,50,null,61,65 Heavy pledge,Near F&O ban
+465 INTRADAY 40 WEAK 43 42 54 0.7581420180639012 16,37,42,65,64,56,50,50,null,61,50 Results due
+465 SWING 43 NEUTRAL 46 42 54 0.6883993222416034 16,37,42,65,64,56,50,50,null,61,50 Results due
+465 LONG_TERM 47 NEUTRAL 51 42 54 0.5628822257797439 16,37,42,65,64,56,50,50,null,61,50 Results due
+466 INTRADAY 34 WEAK 48 48 null 0.7489924460341184 45,44,57,61,41,47,null,null,null,61,30 Heavy pledge,Near F&O ban
+466 SWING 34 WEAK 48 48 null 0.6047360054197324 45,44,57,61,41,47,null,null,null,61,30 Heavy pledge,Near F&O ban
+466 LONG_TERM 34 WEAK 48 48 null 0.3739257004367144 45,44,57,61,41,47,null,null,null,61,30 Heavy pledge,Near F&O ban
+467 INTRADAY 44 UNKNOWN 52 null 52 0.2707811594202899 null,66,null,100,null,8,88,72,9,null,30 Promoters selling
+467 SWING 44 NEUTRAL 52 null 52 0.35734879227053157 null,66,null,100,null,8,88,72,9,null,30 Promoters selling
+467 LONG_TERM 44 NEUTRAL 52 null 52 0.4958570048309178 null,66,null,100,null,8,88,72,9,null,30 Promoters selling
+468 INTRADAY 34 WEAK 59 61 49 0.7246162458482526 50,81,50,90,64,46,50,34,70,77,null Heavy pledge,2% circuit band,Promoters selling
+468 SWING 32 WEAK 56 61 49 0.6494245316237919 50,81,50,90,64,46,50,34,70,77,null Heavy pledge,2% circuit band,Promoters selling
+468 LONG_TERM 30 AVOID 51 61 49 0.5031594700428397 50,81,50,90,64,46,50,34,70,77,null Heavy pledge,2% circuit band,Promoters selling
+469 INTRADAY 68 FAVOURABLE 72 76 51 0.5099855072463769 72,66,null,90,null,57,58,25,49,null,null Near F&O ban
+469 SWING 62 FAVOURABLE 66 76 51 0.5302512077294687 72,66,null,90,null,57,58,25,49,null,null Near F&O ban
+469 LONG_TERM 53 NEUTRAL 56 76 51 0.5626763285024156 72,66,null,90,null,57,58,25,49,null,null Near F&O ban
+470 INTRADAY 49 NEUTRAL 54 54 null 0.8149642857142858 75,38,42,35,76,null,null,93,null,94,100 Results due
+470 SWING 49 NEUTRAL 54 54 null 0.6791904761904762 75,38,42,35,76,null,null,93,null,94,100 Results due
+470 LONG_TERM 49 NEUTRAL 54 54 null 0.46195238095238095 75,38,42,35,76,null,null,93,null,94,100 Results due
+471 INTRADAY 39 UNKNOWN 50 null null 0.13862911746267653 null,35,null,100,null,38,25,50,null,null,50 F&O ban,2% circuit band
+471 SWING 39 UNKNOWN 50 null null 0.16137079142284608 null,35,null,100,null,38,25,50,null,null,50 F&O ban,2% circuit band
+471 LONG_TERM 39 UNKNOWN 50 null null 0.1972602653922113 null,35,null,100,null,38,25,50,null,null,50 F&O ban,2% circuit band
+472 INTRADAY 21 AVOID 42 42 42 0.8750062893081763 31,51,57,57,24,43,90,90,25,4,50 Surveillance,Heavy pledge,Promoters selling,Results due
+472 SWING 21 AVOID 42 42 42 0.8003312368972747 31,51,57,57,24,43,90,90,25,4,50 Surveillance,Heavy pledge,Promoters selling,Results due
+472 LONG_TERM 21 AVOID 42 42 42 0.6808511530398325 31,51,57,57,24,43,90,90,25,4,50 Surveillance,Heavy pledge,Promoters selling,Results due
+473 INTRADAY 56 NEUTRAL 56 60 34 0.8827277886497066 42,64,50,87,64,33,null,9,null,69,30 
+473 SWING 49 NEUTRAL 49 60 34 0.7467979125896935 42,64,50,87,64,33,null,9,null,69,30 
+473 LONG_TERM 39 WEAK 39 60 34 0.5293101108936725 42,64,50,87,64,33,null,9,null,69,30 
+474 INTRADAY 38 WEAK 41 40 49 0.8288952577468074 27,46,57,45,32,50,75,57,100,4,null 2% circuit band
+474 SWING 40 WEAK 43 40 49 0.7427431094018857 27,46,57,45,32,50,75,57,100,4,null 2% circuit band
+474 LONG_TERM 43 NEUTRAL 47 40 49 0.6345223698907695 27,46,57,45,32,50,75,57,100,4,null 2% circuit band
+475 INTRADAY 28 AVOID 51 53 42 0.5690985507246377 34,69,null,67,null,26,100,50,10,null,null Heavy pledge,Near F&O ban,2% circuit band,Promoters selling
+475 SWING 27 AVOID 48 53 42 0.5429584541062802 34,69,null,67,null,26,100,50,10,null,null Heavy pledge,Near F&O ban,2% circuit band,Promoters selling
+475 LONG_TERM 24 AVOID 44 53 42 0.5011342995169081 34,69,null,67,null,26,100,50,10,null,null Heavy pledge,Near F&O ban,2% circuit band,Promoters selling
+476 INTRADAY 51 NEUTRAL 61 64 48 0.6459409420289856 null,55,50,74,79,37,23,30,85,82,50 Pledged shares,Results due
+476 SWING 47 NEUTRAL 57 64 48 0.6449125603864736 null,55,50,74,79,37,23,30,85,82,50 Pledged shares,Results due
+476 LONG_TERM 42 WEAK 51 64 48 0.6432671497584542 null,55,50,74,79,37,23,30,85,82,50 Pledged shares,Results due
+477 INTRADAY 61 FAVOURABLE 61 67 27 0.6004317994751606 80,23,null,80,64,47,null,9,null,77,65 
+477 SWING 51 NEUTRAL 51 67 27 0.5389428173077773 80,23,null,80,64,47,null,9,null,77,65 
+477 LONG_TERM 35 WEAK 35 67 27 0.4483215408089092 80,23,null,80,64,47,null,9,null,77,65 
+478 INTRADAY 52 NEUTRAL 74 79 47 0.8665682995830853 100,73,50,97,62,16,23,75,64,77,65 Pledged shares,Promoters selling,Results due
+478 SWING 46 NEUTRAL 66 79 47 0.8153777843954736 100,73,50,97,62,16,23,75,64,77,65 Pledged shares,Promoters selling,Results due
+478 LONG_TERM 37 WEAK 53 79 47 0.7334729600952948 100,73,50,97,62,16,23,75,64,77,65 Pledged shares,Promoters selling,Results due
+479 INTRADAY 50 NEUTRAL 55 55 null 0.5401985507246377 64,21,null,85,null,64,10,46,50,null,null 2% circuit band
+479 SWING 50 NEUTRAL 55 55 null 0.46589178743961346 64,21,null,85,null,64,10,46,50,null,null 2% circuit band
+479 LONG_TERM 50 NEUTRAL 55 55 null 0.34700096618357484 64,21,null,85,null,64,10,46,50,null,null 2% circuit band
+480 INTRADAY 20 AVOID 29 29 null 0.6402093150505916 31,16,null,55,null,70,96,10,10,null,null F&O ban,Promoters selling
+480 SWING 20 AVOID 29 29 null 0.5614651279455959 31,16,null,55,null,70,96,10,10,null,null F&O ban,Promoters selling
+480 LONG_TERM 20 AVOID 29 29 null 0.4174301388663426 31,16,null,55,null,70,96,10,10,null,null F&O ban,Promoters selling
+481 INTRADAY 47 NEUTRAL 51 48 69 0.8417694363061058 22,45,42,55,83,85,75,33,34,86,65 5% circuit band
+481 SWING 51 NEUTRAL 56 48 69 0.832817641314114 22,45,42,55,83,85,75,33,34,86,65 5% circuit band
+481 LONG_TERM 59 FAVOURABLE 64 48 69 0.818494769326927 22,45,42,55,83,85,75,33,34,86,65 5% circuit band
+482 INTRADAY 51 NEUTRAL 61 65 43 0.8118428571428572 77,75,50,null,53,63,15,82,25,6,null Pledged shares,Results due
+482 SWING 46 NEUTRAL 56 65 43 0.8077714285714286 77,75,50,null,53,63,15,82,25,6,null Pledged shares,Results due
+482 LONG_TERM 39 WEAK 47 65 43 0.801257142857143 77,75,50,null,53,63,15,82,25,6,null Pledged shares,Results due
+483 INTRADAY 64 FAVOURABLE 84 84 null 0.5604372121402875 80,75,null,97,null,61,null,9,null,null,30 Pledged shares,F&O ban
+483 SWING 64 FAVOURABLE 84 84 null 0.4842332816004538 80,75,null,97,null,61,null,9,null,null,30 Pledged shares,F&O ban
+483 LONG_TERM 64 FAVOURABLE 84 84 null 0.38815175354634535 80,75,null,97,null,61,null,9,null,null,30 Pledged shares,F&O ban
+484 INTRADAY 40 WEAK 58 62 36 0.6689257793674518 42,60,null,96,70,36,12,33,100,77,50 Pledged shares,2% circuit band,Promoters selling
+484 SWING 36 WEAK 51 62 36 0.6412248943086213 42,60,null,96,70,36,12,33,100,77,50 Pledged shares,2% circuit band,Promoters selling
+484 LONG_TERM 28 AVOID 41 62 36 0.5969034782144922 42,60,null,96,70,36,12,33,100,77,50 Pledged shares,2% circuit band,Promoters selling
+485 INTRADAY 45 NEUTRAL 55 57 44 0.7927849315068495 91,34,35,null,62,30,null,9,null,65,100 Pledged shares,2% circuit band
+485 SWING 42 WEAK 51 57 44 0.6974264840182649 91,34,35,null,62,30,null,9,null,65,100 Pledged shares,2% circuit band
+485 LONG_TERM 38 WEAK 46 57 44 0.5448529680365296 91,34,35,null,62,30,null,9,null,65,100 Pledged shares,2% circuit band
+486 INTRADAY 34 WEAK 53 53 null 0.5365387888690796 24,87,null,null,53,10,null,63,null,77,50 Heavy pledge,Near F&O ban,Results due
+486 SWING 34 WEAK 53 53 null 0.4834955282458869 24,87,null,null,53,10,null,63,null,77,50 Heavy pledge,Near F&O ban,Results due
+486 LONG_TERM 34 WEAK 53 53 null 0.400787604770997 24,87,null,null,53,10,null,63,null,77,50 Heavy pledge,Near F&O ban,Results due
+487 INTRADAY 27 AVOID 40 40 null 0.5242652173913044 36,26,null,67,null,50,null,93,null,null,null Heavy pledge,2% circuit band
+487 SWING 27 AVOID 40 40 null 0.4234028985507247 36,26,null,67,null,50,null,93,null,null,null Heavy pledge,2% circuit band
+487 LONG_TERM 27 UNKNOWN 40 40 null 0.2620231884057971 36,26,null,67,null,50,null,93,null,null,null Heavy pledge,2% circuit band
+488 INTRADAY 33 WEAK 40 39 46 0.7381099662497519 6,42,null,61,68,25,77,31,10,61,50 Pledged shares,2% circuit band
+488 SWING 34 WEAK 41 39 46 0.7158777843954736 6,42,null,61,68,25,77,31,10,61,50 Pledged shares,2% circuit band
+488 LONG_TERM 36 WEAK 44 39 46 0.6803062934286283 6,42,null,61,68,25,77,31,10,61,50 Pledged shares,2% circuit band
+489 INTRADAY 27 AVOID 36 36 null 0.6330756301776896 13,18,null,null,70,33,null,93,null,77,null Heavy pledge
+489 SWING 27 AVOID 36 36 null 0.5402664921100155 13,18,null,null,70,33,null,93,null,77,null Heavy pledge
+489 LONG_TERM 27 AVOID 36 36 null 0.36935635766044655 13,18,null,null,70,33,null,93,null,77,null Heavy pledge
+490 INTRADAY 51 NEUTRAL 57 57 61 0.5577571975869136 null,29,50,97,53,51,80,46,64,77,null Pledged shares
+490 SWING 52 NEUTRAL 58 57 61 0.5132104705681104 null,29,50,97,53,51,80,46,64,77,null Pledged shares
+490 LONG_TERM 54 NEUTRAL 60 57 61 0.4419357073380257 null,29,50,97,53,51,80,46,64,77,null Pledged shares
+491 INTRADAY 47 NEUTRAL 47 47 48 0.7267495888912613 38,35,null,67,58,61,36,28,46,77,null 
+491 SWING 47 NEUTRAL 47 47 48 0.6803423546260816 38,35,null,67,58,61,36,28,46,77,null 
+491 LONG_TERM 47 NEUTRAL 47 47 48 0.6060907798017938 38,35,null,67,58,61,36,28,46,77,null 
+492 INTRADAY 43 NEUTRAL 47 47 null 0.4137196073487614 14,54,null,59,null,40,29,19,64,null,65 2% circuit band
+492 SWING 43 NEUTRAL 47 47 null 0.3973848135590713 14,54,null,59,null,40,29,19,64,null,65 2% circuit band
+492 LONG_TERM 43 NEUTRAL 47 47 null 0.37391907968720484 14,54,null,59,null,40,29,19,64,null,65 2% circuit band
+493 INTRADAY 37 WEAK 47 46 57 0.6726745888912613 34,38,50,null,70,0,80,93,9,77,null 2% circuit band,Promoters selling
+493 SWING 39 WEAK 50 46 57 0.5986423546260815 34,38,50,null,70,0,80,93,9,77,null 2% circuit band,Promoters selling
+493 LONG_TERM 42 WEAK 54 46 57 0.48019077980179375 34,38,50,null,70,0,80,93,9,77,null 2% circuit band,Promoters selling
+494 INTRADAY 45 NEUTRAL 53 53 null 0.6713432995830853 70,24,null,50,62,26,null,93,null,77,null Promoters selling
+494 SWING 45 NEUTRAL 53 53 null 0.5656111177288069 70,24,null,50,62,26,null,93,null,77,null Promoters selling
+494 LONG_TERM 45 NEUTRAL 53 53 null 0.3964396267619615 70,24,null,50,62,26,null,93,null,77,null Promoters selling
+495 INTRADAY 59 FAVOURABLE 59 64 35 0.42382350150715736 null,61,42,null,72,0,100,40,10,8,null 
+495 SWING 52 NEUTRAL 52 64 35 0.4199183626321498 null,61,42,null,72,0,100,40,10,8,null 
+495 LONG_TERM 40 WEAK 40 64 35 0.4151926374094555 null,61,42,null,72,0,100,40,10,8,null 
+496 INTRADAY 19 AVOID 28 22 64 0.43593664596273307 30,21,null,17,null,58,83,57,50,null,50 Heavy pledge,2% circuit band
+496 SWING 26 AVOID 38 22 64 0.48151083505866127 30,21,null,17,null,58,83,57,50,null,50 Heavy pledge,2% circuit band
+496 LONG_TERM 38 WEAK 55 22 64 0.5544295376121463 30,21,null,17,null,58,83,57,50,null,50 Heavy pledge,2% circuit band
+497 INTRADAY 5 AVOID 10 10 null 0.3911652173913044 9,12,null,null,null,61,null,null,null,null,null Surveillance,Near upper circuit,5% circuit band
+497 SWING 5 AVOID 10 10 null 0.31846956521739134 9,12,null,null,null,61,null,null,null,null,null Surveillance,Near upper circuit,5% circuit band
+497 LONG_TERM 5 UNKNOWN 10 10 null 0.20215652173913043 9,12,null,null,null,61,null,null,null,null,null Surveillance,Near upper circuit,5% circuit band
+498 INTRADAY 33 WEAK 33 29 57 0.8484364275228103 8,36,57,10,46,63,90,21,100,77,30 
+498 SWING 40 WEAK 40 29 57 0.7921003673955971 8,36,57,10,46,63,90,21,100,77,30 
+498 LONG_TERM 51 NEUTRAL 51 29 57 0.7063591950065201 8,36,57,10,46,63,90,21,100,77,30 
+499 INTRADAY 30 AVOID 42 42 null 0.5640874487284661 null,78,57,13,24,66,null,null,null,6,null Pledged shares,Near F&O ban,2% circuit band,Results due
+499 SWING 30 AVOID 42 42 null 0.46759114027891724 null,78,57,13,24,66,null,null,null,6,null Pledged shares,Near F&O ban,2% circuit band,Results due
+499 LONG_TERM 30 AVOID 42 42 null 0.3131970467596391 null,78,57,13,24,66,null,null,null,6,null Pledged shares,Near F&O ban,2% circuit band,Results due

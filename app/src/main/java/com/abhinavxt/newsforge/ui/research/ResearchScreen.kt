@@ -235,7 +235,7 @@ internal fun LazyListScope.scoreItems(
             IconCircleButton(R.drawable.ic_refresh, "Score again", onRefresh)
         }
     }
-    buyStrengthItems(report.strength, report.strengthComplete, horizon, onHorizon, onOpenLearn)
+    buyStrengthItems(report.strength, report.strengthComplete, horizon, onHorizon, onOpenLearn, tuning, report.updatedAtMillis)
     strengthRecordItems(report.strength[horizon], report.scoreHistory, tuning, onOpenBacktest)
     if (report.scores.isNotEmpty()) {
         item("scores-title") { SectionTitle("Rule scores by horizon") }
