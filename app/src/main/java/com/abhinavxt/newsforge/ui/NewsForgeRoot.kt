@@ -805,6 +805,7 @@ fun NewsForgeRoot(
                             onBack = { Nav.pop(nav)?.let { nav = it } },
                             onLoadRest = scansViewModel::loadRest,
                             onLoadNow = scansViewModel::tryLoadNow,
+                            onOpenFeeds = { nav = Nav.push(nav, Detail.Feeds) },
                         )
                     }
 
