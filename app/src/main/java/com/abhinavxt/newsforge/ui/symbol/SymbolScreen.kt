@@ -228,6 +228,7 @@ fun SymbolScreen(
                         StockTab.OVERVIEW -> {
                             state.summary?.nextEvent?.let { event -> item(key = "event") { NextEvent(event, state.nowMillis) } }
                             if (holding?.quantity != null || state.positionWeight != null) item(key = "holding") { HoldingCard(holding, state.positionWeight, last) }
+                            item(key = "figures") { com.abhinavxt.newsforge.ui.research.OwnFigures(state.symbol, modifier = Modifier.padding(horizontal = ScreenGutter)) }
                             item(key = "score-card") { scoreCard { open(StockTab.SCORE) } }
                             item(key = "note") { noteCard() }
                             item(key = "chart") {
