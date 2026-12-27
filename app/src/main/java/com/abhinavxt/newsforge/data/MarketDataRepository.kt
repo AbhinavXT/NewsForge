@@ -113,8 +113,9 @@ class MarketDataRepository(
         val read = read(key, bars)
         val actions = com.abhinavxt.newsforge.core.quote.CorporateActions
         val listed = if (actions.actions(read.days.map { it.bar }).isEmpty()) null else priceEvents()
-        val bars = actions.adjustDays(read.days) { from, to -> listed?.between(key, from, to).orEmpty() }
-        return FetchedHistory(bars, read.complete) {
+        val sized = HashMap<Long, Boolean>()
+        val bars = actions.adjustDays(read.days, sized) { from, to -> listed?.between(key, from, to).orEmpty() }
+        return FetchedHistory(bars, read.complete, sized = sized) {
             read.found.forEach { seriesNotes.stored(key, it) }
             if (read.found.isNotEmpty()) seriesNotes.save()
         }

@@ -75,6 +75,12 @@ class StrategyRepository(
         get() = prefs.getLong(KEY_DAY, -1L)
         set(value) = prefs.edit().putLong(KEY_DAY, value).apply()
 
+    /** [symbol]'s history changed scale: where each strategy stood on it is forgotten, so that no flip comes of that. */
+    fun forget(symbol: String) {
+        val states = Flip.decode(prefs.getString(KEY_STATES, null))
+        prefs.edit().putString(KEY_STATES, Flip.encode(states.filterKeys { !it.startsWith("$symbol|") })).apply()
+    }
+
     /** What changed since the last check, on bars that end at a finished session; remembers the new state. */
     fun flips(series: Map<String, List<Candle>>): List<Flip> {
         val before = Flip.decode(prefs.getString(KEY_STATES, null))

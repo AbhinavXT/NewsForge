@@ -156,6 +156,8 @@ class ScanAlertRunTest {
         assertNull(preferences().setAlert(rule.id, list))
     }
 
+    private var rescaled = emptySet<String>()
+
     private fun steps(): ScanAlertSteps {
         val preferences = preferences()
         return ScanAlertSteps(
@@ -185,6 +187,7 @@ class ScanAlertRunTest {
             notify = { _, _, title, text -> if (shown) told += title to text; shown },
             log = { logged += it },
             failed = { failures += it },
+            rescaledSince = { rescaled },
             clock = { now },
         )
     }
@@ -395,6 +398,16 @@ class ScanAlertRunTest {
         allowed = true
         run(11, 7)
         assertEquals(listOf("A"), rang())
+    }
+
+    @Test fun `a stock whose history changed scale has not newly entered`() {
+        turnOn()
+        run(10, 10)
+        rescaled = setOf("A")
+        prices["A"] = 110.0
+        prices["B"] = 110.0
+        run(10, 11)
+        assertEquals(listOf("B"), rang())
     }
 
     @Test fun `muted names are left out`() {

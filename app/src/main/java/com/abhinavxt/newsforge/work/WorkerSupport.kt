@@ -137,6 +137,7 @@ internal suspend fun checkScanAlerts(container: AppContainer, limitMillis: Long 
             log = { log(container, listOf(it)) },
             failed = { Log.w(TAG_TICK, "scan alert failed", it) },
             settle = { container.finishScanEdits() },
+            rescaledSince = container.candleRepository::rescaledSince,
         ),
         limitMillis,
     )
@@ -1205,6 +1206,7 @@ internal suspend fun postLiveSetups(container: AppContainer) {
         val today = series.mapValues { (symbol, daily) -> com.abhinavxt.newsforge.core.scan.Intraday.withLiveBar(daily, quotes[symbol], now) }
         val gaps = com.abhinavxt.newsforge.core.scan.EventGaps.all(today, container.priceEventsNow()?.let { it::between })
         val facts = container.factsRepository.of(rules, today, gaps, live = true, filesMillis = TickBudget.DELIVERY_MS)
+        val rescaled = container.candleRepository.rescaledSince(day)
         for ((symbol, daily) in series) {
             val live = today.getValue(symbol)
             if (live === daily) continue
@@ -1217,7 +1219,8 @@ internal suspend fun postLiveSetups(container: AppContainer) {
                     (hit.changePercent?.let { String.format(java.util.Locale.US, ", %+.1f%% today", it) }.orEmpty()) +
                     if (hit.bonusUnchecked) ", ${com.abhinavxt.newsforge.core.scan.EventGaps.UNCHECKED}" else ""
                 log(container, listOf(DeskNotice(key, "Set-up", "$symbol: ${hit.rule.name}", detail)))
-                if (!open || budget == 0 || key in notified || !LiveAlertGate.hears(symbol, "$symbol: ${hit.rule.name}", mutes, levels)) continue
+                // New only because its history was put on another scale today: logged, not rung.
+                if (!open || budget == 0 || key in notified || symbol in rescaled || !LiveAlertGate.hears(symbol, "$symbol: ${hit.rule.name}", mutes, levels)) continue
                 if (container.notifier.postSetup(key, symbol, "$symbol: ${hit.rule.name}", detail)) {
                     markAnnounced(
                         mark = { container.repository.markNotified(listOf(key)) },

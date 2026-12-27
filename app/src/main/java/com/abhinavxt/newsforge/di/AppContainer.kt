@@ -100,6 +100,12 @@ class AppContainer(context: Context) {
             intradayFallback = { symbol, minutes -> marketDataRepository.intraday(symbol, minutes) },
             broker = { symbol, interval, days -> kiteRepository.history(symbol, interval, days) },
             warmFile = java.io.File(appContext.noBackupFilesDir, "warm_up.txt"),
+            events = { priceEventsNow() },
+            onRescaled = { symbol ->
+                indicatorAlertRepository.forget(symbol)
+                strategyRepository.forget(symbol)
+                strengthRepository.forget(symbol)
+            },
         )
     }
 
@@ -116,8 +122,8 @@ class AppContainer(context: Context) {
     val marketDataRepository: MarketDataRepository by lazy {
         MarketDataRepository(
             fetcher, scanPreferences, java.io.File(appContext.noBackupFilesDir, "series.txt"),
-            // Waited for longer than a scan waits: what is stored by the gap stays so. The first list takes two large requests.
-            priceEvents = { priceEventRepository.eventsWithin(HISTORY_EVENTS_MS, appScope) },
+            // Not waited for longer: a history stored by the gap is asked for again once the list is here.
+            priceEvents = { priceEventsNow() },
         ).also {
             // Trade flags read a day's file through the same queue as everyone else.
             it.dayDelivery = { day -> sessionFileRepository.ask(day)?.session?.delivery()?.mapValues { row -> row.value.percent } }
@@ -425,9 +431,5 @@ class AppContainer(context: Context) {
 
     val importanceRepository: ImportanceRepository by lazy {
         ImportanceRepository(importanceStore, repository, priceHistoryRepository)
-    }
-
-    private companion object {
-        const val HISTORY_EVENTS_MS = 30_000L
     }
 }

@@ -315,6 +315,12 @@ class StrengthRepository(
             changes
         }
 
+    /** [symbol]'s history changed scale: its next score is a first one, not a change of band. */
+    fun forget(symbol: String) {
+        val kept = latestSnapshots().filterKeys { !it.equals(symbol, ignoreCase = true) }
+        prefs.edit().putString(SNAPSHOTS, StrengthChanges.encode(kept.values)).apply()
+    }
+
     /** The last swing score kept per stock, best first. */
     fun latest(): List<StrengthSnapshot> = latestSnapshots().values.sortedByDescending { it.score }
 

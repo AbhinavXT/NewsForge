@@ -61,6 +61,8 @@ internal class ScanAlertSteps(
     val failed: (Exception) -> Unit,
     /** Finishes what an edit cut short, before the keys are read. */
     val settle: suspend () -> Unit = {},
+    /** Stocks whose older bars changed scale on this day or since. */
+    val rescaledSince: (LocalDate) -> Set<String> = { emptySet() },
     val clock: () -> Long = System::currentTimeMillis,
 )
 
@@ -221,7 +223,9 @@ internal class ScanAlertRunner(private val closedMillis: Long = TickBudget.CLOSE
         ): AlertState? {
             val inside = if (state == null || ScanAlerts.needsBaseline(state, rule)) emptySet() else ScanAlerts.places(state, session)
             val answers = alertAnswers(rule, symbols, session, finished, stored, steps.files, events, steps.facts, now, live.orEmpty(), inside)
-            val step = ScanAlerts.step(rule, state, answers, session, finished, rung) { !hears(it, "$it: ${rule.name}") }
+            // Out on bars of another scale is not out: nothing has newly entered.
+            val rescaled = state?.let { steps.rescaledSince(it.session) }.orEmpty()
+            val step = ScanAlerts.step(rule, state, answers, session, finished, rung) { it in rescaled || !hears(it, "$it: ${rule.name}") }
             val on = { steps.preferences.current().let { s -> alert in s.alerts && s.rule(alert.ruleId)?.sameConditions(rule) == true } }
             val kept = withContext(NonCancellable) {
                 if (!on()) return@withContext false
