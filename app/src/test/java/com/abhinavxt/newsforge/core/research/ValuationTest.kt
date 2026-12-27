@@ -120,19 +120,45 @@ class ValuationTest {
     }
 
     @Test
-    fun `past growth is not read across a moved year end`() {
-        val moved = arrayOf("Dec 2020" to 100.0, "Dec 2021" to 110.0, "Dec 2022" to 121.0, "Mar 2024 15m" to 170.0, "Mar 2025" to 146.0, "Mar 2026" to 161.0)
-        assertNull(Valuations.pastGrowth(earned(*moved)))
+    fun `past growth across a moved year end is a yearly rate over the months between`() {
+        fun at(months: Int) = 100 * Math.pow(1.15, months / 12.0)
+        fun growth(vararg eps: Pair<String, Double>) = Valuations.pastGrowth(earned(*eps))
+        // The 15 months to Mar 2024 are no year; Dec 2022 is 39 months before Mar 2026.
+        for (long in listOf("Mar 2024 15m", "Mar 202415m", "Mar 2024")) {
+            val r = growth("Dec 2022" to 100.0, long to 999.0, "Mar 2025" to at(27), "Mar 2026" to at(39))!!
+            assertEquals(long, 0.15, r.rate, 1e-9)
+            assertEquals(39, r.months)
+        }
+        // Nearest five years: Dec 2020, 63 months back.
+        assertEquals(63, growth("Dec 2020" to 100.0, "Dec 2021" to 115.0, "Dec 2022" to 132.0, "Mar 2024 15m" to 999.0, "Mar 2025" to 190.0, "Mar 2026" to at(63))!!.months)
+        // A newest column that is not a year is passed over, unless the year before it is stale.
+        val to = growth("Dec 2021" to 100.0, "Dec 2022" to 110.0, "Dec 2023" to 120.0, "Dec 2024" to 133.0, "Mar 2026 15m" to 999.0)!!
+        assertEquals("Dec 2024" to 36, Periods.label(to.to) to to.months)
+        assertNull(growth("Dec 2018" to 100.0, "Dec 2019" to 110.0, "Dec 2020" to 120.0, "Dec 2021" to 133.0, "Mar 2026 15m" to 999.0))
+    }
+
+    @Test
+    fun `plain years give the same rate as before`() {
+        for (name in listOf("tcs", "sbin")) {
+            val eps = ScreenerParser.parse(name, page(name), 0L)!!.yearly("EPS in Rs")
+            val v = eps.values.toList()
+            val rate = Valuations.pastGrowth(ScreenerParser.parse(name, page(name), 0L)!!)!!.rate
+            assertEquals(Math.pow(v.last() / v[v.size - 6], 1.0 / 5) - 1, rate, 0.0)
+        }
     }
 
     @Test
     fun `the words about the growth used say where it came from`() {
         fun note(rate: Double, own: Double? = null) =
             Valuations.of(earned(*(2020..2025).map { "Mar $it" to 10 * Math.pow(1 + rate, it - 2020.0) }.toTypedArray()), ownGrowth = own)!!.growthNote
-        assertEquals("Growth used: 12% a year, its record over 5 years to Mar 2025", note(0.12))
-        assertEquals("Growth used: 18% a year; its record of 41% a year over 5 years to Mar 2025 is limited to 18%", note(0.41))
-        assertEquals("Growth used: 0% a year; its record of -7% a year over 5 years to Mar 2025 is limited to 0%", note(-0.07))
+        assertEquals("Growth used: 12% a year, its record of earnings a share over 5 years to Mar 2025", note(0.12))
+        assertEquals("Growth used: 18% a year; its record of earnings a share, 41% a year over 5 years to Mar 2025, is limited to 18%", note(0.41))
+        assertEquals("Growth used: 0% a year; its record of earnings a share, -7% a year over 5 years to Mar 2025, is limited to 0%", note(-0.07))
         assertEquals("Growth used: 25% a year, yours", note(0.12, own = 0.25))
-        assertEquals("Growth used: 5% a year, assumed: its past growth is not known", Valuations.of(earned("Mar 2025" to 10.0))!!.growthNote)
+        assertEquals("Growth used: 5% a year, assumed: no rate can be worked out from the accounts here", Valuations.of(earned("Mar 2025" to 10.0))!!.growthNote)
+        val moved = earned("Dec 2022" to 10.0, "Mar 2024 15m" to 99.0, "Mar 2025" to 12.0, "Mar 2026" to 10 * Math.pow(1.1, 3.25))
+        assertEquals("Growth used: 10% a year, its record of earnings a share over 3 years and 3 months to Mar 2026", Valuations.of(moved)!!.growthNote)
+        val profit = moved.copy(statements = moved.statements - "EPS in Rs", pe = 20.0)
+        assertTrue(Valuations.of(profit)!!.growthNote.contains("its record of profit over"))
     }
 }

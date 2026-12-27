@@ -30,10 +30,12 @@ data class Valuation(
             fun pct(x: Double) = "%.0f%%".format(Locale.US, x * 100)
             val used = "Growth used: ${pct(growth)} a year"
             if (ownGrowth) return "$used, yours"
-            val r = record ?: return "$used, assumed: its past growth is not known"
-            val span = "over ${r.years} years to ${Periods.label(r.to)}"
-            return if (abs(r.rate - growth) < 0.005) "$used, its record $span"
-            else "$used; its record of ${pct(r.rate)} a year $span is limited to ${pct(growth)}"
+            val r = record ?: return "$used, assumed: no rate can be worked out from the accounts here"
+            fun count(n: Int, unit: String) = "$n $unit" + if (n == 1) "" else "s"
+            val length = listOfNotNull(count(r.months / 12, "year"), (r.months % 12).takeIf { it > 0 }?.let { count(it, "month") }).joinToString(" and ")
+            val span = "over $length to ${Periods.label(r.to)}"
+            return if (abs(r.rate - growth) < 0.005) "$used, its record of ${r.line} $span"
+            else "$used; its record of ${r.line}, ${pct(r.rate)} a year $span, is limited to ${pct(growth)}"
         }
 
     /** Fair value over the price as a per cent of fair value: 30 means it trades 30% below. */
@@ -51,8 +53,8 @@ data class Valuation(
     data class Grid(val growths: List<Double>, val requireds: List<Double>, val fair: List<List<Double?>>)
 }
 
-/** Growth a year, as a fraction, over the [years] to the column of [to]. */
-data class PastGrowth(val rate: Double, val years: Int, val to: YearMonth)
+/** Growth a year of [line], as a fraction, over the [months] to the column of [to]. */
+data class PastGrowth(val rate: Double, val months: Int, val to: YearMonth, val line: String)
 
 /** How sound the business is, from its own accounts. Every score says how much of it could be checked. */
 data class BusinessQuality(
@@ -94,15 +96,33 @@ object Valuations {
         else -> 0.0
     }
 
-    /** Yearly growth over the longest of 5, 4 or 3 years: from earnings a share, else profit, else sales. */
-    fun pastGrowth(f: Fundamentals): PastGrowth? = listOf(f.yearly("EPS in Rs"), f.yearly("Net Profit"), f.yearly("Sales", "Revenue")).firstNotNullOfOrNull { line ->
-        // By the column's month, so a missing year or a moved year end is not counted as a year.
-        val v = line.mapNotNull { (label, x) -> Periods.month(label)?.let { it to x } }.toMap()
-        val newest = v.keys.maxOrNull() ?: return@firstNotNullOfOrNull null
-        val now = v.getValue(newest)
-        listOf(5, 4, 3).firstNotNullOfOrNull { n ->
-            val then = v[newest.minusYears(n.toLong())]
-            if (then == null || then <= 0 || now <= 0) null else PastGrowth((now / then).pow(1.0 / n) - 1, n, newest)
+    /** A column's month, and its length in months where the heading says it: "Mar 2026", "Mar 2026 15m". */
+    private val COLUMN = Regex("([A-Za-z]{3} \\d{4})\\s*(?:(\\d+)m)?")
+
+    /**
+     * Yearly growth between two twelve-month columns about 5, else 4, else 3 years apart, by the months between
+     * them: from earnings a share, else profit, else sales.
+     */
+    fun pastGrowth(f: Fundamentals): PastGrowth? {
+        fun column(label: String) = COLUMN.matchEntire(label)?.let { m -> Periods.month(m.groupValues[1])?.let { it to m.groupValues[2].toIntOrNull() } }
+        val columns = f.statements["Net Profit"]?.keys.orEmpty().mapNotNull(::column).sortedBy { it.first }
+        val latest = columns.lastOrNull()?.first ?: return null
+        // A heading that says nothing is a year when it ends whole years after the one before.
+        val years = columns.filterIndexed { i, (month, length) ->
+            if (length != null) length == 12 else i == 0 || columns[i - 1].first.until(month, ChronoUnit.MONTHS) % 12 == 0L
+        }.mapTo(HashSet()) { it.first }
+        val lines = listOf("earnings a share" to f.yearly("EPS in Rs"), "profit" to f.yearly("Net Profit"), "sales" to f.yearly("Sales", "Revenue"))
+        return lines.firstNotNullOfOrNull { (name, line) ->
+            val v = line.mapNotNull { (label, x) -> column(label)?.first?.takeIf { it in years }?.let { it to x } }.toMap()
+            val newest = v.keys.maxOrNull()?.takeIf { it.until(latest, ChronoUnit.MONTHS) <= 24 } ?: return@firstNotNullOfOrNull null
+            val now = v.getValue(newest)
+            listOf(60, 48, 36).firstNotNullOfOrNull target@{ target ->
+                fun off(m: YearMonth) = abs(m.until(newest, ChronoUnit.MONTHS) - target)
+                val from = v.keys.filter { off(it) <= 6 }.minByOrNull(::off) ?: return@target null
+                val then = v.getValue(from)
+                val months = from.until(newest, ChronoUnit.MONTHS).toInt()
+                if (then <= 0 || now <= 0) null else PastGrowth((now / then).pow(12.0 / months) - 1, months, newest, name)
+            }
         }
     }
 
