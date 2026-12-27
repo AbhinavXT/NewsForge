@@ -29,6 +29,7 @@ enum class AlertType(
     MORNING_BRIEF("Morning brief", "postMorningBrief", false, false, "Before the open, if turned on."),
     EVENING_WRAP("Evening wrap", "postEveningWrap", false, false, "After the close, if turned on."),
     SCAN_DIGEST("Scan digests", "postScanDigest", false, false, "Before the open and after the close."),
+    SCAN_ALERT("Stocks newly entering a scan you chose", "postScanAlert", true, true, "After the close; some scans also every 10 minutes while the market is open."),
     FLIPS("Strategy flips", "postScanDigest", false, false, "After the close."),
     THESIS("News against your reason for holding", "postThesis", false, true, "When such a story arrives."),
     STRENGTH("Buy-strength band changes", "postStrengthChanges", false, false, "After the close."),

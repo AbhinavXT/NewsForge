@@ -20,4 +20,16 @@ class AlertHealthTest {
         assertEquals(AlertHealth.REFUSED_ALLOWED, of(refused = true))
         assertEquals(null, of(refused = true, session = false))
     }
+
+    @Test
+    fun theLiveWatchIsNotInTheWayOfAlertsCheckedOnceADay() {
+        fun daily(canPost: Boolean = true, alertsOn: Boolean = true, watchOn: Boolean = true, refused: Boolean = false, exempt: Boolean = true) =
+            AlertHealth.of(canPost, alertsOn, watchOn, refused, exempt, sessionActive = true, live = false)
+        assertEquals(null, daily(watchOn = false))
+        assertEquals(null, daily(exempt = false))
+        assertEquals(null, daily(refused = true, exempt = false))
+        assertEquals(null, daily(refused = true))
+        assertEquals(AlertHealth.BLOCKED, daily(canPost = false, watchOn = false))
+        assertEquals(AlertHealth.ALERTS_OFF, daily(alertsOn = false, watchOn = false))
+    }
 }
