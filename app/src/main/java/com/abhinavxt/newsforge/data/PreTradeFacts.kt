@@ -1,19 +1,18 @@
 package com.abhinavxt.newsforge.data
 
-import com.abhinavxt.newsforge.core.calendar.EventType
 import com.abhinavxt.newsforge.core.filings.Insiders
 import com.abhinavxt.newsforge.core.plan.LossLimit
 import com.abhinavxt.newsforge.core.plan.PreTrade
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.quote.CandleInterval
 import com.abhinavxt.newsforge.core.rank.MarketClock
+import com.abhinavxt.newsforge.core.scan.Formula
+import com.abhinavxt.newsforge.core.scan.ResultsDays
 import com.abhinavxt.newsforge.core.strategy.MarketTypes
 import com.abhinavxt.newsforge.di.AppContainer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
-import java.time.Instant
 import java.time.LocalDate
-import java.time.temporal.ChronoUnit
 
 private suspend fun <T> guard(block: suspend () -> T): T? = try { block() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
 
@@ -25,12 +24,10 @@ fun closeBars(closes: Map<LocalDate, Double>): List<Candle> = closes.toSortedMap
 /** Everything the checklist looks at before a trade in [symbol]. Whatever cannot be read is left out, not guessed. */
 suspend fun preTradeFacts(app: AppContainer, symbol: String): PreTrade.Companion.Facts {
     val now = System.currentTimeMillis()
-    fun day(millis: Long) = Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate()
     val journal = app.tradingPreferences.journal.value
     return PreTrade.Companion.Facts(
-        daysToResults = guard { app.repository.upcomingEvents().first() }.orEmpty()
-            .filter { it.symbol.equals(symbol, ignoreCase = true) && it.type == EventType.RESULTS }
-            .map { ChronoUnit.DAYS.between(day(now), day(it.dateMillis)).toInt() }.filter { it >= 0 }.minOrNull(),
+        daysToResults = guard { app.repository.resultsMeetings().first()[symbol.uppercase()] }
+            ?.let { ResultsDays.of(it, now)[Formula.Fact.RESULTS_IN]?.toInt() },
         market = guard { MarketTypes.of(closeBars(app.factsRepository.nifty())).lastOrNull() },
         insiderNet = guard { app.marketExtrasRepository.insiderBook(listOf(symbol)) }?.trades?.let(Insiders::net),
         bars = guard { app.candleRepository.dailyBars(symbol) }.orEmpty(),
