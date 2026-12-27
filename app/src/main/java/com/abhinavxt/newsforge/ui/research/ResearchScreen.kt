@@ -274,8 +274,9 @@ private fun TechnicalsCard(t: Technicals, report: StockReport) {
 @Composable
 private fun FundamentalsCard(f: Fundamentals) {
     Column(Modifier.padding(horizontal = ScreenGutter), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        StatStrip(
-            listOfNotNull(
+        OwnFigures(
+            f.symbol,
+            usual = listOfNotNull(
                 f.marketCapCrore?.let { Stat("Mkt cap", crore(it)) },
                 f.pe?.let { Stat("P/E", "%.1f".format(Locale.US, it)) },
                 f.roe?.let { Stat("ROE", "%.1f%%".format(Locale.US, it)) },
