@@ -32,7 +32,23 @@ data class SegmentLine(val segment: Segment, val share: Double, val salesYoY: Do
  * [regrouped] when the company has redrawn its businesses since, so a year-on-year change would compare different
  * things; [otherPeriod] when the two filings cover different lengths of time.
  */
-data class SegmentTable(val quarter: LocalDate, val lines: List<SegmentLine>, val regrouped: Boolean, val otherPeriod: Boolean = false)
+data class SegmentTable(
+    val quarter: LocalDate, val lines: List<SegmentLine>, val regrouped: Boolean, val otherPeriod: Boolean = false,
+    /** There is a filing a year before, but how long one of the two covers is not known. */
+    val undated: Boolean = false,
+    val months: Int? = null,
+) {
+    /** What the newest figures' period is called, in the words of [Periods.noun]. */
+    val noun: String get() = when (months) { 3 -> "quarter"; 6 -> "half year"; else -> "period" }
+
+    /** Why no change against last year is shown; null when nothing stands in its way. */
+    val unchanged: String? get() = when {
+        regrouped -> "The company has regrouped its businesses since last year"
+        otherPeriod -> "The filings cover different periods this year and last"
+        undated -> "How long a period each filing covers is not known"
+        else -> null
+    }
+}
 
 /** Sales and profit by business, from the results companies file with the exchange. */
 object Segments {
@@ -137,7 +153,7 @@ object Segments {
             val before = then[key(s.name)].takeUnless { regrouped || !alike }
             SegmentLine(s, if (all > 0) s.sales.coerceAtLeast(0.0) / all * 100 else 0.0, ResultReadings.growth(s.sales, before?.sales), ResultReadings.growth(s.profit, before?.profit))
         }
-        return SegmentTable(now.quarter, lines, regrouped, otherPeriod)
+        return SegmentTable(now.quarter, lines, regrouped, otherPeriod, undated = then.isNotEmpty() && !alike && !otherPeriod, months = now.months)
     }
 
     /** The last quarter to have ended by [today]. */
