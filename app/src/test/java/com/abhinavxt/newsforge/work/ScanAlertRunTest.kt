@@ -426,6 +426,10 @@ class ScanAlertRunTest {
         runBlocking { runner.rebase(steps(), "A") }
         val alert = ScanAlert("custom:1", ScanUniverse.NIFTY_50)
         assertEquals(listOf("A"), preferences().skipped(alert, at(now)))
+        val status = com.abhinavxt.newsforge.ui.scan.alertStatus(
+            rule(), alert, null, 0, ownHistory = true, loads = false, trouble = null, skipped = preferences().skipped(alert, at(now)),
+        )
+        assertTrue(status.lines.any { "history of A was corrected" in it })
         prices["A"] = 110.0
         run(10, 11)
         assertTrue(told.isEmpty())

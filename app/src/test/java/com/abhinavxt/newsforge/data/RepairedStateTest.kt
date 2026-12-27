@@ -1,0 +1,70 @@
+package com.abhinavxt.newsforge.data
+
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
+import com.abhinavxt.newsforge.core.quote.Candle
+import com.abhinavxt.newsforge.core.rank.MarketClock
+import com.abhinavxt.newsforge.core.research.StrengthSnapshot
+import com.abhinavxt.newsforge.core.research.Verdict
+import com.abhinavxt.newsforge.core.scan.ScanDigest
+import com.abhinavxt.newsforge.core.strategy.Strategy
+import com.abhinavxt.newsforge.core.strategy.Watched
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+
+/** What the strategies and the scores keep of a stock whose history was put right. */
+class RepairedStateTest {
+
+    private class Phone : ContextWrapper(null) {
+        lateinit var files: HashMap<String, FakePreferences>
+        override fun getApplicationContext(): Context = this
+        override fun getCacheDir() = java.io.File("unused")
+        override fun getSharedPreferences(name: String, mode: Int): SharedPreferences = files.getOrPut(name) { FakePreferences() }
+    }
+
+    /** Made without a constructor: for a Context, which the JVM has none of, and for what these tests never ask. */
+    private inline fun <reified T> hollow(): T {
+        val unsafe = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        return unsafe.javaClass.getMethod("allocateInstance", Class::class.java).invoke(unsafe, T::class.java) as T
+    }
+
+    private val phone = hollow<Phone>().apply { files = HashMap() }
+    private val today = LocalDate.of(2026, 3, 11)
+
+    private fun bars(closes: List<Double>, last: LocalDate) = closes.mapIndexed { i, c ->
+        val day = last.minusDays((closes.size - 1 - i).toLong())
+        Candle(day.atTime(9, 15).atZone(MarketClock.ZONE).toInstant().toEpochMilli(), c, c, c, c, 1.0)
+    }
+
+    @Test fun `a sell on the day of the repair is still told`() {
+        val strategies = StrategyRepository(phone, hollow(), hollow())
+        val watched = Watched(Strategy.entries.first(), Strategy.entries.first().params.map { it.default })
+        strategies.toggle(watched)
+        val closes = MutableList(300) { 100.0 + it }
+        while (watched.strategy.positions(bars(closes, today), watched.params).last()) closes += closes.last() * 0.97
+        val right = bars(closes, today)
+        val before = right.dropLast(1)
+        val wrong = bars(List(300) { 1000.0 - it }, today.minusDays(1))
+        assertTrue(watched.strategy.positions(before, watched.params).last())
+
+        strategies.flips(mapOf("AAA" to wrong))
+        strategies.lastDay = ScanDigest.dayOf(before.last().openTimeMillis)
+        // The repair brings today's bar with it, which is not to be taken for judged.
+        strategies.rebase("AAA", right)
+        assertEquals(listOf(false), strategies.flips(mapOf("AAA" to right)).map { it.buy })
+    }
+
+    @Test fun `a repaired stock keeps its score and is not compared with it once`() = runBlocking {
+        val scores = StrengthRepository(phone, hollow(), hollow(), hollow(), hollow(), hollow())
+        fun score(day: Int, value: Int, verdict: Verdict) = StrengthSnapshot("AAA", "2026-03-$day", value, verdict, emptyMap())
+        scores.keepSnapshots(listOf(score(10, 80, Verdict.STRONG)))
+        scores.restated("AAA")
+        assertEquals(listOf(80), scores.latest().map { it.score })
+        assertTrue(scores.keepSnapshots(listOf(score(11, 20, Verdict.WEAK))).isEmpty())
+        assertEquals(1, scores.keepSnapshots(listOf(score(12, 80, Verdict.STRONG))).size)
+    }
+}
