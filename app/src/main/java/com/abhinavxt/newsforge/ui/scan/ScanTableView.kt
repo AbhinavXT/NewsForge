@@ -1,8 +1,10 @@
 package com.abhinavxt.newsforge.ui.scan
 
+import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.horizontalScroll
@@ -27,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
@@ -48,13 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.abhinavxt.newsforge.core.scan.EventGaps
-import com.abhinavxt.newsforge.core.scan.ScanHit
-import com.abhinavxt.newsforge.core.scan.ScanResults
 import com.abhinavxt.newsforge.core.scan.ScanTable
-import com.abhinavxt.newsforge.core.scan.ScanUnit
-import com.abhinavxt.newsforge.core.scan.ScanValue
-import com.abhinavxt.newsforge.core.scan.ScanValues
 import com.abhinavxt.newsforge.data.ColumnChoices
 import com.abhinavxt.newsforge.ui.components.ExcelButton
 import com.abhinavxt.newsforge.ui.components.NfChip
@@ -64,39 +61,35 @@ import com.abhinavxt.newsforge.ui.theme.NumStyle
 import com.abhinavxt.newsforge.ui.theme.QuoteDown
 import com.abhinavxt.newsforge.ui.theme.QuoteUp
 import kotlinx.coroutines.flow.first
-import java.util.Locale
-import kotlin.math.abs
-import kotlin.math.floor
 
 /** What the table keeps between redraws. */
 @Stable
-class TableUi(val across: ScrollState, val list: LazyListState, group: MutableState<Boolean>) {
+class TableUi(val across: ScrollState, val list: LazyListState, choosing: MutableState<Boolean>, why: MutableState<String?>) {
     /** The table drawn: a newer one waits while the reader is scrolling. Null until one is worked out. */
     var shown by mutableStateOf<HitTable?>(null)
-    var grouped by group
-    var choosing by mutableStateOf(false)
+    var choosing by choosing
 
     /** Why one cell has no figure. */
-    var why by mutableStateOf<String?>(null)
+    var why by why
 
     /** Holds the place by position: the list would otherwise follow its first row to wherever that moved. */
     fun keepPlace() {
         val at = list.firstVisibleItemIndex
         val key = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == at }?.key
-        if ((key as? String)?.startsWith(ROW) == true) list.requestScrollToItem(at, list.firstVisibleItemScrollOffset)
+        if ((key as? String)?.startsWith(TableView.ROW) == true) list.requestScrollToItem(at, list.firstVisibleItemScrollOffset)
     }
 }
 
-private const val ROW = "row:"
-
 @Composable
-fun rememberTableUi(choices: ColumnChoices.Choices, latest: HitTable?, state: ScansUiState, list: LazyListState): TableUi {
+fun rememberTableUi(latest: HitTable?, state: ScansUiState, list: LazyListState): TableUi {
     val across = rememberScrollState()
-    val grouped = rememberSaveable { mutableStateOf(false) }
-    val ui = remember(list) { TableUi(across, list, grouped).also { it.shown = latest?.takeIf { t -> t.ruleId == state.selectedId } } }
-    LaunchedEffect(latest, state.selectedId) {
-        val next = latest?.takeIf { it.ruleId == state.selectedId }
-        if (ui.shown?.ruleId == next?.ruleId) snapshotFlow { list.isScrollInProgress || across.isScrollInProgress }.first { !it }
+    val choosing = rememberSaveable { mutableStateOf(false) }
+    val why = rememberSaveable { mutableStateOf<String?>(null) }
+    val key = TableKey.of(state.selected, state.list)
+    val ui = remember(list) { TableUi(across, list, choosing, why).also { it.shown = latest?.takeIf { t -> t.key == key } } }
+    LaunchedEffect(latest, key) {
+        val next = latest?.takeIf { it.key == key }
+        if (ui.shown?.key == next?.key) snapshotFlow { list.isScrollInProgress || across.isScrollInProgress }.first { !it }
         ui.keepPlace()
         ui.shown = next
     }
@@ -107,36 +100,38 @@ fun rememberTableUi(choices: ColumnChoices.Choices, latest: HitTable?, state: Sc
 fun LazyListScope.scanTableItems(
     ui: TableUi,
     choices: ColumnChoices.Choices,
+    grouped: Boolean,
     state: ScansUiState,
-    onSort: (String, Boolean) -> Unit,
+    onGroup: (Boolean) -> Unit,
+    onSort: (String?, Boolean) -> Unit,
     onOpenSymbol: (String) -> Unit,
 ) {
-    val held = ui.shown
-    val table = held?.table
-    if (table == null) {
+    // Checked here too: rows of another list or of conditions since changed go at once.
+    val held = ui.shown?.takeIf { it.key == TableKey.of(state.selected, state.list) }
+    val view = held?.view
+    if (view == null) {
         item(key = "table-wait") { Line(held?.problem ?: "Reading the figures on the phone…") }
         return
     }
-    val sorted = table.sorted(choices.sort, choices.ascending)
-    val groups = if (ui.grouped) sorted.groups() else null
-    val hits = state.selectedHits.associateBy { it.symbol }
-    val results = state.results
 
     item(key = "table-tools") {
         Column(Modifier.padding(horizontal = ScreenGutter)) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { ui.choosing = true }) { Text("Columns") }
-                NfChip("Group by industry", selected = ui.grouped, onClick = { ui.grouped = !ui.grouped })
+                NfChip("Group by industry", selected = grouped, onClick = { onGroup(!grouped) })
+                if (choices.sort == ScanTable.BY_SYMBOL || view.columns.any { it.word == choices.sort }) {
+                    TextButton(onClick = { onSort(null, false) }) { Text("Scan's order") }
+                }
                 val name = state.selected?.name.orEmpty()
                 ExcelButton("scan-" + name.replace(Regex("[^A-Za-z0-9]+"), "-").trim('-'), "Scan") {
-                    val ordered = if (groups == null) sorted else sorted.copy(rows = groups.flatMap { it.rows })
-                    ordered.export(name, System.currentTimeMillis(), results.sessionMillis, grouped = groups != null)
+                    view.sorted.export(name, System.currentTimeMillis(), state.results.sessionMillis, grouped = view.grouped)
                 }
             }
-            val older = table.withOlderPages
+            val older = view.withOlderPages
             Text(
-                "Company figures for ${table.withFigures} of ${table.rows.size}: they come from pages you opened." +
-                    if (older > 0) " $older more have a page too old to use: open the stock." else "",
+                "Company figures for ${view.withFigures} of ${view.sorted.rows.size}: they come from pages you opened." +
+                    (if (older > 0) " $older more have a page too old to use: open the stock." else "") +
+                    if (view.anyUnknown) " Press and hold a dash to see why." else "",
                 style = MaterialTheme.typography.bodySmall,
                 color = Chalk500,
                 modifier = Modifier.padding(vertical = 4.dp),
@@ -144,48 +139,26 @@ fun LazyListScope.scanTableItems(
         }
     }
     stickyHeader(key = "table-head") {
-        Heading(ui, table.columns, choices) { word ->
-            ui.keepPlace()
+        Heading(ui, view.columns, choices) { word ->
             // Names start from A, figures from the largest.
             onSort(word, if (choices.sort == word) !choices.ascending else word == ScanTable.BY_SYMBOL)
         }
     }
-    fun LazyListScope.rows(rows: List<ScanTable.Row>) = items(rows, key = { ROW + it.symbol }) { row ->
-        val hit = hits[row.symbol]
-        StockRow(ui, table.columns, row, marks(row, hit, results), hit != null && row.symbol in state.followed) { onOpenSymbol(row.symbol) }
-    }
-    if (groups == null) {
-        rows(sorted.rows)
-    } else {
-        for (group in groups) {
-            val industry = group.industry ?: "Industry not known"
-            item(key = "group:$industry") {
-                val count = group.rows.size
-                Column(Modifier.fillMaxWidth().padding(horizontal = ScreenGutter)) {
-                    Text(
-                        "$industry · $count ${if (count == 1) "stock" else "stocks"}",
-                        style = MaterialTheme.typography.titleSmall,
-                        modifier = Modifier.padding(top = 12.dp, bottom = 2.dp).semantics { heading() },
-                    )
-                    Median(ui, table.columns, industry, group.medians)
-                }
+    items(view.items, key = { it.key }, contentType = { it is TableView.Item.Stock }) { item ->
+        when (item) {
+            is TableView.Item.Stock -> StockRow(ui, view.columns, item) { onOpenSymbol(item.symbol) }
+            is TableView.Item.Industry -> Column(Modifier.fillMaxWidth().padding(horizontal = ScreenGutter)) {
+                Text(
+                    item.label,
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.padding(top = 12.dp, bottom = 2.dp).semantics { heading() },
+                )
+                Median(ui, item)
             }
-            rows(group.rows)
         }
     }
     // Pushes the headings away once the table has scrolled by.
     stickyHeader(key = "table-end") { Spacer(Modifier.height(1.dp)) }
-}
-
-/** What the card of [row] would say beside its price. */
-private fun marks(row: ScanTable.Row, hit: ScanHit?, results: ScanResults): String? {
-    val session = results.sessionMillis
-    val other = hit?.takeIf { !row.priceFromPage && session != null }?.let { ScanResults.date(it.barMillis).takeIf { own -> own != ScanResults.date(session!!) } }
-    return listOfNotNull(
-        other?.let { "Prices of $it" },
-        "Price from the company page".takeIf { row.priceFromPage },
-        EventGaps.UNCHECKED.replaceFirstChar(Char::uppercase).takeIf { row.bonusUnchecked || hit?.bonusUnchecked == true },
-    ).joinToString(" · ").ifEmpty { null }
 }
 
 /** The stock's column and one figure's, wider with larger text. */
@@ -203,12 +176,15 @@ private fun Columns(ui: TableUi, modifier: Modifier = Modifier, first: @Composab
     Row(modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
         // A drag over the name scrolls too; left alone it would end as a tap and open the stock.
         Box(Modifier.width(stock).scrollable(ui.across, Orientation.Horizontal, reverseDirection = true).padding(end = 6.dp)) { first() }
-        Row(Modifier.weight(1f).horizontalScroll(ui.across), verticalAlignment = Alignment.CenterVertically) { cells(figure) }
+        // No stretch at the ends: it would pull one line out of step with the rest.
+        CompositionLocalProvider(LocalOverscrollFactory provides null) {
+            Row(Modifier.weight(1f).horizontalScroll(ui.across), verticalAlignment = Alignment.CenterVertically) { cells(figure) }
+        }
     }
 }
 
 @Composable
-private fun Heading(ui: TableUi, columns: List<ScanValue>, choices: ColumnChoices.Choices, onSort: (String) -> Unit) {
+private fun Heading(ui: TableUi, columns: List<TableView.Column>, choices: ColumnChoices.Choices, onSort: (String) -> Unit) {
     @Composable
     fun head(word: String, title: String, modifier: Modifier, align: TextAlign) {
         val sorted = choices.sort == word
@@ -230,88 +206,76 @@ private fun Heading(ui: TableUi, columns: List<ScanValue>, choices: ColumnChoice
     }
     Column(Modifier.background(MaterialTheme.colorScheme.background).padding(horizontal = ScreenGutter)) {
         Columns(ui, first = { head(ScanTable.BY_SYMBOL, "Stock", Modifier.fillMaxWidth(), TextAlign.Start) }) { width ->
-            for (value in columns) head(value.word, title(value), Modifier.width(width), TextAlign.End)
+            for (column in columns) head(column.word, column.title, Modifier.width(width), TextAlign.End)
         }
         HorizontalDivider()
     }
 }
 
 @Composable
-private fun StockRow(ui: TableUi, columns: List<ScanValue>, row: ScanTable.Row, marks: String?, followed: Boolean, onOpen: () -> Unit) {
-    val said = buildString {
-        append(row.symbol)
-        columns.forEachIndexed { i, value ->
-            val cell = row.cells[i]
-            append(". ${ScanValues.name(value.operand())} ")
-            val number = cell.value
-            if (number == null) append("not known, ${reason(cell)}") else append(value.unit.said(figure(value, number)))
-            cell.period?.let { append(", $it") }
-        }
-        marks?.let { append(". $it") }
-    }
+private fun StockRow(ui: TableUi, columns: List<TableView.Column>, row: TableView.Item.Stock, onOpen: () -> Unit) {
     Column(
         Modifier.fillMaxWidth()
             .clickable(onClickLabel = "Open", onClick = onOpen)
-            .semantics(mergeDescendants = true) { contentDescription = said }
+            .semantics(mergeDescendants = true) { contentDescription = row.said }
             .padding(horizontal = ScreenGutter),
     ) {
         Columns(
             ui,
             first = {
                 Text(
-                    row.symbol,
+                    // The star marks a followed stock for those who cannot tell the colour.
+                    if (row.followed) "★ ${row.symbol}" else row.symbol,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
-                    color = if (followed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    color = if (row.followed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.clearAndSetSemantics { },
                 )
             },
         ) { width ->
-            columns.forEachIndexed { i, value ->
-                val cell = row.cells[i]
-                val number = cell.value
+            row.cells.forEachIndexed { i, cell ->
                 Column(
                     Modifier.width(width).heightIn(min = 48.dp)
-                        // Silent, and ahead of the tap so that TalkBack keeps one stop a row: the row's words hold the reason.
+                        // Silent, and ahead of the press so that TalkBack keeps one stop a row: the row's words hold the reason.
                         .clearAndSetSemantics { }
-                        // A dash says why on a tap; a figure leaves the tap to the row.
-                        .then(if (number != null) Modifier else Modifier.clickable { ui.why = "${row.symbol}, ${ScanValues.name(value.operand())}: ${reason(cell)}." })
+                        // A tap opens the stock as anywhere on the row; a dash held says why.
+                        .then(
+                            cell.why?.let { why -> Modifier.combinedClickable(onClick = onOpen, onLongClick = { ui.why = "${row.symbol}, ${columns[i].name}: $why." }) }
+                                ?: Modifier,
+                        )
                         .padding(horizontal = 4.dp, vertical = 4.dp),
                     horizontalAlignment = Alignment.End,
                     verticalArrangement = Arrangement.Center,
                 ) {
                     Text(
-                        number?.let { figure(value, it) } ?: "–",
+                        cell.text,
                         style = NumStyle,
                         textAlign = TextAlign.End,
-                        color = when {
-                            number == null -> Chalk500
-                            value.word != "change" || number == 0.0 -> MaterialTheme.colorScheme.onSurface
-                            number > 0 -> QuoteUp
-                            else -> QuoteDown
+                        color = when (cell.tone) {
+                            TableView.Tone.UNKNOWN -> Chalk500
+                            TableView.Tone.PLAIN -> MaterialTheme.colorScheme.onSurface
+                            TableView.Tone.UP -> QuoteUp
+                            TableView.Tone.DOWN -> QuoteDown
                         },
                     )
                     cell.period?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Chalk500, textAlign = TextAlign.End) }
                 }
             }
         }
-        marks?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(bottom = 4.dp).clearAndSetSemantics { }) }
+        row.marks?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(bottom = 4.dp).clearAndSetSemantics { }) }
         HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
     }
 }
 
 @Composable
-private fun Median(ui: TableUi, columns: List<ScanValue>, industry: String, medians: List<Double?>) {
-    val said = "Median of $industry" + columns.indices.joinToString("") { i ->
-        ". ${ScanValues.name(columns[i].operand())} " + (medians[i]?.let { columns[i].unit.said(figure(columns[i], it)) } ?: "not shown, fewer than ${ScanTable.MEDIAN_FROM} known")
-    }
+private fun Median(ui: TableUi, group: TableView.Item.Industry) {
     Columns(
-        ui, Modifier.semantics(mergeDescendants = true) { contentDescription = said },
+        ui, Modifier.semantics(mergeDescendants = true) { contentDescription = group.said },
         first = { Text("Median", style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.clearAndSetSemantics { }) },
     ) { width ->
-        columns.forEachIndexed { i, value ->
+        for (median in group.medians) {
             Text(
-                medians[i]?.let { figure(value, it) } ?: "–",
+                median,
                 style = NumStyle,
                 color = Chalk500,
                 textAlign = TextAlign.End,
@@ -319,18 +283,6 @@ private fun Median(ui: TableUi, columns: List<ScanValue>, industry: String, medi
             )
         }
     }
-}
-
-private fun title(value: ScanValue): String = ScanValues.name(value.operand()) + if (value.unit.suffix.isEmpty()) "" else " (${value.unit.suffix})"
-
-private fun reason(cell: ScanTable.Cell): String = if (cell.notForLender) ScanTable.NOT_FOR_LENDER else cell.why ?: "not known"
-
-/** The unit is in the heading. Whole numbers and crores lose the decimals. */
-internal fun figure(value: ScanValue, number: Double): String {
-    val whole = value.unit == ScanUnit.CRORE && abs(number) >= 100 || value.unit == ScanUnit.DAYS && number == floor(number) ||
-        abs(number) >= 1000 && number == floor(number)
-    val sign = if (value.word == "change" && number > 0) "+" else ""
-    return sign + String.format(Locale.US, if (whole) "%,.0f" else "%,.2f", number)
 }
 
 @Composable

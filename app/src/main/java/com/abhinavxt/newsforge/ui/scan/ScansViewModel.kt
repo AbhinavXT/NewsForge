@@ -197,6 +197,14 @@ class ScansViewModel(
     private val columns: ColumnChoices,
 ) : ViewModel() {
 
+    /** Whether the table is by industry. */
+    private val byIndustry = saved.getMutableStateFlow("grouped", false)
+    val grouped: StateFlow<Boolean> get() = byIndustry
+
+    fun setGrouped(grouped: Boolean) {
+        byIndustry.value = grouped
+    }
+
     private val runner = ScanRunner(news, candles, market, preferences, facts, events, clock, files)
     // Outlives the process, as the scan being edited does.
     private val selected = chosenScan(saved)
@@ -439,23 +447,37 @@ class ScansViewModel(
 
     val choices: StateFlow<ColumnChoices.Choices> = columns.choices
 
-    /** The selected scan's hits as a table, worked out only while the reader has the table open. */
-    val table: StateFlow<HitTable?> = combine(
+    /** The selected scan's hits against the columns, worked out only while the reader has the table open. */
+    private val figures: Flow<Figures?> = combine(
         columns.choices.map { it.table to it.columns }.distinctUntilChanged(),
-        uiState.map { TableAsk(it.selectedId, it.selectedHits.map { hit -> hit.symbol }, it.selectedHits, it.results.paged) }.distinctUntilChanged(),
+        uiState.map {
+            TableAsk(TableKey.of(it.selected, it.list), it.selectedHits, it.results.paged, it.results.sessionMillis)
+        }.distinctUntilChanged(),
         (facts?.changes ?: flowOf(0)).onStart { emit(0) },
-    ) { (on, words), ask, _ -> (ask to words).takeIf { on && ask.symbols.isNotEmpty() } }
+    ) { (on, words), ask, _ -> (ask to words).takeIf { on && ask.hits.isNotEmpty() } }
         // A run finishes and then the newest is worked out, so that a running scan cannot starve it.
         .conflate()
         .map { wanted ->
             val (ask, words) = wanted ?: return@map null
             val known = facts ?: return@map null
             try {
-                HitTable(ask.ruleId, hitTable(ask.symbols, ask.paged, words, series.first().bars, known, heldEvents()))
+                Figures(ask, hitTable(ask.hits.map { it.symbol }, ask.paged, words, series.first().bars, known, heldEvents()))
             } catch (e: NotEnoughMemory) {
-                HitTable(ask.ruleId, null, e.message)
+                Figures(ask, null, e.message)
             }
         }
+
+    /** Those figures sorted, grouped and put into words: a new order reads nothing again. */
+    val table: StateFlow<HitTable?> = combine(
+        figures,
+        columns.choices.map { it.sort to it.ascending }.distinctUntilChanged(),
+        byIndustry,
+        followed.onStart { emit(emptySet()) },
+    ) { found, (sort, ascending), grouped, followed ->
+        found?.let { (ask, table, problem) ->
+            HitTable(ask.key, table?.let { TableView.of(it, sort, ascending, grouped, ask.hits, ask.session, followed) }, problem)
+        }
+    }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
@@ -649,11 +671,13 @@ class ScansViewModel(
     }
 }
 
-/** What a table was made of; [hits] is here so that new figures of the same stocks make a new one. */
-private data class TableAsk(val ruleId: String, val symbols: List<String>, val hits: List<ScanHit>, val paged: Set<String>)
+/** What a table is made of; [hits] is here so that new figures of the same stocks make a new one. */
+private data class TableAsk(val key: TableKey, val hits: List<ScanHit>, val paged: Set<String>, val session: Long?)
 
-/** [table] null when it could not be worked out, and then [problem] says why. */
-data class HitTable(val ruleId: String, val table: ScanTable?, val problem: String? = null)
+private data class Figures(val ask: TableAsk, val table: ScanTable?, val problem: String? = null)
+
+/** [view] null when it could not be worked out, and then [problem] says why. */
+data class HitTable(val key: TableKey, val view: TableView?, val problem: String? = null)
 
 /** The scan's hits against close, change and the reader's [words], from what the scan read; no server is asked. */
 suspend fun hitTable(symbols: List<String>, paged: Set<String>, words: List<String>, bars: Map<String, List<Candle>>, facts: FactsRepository, events: PriceEvents?): ScanTable =

@@ -121,7 +121,9 @@ fun ScansScreen(
     choices: ColumnChoices.Choices,
     table: HitTable?,
     onSetTable: (Boolean) -> Unit,
-    onSort: (String, Boolean) -> Unit,
+    grouped: Boolean,
+    onGroup: (Boolean) -> Unit,
+    onSort: (String?, Boolean) -> Unit,
     onSetColumns: (List<String>) -> Unit,
     onLoadRest: () -> Unit = {},
     onLoadNow: () -> Unit = {},
@@ -145,7 +147,7 @@ fun ScansScreen(
     fun alerting(id: String?) = alerts.any { it.second.ruleId == id }
     fun chip(rule: ScanRule) = if (alerting(rule.id)) "${rule.name} · alert on" else rule.name
 
-    val hitsTable = rememberTableUi(choices, table, state, list)
+    val hitsTable = rememberTableUi(table, state, list)
     // A kept place is lost if the list is drawn before what was there has come back, as after a process kill.
     var ready by remember { mutableStateOf(false) }
     ready = ready || results.loaded && (!choices.table || state.selectedHits.isEmpty() || hitsTable.shown != null)
@@ -333,7 +335,7 @@ fun ScansScreen(
                 }
             }
             if (choices.table && hits.isNotEmpty()) {
-                scanTableItems(hitsTable, choices, state, onSort, onOpenSymbol)
+                scanTableItems(hitsTable, choices, grouped, state, onGroup, onSort, onOpenSymbol)
             } else {
                 items(hits, key = { "hit:${it.symbol}" }) { hit ->
                     HitRow(

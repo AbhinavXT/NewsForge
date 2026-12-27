@@ -797,11 +797,14 @@ fun NewsForgeRoot(
                         val preview by scansViewModel.previewCount.collectAsStateWithLifecycle()
                         val choices by scansViewModel.choices.collectAsStateWithLifecycle()
                         val table by scansViewModel.table.collectAsStateWithLifecycle()
+                        val grouped by scansViewModel.grouped.collectAsStateWithLifecycle()
                         com.abhinavxt.newsforge.ui.scan.ScansScreen(
                             state = scans,
                             choices = choices,
                             table = table,
                             onSetTable = scansViewModel::setTable,
+                            grouped = grouped,
+                            onGroup = scansViewModel::setGrouped,
                             onSort = scansViewModel::setSort,
                             onSetColumns = scansViewModel::setColumns,
                             onSelectRule = scansViewModel::select,
