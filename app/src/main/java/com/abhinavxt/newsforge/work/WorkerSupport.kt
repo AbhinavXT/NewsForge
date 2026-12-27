@@ -849,35 +849,14 @@ internal suspend fun checkIndicatorAlerts(container: AppContainer) {
     // Nothing is marked fired while Alerts is off, so it can still ring once it is back on.
     if (!container.alertPreferences.enabled) return
     val repo = container.indicatorAlertRepository
-    fun armed() = repo.alerts.value.filter { it.armed }
-    if (armed().isEmpty()) return
-    val quotes = container.quoteRepository.quotes().value
-    val alerting = com.abhinavxt.newsforge.core.scan.IndicatorAlerts
-    fun needs(alert: com.abhinavxt.newsforge.core.scan.IndicatorAlert): List<BarNeed> = when {
-        alert.frame != com.abhinavxt.newsforge.core.ta.Timeframe.DAY -> listOf(BarNeed(alert.symbol, alert.frame.source))
-        else -> listOfNotNull(
-            BarNeed(alert.symbol, com.abhinavxt.newsforge.core.quote.CandleInterval.DAY),
-            BarNeed(alert.symbol, com.abhinavxt.newsforge.core.quote.CandleInterval.FIVE_MINUTE).takeIf { alerting.needsAgreement(alert.formula) },
-        )
-    }
-    val (alerts, got) = readAfter(::armed) { asked ->
-        fetchWithin(TickBudget.ALERT_BARS_MS, asked.flatMap(::needs).distinct(), barTriedAt) { need ->
-            if (need.interval == com.abhinavxt.newsforge.core.quote.CandleInterval.DAY) {
-                tolerate(TAG_QUOTES, "bars for ${need.symbol}") { container.candleRepository.dailyBars(need.symbol, 300, upToLastClose = true) }.orEmpty()
-            } else {
-                intradayBars(container, need)
-            }
-        }.also { container.candleRepository.rebasePending() }
-    }
-    // One whose bars did not all arrive is left for the next tick, never judged on part of them.
-    val ready = alerts.filter { alert -> needs(alert).all { it in got } }
-    fun bars(interval: com.abhinavxt.newsforge.core.quote.CandleInterval) = got.filterKeys { it.interval == interval }.mapKeys { it.key.symbol }
-    val events = if (ready.isEmpty()) null else container.priceEventsNow()?.let { it::between }
-    val (next, hits) = alerting.check(
-        ready, bars(com.abhinavxt.newsforge.core.quote.CandleInterval.DAY), quotes, System.currentTimeMillis(),
-        bars(com.abhinavxt.newsforge.core.quote.CandleInterval.FIVE_MINUTE), bars(com.abhinavxt.newsforge.core.quote.CandleInterval.MINUTE),
-        events,
-    )
+    val (next, hits) = judgeIndicatorAlerts(
+        armed = { repo.alerts.value.filter { it.armed } },
+        quotes = { container.quoteRepository.quotes().value },
+        daily = { symbol -> tolerate(TAG_QUOTES, "bars for $symbol") { container.candleRepository.dailyBars(symbol, 300, upToLastClose = true) }.orEmpty() },
+        intraday = { need -> intradayBars(container, need) },
+        rebasePending = { container.candleRepository.rebasePending() },
+        events = { container.priceEventsNow()?.let { it::between } },
+    ) ?: return
     // Asked again: the switch can go off while the bars are fetched.
     if (!container.alertPreferences.enabled) return
     repo.applyCheck(next)
@@ -891,7 +870,49 @@ internal suspend fun checkIndicatorAlerts(container: AppContainer) {
     })
 }
 
-private data class BarNeed(val symbol: String, val interval: com.abhinavxt.newsforge.core.quote.CandleInterval)
+internal data class BarNeed(val symbol: String, val interval: com.abhinavxt.newsforge.core.quote.CandleInterval)
+
+/**
+ * The indicator check after its bars: those the [armed] alerts need are fetched within [limitMillis], and the alerts
+ * read again only then, once [rebasePending] has worked out again what each was last judged on any history the
+ * fetch repaired, so that a repair cannot ring one. Returns the alerts as they should be stored and the ones that
+ * fired; null when none is armed.
+ */
+internal suspend fun judgeIndicatorAlerts(
+    armed: () -> List<com.abhinavxt.newsforge.core.scan.IndicatorAlert>,
+    quotes: () -> Map<String, com.abhinavxt.newsforge.core.desk.DeskPayload>,
+    daily: suspend (String) -> List<com.abhinavxt.newsforge.core.quote.Candle>,
+    intraday: suspend (BarNeed) -> List<com.abhinavxt.newsforge.core.quote.Candle>,
+    rebasePending: suspend () -> Unit,
+    events: suspend () -> com.abhinavxt.newsforge.core.scan.EventLookup?,
+    now: () -> Long = System::currentTimeMillis,
+    limitMillis: Long = TickBudget.ALERT_BARS_MS,
+    triedAt: MutableMap<BarNeed, Long> = barTriedAt,
+): Pair<List<com.abhinavxt.newsforge.core.scan.IndicatorAlert>, List<com.abhinavxt.newsforge.core.scan.IndicatorAlertHit>>? {
+    if (armed().isEmpty()) return null
+    val quoted = quotes()
+    val alerting = com.abhinavxt.newsforge.core.scan.IndicatorAlerts
+    fun needs(alert: com.abhinavxt.newsforge.core.scan.IndicatorAlert): List<BarNeed> = when {
+        alert.frame != com.abhinavxt.newsforge.core.ta.Timeframe.DAY -> listOf(BarNeed(alert.symbol, alert.frame.source))
+        else -> listOfNotNull(
+            BarNeed(alert.symbol, com.abhinavxt.newsforge.core.quote.CandleInterval.DAY),
+            BarNeed(alert.symbol, com.abhinavxt.newsforge.core.quote.CandleInterval.FIVE_MINUTE).takeIf { alerting.needsAgreement(alert.formula) },
+        )
+    }
+    val (alerts, got) = readAfter(armed) { asked ->
+        fetchWithin(limitMillis, asked.flatMap(::needs).distinct(), triedAt) { need ->
+            if (need.interval == com.abhinavxt.newsforge.core.quote.CandleInterval.DAY) daily(need.symbol) else intraday(need)
+        }.also { rebasePending() }
+    }
+    // One whose bars did not all arrive is left for the next tick, never judged on part of them.
+    val ready = alerts.filter { alert -> needs(alert).all { it in got } }
+    fun bars(interval: com.abhinavxt.newsforge.core.quote.CandleInterval) = got.filterKeys { it.interval == interval }.mapKeys { it.key.symbol }
+    return alerting.check(
+        ready, bars(com.abhinavxt.newsforge.core.quote.CandleInterval.DAY), quoted, now(),
+        bars(com.abhinavxt.newsforge.core.quote.CandleInterval.FIVE_MINUTE), bars(com.abhinavxt.newsforge.core.quote.CandleInterval.MINUTE),
+        if (ready.isEmpty()) null else events(),
+    )
+}
 
 private val barTriedAt = java.util.concurrent.ConcurrentHashMap<BarNeed, Long>()
 
