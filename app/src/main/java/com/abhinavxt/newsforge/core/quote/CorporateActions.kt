@@ -30,20 +30,36 @@ object CorporateActions {
         return NseSeries.sessionsBetween(day(older), day(newer)) <= NseSeries.HOLE
     }
 
+    /** Whether the bars before bar [at] of [sorted] were divided by the overnight gap itself: its open is the close before it, within rounding. */
+    fun gapScaled(sorted: List<Candle>, at: Int): Boolean =
+        at > 0 && at < sorted.size && sorted[at].open > 0 && kotlin.math.abs(sorted[at - 1].close / sorted[at].open - 1) < 1e-3
+
+    /** The smallest announced ratio that a gap can have been sized by: [MIN_GAP] less a band's move. */
+    const val MIN_ANNOUNCED = MIN_GAP / (1 + BAND)
+
     /** [adjust] by each row's own previous close, which tells a session left out from a holiday or a day without trades. */
-    fun adjustDays(days: List<NseHistory.Day>, listed: (from: LocalDate, to: LocalDate) -> List<PriceEvent> = { _, _ -> emptyList() }): List<Candle> {
+    fun adjustDays(
+        days: List<NseHistory.Day>,
+        sized: MutableMap<Long, Boolean>? = null,
+        listed: (from: LocalDate, to: LocalDate) -> List<PriceEvent> = { _, _ -> emptyList() },
+    ): List<Candle> {
         val holes = days.zipWithNext().filter { (a, b) -> NseSeries.hole(a, b) }.mapTo(HashSet()) { it.second.bar.openTimeMillis }
         return adjust(
             days.map { it.bar },
             follows = { older, newer -> if (days.any { it.previousClose == null }) near(older, newer) else newer.openTimeMillis !in holes },
             listed = listed,
+            sized = sized,
         )
     }
 
-    /** @param listed the events with an ex-date from the first day to the second, both included. */
+    /**
+     * @param listed the events with an ex-date from the first day to the second, both included.
+     * @param sized told of each gap taken out, by its first bar after: whether the announced ratio sized it.
+     */
     fun adjust(
         bars: List<Candle>,
         follows: (older: Candle, newer: Candle) -> Boolean = ::near,
+        sized: MutableMap<Long, Boolean>? = null,
         listed: (from: LocalDate, to: LocalDate) -> List<PriceEvent> = { _, _ -> emptyList() },
     ): List<Candle> {
         if (bars.size < 2) return bars
@@ -52,20 +68,22 @@ object CorporateActions {
             val prev = sorted[i - 1].close
             val open = sorted[i].open.takeIf { it > 0 } ?: sorted[i].close
             if (prev > 0 && open > 0 && prev / open >= MIN_GAP && follows(sorted[i - 1], sorted[i])) {
-                sorted[i].openTimeMillis to ratio(listed(day(sorted[i - 1]).plusDays(1), day(sorted[i])), prev / open)
+                val gap = prev / open
+                val told = announced(listed(day(sorted[i - 1]).plusDays(1), day(sorted[i])))?.takeIf { kotlin.math.abs(it / gap - 1) <= BAND }
+                sized?.put(sorted[i].openTimeMillis, told != null)
+                sorted[i].openTimeMillis to (told ?: gap)
             } else null
         }
         return scaled(sorted, gaps)
     }
 
     /**
-     * Shares per old share by [events], all of one gap; [gap] itself when none is listed, when one's size
-     * is not known (a demerger or rights issue), or when together they do not fit the price.
+     * Shares per old share by [events], all of one gap; null when none is listed or when one's size
+     * is not known (a demerger or rights issue).
      */
-    private fun ratio(events: List<PriceEvent>, gap: Double): Double {
-        val factors = events.distinctBy { it.action to it.factor }.map { it.factor ?: return gap }
-        val announced = 1 / factors.fold(1.0, Double::times)
-        return if (factors.isNotEmpty() && kotlin.math.abs(announced / gap - 1) <= BAND) announced else gap
+    fun announced(events: List<PriceEvent>): Double? {
+        val factors = events.distinctBy { it.action to it.factor }.map { it.factor ?: return null }
+        return if (factors.isEmpty()) null else 1 / factors.fold(1.0, Double::times)
     }
 
     /** [bars] restated for actions given as (first moment after, shares per old share), as [actions] lists them. */
