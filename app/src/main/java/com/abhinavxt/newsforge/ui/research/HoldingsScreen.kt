@@ -366,7 +366,11 @@ fun HoldingsScreen(
             initial = h,
             onDismiss = { editing = null },
             // A pending Undo would overwrite what was just typed.
-            onSave = { undo.dismiss(); if (h.symbol.isEmpty()) vm.add(it) else vm.save(it); editing = null },
+            onSave = {
+                undo.dismiss()
+                notes.readerEdit(it.symbol) { if (h.symbol.isEmpty()) vm.add(it) else vm.save(it) }
+                editing = null
+            },
             onRemove = if (h.symbol.isNotEmpty()) ({
                 // A written reason is not deleted without asking.
                 if (h.reasonText != null) removing = h

@@ -65,6 +65,9 @@ data class ScanSettings(
     /** The scan [id], saved or ready-made; null when it was deleted. */
     fun rule(id: String): ScanRule? = (custom + ScanRule.BUILT_IN + ScanRule.MOVES + ScanRule.SCREENS).firstOrNull { it.id == id }
 
+    /** [id] while there is such a scan, else the first ready-made one. */
+    fun chosen(id: String): String = rule(id)?.id ?: ScanRule.PRESETS.first().id
+
     /** Why the scan [ruleId]'s alert cannot be set to [list]; null when it can. */
     fun alertRefusal(ruleId: String, list: ScanUniverse): String? {
         val rule = rule(ruleId) ?: return "That scan is no longer saved."

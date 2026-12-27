@@ -24,7 +24,8 @@ sealed interface Detail {
     data object Board : Detail
 
     /** The on-phone screeners, market movers and index options. */
-    data object Scans : Detail
+    /** [scan] is the id of a saved scan to open; null for the page as it was. */
+    data class Scans(val scan: String? = null) : Detail
 
     /** The trading day: mood, pre-open gaps, game plan, leaders, delivery, block deals. */
     data object Today : Detail

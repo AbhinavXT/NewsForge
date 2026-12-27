@@ -85,6 +85,15 @@ class NavTest {
     }
 
     @Test
+    fun aSavedScansRouteSurvivesSaveAndRestore() {
+        for (scans in listOf(Detail.Scans("custom:12"), Detail.Scans())) {
+            val state = Nav.pushOn(NavState(), Tab.NEWS, scans)
+            val saved = with(NavSaver) { SaverScope { true }.save(state) }!!
+            assertEquals(state, NavSaver.restore(saved))
+        }
+    }
+
+    @Test
     fun stateSavedWithTheOldFeedsTabStillRestores() {
         val restored = NavSaver.restore(listOf("FEEDS", "FEEDS:SYMBOL:INFY", "NEWS:SYMBOL:TATASTEEL"))
         assertEquals(NavState(Tab.NEWS, mapOf(Tab.NEWS to listOf<Detail>(symbol))), restored)

@@ -106,22 +106,28 @@ fun ToolsScreen(
                     for ((group, tools) in matches.groupBy { it.group }) {
                         item(key = "title-${group.name}") { SectionTitle(group.title, count = tools.size) }
                         items(tools, key = { it.name }) { tool ->
-                            NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp), onClick = { onOpen(tool) }) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    IconBadge(tool.icon, Accent)
-                                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                                        Text(tool.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                        Text(tool.blurb, style = MaterialTheme.typography.labelSmall, color = Chalk500)
-                                    }
-                                    Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = null, tint = Chalk500)
-                                }
-                            }
+                            ToolRow(tool) { onOpen(tool) }
                         }
                     }
                     // After the tools, so the list does not jump down when the quotes arrive.
                     if (!searching) globalCueItems(cues)
                 }
             }
+        }
+    }
+}
+
+/** One tool as a row, here and on the research home. */
+@Composable
+internal fun ToolRow(tool: Tool, onClick: () -> Unit) {
+    NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp), onClick = onClick) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconBadge(tool.icon, Accent)
+            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                Text(tool.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text(tool.blurb, style = MaterialTheme.typography.labelSmall, color = Chalk500)
+            }
+            Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = null, tint = Chalk500)
         }
     }
 }

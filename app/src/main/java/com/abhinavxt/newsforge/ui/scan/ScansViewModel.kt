@@ -196,6 +196,8 @@ class ScansViewModel(
     private val runner = ScanRunner(news, candles, market, preferences, facts, events, clock, files)
     // Outlives the process, as the scan being edited does.
     private val selected = chosenScan(saved)
+    /** The id of the chosen scan. */
+    val selectedRule: kotlinx.coroutines.flow.StateFlow<String> get() = selected
     private val options = MutableStateFlow<OptionChainSummary?>(null)
     private val optionsSymbol = MutableStateFlow(ScansUiState.OPTION_SYMBOLS.first())
     private val optionsLoading = MutableStateFlow(false)
@@ -470,7 +472,8 @@ class ScansViewModel(
     }
 
     fun select(id: String) {
-        selected.value = id
+        // Asked for by a screen kept from before, the scan may have been deleted since.
+        selected.value = preferences.current().chosen(id)
     }
 
     /**
