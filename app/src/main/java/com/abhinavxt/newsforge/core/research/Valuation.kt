@@ -99,21 +99,28 @@ object Valuations {
     /** A column's month, and its length in months where the heading says it: "Mar 2026", "Mar 2026 15m". */
     private val COLUMN = Regex("([A-Za-z]{3} \\d{4})\\s*(?:(\\d+)m)?")
 
-    /**
-     * Yearly growth between two twelve-month columns about 5, else 4, else 3 years apart, by the months between
-     * them: from earnings a share, else profit, else sales.
-     */
-    fun pastGrowth(f: Fundamentals): PastGrowth? {
-        fun column(label: String) = COLUMN.matchEntire(label)?.let { m -> Periods.month(m.groupValues[1])?.let { it to m.groupValues[2].toIntOrNull() } }
+    private fun column(label: String) = COLUMN.matchEntire(label)?.let { m -> Periods.month(m.groupValues[1])?.let { it to m.groupValues[2].toIntOrNull() } }
+
+    /** The figures of [line] that cover twelve months, by the month each ends. */
+    internal fun byYear(f: Fundamentals, line: Map<String, Double>): Map<YearMonth, Double> {
         val columns = f.statements["Net Profit"]?.keys.orEmpty().mapNotNull(::column).sortedBy { it.first }
-        val latest = columns.lastOrNull()?.first ?: return null
         // A heading that says nothing is a year when it ends whole years after the one before.
         val years = columns.filterIndexed { i, (month, length) ->
             if (length != null) length == 12 else i == 0 || columns[i - 1].first.until(month, ChronoUnit.MONTHS) % 12 == 0L
         }.mapTo(HashSet()) { it.first }
+        return line.mapNotNull { (label, x) -> column(label)?.first?.takeIf { it in years }?.let { it to x } }.toMap()
+    }
+
+    /**
+     * Yearly growth between two twelve-month columns about 5, else 4, else 3 years apart, by the months between
+     * them: from earnings a share, else profit, else sales; or from the one named by [only].
+     */
+    fun pastGrowth(f: Fundamentals, only: String? = null): PastGrowth? {
+        val latest = f.statements["Net Profit"]?.keys.orEmpty().mapNotNull { column(it)?.first }.maxOrNull() ?: return null
         val lines = listOf("earnings a share" to f.yearly("EPS in Rs"), "profit" to f.yearly("Net Profit"), "sales" to f.yearly("Sales", "Revenue"))
+            .filter { only == null || it.first == only }
         return lines.firstNotNullOfOrNull { (name, line) ->
-            val v = line.mapNotNull { (label, x) -> column(label)?.first?.takeIf { it in years }?.let { it to x } }.toMap()
+            val v = byYear(f, line)
             val newest = v.keys.maxOrNull()?.takeIf { it.until(latest, ChronoUnit.MONTHS) <= 24 } ?: return@firstNotNullOfOrNull null
             val now = v.getValue(newest)
             listOf(60, 48, 36).firstNotNullOfOrNull target@{ target ->

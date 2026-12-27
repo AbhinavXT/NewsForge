@@ -3,6 +3,7 @@ package com.abhinavxt.newsforge.data
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
+import com.abhinavxt.newsforge.core.research.ForecastDraft
 import com.abhinavxt.newsforge.core.research.Holding
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -36,10 +37,11 @@ class TradeBooksColumnsTest {
             override fun setAside(text: String) = Unit
         }
         private val noSources = Proxy.newProxyInstance(AutoSources::class.java.classLoader, arrayOf(AutoSources::class.java)) { _, _, _ -> null } as AutoSources
+        val forecasts = ForecastRepository(phone)
         val books = TradeBooks(
             PaperRepository(phone), PaperRepository(phone, "scan"), PaperRepository(phone, "strategy"), TradingPreferences(phone),
             PortfolioRepository(phone), holdings, ChartPreferences(phone), AutoTraderRepository(noTrader, noSources, folder.root),
-            ResearchNoteRepository(phone, holdings), columns,
+            ResearchNoteRepository(phone, holdings), columns, forecasts,
         )
     }
 
@@ -54,6 +56,13 @@ class TradeBooksColumnsTest {
         val new = App()
         new.books.restoreChoices(old.books.export())
         assertEquals(old.columns.choices.value, new.columns.choices.value)
+    }
+
+    @Test fun `forecasts travel in the backup`() {
+        val old = used().apply { forecasts.set(ForecastDraft("TCS", growth = "8")) }
+        val new = App()
+        new.books.restore(old.books.export())
+        assertEquals("8", new.forecasts.get("TCS").growth)
     }
 
     @Test fun `a backup from before the columns leaves them alone`() {
@@ -87,7 +96,7 @@ class TradeBooksColumnsTest {
         val phone = App()
         assertEquals(1, phone.books.restore(books))
         assertEquals(2, phone.books.restoreChoices(books))
-        assertEquals(". 1 trades, holdings, notes and chart lines added. Table columns and figures restored", TradeBooks.restoredNote(1, 2))
+        assertEquals(". 1 trades, holdings, notes, forecasts and chart lines added. Table columns and figures restored", TradeBooks.restoredNote(1, 2))
         assertEquals(". Table columns and figures restored", TradeBooks.restoredNote(0, 1))
         assertEquals("", TradeBooks.restoredNote(0, 0))
     }

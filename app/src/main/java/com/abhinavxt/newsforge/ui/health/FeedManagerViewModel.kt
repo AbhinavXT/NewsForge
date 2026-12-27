@@ -177,7 +177,7 @@ class FeedManagerViewModel(
                         ?: throw IOException("Could not write to the file you chose")
                 }
                 val unsaved = books.unsavedNotes()
-                "Feeds, trades, holdings, notes, chart lines and table columns backed up" +
+                "Feeds, trades, holdings, notes, forecasts, chart lines and table columns backed up" +
                     if (unsaved.isEmpty()) "" else ". Unsaved note text for ${unsaved.joinToString()} is not in the file: save it, then export again"
             } catch (e: CancellationException) {
                 throw e

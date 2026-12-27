@@ -75,6 +75,7 @@ fun StockInsights(symbol: String, f: Fundamentals?, app: AppContainer) {
         TrendCard(trends)
         if (f != null) {
             ValuationCard(f)
+            ForecastCard(f, pe, app.forecastRepository)
             pe?.let { PeHistoryCard(it) }
             QualityCard(f)
         }
