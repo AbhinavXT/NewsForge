@@ -183,6 +183,15 @@ object ScreenerParser {
         )
     }
 
+    /**
+     * The page's accounts in full; null when it is not a company page. Read only for the accounts
+     * screen: kept on every [Fundamentals] they would cost a scan of the market some 80 MB.
+     */
+    fun accounts(html: String): List<AccountTable>? {
+        val doc = Jsoup.parse(html)
+        return if (topRatios(doc).isEmpty()) null else Accounts.parse(doc)
+    }
+
     /** A company page with nothing in its ratio list, as an ETF's is: Screener has no accounts for it. */
     fun hasNoAccounts(html: String): Boolean = Jsoup.parse(html).let { it.selectFirst("#top-ratios") != null && topRatios(it).isEmpty() }
 

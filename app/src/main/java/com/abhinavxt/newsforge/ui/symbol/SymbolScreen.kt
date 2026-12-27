@@ -393,6 +393,9 @@ fun SymbolScreen(
     }
 }
 
+/** For opening a stock's page on its Company tab. */
+internal val COMPANY_TAB: Int get() = StockTab.COMPANY.ordinal
+
 private enum class StockTab(val label: String) { OVERVIEW("Overview"), NEWS("News"), SCORE("Score"), TRADE("Trade"), COMPANY("Company") }
 
 /** Whether this company is followed, and as what; one tap away on every tab. */

@@ -637,7 +637,7 @@ fun NewsForgeRoot(
                                         ),
                                     )
                                 }
-                                report?.let { accountItems(it) }
+                                report?.let { accountItems(it) { nav = Nav.push(nav, Detail.Accounts(detail.symbol)) } }
                                 segmentItems(segmentBook[detail.symbol].orEmpty()) { app.segmentRepository.ensure(detail.symbol) }
                                 item(key = "insights") { com.abhinavxt.newsforge.ui.research.StockInsights(detail.symbol, report?.fundamentals, app) }
                                 item(key = "earnings-call") {
@@ -860,6 +860,18 @@ fun NewsForgeRoot(
                             },
                         )
                     }
+
+                    is Detail.Accounts -> com.abhinavxt.newsforge.ui.research.AccountsScreen(
+                        research = researchRepository,
+                        symbol = detail.symbol,
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                        onCompany = {
+                            // The stock's page below is on that tab already, the link to here being there.
+                            val back = Nav.pop(nav) ?: nav
+                            nav = if ((back.current as? Detail.Symbol)?.symbol == detail.symbol) back
+                            else Nav.push(back, Detail.Symbol(detail.symbol, com.abhinavxt.newsforge.ui.symbol.COMPANY_TAB))
+                        },
+                    )
 
                     is Detail.Research -> {
                         val researchViewModel: com.abhinavxt.newsforge.ui.research.ResearchViewModel = viewModel(
@@ -1731,6 +1743,7 @@ internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, St
                         is Detail.Today -> add("${tab.name}:TODAY:")
                         is Detail.Journal -> add("${tab.name}:JOURNAL:")
                         is Detail.Research -> add("${tab.name}:RESEARCH:")
+                        is Detail.Accounts -> add("${tab.name}:ACCOUNTS:${detail.symbol}")
                         is Detail.Rankings -> add("${tab.name}:RANKINGS:")
                         is Detail.Changes -> add("${tab.name}:CHANGES:")
                         is Detail.Notes -> add("${tab.name}:NOTES:")
@@ -1797,6 +1810,7 @@ internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, St
                 // Older versions kept a stock's report here; it is part of the stock's page now.
                 "RESEARCH" -> if (parts[2].isBlank()) Detail.Research else Detail.Symbol(parts[2])
                 "RANKINGS" -> Detail.Rankings
+                "ACCOUNTS" -> Detail.Accounts(parts[2])
                 "CHANGES" -> Detail.Changes
                 "NOTES" -> Detail.Notes
                 "NOTE" -> Detail.Note(parts[2])

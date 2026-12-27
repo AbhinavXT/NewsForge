@@ -33,6 +33,9 @@ sealed interface Detail {
     /** Trades logged from the planner, and how each setup has paid. */
     data object Journal : Detail
 
+    /** A company's accounts in full. */
+    data class Accounts(val symbol: String) : Detail
+
     /** Find a stock, or pick from the best scores. */
     data object Research : Detail
 
