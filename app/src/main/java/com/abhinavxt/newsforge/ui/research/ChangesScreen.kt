@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.research.ChangeKind
+import com.abhinavxt.newsforge.core.research.ResearchChanges
 import com.abhinavxt.newsforge.di.AppContainer
 import com.abhinavxt.newsforge.ui.components.ChipStrip
 import com.abhinavxt.newsforge.ui.components.NfCard
@@ -37,6 +38,8 @@ import com.abhinavxt.newsforge.ui.components.ScreenHeader
 import com.abhinavxt.newsforge.ui.components.SectionTitle
 import com.abhinavxt.newsforge.ui.components.SegmentedControl
 import com.abhinavxt.newsforge.ui.theme.Chalk500
+import com.abhinavxt.newsforge.work.PagesRead
+import com.abhinavxt.newsforge.work.readState
 import com.abhinavxt.newsforge.work.watchedStocks
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -56,8 +59,6 @@ private enum class ChangeFilter(val label: String, val kinds: Set<ChangeKind>, v
 private const val SCORE_TAB = 2
 private const val COMPANY_TAB = 4
 
-private const val WEEK_MS = 7L * 24 * 60 * 60 * 1000
-
 private val DAY = DateTimeFormatter.ofPattern("EEEE, d MMM", Locale.US)
 private val SHORT = DateTimeFormatter.ofPattern("d MMM", Locale.US)
 private val TIME = DateTimeFormatter.ofPattern("d MMM, h:mm a", Locale.US)
@@ -71,13 +72,10 @@ fun ChangesScreen(app: AppContainer, onOpen: (String, Int?) -> Unit, onBack: () 
     LaunchedEffect(Unit) { app.researchChangeRepository.load() }
     val watched by remember { watchedStocks(app) }.collectAsStateWithLifecycle(null)
     val written by app.researchRepository.written.collectAsStateWithLifecycle()
-    // Those whose page has not been read in the last week; null until looked up.
-    val unread by produceState<List<String>?>(null, watched, written) {
+    // Which pages have been read lately; null until looked up.
+    val pages by produceState<PagesRead?>(null, watched, written) {
         val all = watched?.all ?: return@produceState
-        value = withContext(Dispatchers.IO) {
-            val since = System.currentTimeMillis() - WEEK_MS
-            all.filter { app.researchRepository.pageAt(it) < since }.sorted()
-        }
+        value = withContext(Dispatchers.IO) { readState(app.researchRepository, all, System.currentTimeMillis()) }
     }
     var held by rememberSaveable { mutableIntStateOf(0) }
     var filter by rememberSaveable { mutableStateOf(ChangeFilter.ALL) }
@@ -90,7 +88,8 @@ fun ChangesScreen(app: AppContainer, onOpen: (String, Int?) -> Unit, onBack: () 
     ) { padding ->
         val now = watched ?: return@Scaffold
         // Waited for, or the list keeps its place below the top line when that arrives.
-        val missing = unread ?: return@Scaffold
+        val state = pages ?: return@Scaffold
+        val missing = state.unread
         val mine = if (held == 0) now.followed else now.held
         val shown = book.changes.filter { it.symbol in mine && it.kind in filter.kinds }
         LazyColumn(Modifier.padding(padding).fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -102,7 +101,12 @@ fun ChangesScreen(app: AppContainer, onOpen: (String, Int?) -> Unit, onBack: () 
                             "Follow a stock or add a holding, and its changes will be listed here."
                         } else {
                             "Watching $total ${if (total == 1) "stock" else "stocks"}. Company pages are read when you open a stock, " +
-                                "and sometimes for alerts and scores: ${total - missing.size} read in the last 7 days."
+                                "and sometimes for alerts and scores: ${state.read} read in the last 7 days." +
+                                when (state.withoutAccounts) {
+                                    0 -> ""
+                                    1 -> " 1 is a fund or the like, with no accounts to read."
+                                    else -> " ${state.withoutAccounts} are funds or the like, with no accounts to read."
+                                }
                         },
                         style = MaterialTheme.typography.bodyMedium,
                     )
@@ -127,14 +131,19 @@ fun ChangesScreen(app: AppContainer, onOpen: (String, Int?) -> Unit, onBack: () 
                 SegmentedControl(listOf("Followed", "Held"), held, { held = it }, Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 4.dp))
                 ChipStrip { ChangeFilter.entries.forEach { NfChip(it.label, selected = it == filter, onClick = { filter = it }) } }
             }
-            if (shown.isEmpty() && book.startedAtMillis > 0) {
+            if (shown.isEmpty()) {
+                val since = ResearchChanges.since(book.memory, mine, System.currentTimeMillis())
                 item(key = "none") {
                     Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(horizontal = ScreenGutter, vertical = 24.dp)) {
                         Text(
-                            if (mine.isEmpty()) "You have no ${if (held == 0) "followed" else "held"} stocks" else "${filter.none} since ${SHORT.format(at(book.startedAtMillis))}",
+                            when {
+                                mine.isEmpty() -> "You have no ${if (held == 0) "followed" else "held"} stocks"
+                                since == null -> "Nothing to compare yet"
+                                else -> "${filter.none} since ${SHORT.format(at(since))}"
+                            },
                             style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
                         )
-                        if (mine.isNotEmpty()) Text("This covers only what the app has read.", style = MaterialTheme.typography.bodySmall, color = Chalk500)
+                        if (mine.isNotEmpty()) Text(if (since == null) "Open a stock to read its page." else "This covers only what the app has read.", style = MaterialTheme.typography.bodySmall, color = Chalk500)
                     }
                 }
             }

@@ -7,9 +7,9 @@ import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.research.Fundamentals
 import com.abhinavxt.newsforge.core.research.LastClose
 import com.abhinavxt.newsforge.core.research.QuarterHolders
-import com.abhinavxt.newsforge.core.research.ResearchChanges
 import com.abhinavxt.newsforge.core.research.ScoreLedger
 import com.abhinavxt.newsforge.core.research.StockReading
+import com.abhinavxt.newsforge.data.PriceEventRepository
 import com.abhinavxt.newsforge.data.PriceEvents
 import com.abhinavxt.newsforge.data.ResearchChangeRepository
 import com.abhinavxt.newsforge.data.ResearchRepository
@@ -41,8 +41,7 @@ private fun readings(
     pages: List<Fundamentals>, holders: Map<String, List<QuarterHolders>>, bars: Map<String, List<Candle>>, events: PriceEvents?,
 ): List<StockReading> = pages.map { page ->
     val close = bars[page.symbol]?.lastOrNull()?.let { LastClose(dayOf(it.openTimeMillis), it.close) }
-    val between = close?.let { events?.between(page.symbol, dayOf(page.fetchedAtMillis).minusDays(7), it.day) }
-    StockReading(page, holders[page.symbol].orEmpty(), close, ResearchChanges.restated(between))
+    StockReading(page, holders[page.symbol].orEmpty(), close) { from, to -> events?.takeIf { it.from <= from && it.to >= to }?.between(page.symbol, from, to) }
 }
 
 /** A followed or held stock's page, read because the reader opened it. */
@@ -50,7 +49,7 @@ internal suspend fun noteOpenedPage(container: AppContainer, page: Fundamentals)
     if (page.symbol !in watchedStocks(container).first().all) return
     container.shareholderRepository.load()
     val bars = container.candleRepository.dailySeries(setOf(page.symbol), finalOnly = true).first()
-    container.researchChangeRepository.see(readings(listOf(page), container.shareholderRepository.book.value, bars, container.priceEventsNow()))
+    container.researchChangeRepository.see(readings(listOf(page), container.shareholderRepository.book.value, bars, container.priceEventRepository.held()))
 }
 
 /** Once a day after the close, from what the phone already holds. */
@@ -61,22 +60,33 @@ internal suspend fun checkResearchChanges(container: AppContainer) {
     val watched = watchedStocks(container).first().all
     container.shareholderRepository.load()
     checkStoredPages(
-        container.researchChangeRepository, container.researchRepository, watched, container.shareholderRepository.book.value,
-        container.candleRepository.dailySeries(watched, finalOnly = true).first(), container.priceEventsNow(), now,
+        container.researchChangeRepository, container.researchRepository, container.priceEventRepository, watched,
+        container.shareholderRepository.book.value, container.candleRepository.dailySeries(watched, finalOnly = true).first(), now,
     )
 }
 
-/** Compares the pages on the phone, however old; a stock without one is left alone, and none is asked for. */
+/** How many watched stocks had their page read in the last week, and which did not; a fund has no page to read. */
+internal data class PagesRead(val read: Int, val unread: List<String>, val withoutAccounts: Int)
+
+internal fun readState(research: ResearchRepository, watched: Set<String>, now: Long): PagesRead {
+    val (funds, companies) = watched.partition(research::isWithoutAccounts)
+    val unread = companies.filter { research.pageAt(it) < now - WEEK_MS }.sorted()
+    return PagesRead(companies.size - unread.size, unread, funds.size)
+}
+
+private const val WEEK_MS = 7L * 24 * 60 * 60 * 1000
+
+/** Compares the pages on the phone, however old; a stock without one is left alone, and nothing is asked for. */
 internal suspend fun checkStoredPages(
     changes: ResearchChangeRepository,
     research: ResearchRepository,
+    events: PriceEventRepository,
     watched: Set<String>,
     holders: Map<String, List<QuarterHolders>>,
     bars: Map<String, List<Candle>>,
-    events: PriceEvents?,
     now: Long,
 ) {
     val pages = withContext(Dispatchers.IO) { watched.mapNotNull { research.cachedFundamentals(it, Long.MAX_VALUE) } }
-    changes.see(readings(pages, holders, bars, events))
+    changes.see(readings(pages, holders, bars, events.held()))
     changes.retain(watched, ScoreLedger.dayOf(now))
 }

@@ -192,7 +192,7 @@ class StrengthRepository(
      * opening each report, and band changes since the last sweep can be told. Scores 0
      * when already done today or still trading.
      */
-    suspend fun sweep(): Sweep {
+    suspend fun sweep(keep: suspend (List<StrengthChange>, LocalDate) -> Unit = { _, _ -> }): Sweep {
         val now = clock()
         // After a weekday's close only: weekends and holidays would repeat Friday's price.
         if (!MarketClock.isClosedAndSettled(now)) return Sweep(0, emptyList())
@@ -210,7 +210,7 @@ class StrengthRepository(
         }
         val scored = gathered.map { BuyStrengthScorer.score(it.first) to it.second }
         record(scored, afterClose = true)
-        val changes = keepSnapshots(gathered.map { StrengthSnapshot.of(BuyStrengthScorer.alertScore(it.first), today) }, held)
+        val changes = keepSnapshots(gathered.map { StrengthSnapshot.of(BuyStrengthScorer.alertScore(it.first), today) }, held) { keep(it, LocalDate.parse(today)) }
         prefs.edit().putString(SWEPT, today).apply()
         return Sweep(scored.size, changes)
     }
@@ -301,11 +301,16 @@ class StrengthRepository(
     }
 
     /** Keeps [fresh] as the latest per stock and returns the band changes since the last ones. */
-    suspend fun keepSnapshots(fresh: List<StrengthSnapshot>, held: Set<String> = emptySet()): List<StrengthChange> =
+    suspend fun keepSnapshots(
+        fresh: List<StrengthSnapshot>, held: Set<String> = emptySet(),
+        /** Told of the changes before the new scores are stored, so that a kill between finds them again. */
+        keep: suspend (List<StrengthChange>) -> Unit = {},
+    ): List<StrengthChange> =
         ledgerLock.withLock {
             val previous = latestSnapshots()
             val changes = StrengthChanges.diff(previous, fresh, held)
             val merged = previous + fresh.associateBy { it.symbol }
+            if (changes.isNotEmpty()) guard { keep(changes) }
             prefs.edit().putString(SNAPSHOTS, StrengthChanges.encode(merged.values)).apply()
             changes
         }

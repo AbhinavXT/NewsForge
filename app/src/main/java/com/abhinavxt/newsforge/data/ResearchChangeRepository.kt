@@ -38,6 +38,9 @@ class ResearchChangeRepository(private val folder: File, private val clock: () -
     private val lock = Mutex()
     private val state = MutableStateFlow(ChangeBook())
     private var loaded = false
+    /** Edits made while the file could not be read, and whether the last write failed. */
+    private val waiting = ArrayList<(ChangeBook) -> ChangeBook>()
+    private var unsaved = false
 
     val book: StateFlow<ChangeBook> = state.asStateFlow()
 
@@ -54,8 +57,10 @@ class ResearchChangeRepository(private val folder: File, private val clock: () -
         }
     }
 
+    /** The same change of the same day, found again after the app was killed, is kept once. */
     suspend fun addScores(changes: List<StrengthChange>, day: LocalDate) = edit { book ->
-        book.copy(changes = changes.map { ResearchChanges.score(it, day, clock()) } + book.changes)
+        val had = book.changes.mapTo(HashSet()) { it.symbol to it.text }
+        book.copy(changes = changes.map { ResearchChanges.score(it, day, clock()) }.filter { it.symbol to it.text !in had } + book.changes)
     }
 
     /** Forgets what was seen of stocks no longer watched. Their changes stay until they age out. */
@@ -65,26 +70,34 @@ class ResearchChangeRepository(private val folder: File, private val clock: () -
 
     private suspend fun edit(change: (ChangeBook) -> ChangeBook): ChangeBook = withContext(Dispatchers.IO) {
         lock.withLock {
+            waiting.add(change)
             if (!loaded) {
-                state.value = read()
+                // Not read for now: nothing is written, or the history would be lost.
+                state.value = runCatching { read() }.getOrNull() ?: return@withLock state.value
                 loaded = true
             }
             val before = state.value
-            val next = change(before).let {
+            val next = waiting.fold(before) { book, edit -> edit(book) }.let {
                 it.copy(startedAtMillis = it.startedAtMillis.takeIf { at -> at > 0 } ?: clock(), changes = ResearchChanges.kept(it.changes, clock()))
             }
-            if (next != before) {
-                runCatching { write(next) }
-                state.value = next
-            }
+            waiting.clear()
+            state.value = next
+            if (next != before || unsaved) unsaved = runCatching { write(next) }.isFailure
             next
         }
     }
 
-    /** An unreadable line is skipped, and an unreadable file is an empty book. */
+    /**
+     * An unreadable line is skipped, after a copy of the damaged file is set aside. Throws when the file
+     * is there and cannot be read.
+     */
     private fun read(): ChangeBook {
-        val lines = runCatching { file.readLines() }.getOrDefault(emptyList())
-        val head = lines.firstNotNullOfOrNull { line -> runCatching { org.json.JSONObject(line).let { it.getLong("start") to it.optString("checked") } }.getOrNull() }
+        val lines = if (file.exists()) file.readLines() else emptyList()
+        fun head(line: String) = runCatching { org.json.JSONObject(line).let { it.getLong("start") to it.optString("checked") } }.getOrNull()
+        if (lines.any { it.isNotBlank() && head(it) == null && ResearchChanges.memory(it) == null && ResearchChanges.change(it) == null }) {
+            file.copyTo(File(folder, "changes.damaged"), overwrite = true)
+        }
+        val head = lines.firstNotNullOfOrNull(::head)
         return ChangeBook(
             startedAtMillis = head?.first ?: 0,
             checkedDay = head?.second.orEmpty(),
@@ -103,6 +116,6 @@ class ResearchChangeRepository(private val folder: File, private val clock: () -
                 book.changes.forEach { add(ResearchChanges.encode(it)) }
             }.joinToString("\n"),
         )
-        tmp.renameTo(file)
+        if (!tmp.renameTo(file)) throw java.io.IOException("could not replace the file")
     }
 }

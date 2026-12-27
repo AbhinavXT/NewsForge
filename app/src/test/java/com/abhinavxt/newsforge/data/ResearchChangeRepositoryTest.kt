@@ -9,6 +9,11 @@ import com.abhinavxt.newsforge.core.research.StockReading
 import com.abhinavxt.newsforge.data.net.FeedFetcher
 import com.abhinavxt.newsforge.data.tag.SymbolDirectory
 import com.abhinavxt.newsforge.work.checkStoredPages
+import com.abhinavxt.newsforge.core.research.StrengthChange
+import com.abhinavxt.newsforge.core.research.Verdict
+import com.abhinavxt.newsforge.core.research.Pillar
+import com.abhinavxt.newsforge.work.readState
+import com.abhinavxt.newsforge.work.PagesRead
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
@@ -73,6 +78,62 @@ class ResearchChangeRepositoryTest {
     }
 
     @Test
+    fun aWriteThatFailedIsMadeAtTheNextCheck() = runBlocking {
+        val repository = repository()
+        repository.see(listOf(StockReading(older)))
+        val blocker = File(folder.root, "changes.jsonl.tmp").apply { mkdirs() }
+        repository.see(listOf(StockReading(tcs)))
+        blocker.delete()
+        repository.load()
+        assertEquals(1, repository().load().changes.size)
+    }
+
+    @Test
+    fun aReadThatFailedWritesNothingOverTheHistory() = runBlocking {
+        file.writeText(line(now))
+        file.setReadable(false)
+        val repository = repository()
+        repository.see(listOf(StockReading(older)))
+        repository.addScores(listOf(change), java.time.LocalDate.parse("2026-12-24"))
+        file.setReadable(true)
+        assertEquals(line(now), file.readText())
+        // What could not be written then is written once the file reads again.
+        assertEquals(2, repository.load().changes.size)
+        assertEquals(setOf("TCS"), repository().load().memory.keys)
+    }
+
+    @Test
+    fun aDamagedFileIsSetAsideBeforeStartingAfresh() = runBlocking {
+        file.writeText("rubbish\n" + line(now))
+        repository().load()
+        assertEquals("rubbish\n" + line(now), File(folder.root, "changes.damaged").readText())
+        File(folder.root, "changes.damaged").delete()
+        repository().load()
+        assertEquals(false, File(folder.root, "changes.damaged").exists())
+    }
+
+    private val change = StrengthChange("TCS", Verdict.NEUTRAL, Verdict.FAVOURABLE, 55, 66, Pillar.entries.first(), 12, null, false)
+
+    @Test
+    fun aScoreChangeFoundAgainAfterAKillIsKeptOnce() = runBlocking {
+        val day = java.time.LocalDate.parse("2026-12-24")
+        repository().addScores(listOf(change), day)
+        repository().addScores(listOf(change), day)
+        assertEquals(1, repository().load().changes.size)
+    }
+
+    @Test
+    fun aFundWithoutAccountsIsNeitherReadNorToBeOpened() {
+        val pages = folder.newFolder("pages")
+        File(pages, "screener").mkdirs()
+        File(pages, "screener/GOLDBEES.none").apply { writeText(""); setLastModified(now) }
+        File(pages, "screener/TCS.html.gz").apply { writeText(""); setLastModified(now) }
+        val research = ResearchRepository(FeedFetcher(OkHttpClient()), directory(), pages) { now }
+        val state = readState(research, setOf("GOLDBEES", "TCS", "INFY"), now)
+        assertEquals(PagesRead(read = 1, unread = listOf("INFY"), withoutAccounts = 1), state)
+    }
+
+    @Test
     fun anUnwatchedStockLosesItsMemoryButKeepsItsEntries() = runBlocking {
         val repository = repository()
         repository.see(listOf(StockReading(older)))
@@ -84,13 +145,17 @@ class ResearchChangeRepositoryTest {
         assertEquals("d", book.checkedDay)
     }
 
+    /** Only search reads it, and it needs a Context that the JVM has none of. */
+    private fun directory(): SymbolDirectory {
+        val unsafe = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        return unsafe.javaClass.getMethod("allocateInstance", Class::class.java).invoke(unsafe, SymbolDirectory::class.java) as SymbolDirectory
+    }
+
     @Test
     fun theDailyCheckAsksForNoCompanyPage() = runBlocking {
         val requests = ArrayList<String>()
         val fetcher = FeedFetcher(OkHttpClient.Builder().addInterceptor { chain -> requests += chain.request().url.toString(); error("no network") }.build())
-        // Only search reads it, and it needs a Context that the JVM has none of.
-        val unsafe = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
-        val directory = unsafe.javaClass.getMethod("allocateInstance", Class::class.java).invoke(unsafe, SymbolDirectory::class.java) as SymbolDirectory
+        val directory = directory()
         val pages = folder.newFolder("cache")
         // A page opened long ago, and a stock never opened.
         File(pages, "screener").mkdirs()
@@ -100,7 +165,9 @@ class ResearchChangeRepositoryTest {
         val changes = repository()
         changes.see(listOf(StockReading(older)))
 
-        checkStoredPages(changes, ResearchRepository(fetcher, directory, pages) { now }, setOf("TCS", "INFY"), emptyMap(), emptyMap<String, List<Candle>>(), null, now)
+        val events = PriceEventRepository({ from, _ -> requests += "corporate actions from $from"; null }, folder.newFolder("events"), { now })
+
+        checkStoredPages(changes, ResearchRepository(fetcher, directory, pages) { now }, events, setOf("TCS", "INFY"), emptyMap(), emptyMap<String, List<Candle>>(), now)
 
         assertEquals(emptyList<String>(), requests)
         assertEquals(listOf(ChangeKind.RESULTS), changes.book.value.changes.map { it.kind })

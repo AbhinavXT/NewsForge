@@ -124,11 +124,7 @@ class SyncWorker(
             tolerate(TAG, "reading positions") { container.readerRepository.prune() }
             // The widget draws from its own fetch; this only tells it a fresh one is due.
             tolerate(TAG, "strength ledger") {
-                val sweep = container.strengthRepository.sweep()
-                tolerate(TAG, "score changes") {
-                    val today = java.time.LocalDate.parse(com.abhinavxt.newsforge.core.research.ScoreLedger.dayOf(System.currentTimeMillis()))
-                    if (sweep.changes.isNotEmpty()) container.researchChangeRepository.addScores(sweep.changes, today)
-                }
+                val sweep = container.strengthRepository.sweep { changes, day -> container.researchChangeRepository.addScores(changes, day) }
                 if (container.alertPreferences.strengthAlerts && container.alertPreferences.enabled) {
                     val reasons = container.holdingsRepository.holdings.value.associate { it.symbol to it.reasonText }
                     container.notifier.postStrengthChanges(sweep.changes.map { it.copy(thesis = reasons[it.symbol]) })

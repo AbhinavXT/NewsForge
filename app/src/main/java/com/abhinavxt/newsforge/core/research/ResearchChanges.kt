@@ -2,7 +2,9 @@ package com.abhinavxt.newsforge.core.research
 
 import com.abhinavxt.newsforge.core.portfolio.PriceAction
 import com.abhinavxt.newsforge.core.portfolio.PriceEvent
+import com.abhinavxt.newsforge.core.rank.MarketClock
 import org.json.JSONObject
+import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -30,6 +32,10 @@ data class StockMemory(
     val side: Int = 0,
     val sidePrice: Double = 0.0,
     val sideValue: Double = 0.0,
+    /** The day of [sidePrice]'s close. */
+    val sideDay: LocalDate? = null,
+    /** When this stock was first compared. */
+    val firstSeenMillis: Long = 0,
 )
 
 /** The last close of a stock and its day. */
@@ -40,8 +46,8 @@ data class StockReading(
     val page: Fundamentals,
     val holders: List<QuarterHolders> = emptyList(),
     val close: LastClose? = null,
-    /** A split, bonus or the like since the page was read: its per-share figures and the close do not match. */
-    val restated: Boolean = false,
+    /** The ex-dates from one day to another that changed this stock's price; null when what is held does not cover them. */
+    val actions: (LocalDate, LocalDate) -> List<PriceEvent>? = { _, _ -> emptyList() },
 )
 
 /** Old memory and what is held now give the new memory and what changed. Unknown keeps the old memory. */
@@ -60,14 +66,15 @@ object ResearchChanges {
         val page = now.page
         val changes = ArrayList<ResearchChange>()
         fun add(kind: ChangeKind, text: String) = changes.add(ResearchChange(page.symbol, kind, text, atMillis))
-        var memory = before ?: StockMemory(page.symbol, consolidated = page.consolidated)
-        if (page.fetchedAtMillis >= memory.pageAtMillis) {
+        var memory = before ?: StockMemory(page.symbol, consolidated = page.consolidated, firstSeenMillis = atMillis)
+        // To the second: a file's time, which a page read again takes, may be no finer.
+        if (page.fetchedAtMillis / 1000 >= memory.pageAtMillis / 1000) {
             // The group's figures against the parent's own would read as a change that never happened.
             if (page.consolidated != memory.consolidated) memory = memory.copy(consolidated = page.consolidated, results = null, side = 0)
             memory = memory.copy(pageAtMillis = page.fetchedAtMillis)
             memory = results(memory, page) { add(ChangeKind.RESULTS, it) }
             memory = promoters(memory, page) { add(ChangeKind.PROMOTERS, it) }
-            if (!now.restated) memory = value(memory, page, now.close?.takeIf { it.day >= today.minusDays(CLOSE_DAYS) }) { add(ChangeKind.VALUE, it) }
+            memory = value(memory, now, today) { add(ChangeKind.VALUE, it) }
         }
         memory = investors(memory, now.holders) { add(ChangeKind.INVESTORS, it) }
         return memory to changes
@@ -83,11 +90,14 @@ object ResearchChanges {
             val noun = Periods.noun(page.quarters)
             val reading = ResultReadings.of(page.quarters)
             val then = Periods.yearBefore(page.quarters, newest)
+            val head = "${newest.period} $noun results"
+            val beside = then?.netProfit?.let { "against ${crore(it)} in ${then.period}" }
             say(
-                if (reading != null && then?.netProfit != null) {
-                    "${newest.period} $noun results: ${reading.text.replaceFirstChar { it.lowercase() }}. Profit ${crore(profit)}, against ${crore(then.netProfit)} in ${then.period}."
-                } else {
-                    "${newest.period} $noun results are in: profit ${crore(profit)}. There is no like period a year before to compare it with."
+                when {
+                    then == null -> "$head are in: profit ${crore(profit)}. There is no like period a year before to compare it with."
+                    beside == null -> "$head are in: profit ${crore(profit)}. The page shows no profit figure for ${then.period}."
+                    reading == null -> "$head are in: profit ${crore(profit)}, $beside."
+                    else -> "$head: ${reading.text.replaceFirstChar { it.lowercase() }}. Profit ${crore(profit)}, $beside."
                 },
             )
         }
@@ -135,10 +145,14 @@ object ResearchChanges {
         return memory.copy(holders = newest.quarter)
     }
 
-    private fun value(memory: StockMemory, page: Fundamentals, close: LastClose?, say: (String) -> Unit): StockMemory {
-        if (close == null) return memory
+    private fun value(memory: StockMemory, now: StockReading, today: LocalDate, say: (String) -> Unit): StockMemory {
+        val page = now.page
+        val close = now.close?.takeIf { it.day >= today.minusDays(CLOSE_DAYS) } ?: return memory
+        // A split or bonus since the page was read: its per-share figures and the close do not match.
+        val pageFrom = Instant.ofEpochMilli(page.fetchedAtMillis).atZone(MarketClock.ZONE).toLocalDate().minusDays(7)
+        if (now.actions(pageFrom, close.day).changesPrice()) return memory
         // A lender's and a loss-maker's fair value is not a sum worth ringing about.
-        if ("Financing Profit" in page.statements) return memory
+        if (page.isLender) return memory
         val earned = page.statements["EPS in Rs"]?.values?.lastOrNull() ?: page.pe
         if (earned == null || earned <= 0) return memory
         val fair = Valuations.of(page)?.fair?.takeIf { it > 0 } ?: return memory
@@ -147,7 +161,9 @@ object ResearchChanges {
             close.price <= fair * (1 - VALUE_MARGIN) -> -1
             else -> return memory
         }
-        if (memory.side != 0 && side != memory.side) {
+        // What happened to the share between the two sights; unknown, and the new pair is only remembered.
+        val since = memory.sideDay?.takeIf { memory.side != 0 && side != memory.side }?.let { now.actions(minOf(it, pageFrom), close.day) }
+        if (since != null) {
             val price = abs(close.price - memory.sidePrice) / memory.sidePrice >= MOVED
             val value = abs(fair - memory.sideValue) / memory.sideValue >= MOVED
             val why = when {
@@ -155,12 +171,14 @@ object ResearchChanges {
                 value -> "The fair value moved, not the price."
                 else -> "The price moved, not the fair value."
             }
+            // After a split or bonus the old price is for a different share.
+            val was = if (since.changesPrice()) "" else " It was ${rupees(memory.sidePrice)} against ${rupees(memory.sideValue)}. $why"
             say(
-                "Price is now ${if (side > 0) "above" else "below"} fair value: ${rupees(close.price)} against about ${rupees(fair)} at the close of ${date(close.day)}. " +
-                    "It was ${rupees(memory.sidePrice)} against ${rupees(memory.sideValue)}. $why Fair value is a sum on past accounts.",
+                "Price is now ${if (side > 0) "above" else "below"} fair value: ${rupees(close.price)} against about ${rupees(fair)} at the close of ${date(close.day)}.$was " +
+                    "Fair value is a sum on past accounts.",
             )
         }
-        return memory.copy(side = side, sidePrice = close.price, sideValue = fair)
+        return memory.copy(side = side, sidePrice = close.price, sideValue = fair, sideDay = close.day)
     }
 
     /** A score's change of band, as the daily check found it at the close of [day]. */
@@ -171,8 +189,14 @@ object ResearchChanges {
         return ResearchChange(change.symbol, ChangeKind.SCORE, text, atMillis)
     }
 
-    /** True when one of [events] changed the price of a share between a week before the page was read and the close. */
-    fun restated(events: List<PriceEvent>?): Boolean = events.orEmpty().any { it.action != PriceAction.RIGHTS }
+    private fun List<PriceEvent>?.changesPrice() = orEmpty().any { it.action != PriceAction.RIGHTS }
+
+    /**
+     * From when "nothing changed" is true of [shown]: no further back than changes are kept, nor than the
+     * latest first sight among them. Null when none has been compared.
+     */
+    fun since(memory: Map<String, StockMemory>, shown: Set<String>, nowMillis: Long): Long? =
+        shown.mapNotNull { memory[it]?.firstSeenMillis }.maxOrNull()?.let { maxOf(it, nowMillis - KEPT_DAYS * DAY_MS) }
 
     /** Newest first, within [KEPT_DAYS] and [MAX_KEPT]. */
     fun kept(changes: List<ResearchChange>, nowMillis: Long): List<ResearchChange> =
@@ -182,7 +206,7 @@ object ResearchChanges {
 
     fun encode(m: StockMemory): String = JSONObject().put("m", m.symbol).put("at", m.pageAtMillis).put("c", m.consolidated)
         .putOpt("r", m.results).putOpt("p", m.promoters).putOpt("h", m.holders?.toString())
-        .put("s", m.side).put("sp", m.sidePrice).put("sv", m.sideValue).toString()
+        .put("s", m.side).put("sp", m.sidePrice).put("sv", m.sideValue).putOpt("sd", m.sideDay?.toString()).put("f", m.firstSeenMillis).toString()
 
     fun encode(c: ResearchChange): String = JSONObject().put("s", c.symbol).put("k", c.kind.name).put("t", c.text).put("at", c.seenAtMillis).toString()
 
@@ -192,7 +216,7 @@ object ResearchChanges {
         StockMemory(
             o.getString("m"), o.getLong("at"), o.getBoolean("c"),
             o.optString("r").ifEmpty { null }, o.optString("p").ifEmpty { null }, o.optString("h").ifEmpty { null }?.let(LocalDate::parse),
-            o.getInt("s"), o.getDouble("sp"), o.getDouble("sv"),
+            o.getInt("s"), o.getDouble("sp"), o.getDouble("sv"), o.optString("sd").ifEmpty { null }?.let(LocalDate::parse), o.optLong("f"),
         )
     }.getOrNull()
 
@@ -201,7 +225,10 @@ object ResearchChanges {
         ResearchChange(o.getString("s"), ChangeKind.valueOf(o.getString("k")), o.getString("t"), o.getLong("at"))
     }.getOrNull()
 
-    private fun crore(x: Double) = (if (x < 0) "-₹" else "₹") + "%,.0f crore".format(Locale.US, abs(x))
+    private fun crore(x: Double): String {
+        val size = (if (abs(x) < 10) "%,.1f" else "%,.0f").format(Locale.US, abs(x))
+        return (if (x < 0 && size.any { it in '1'..'9' }) "-₹" else "₹") + "$size crore"
+    }
     private fun rupees(x: Double) = "₹" + (if (x < 100) "%,.2f" else "%,.0f").format(Locale.US, x)
     private fun percent(x: Double) = "%.2f%%".format(Locale.US, x)
     private fun quarter(end: LocalDate) = Periods.label(YearMonth.from(end))

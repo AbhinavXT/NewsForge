@@ -147,8 +147,70 @@ class ResearchChangesTest {
         val loss = tcs.copy(statements = tcs.statements + ("EPS in Rs" to mapOf("TTM" to -3.0)))
         for (p in listOf(lender, loss)) assertEquals(emptyList<String>(), texts(at(3.0, p), at(0.1, p)))
         assertEquals(emptyList<String>(), texts(at(1.2), StockReading(tcs, close = close(fair * 0.5, today.minusDays(8)))))
-        assertEquals(emptyList<String>(), texts(at(1.2), at(0.5).copy(restated = true)))
-        assertTrue(ResearchChanges.restated(listOf(PriceEvent("TCS", today, PriceAction.BONUS, 0.5))))
+    }
+
+    private val bonus = PriceEvent("TCS", today.minusDays(3), PriceAction.BONUS, 0.5)
+
+    /** A sight at [times] the value on [day], with [events] the ex-dates known from [from] on; null for none known. */
+    private fun sight(times: Double, day: LocalDate, events: List<PriceEvent>?, page: Fundamentals = tcs, from: LocalDate = today.minusDays(400)) =
+        StockReading(page, close = close(fair * times, day), actions = { a, b -> events?.takeIf { from <= a }?.filter { it.exDate in a..b } })
+
+    @Test
+    fun unknownActionsMakeNoCrossingButTakeTheNewPair() {
+        val earlier = today.minusDays(5)
+        for (second in listOf(sight(0.5, today, null), sight(0.5, today, emptyList(), from = today.minusDays(1)))) {
+            assertEquals(List(3) { emptyList<String>() }, see(sight(1.2, earlier, emptyList()), second, sight(0.5, today, emptyList())).map { r -> r.map { it.text } })
+        }
+    }
+
+    @Test
+    fun aSplitBetweenTheSightsLeavesTheOldPriceOut() {
+        // Read before the ex-date, then a fresh page after it.
+        val fresh = tcs.copy(fetchedAtMillis = java.time.Instant.parse("2026-12-23T12:00:00Z").toEpochMilli())
+        val then = today.minusDays(20)
+        val memory = ResearchChanges.compare(null, sight(1.2, then, emptyList()), then, 1).first
+        val said = ResearchChanges.compare(memory, sight(0.5, today, listOf(bonus.copy(exDate = today.minusDays(12))), fresh), today, 2)
+            .second.single().text
+        assertTrue(said, said.startsWith("Price is now below fair value: ") && "It was" !in said && "moved" !in said)
+    }
+
+    @Test
+    fun aPageFromBeforeASplitIsNotSetBesideTheClose() {
+        val found = see(sight(1.2, today, emptyList()), sight(0.5, today, listOf(bonus), tcs.copy(fetchedAtMillis = java.time.Instant.parse("2026-12-14T12:00:00Z").toEpochMilli())))
+        assertEquals(emptyList<ResearchChange>(), found.last())
+    }
+
+    @Test
+    fun aMissingFigureAYearBeforeIsNotAMissingPeriod() {
+        fun said(then: Double?) = texts(
+            StockReading(page()), StockReading(page(june.map { if (it.period == "Sep 2025") Quarter(it.period, then, then) else it } + quarters("Sep 2026" to 132.0), at = 2_000)),
+        ).single()
+        assertEquals("Sep 2026 quarter results are in: profit ₹132 crore. The page shows no profit figure for Sep 2025.", said(null))
+        assertEquals("Sep 2026 quarter results are in: profit ₹132 crore, against ₹0.0 crore in Sep 2025.", said(0.0))
+    }
+
+    @Test
+    fun smallCroresShowADecimalAndNeverMinusZero() {
+        val small = june.dropLast(2) + quarters("Mar 2026" to 1.0, "Jun 2026" to 1.0)
+        val year = quarters("Jun 2025" to -0.01, "Sep 2025" to -0.04, "Dec 2025" to 1.0, "Mar 2026" to 1.0, "Jun 2026" to 1.2)
+        fun said(a: List<Quarter>, b: List<Quarter>) = texts(StockReading(page(a)), StockReading(page(b, at = 2_000))).single()
+        assertTrue(said(small, small + quarters("Sep 2026" to 1.4)).contains("Profit ₹1.4 crore, against ₹110 crore"))
+        assertTrue(said(year, year + quarters("Sep 2026" to 9.0)).contains("Profit ₹9.0 crore, against ₹0.0 crore"))
+    }
+
+    @Test
+    fun aPageReadAgainWithWholeSecondTimesIsNotOlder() {
+        val found = see(StockReading(page(at = 2_500)), StockReading(page(september, at = 2_000)))
+        assertEquals(1, found.last().size)
+    }
+
+    @Test
+    fun sinceIsNoOlderThanWhatIsKeptOrTheFirstSightOfWhatIsShown() {
+        val day = 24L * 60 * 60 * 1000
+        val memory = mapOf("A" to StockMemory("A", firstSeenMillis = 10 * day), "B" to StockMemory("B", firstSeenMillis = 200 * day))
+        assertEquals(200 * day, ResearchChanges.since(memory, setOf("A", "B", "NEVER"), 201 * day))
+        assertEquals(111 * day, ResearchChanges.since(memory, setOf("A"), 201 * day))
+        assertEquals(null, ResearchChanges.since(memory, setOf("NEVER"), 201 * day))
     }
 
     @Test
