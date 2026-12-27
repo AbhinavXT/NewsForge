@@ -3,6 +3,7 @@ package com.abhinavxt.newsforge.core.research
 import java.time.YearMonth
 import java.time.temporal.ChronoUnit
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.sqrt
 
@@ -18,7 +19,23 @@ data class Valuation(
     val bear: Double?,
     val bull: Double?,
     val grid: Grid,
+    /** True when [growth] is the reader's own guess. */
+    val ownGrowth: Boolean = false,
+    /** The record [growth] was taken from, before its limits; null for the reader's own, or when not known. */
+    val record: PastGrowth? = null,
 ) {
+    /** Where [growth] came from, in words. */
+    val growthNote: String
+        get() {
+            fun pct(x: Double) = "%.0f%%".format(Locale.US, x * 100)
+            val used = "Growth used: ${pct(growth)} a year"
+            if (ownGrowth) return "$used, yours"
+            val r = record ?: return "$used, assumed: its past growth is not known"
+            val span = "over ${r.years} years to ${Periods.label(r.to)}"
+            return if (abs(r.rate - growth) < 0.005) "$used, its record $span"
+            else "$used; its record of ${pct(r.rate)} a year $span is limited to ${pct(growth)}"
+        }
+
     /** Fair value over the price as a per cent of fair value: 30 means it trades 30% below. */
     val marginPercent: Double get() = (fair - price) / fair * 100
 
@@ -33,6 +50,9 @@ data class Valuation(
     /** Fair value at other growth (rows) and required-return (columns) guesses. */
     data class Grid(val growths: List<Double>, val requireds: List<Double>, val fair: List<List<Double?>>)
 }
+
+/** Growth a year, as a fraction, over the [years] to the column of [to]. */
+data class PastGrowth(val rate: Double, val years: Int, val to: YearMonth)
 
 /** How sound the business is, from its own accounts. Every score says how much of it could be checked. */
 data class BusinessQuality(
@@ -75,14 +95,14 @@ object Valuations {
     }
 
     /** Yearly growth over the longest of 5, 4 or 3 years: from earnings a share, else profit, else sales. */
-    fun pastGrowth(f: Fundamentals): Double? = listOf(f.yearly("EPS in Rs"), f.yearly("Net Profit"), f.yearly("Sales", "Revenue")).firstNotNullOfOrNull { line ->
+    fun pastGrowth(f: Fundamentals): PastGrowth? = listOf(f.yearly("EPS in Rs"), f.yearly("Net Profit"), f.yearly("Sales", "Revenue")).firstNotNullOfOrNull { line ->
         // By the column's month, so a missing year or a moved year end is not counted as a year.
         val v = line.mapNotNull { (label, x) -> Periods.month(label)?.let { it to x } }.toMap()
         val newest = v.keys.maxOrNull() ?: return@firstNotNullOfOrNull null
         val now = v.getValue(newest)
         listOf(5, 4, 3).firstNotNullOfOrNull { n ->
             val then = v[newest.minusYears(n.toLong())]
-            if (then == null || then <= 0 || now <= 0) null else (now / then).pow(1.0 / n) - 1
+            if (then == null || then <= 0 || now <= 0) null else PastGrowth((now / then).pow(1.0 / n) - 1, n, newest)
         }
     }
 
@@ -91,7 +111,8 @@ object Valuations {
         val price = f.price?.takeIf { it > 0 } ?: return null
         val eps = f.statements["EPS in Rs"]?.values?.lastOrNull() ?: f.pe?.takeIf { it > 0 }?.let { price / it }
         val required = ownRequired ?: requiredReturn(f.marketCapCrore)
-        val growth = ownGrowth ?: (pastGrowth(f) ?: TERMINAL).coerceIn(0.0, GROWTH_CAP)
+        val record = if (ownGrowth == null) pastGrowth(f) else null
+        val growth = ownGrowth ?: (record?.rate ?: TERMINAL).coerceIn(0.0, GROWTH_CAP)
 
         fun models(g: Double, re: Double): List<Pair<String, Double>> = listOfNotNull(
             eps?.let { dcf(it, g, re) }?.let { "Discounted earnings" to it },
@@ -118,6 +139,8 @@ object Valuations {
             bear = fair(growth * 0.5, required + 0.02),
             bull = fair(minOf(maxOf(GROWTH_CAP, growth), growth * 1.5 + 0.02), maxOf(0.08, required - 0.01)),
             grid = Valuation.Grid(growths, requireds, growths.map { g -> requireds.map { fair(g, it) } }),
+            ownGrowth = ownGrowth != null,
+            record = record,
         )
     }
 

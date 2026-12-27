@@ -110,7 +110,7 @@ class ValuationTest {
 
     @Test
     fun `past growth is over the years the accounts are dated, not the columns counted`() {
-        fun growth(vararg eps: Pair<String, Double>) = Valuations.pastGrowth(earned(*eps))
+        fun growth(vararg eps: Pair<String, Double>) = Valuations.pastGrowth(earned(*eps))?.rate
         assertEquals(0.10, growth(*years(2020, 2021, 2022, 2023, 2024, 2025))!!, 1e-9)
         // 2021 is missing: five years back is still 2020.
         assertEquals(0.10, growth(*years(2020, 2022, 2023, 2024, 2025))!!, 1e-9)
@@ -123,5 +123,16 @@ class ValuationTest {
     fun `past growth is not read across a moved year end`() {
         val moved = arrayOf("Dec 2020" to 100.0, "Dec 2021" to 110.0, "Dec 2022" to 121.0, "Mar 2024 15m" to 170.0, "Mar 2025" to 146.0, "Mar 2026" to 161.0)
         assertNull(Valuations.pastGrowth(earned(*moved)))
+    }
+
+    @Test
+    fun `the words about the growth used say where it came from`() {
+        fun note(rate: Double, own: Double? = null) =
+            Valuations.of(earned(*(2020..2025).map { "Mar $it" to 10 * Math.pow(1 + rate, it - 2020.0) }.toTypedArray()), ownGrowth = own)!!.growthNote
+        assertEquals("Growth used: 12% a year, its record over 5 years to Mar 2025", note(0.12))
+        assertEquals("Growth used: 18% a year; its record of 41% a year over 5 years to Mar 2025 is limited to 18%", note(0.41))
+        assertEquals("Growth used: 0% a year; its record of -7% a year over 5 years to Mar 2025 is limited to 0%", note(-0.07))
+        assertEquals("Growth used: 25% a year, yours", note(0.12, own = 0.25))
+        assertEquals("Growth used: 5% a year, assumed: its past growth is not known", Valuations.of(earned("Mar 2025" to 10.0))!!.growthNote)
     }
 }
