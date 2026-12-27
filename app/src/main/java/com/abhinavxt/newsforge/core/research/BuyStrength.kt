@@ -15,6 +15,9 @@ import com.abhinavxt.newsforge.core.quote.MarketBreadth
 import com.abhinavxt.newsforge.core.quote.ResultsEvent
 import com.abhinavxt.newsforge.core.quote.SectorBreadth
 import com.abhinavxt.newsforge.core.quote.SymbolSnapshot
+import com.abhinavxt.newsforge.core.scan.Formula
+import com.abhinavxt.newsforge.core.scan.ResultsDays
+import com.abhinavxt.newsforge.core.scan.ResultsMeeting
 import com.abhinavxt.newsforge.core.scan.ScanHit
 import com.abhinavxt.newsforge.core.ta.OrderBlocks
 import com.abhinavxt.newsforge.core.tag.Tone
@@ -211,6 +214,8 @@ data class StrengthInputs(
     val insidersRead: Boolean = false,
     val bulkDeals: List<BulkDeal> = emptyList(),
     val events: List<UpcomingEvent> = emptyList(),
+    /** This stock's results meetings with when each was seen, to tell a moved or called-off one. */
+    val meetings: List<ResultsMeeting> = emptyList(),
     val fnoBan: Boolean = false,
     /** Open interest as a share of the market-wide limit, per cent. */
     val limitUse: Double? = null,
@@ -288,9 +293,9 @@ object BuyStrengthScorer {
             alignment = alignment,
             coverage = t.coverage,
             weights = weights,
-            nextResultsMillis = i.events
-                .filter { it.symbol == i.symbol && it.type == EventType.RESULTS && it.dateMillis >= i.nowMillis - DAY_MS }
-                .minOfOrNull { it.dateMillis },
+            // Only the verdict's line: the "Results due" flag still reads [events], as scores must not move here.
+            nextResultsMillis = ResultsDays.of(i.meetings, i.nowMillis)[Formula.Fact.RESULTS_IN]
+                ?.let { i.nowMillis + it.toLong() * DAY_MS },
             pricedAtMillis = i.snapshot?.fetchedAtMillis ?: i.quote?.timestampMillis ?: 0L,
             complete = i.insidersRead && (i.snapshot != null || i.noQuote) &&
                 (i.noAccounts || i.fundamentals?.let { i.nowMillis - it.fetchedAtMillis <= DAY_MS } == true),

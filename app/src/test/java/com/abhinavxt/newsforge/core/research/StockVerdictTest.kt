@@ -1,5 +1,8 @@
 package com.abhinavxt.newsforge.core.research
 
+import com.abhinavxt.newsforge.core.calendar.EventType
+import com.abhinavxt.newsforge.core.calendar.UpcomingEvent
+import com.abhinavxt.newsforge.core.scan.ResultsMeeting
 import com.abhinavxt.newsforge.data.BacktestRepository
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -40,6 +43,39 @@ class StockVerdictTest {
         val change = StockVerdict.changes(s).first()
         assertEquals(Verdict.STRONG, change.verdict)
         assertEquals("Without the red flag “Surveillance”, the score would be about 80: Strong.", change.text)
+    }
+
+    @Test
+    fun aRedFlagWithNoCapThatDecidesTheBandIsNamed() {
+        val flags = listOf(RedFlag("Promoters selling", "d", 0.85), RedFlag("F&O ban", "d", 0.85))
+        val s = strength(*all(51), flags = flags)
+        assertEquals(Verdict.WEAK, s.verdict)
+        assertEquals("Without the red flag “Promoters selling”, the score would be about 43: Neutral.", StockVerdict.changeLines(s, now).first())
+    }
+
+    @Test
+    fun saysNoFlagEitherWhenThereAreFlags() {
+        val s = strength(*all(90), flags = listOf(RedFlag("F&O ban", "d", 0.85)))
+        assertEquals(listOf("No single part or red flag would change the band."), StockVerdict.changeLines(s, now))
+    }
+
+    @Test
+    fun aCalledOffOrMovedResultsMeetingIsNotQuoted() {
+        val day = 86_400_000L
+        fun next(vararg meetings: ResultsMeeting): Long? {
+            val events = meetings.mapIndexed { n, m -> UpcomingEvent("$n", "X", EventType.RESULTS, m.title, m.dateMillis, "f") }
+            return BuyStrengthScorer.score(StrengthInputs("X", now, events = events, meetings = meetings.toList())).nextResultsMillis
+        }
+        val first = ResultsMeeting(now + 9 * day, now - 5 * day, "Board meeting for results")
+        assertEquals(now + 9 * day, next(first))
+        assertNull(next(first, ResultsMeeting(now + 9 * day, now - day, "Board meeting cancelled")))
+        assertEquals(now + 20 * day, next(first, ResultsMeeting(now + 20 * day, now - day, "Board meeting for results")))
+    }
+
+    @Test
+    fun aBacktestStoredWithoutItsHorizonBelongsToNone() {
+        assertNull(BacktestRepository.decodeHorizon(null))
+        assertEquals(Horizon.LONG_TERM, BacktestRepository.decodeHorizon("LONG_TERM"))
     }
 
     @Test
@@ -102,7 +138,7 @@ class StockVerdictTest {
     @Test
     fun theRecordQuotesTheBandAndAllBandsTheSameWay() {
         assertEquals(
-            "Of 34 earlier Favourable scores on this phone, 20 beat the Nifty over the next five sessions. Over 41 days.",
+            "Of 34 earlier Favourable scores with a clear move, 20 beat the Nifty over the next five sessions. Over 41 days.",
             lines(Verdict.FAVOURABLE)[0],
         )
         // 20 + 1 right upper calls and 4 wrong lower ones beat it, of 46.

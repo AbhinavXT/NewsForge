@@ -44,8 +44,8 @@ data class StrengthTuning(
     val calibration: List<CalibrationBucket> = emptyList(),
     val calibrationSessions: Int = 10,
     val calibrationUniverse: String? = null,
-    /** The horizon that backtest scored at; swing when kept before this was. */
-    val calibrationHorizon: Horizon = Horizon.SWING,
+    /** The horizon that backtest scored at; null, so quoted under none, when kept before this was. */
+    val calibrationHorizon: Horizon? = null,
     val lastRunMillis: Long? = null,
     /** Per pillar, what the live scores' own record multiplies its weight by. */
     val learned: Map<Pillar, Double> = emptyMap(),
@@ -69,24 +69,12 @@ data class StrengthTuning(
         BuyStrengthScorer.newsTrust = newsTrust.takeIf { learning && it.isNotEmpty() }
     }
 
-    /**
-     * How likely a call like [verdict] is to be right, 0–1, from the live record: pulled
-     * toward a coin toss by [PRIOR] imaginary calls, so a lucky start does not read as skill.
-     */
-    fun confidence(verdict: Verdict): Double? {
-        val (right, wrong) = record[verdict] ?: return null
-        if (right + wrong < MIN_CALLS) return null
-        return (right + PRIOR / 2.0) / (right + wrong + PRIOR)
-    }
-
     /** The historical record of scores near [score], when the last backtest has one worth quoting. */
     fun near(score: Int): CalibrationBucket? =
         calibration.firstOrNull { score in it.from..it.to }?.takeIf { it.count >= MIN_BUCKET }
 
     companion object {
         const val MIN_BUCKET = 40
-        const val MIN_CALLS = 10
-        private const val PRIOR = 20
     }
 }
 
@@ -238,7 +226,7 @@ class BacktestRepository(
             .putString(NEWS_TRUST, encodeTrust(t.newsTrust))
             .putString(RECORD, encodeRecord(t.record))
             .putString(RECORD_DAYS, encodeDays(t.recordDays))
-            .putString(CALIBRATION_HORIZON, t.calibrationHorizon.name)
+            .putString(CALIBRATION_HORIZON, t.calibrationHorizon?.name)
             .apply()
         state.value = t
         t.switchOn()
@@ -257,7 +245,7 @@ class BacktestRepository(
         newsTrust = decodeTrust(prefs.getString(NEWS_TRUST, null)),
         record = decodeRecord(prefs.getString(RECORD, null)),
         recordDays = decodeDays(prefs.getString(RECORD_DAYS, null)),
-        calibrationHorizon = Horizon.entries.firstOrNull { it.name == prefs.getString(CALIBRATION_HORIZON, null) } ?: Horizon.SWING,
+        calibrationHorizon = decodeHorizon(prefs.getString(CALIBRATION_HORIZON, null)),
     )
 
     private suspend fun <T> guard(block: suspend () -> T?): T? = try {
@@ -350,6 +338,8 @@ class BacktestRepository(
             val n = kv.substringAfter('=', "").split('/').mapNotNull { it.toIntOrNull() }
             if (n.size == 2) v to (n[0] to n[1]) else null
         }.toMap()
+
+        fun decodeHorizon(raw: String?): Horizon? = Horizon.entries.firstOrNull { it.name == raw }
 
         fun encodeDays(d: Map<Verdict, Int>): String = d.entries.joinToString(",") { (v, n) -> "${v.name}=$n" }
 

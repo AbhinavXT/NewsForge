@@ -443,7 +443,7 @@ private fun LazyListScope.reportItems(r: BacktestReport, state: BacktestUiState,
                     }
                 }
                 Text(
-                    "Kept after each run: a stock's report quotes the row its score falls in.",
+                    "Kept after a run with enough cases: a stock's ${r.config.horizon.label} score quotes the row it falls in, if that row has ${StrengthTuning.MIN_BUCKET} cases or more.",
                     style = MaterialTheme.typography.labelSmall,
                     color = Chalk500,
                     modifier = Modifier.padding(top = 6.dp),

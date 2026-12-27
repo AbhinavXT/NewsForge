@@ -27,9 +27,9 @@ object StockVerdict {
         fun change(t: BuyStrengthScorer.Tally, what: String) = t.takeIf { it.verdict != s.verdict }
             ?.let { Change("$what, the score would be about ${it.score}: ${it.verdict.label}.", it.score, it.verdict) }
 
-        val capped = s.redFlags.filter { it.cap != null }.firstNotNullOfOrNull { flag ->
-            change(tally(flags = s.redFlags - flag), "Without the red flag “${flag.label}”")
-        }
+        val unflagged = s.redFlags.map { it to tally(flags = s.redFlags - it) }
+            .maxByOrNull { (_, t) -> t.score }
+            ?.let { (flag, t) -> change(t, "Without the red flag “${flag.label}”") }
 
         fun flat(side: (Int) -> Boolean): Change? {
             val (part, t) = s.pillars.filter { it.score?.let(side) == true }
@@ -38,13 +38,16 @@ object StockVerdict {
             return change(t, "If the ${part.pillar.label} part turned flat (neither for nor against)")
         }
 
-        return listOfNotNull(capped, flat { it > 50 }, flat { it < 50 })
+        return listOfNotNull(unflagged, flat { it > 50 }, flat { it < 50 })
     }
 
     /** The lines of "What would change this". Empty only when there is no band to change. */
     fun changeLines(s: BuyStrength, nowMillis: Long): List<String> {
         if (s.verdict == Verdict.UNKNOWN) return emptyList()
-        val moves = changes(s).map { it.text }.ifEmpty { listOf("No single part would change the band.") }
+        val moves = changes(s).map { it.text }.ifEmpty {
+            val flag = if (s.redFlags.isEmpty()) "" else " or red flag"
+            listOf("No single part$flag would change the band.")
+        }
         val results = s.nextResultsMillis?.takeIf { it >= nowMillis - 24 * 60 * 60 * 1000L }?.let {
             "Results are due on ${date(it)}; new figures can move the parts."
         }
@@ -88,9 +91,9 @@ object StockVerdict {
             if (upper == up) n.first else n.second
         }
         return listOf(
-            "Of $cases earlier ${verdict.label} scores on this phone, $right $did the Nifty over the next five sessions. Over $on days.",
+            "Of $cases earlier ${verdict.label} scores with a clear move, $right $did the Nifty over the next five sessions. Over $on days.",
             "For comparison, $same of $all scores across all bands $did it.",
-            "Only clear moves are counted: 1% or more away from the Nifty. Neutral scores are left out.",
+            "A clear move is 1% or more away from the Nifty. Neutral scores are left out.",
         )
     }
 
