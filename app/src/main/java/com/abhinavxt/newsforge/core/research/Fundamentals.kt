@@ -59,7 +59,12 @@ data class Fundamentals(
     val quarterColumns: List<String> = emptyList(),
     val holdingColumns: List<String> = emptyList(),
     val fetchedAtMillis: Long,
+    /** Screener's table of others like it; null when the page has none. */
+    val peers: PeerTable? = null,
 ) {
+    /** A bank or other lender, whose page has a financing profit in place of an operating one. */
+    val isLender: Boolean get() = "Financing Profit" in statements
+
     /** One line of the accounts, whole years only: a half-year balance sheet has no full year beside it to compare. */
     fun yearly(vararg names: String): Map<String, Double> {
         val years = (statements["Net Profit"] ?: return emptyMap()).keys - "TTM"
@@ -170,6 +175,7 @@ object ScreenerParser {
             quarterColumns = columns(doc.selectFirst("#quarters table")),
             holdingColumns = columns(doc.selectFirst("#shareholding table")),
             fetchedAtMillis = nowMillis,
+            peers = PeerTable.parse(doc),
         )
     }
 

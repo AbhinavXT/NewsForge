@@ -24,6 +24,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -107,9 +110,11 @@ fun MaterialUsersScreen(material: Material, repo: StockWebRepository, onOpenWeb:
 
 private const val MAX_COLUMNS = 4
 
-/** One company beside others in its industry, on what the web knows of each. */
+/** One company beside others like it: their figures, then what the web knows of each. */
 @Composable
-fun PeersScreen(symbol: String, repo: StockWebRepository, onOpenWeb: (String) -> Unit, onBack: () -> Unit) {
+fun PeersScreen(symbol: String, repo: StockWebRepository, figures: PeerFiguresViewModel, onOpenWeb: (String) -> Unit, onOpenSymbol: (String) -> Unit, onBack: () -> Unit) {
+    val state by figures.state.collectAsStateWithLifecycle()
+    var orders by rememberSaveable { mutableStateOf(false) }
     var webs by remember { mutableStateOf<Map<String, StockWeb>>(emptyMap()) }
     var peers by remember { mutableStateOf<List<Listed>>(emptyList()) }
     var picked by rememberSaveable { mutableStateOf(listOf(symbol)) }
@@ -125,18 +130,30 @@ fun PeersScreen(symbol: String, repo: StockWebRepository, onOpenWeb: (String) ->
             failed = failed + s
         }
     }
-    LaunchedEffect(symbol) {
+    // Several requests a company, so nothing is read until this part is asked for.
+    LaunchedEffect(symbol, orders) {
+        if (!orders) return@LaunchedEffect
         load(symbol)
         peers = webs[symbol]?.let { runCatching { repo.peers(it) }.getOrNull() }.orEmpty().take(12)
         if (picked.size == 1) picked = picked + peers.take(2).map { it.symbol }
     }
-    LaunchedEffect(picked) { picked.forEach { load(it) } }
+    LaunchedEffect(picked, orders) { if (orders) picked.forEach { load(it) } }
     val now = remember { System.currentTimeMillis() }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
-        topBar = { ScreenHeader(title = "$symbol and peers", subtitle = webs[symbol]?.industry ?: "Others in its industry", onBack = onBack) },
+        topBar = { ScreenHeader(title = "$symbol and peers", subtitle = state.company?.industry ?: "Others in its industry", onBack = onBack) },
     ) { padding ->
         LazyColumn(Modifier.padding(padding).fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+            item(key = "parts") {
+                ChipStrip {
+                    NfChip("Figures", selected = !orders, onClick = { orders = false }, modifier = Modifier.semantics { selected = !orders })
+                    NfChip("Orders and deals", selected = orders, onClick = { orders = true }, modifier = Modifier.semantics { selected = orders })
+                }
+            }
+            if (!orders) {
+                peerFigures(symbol, state, figures, onOpenSymbol)
+                return@LazyColumn
+            }
             if (picked.any { it !in webs && it !in failed } || (peers.isEmpty() && symbol !in webs && symbol !in failed)) item(key = "loading") { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 8.dp)) }
             item(key = "chips") {
                 ChipStrip {
