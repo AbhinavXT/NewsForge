@@ -127,7 +127,7 @@ internal fun LazyListScope.accountItems(report: StockReport, onAllAccounts: () -
             }
             item("quarters") { QuartersCard(f) }
         }
-        if (f.tables.isNotEmpty()) item("accounts-link") {
+        if (f.statements.isNotEmpty() || f.quarterlyLines.isNotEmpty()) item("accounts-link") {
             TextButton(onAllAccounts, Modifier.padding(horizontal = ScreenGutter)) { Text("All accounts") }
         }
         trendItems(f)

@@ -27,6 +27,12 @@ data class AccountTable(
     /** "consolidated" or "standalone"; null where the page does not say. */
     val basis: String?,
 ) {
+    /** What the table is called: a company that reports by the half year has no quarters. */
+    val label: String
+        get() = if (kind == AccountKind.QUARTERS &&
+            Periods.noun(periods.asReversed().map { Quarter(it.label, null, null) }) == "half year"
+        ) "Half-yearly results" else kind.label
+
     /** For Excel: the figures as numbers, with the percent sign kept on the row's name. */
     fun sheet(title: String): List<List<Any?>> =
         listOf(listOf<Any?>(title), listOf<Any?>("") + periods.map { it.full }) + rows.map { row ->
@@ -34,6 +40,9 @@ data class AccountTable(
             listOf<Any?>(if (percent) row.label + " %" else row.label) + row.cells.map { it?.let(ScreenerParser::number) }
         }
 }
+
+/** The tables of a company page kept on the phone, and when it was read. */
+data class SavedAccounts(val tables: List<AccountTable>, val readAtMillis: Long)
 
 /** Every line and column of the page's accounts, table by table. */
 object Accounts {

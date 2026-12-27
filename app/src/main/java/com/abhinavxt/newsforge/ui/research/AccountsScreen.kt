@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -18,6 +19,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -31,13 +34,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.research.AccountKind
 import com.abhinavxt.newsforge.core.research.AccountTable
-import com.abhinavxt.newsforge.core.research.Fundamentals
+import com.abhinavxt.newsforge.core.research.SavedAccounts
 import com.abhinavxt.newsforge.data.ResearchRepository
 import com.abhinavxt.newsforge.ui.components.ChipStrip
 import com.abhinavxt.newsforge.ui.components.ExcelButton
@@ -54,14 +58,11 @@ import java.util.Locale
 
 private val READ_ON = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.US)
 
-/** Every quarter and year the company's saved Screener.in page holds. */
+/** Every quarter and year the company's saved Screener.in page holds. Asks the network nothing. */
 @Composable
-fun AccountsScreen(research: ResearchRepository, symbol: String, onBack: () -> Unit) {
-    // The saved page however old, so this opens offline; its date is on the screen.
-    val loaded by produceState<Result<Fundamentals?>?>(null, symbol) {
-        value = Result.success(
-            withContext(Dispatchers.IO) { research.cachedFundamentals(symbol, Long.MAX_VALUE) } ?: research.fundamentals(symbol),
-        )
+fun AccountsScreen(research: ResearchRepository, symbol: String, onBack: () -> Unit, onCompany: () -> Unit) {
+    val loaded by produceState<Result<SavedAccounts?>?>(null, symbol) {
+        value = Result.success(withContext(Dispatchers.IO) { research.savedAccounts(symbol) })
     }
     var picked by rememberSaveable { mutableStateOf(AccountKind.QUARTERS) }
     Scaffold(
@@ -75,15 +76,23 @@ fun AccountsScreen(research: ResearchRepository, symbol: String, onBack: () -> U
             if (page == null || table == null) {
                 val why = when {
                     loaded == null -> "Reading the saved page…"
-                    page == null -> "Screener.in had no page for $symbol, or could not be reached."
+                    page == null -> "The page for $symbol is not saved on this phone. The Company tab reads it."
                     else -> "The page has no accounts tables."
                 }
                 Text(why, style = MaterialTheme.typography.bodyMedium, color = Chalk500, modifier = Modifier.padding(ScreenGutter))
+                if (loaded != null && page == null) {
+                    TextButton(onCompany, Modifier.padding(horizontal = ScreenGutter).heightIn(min = 48.dp)) { Text("Go to the Company tab") }
+                }
                 return@Column
             }
-            ChipStrip { page.tables.forEach { NfChip(it.kind.label, selected = it === table, onClick = { picked = it.kind }) } }
+            ChipStrip {
+                page.tables.forEach {
+                    val selected = it === table
+                    NfChip(it.label, selected, { picked = it.kind }, Modifier.minimumInteractiveComponentSize().semantics { this.selected = selected })
+                }
+            }
             // A table switched to starts at its newest column.
-            key(table.kind) { Figures(symbol, table, page.fetchedAtMillis) }
+            key(table.kind) { Figures(symbol, table, page.readAtMillis) }
         }
     }
 }
@@ -99,9 +108,9 @@ private fun Figures(symbol: String, table: AccountTable, readAtMillis: Long) {
     LazyColumn(Modifier.fillMaxSize(), state = rememberLazyListState(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item(key = "about") {
             Column(Modifier.padding(horizontal = ScreenGutter)) {
-                Text(table.kind.label, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+                Text(table.label, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
                 Text("$about. From Screener.in.", style = MaterialTheme.typography.bodySmall, color = Chalk500)
-                ExcelButton("$symbol-${table.kind.section}", table.kind.label) { table.sheet("$symbol ${table.kind.label}. $about") }
+                ExcelButton("$symbol-${table.kind.section}", table.label) { table.sheet("$symbol ${table.label}. $about") }
             }
         }
         stickyHeader(key = "periods") {

@@ -8,12 +8,12 @@ import org.junit.Test
 /** The full accounts, cell by cell against the saved Screener.in pages. */
 class AccountsTest {
 
-    private fun page(name: String): Fundamentals {
-        val html = requireNotNull(javaClass.getResourceAsStream("/research/screener-$name.html")).use { it.readBytes().decodeToString() }
-        return requireNotNull(ScreenerParser.parse(name, html, 1L))
-    }
+    private fun resource(name: String) =
+        requireNotNull(javaClass.getResourceAsStream("/research/$name")).use { it.readBytes().decodeToString() }
 
-    private fun Fundamentals.table(kind: AccountKind) = tables.single { it.kind == kind }
+    private fun page(name: String): List<AccountTable> = requireNotNull(ScreenerParser.accounts(resource("screener-$name.html")))
+
+    private fun List<AccountTable>.table(kind: AccountKind) = single { it.kind == kind }
 
     /** A row as the page prints it, oldest first; "-" for an empty cell. */
     private fun AccountTable.line(label: String) = rows.single { it.label == label }.cells.reversed().joinToString(" ") { it ?: "-" }
@@ -21,7 +21,7 @@ class AccountsTest {
     @Test
     fun tcsOneRowATable() {
         val f = page("tcs")
-        assertEquals(AccountKind.entries.toList(), f.tables.map { it.kind })
+        assertEquals(AccountKind.entries.toList(), f.map { it.kind })
         assertEquals(
             "59,692 60,583 61,237 62,613 64,259 63,973 64,479 63,437 65,799 67,087 70,698 72,275 73,188",
             f.table(AccountKind.QUARTERS).line("Sales"),
@@ -33,7 +33,7 @@ class AccountsTest {
         assertEquals(EQUITY, f.table(AccountKind.BALANCE_SHEET).line("Equity Capital"))
         assertEquals(CFO, f.table(AccountKind.CASH_FLOW).line("Cash from Operating Activity"))
         assertEquals(ROCE, f.table(AccountKind.RATIOS).line("ROCE %"))
-        assertTrue(f.tables.all { it.basis == "consolidated" })
+        assertTrue(f.all { it.basis == "consolidated" })
     }
 
     @Test
@@ -55,7 +55,7 @@ class AccountsTest {
     @Test
     fun labelsLoseTheExpanderAndTheTooltip() {
         val f = page("tcs")
-        val labels = f.tables.flatMap { t -> t.rows.map { it.label } }
+        val labels = f.flatMap { t -> t.rows.map { it.label } }
         assertTrue(labels.none { "+" in it || "Share of" in it || '\u00a0' in it })
         assertTrue("CFO/EBITDA" in labels)
         // A row with no value at all is left out.
@@ -77,19 +77,66 @@ class AccountsTest {
     @Test
     fun aYoungCompanysShortPageAndAnOddYear() {
         val f = requireNotNull(
-            ScreenerParser.parse(
-                "NEW",
+            ScreenerParser.accounts(
                 """<ul id="top-ratios"><li><span class="name">Current Price</span><span class="number">10</span></li></ul>
                 <section id="profit-loss"><p class="sub">Standalone Figures in Rs. Crores</p><table class="data-table">
                 <thead><tr><th></th><th>Mar 2025 15m</th><th>Mar 2026</th></tr></thead>
                 <tbody><tr><td>Sales +</td><td></td><td>12</td></tr></tbody></table></section>""",
-                1L,
             ),
         )
-        val t = f.tables.single()
+        val t = f.single()
         assertEquals("standalone", t.basis)
         assertEquals(listOf(AccountPeriod("Mar 2026"), AccountPeriod("Mar 2025", "15 months")), t.periods)
         assertEquals(listOf("12", null), t.rows.single().cells)
+    }
+
+    /**
+     * Every cell of both pages against files typed out from their HTML, columns in the page's
+     * order, oldest first.
+     */
+    @Test
+    fun everyCellOfBothPages() {
+        for (name in listOf("tcs", "sbin")) {
+            val written = resource("accounts-$name.txt").trim().split("== ").filter { it.isNotEmpty() }.associate { block ->
+                val lines = block.trim('\n').lines()
+                AccountKind.valueOf(lines.first()) to lines.drop(1)
+            }
+            val tables = page(name)
+            assertEquals(written.keys.toList(), tables.map { it.kind })
+            for (t in tables) {
+                val read = listOf("|" + t.periods.reversed().joinToString("|") { it.label }) +
+                    t.rows.map { row -> row.label + "|" + row.cells.reversed().joinToString("|") { it.orEmpty() } }
+                assertEquals("$name ${t.kind}", written.getValue(t.kind).joinToString("\n"), read.joinToString("\n"))
+            }
+        }
+    }
+
+    @Test
+    fun aPageMissingATableKeepsTheRest() {
+        val doc = org.jsoup.Jsoup.parse(resource("screener-tcs.html"))
+        doc.select("#cash-flow").remove()
+        val tables = requireNotNull(ScreenerParser.accounts(doc.outerHtml()))
+        assertEquals(AccountKind.entries - AccountKind.CASH_FLOW, tables.map { it.kind })
+        assertEquals(page("tcs").filter { it.kind != AccountKind.CASH_FLOW }, tables)
+    }
+
+    @Test
+    fun aLoginPageIsNotACompanyPage() {
+        assertNull(ScreenerParser.accounts("<html><h1>Login to your account</h1><form><input name=\"password\"></form></html>"))
+    }
+
+    @Test
+    fun halfYearlyResultsAreNotCalledQuarters() {
+        fun quarters(vararg months: String) = AccountTable(AccountKind.QUARTERS, months.map { AccountPeriod(it) }, emptyList(), null).label
+        assertEquals("Half-yearly results", quarters("Sep 2026", "Mar 2026", "Sep 2025", "Mar 2025"))
+        assertEquals("Quarters", quarters("Sep 2026", "Jun 2026", "Mar 2026"))
+        assertEquals("Quarters", page("tcs").table(AccountKind.QUARTERS).label)
+    }
+
+    @Test
+    fun fundamentalsDoNotCarryTheTables() {
+        // A scan holds thousands of these; the tables are some 40 KB a company.
+        assertTrue(Fundamentals::class.java.declaredFields.none { "Account" in it.genericType.typeName })
     }
 
     @Test

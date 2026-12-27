@@ -865,6 +865,12 @@ fun NewsForgeRoot(
                         research = researchRepository,
                         symbol = detail.symbol,
                         onBack = { Nav.pop(nav)?.let { nav = it } },
+                        onCompany = {
+                            // The stock's page below is on that tab already, the link to here being there.
+                            val back = Nav.pop(nav) ?: nav
+                            nav = if ((back.current as? Detail.Symbol)?.symbol == detail.symbol) back
+                            else Nav.push(back, Detail.Symbol(detail.symbol, com.abhinavxt.newsforge.ui.symbol.COMPANY_TAB))
+                        },
                     )
 
                     is Detail.Research -> {
