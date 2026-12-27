@@ -54,6 +54,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import com.abhinavxt.newsforge.ui.today.globalCueItems
@@ -445,6 +446,8 @@ fun NewsForgeRoot(
                     is Detail.Symbol -> {
                         val symbolViewModel = symbolModel(detail.symbol)
                         val exchangeLive by symbolViewModel.snapshotState.collectAsStateWithLifecycle()
+                        val unanswered by marketDataRepository.unanswered().collectAsStateWithLifecycle()
+                        val retryScope = rememberCoroutineScope()
                         val plannerLevels by symbolViewModel.plannerState.collectAsStateWithLifecycle()
                         val tradingSettings by tradingPreferences.settings.collectAsStateWithLifecycle()
                         LaunchedEffect(Unit) { runCatching { marketDataRepository.refreshFlags() } }
@@ -526,6 +529,8 @@ fun NewsForgeRoot(
                             signals = symbolSignals,
                             planner = plannerLevels,
                             exchangeLive = exchangeLive,
+                            exchangeSilent = detail.symbol.trim().uppercase() in unanswered,
+                            onRetryExchange = { retryScope.launch { runCatching { marketDataRepository.symbolQuote(detail.symbol) } } },
                             exchangeFacts = com.abhinavxt.newsforge.ui.symbol.SymbolExchangeFacts.of(
                                 detail.symbol, symbolMeta, derivativesDay, tradeFlagsNow,
                             ),

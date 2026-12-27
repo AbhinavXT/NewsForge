@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -88,5 +89,19 @@ fun ExchangeLiveCard(snapshot: SymbolSnapshot?, modifier: Modifier = Modifier) {
                 modifier = Modifier.padding(top = 8.dp),
             )
         }
+    }
+}
+
+/** In the live card's place when NSE did not answer, so that its absence does not read as nothing to tell. */
+@Composable
+fun ExchangeSilentCard(onRetry: () -> Unit, modifier: Modifier = Modifier) {
+    NfCard(modifier = modifier.padding(horizontal = ScreenGutter, vertical = 6.dp), contentPadding = PaddingValues(14.dp)) {
+        Eyebrow("Exchange live")
+        Text(
+            "NSE did not answer, so its live figures, and any trade-to-trade note, are missing.",
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+        TextButton(onClick = onRetry) { Text("Try again") }
     }
 }

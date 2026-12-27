@@ -137,6 +137,9 @@ fun SymbolScreen(
     signals: com.abhinavxt.newsforge.core.scan.SymbolSignals = com.abhinavxt.newsforge.core.scan.SymbolSignals(),
     planner: PlannerLevels = PlannerLevels(),
     exchangeLive: com.abhinavxt.newsforge.core.quote.SymbolSnapshot? = null,
+    /** NSE did not answer the last request for the live quote. */
+    exchangeSilent: Boolean = false,
+    onRetryExchange: () -> Unit = {},
     /** Listing flags, futures open interest and deals from the exchange's files. */
     exchangeFacts: SymbolExchangeFacts? = null,
     riskRupees: Double = 0.0,
@@ -282,6 +285,7 @@ fun SymbolScreen(
                                 )
                             }
                             if (exchangeLive != null) item(key = "exchange-live") { ExchangeLiveCard(exchangeLive) }
+                            else if (exchangeSilent) item(key = "exchange-silent") { ExchangeSilentCard(onRetryExchange) }
                             if (exchangeFacts != null) item(key = "exchange-facts") { ExchangeFactsCard(exchangeFacts) }
                             item(key = "pivots") {
                                 SignalsCard(
