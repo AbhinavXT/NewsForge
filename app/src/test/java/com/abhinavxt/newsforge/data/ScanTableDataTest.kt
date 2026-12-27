@@ -208,13 +208,44 @@ class ScanTableDataTest {
         val short = mapOf("NOPAGE" to bars(1).takeLast(3), "TCS" to bars(2))
         val table = scanTable(listOf("NOPAGE", "TCS", "PAGED"), ScanTable.columns(words), short, facts, null)
         assertEquals(listOf("too few sessions", ScanTable.NO_PAGE, ScanTable.NO_PAGE), table.rows[0].cells.map { it.why })
-        assertEquals("no price history", table.rows[2].cells[0].why)
+        assertEquals(ScanTable.NO_HISTORY, table.rows[2].cells[0].why)
         assertEquals(listOf(false, false, true), table.rows.map { it.priceFromPage })
         val cold = FactsRepository(
             ResearchRepository(FeedFetcher(OkHttpClient()), directory, folder.root) { now },
             MarketDataRepository(FeedFetcher(OkHttpClient()), ScanPreferences(FakePreferences())) { now },
         ) { now }
         assertEquals(ScanTable.NO_NIFTY, scanTable(listOf("TCS"), ScanTable.columns(listOf("rs")), short, cold, null).rows.single().cells.single().why)
+    }
+
+    @Test fun `figures that give no ratio are not said to be missing`() {
+        val page = ScreenerParser.parse("TCS", javaClass.getResource("/research/screener-tcs.html")!!.readText(), now)!!
+        val words = ScanTable.columns(listOf("intcover", "debtequity", "salesyoy", "profityoy", "cashprofit", "pb", "margin", "pe"))
+        fun why(p: Fundamentals) = ScanTable.row("X", words, ScanInput(bars(1).takeLast(1)), p, paged = false).cells.map { it.why }
+        val year = mapOf("Mar 2025" to 1.0)
+        val odd = page.copy(
+            statements = mapOf("Net Profit" to mapOf("Mar 2025" to -1.0), "Interest" to mapOf("Mar 2025" to 0.0), "Borrowings" to year, "Reserves" to mapOf("Mar 2025" to -5.0)),
+            quarters = listOf("Sep 2024", "Dec 2024", "Mar 2025", "Jun 2025", "Sep 2025").map { Quarter(it, -1.0, -1.0) },
+            bookValue = -2.0,
+        )
+        assertEquals(
+            listOf("no interest to cover", "no positive net worth", "no sales a year ago", "a loss a year ago", "a loss last year", "no positive book value", ScanTable.NO_RATIO, ScanTable.NOT_ON_PAGE),
+            why(odd),
+        )
+        val empty = page.copy(statements = emptyMap(), quarters = emptyList(), bookValue = null)
+        assertEquals(List(6) { ScanTable.NOT_ON_PAGE }, why(empty).take(6))
+    }
+
+    @Test fun `delivery and page-only unknowns say what is missing`() = runBlocking {
+        val columns = ScanTable.columns(listOf("delivery", "rs"))
+        val none = bars + ("NODLV" to bars(2))
+        val cells = scanTable(listOf("NODLV", "PAGED"), columns, none, facts, null).rows
+        assertEquals("no delivery figures for this stock", cells[0].cells[0].why)
+        assertEquals(listOf(ScanTable.NO_HISTORY, ScanTable.NO_HISTORY), cells[1].cells.map { it.why })
+        val unread = FactsRepository(
+            ResearchRepository(FeedFetcher(OkHttpClient()), directory, folder.root) { now },
+            MarketDataRepository(FeedFetcher(OkHttpClient()), ScanPreferences(FakePreferences())) { now },
+        ) { now }
+        assertEquals("delivery files not loaded", scanTable(listOf("NODLV"), columns, none, unread, null).rows.single().cells[0].why)
     }
 
     @Test fun `a bonus that may be there marks the row, and a known one says why`() {

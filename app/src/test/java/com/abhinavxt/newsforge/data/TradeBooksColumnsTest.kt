@@ -5,6 +5,7 @@ import android.content.ContextWrapper
 import android.content.SharedPreferences
 import com.abhinavxt.newsforge.core.research.Holding
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -59,7 +60,12 @@ class TradeBooksColumnsTest {
         val old = used().books.export() - "columns"
         val phone = App().apply { columns.setColumns(listOf("pb")) }
         phone.books.restore(old)
+        assertEquals(0, phone.books.restoreChoices(old))
         assertEquals(listOf("pb"), phone.columns.choices.value.columns)
+        assertFalse(phone.columns.choices.value.table)
+        // A later backup still adds what this phone has not chosen.
+        phone.books.restoreChoices(used().books.export())
+        assertTrue(phone.columns.choices.value.table)
         assertEquals(listOf("TCS"), phone.holdings.holdings.value.map { it.symbol })
     }
 
@@ -67,9 +73,13 @@ class TradeBooksColumnsTest {
         // What an app without columns does with "columns", shown with a name this one does not have.
         val books = used().books.export()
         val phone = App()
-        assertTrue(phone.books.restore(books - "columns" + ("fromANewerApp" to books.getValue("columns"))) > 0)
+        val newer = books - "columns" + ("fromANewerApp" to books.getValue("columns"))
+        assertTrue(phone.books.restore(newer) > 0)
+        assertEquals(0, phone.books.restoreChoices(newer))
         assertEquals(ColumnChoices.DEFAULT_COLUMNS, phone.columns.choices.value.columns)
         assertEquals(listOf("TCS"), phone.holdings.holdings.value.map { it.symbol })
+        assertEquals(2, phone.books.restoreChoices(books))
+        assertEquals(listOf("pe", "roe"), phone.columns.choices.value.columns)
     }
 
     @Test fun `restored choices are not counted as rows, and are named`() {

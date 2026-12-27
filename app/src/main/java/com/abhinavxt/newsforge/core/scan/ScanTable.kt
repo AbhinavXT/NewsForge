@@ -3,6 +3,7 @@ package com.abhinavxt.newsforge.core.scan
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.research.Fundamentals
 import com.abhinavxt.newsforge.core.research.Periods
+import com.abhinavxt.newsforge.core.research.Quarter
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -89,12 +90,13 @@ data class ScanTable(val columns: List<ScanValue>, val rows: List<Row>) {
         const val BY_SYMBOL = "symbol"
         const val MEDIAN_FROM = 3
         const val NOT_FOR_LENDER = "not for a lender"
-        const val NO_PAGE = "no company page of the last day"
-        const val NO_HISTORY = "no price history"
+        const val NO_PAGE = "company page not read in the last day: open the stock"
+        const val NO_HISTORY = "no price history on this phone"
         const val FEW_SESSIONS = "too few sessions"
         const val NO_NIFTY = "Nifty not loaded"
         const val BONUS = "a bonus or split in between"
         const val NOT_ON_PAGE = "not filled in on the page"
+        const val NO_RATIO = "cannot be worked out from this company's figures"
 
         private val AGAINST_NIFTY = setOf("rs", "lead", "beta")
 
@@ -141,7 +143,7 @@ data class ScanTable(val columns: List<ScanValue>, val rows: List<Row>) {
                 // The filter's own minimum history.
                 val short = input != null && last < own.minBars - 1
                 val value = if (input == null || priceOfPage || short) null else Formula.value(operand, input, last)
-                if (value == null) return@map Cell(why = why(column, own.needsAccounts, operand, input, page, priceOfPage, short, nifty))
+                if (value == null) return@map Cell(why = why(column, own.needsAccounts, operand, input, page, priceOfPage || paged && column.word in AGAINST_NIFTY, short, nifty))
                 if (sure != null && Formula.value(operand, sure, last) == null) unchecked = true
                 Cell(value, input!!.asOf(operand) ?: (operand as? Formula.Operand.Known)?.let { page?.let { p -> period(it.fact, p) } })
             }
@@ -158,11 +160,43 @@ data class ScanTable(val columns: List<ScanValue>, val rows: List<Row>) {
             column.word in AGAINST_NIFTY && !nifty -> NO_NIFTY
             input.breaks.isNotEmpty() && Formula.value(operand, input.unguarded, input.size - 1) != null -> BONUS
             column.word in AGAINST_NIFTY -> FEW_SESSIONS
-            column.word == "delivery" -> "delivery files not loaded"
+            column.word == "delivery" -> deliveryWhy(operand, input)
             column.word in NEEDS_ALL_SCANNED -> "too few companies to compare"
             operand is Formula.Operand.Known && operand.fact in Formula.DATE_FACTS -> input.asOf(operand) ?: "no date known"
-            needsPage -> input.asOf(operand)?.takeIf { it.startsWith("too old") } ?: NOT_ON_PAGE
+            needsPage -> input.asOf(operand)?.takeIf { it.startsWith("too old") } ?: page?.let { noRatio(column.word, it) } ?: NOT_ON_PAGE
             else -> "not known"
+        }
+
+        private fun deliveryWhy(operand: Formula.Operand, input: ScanInput): String =
+            if ((input.facts as? DatedFacts)?.data?.published.isNullOrEmpty()) "delivery files not loaded"
+            // Else what the scans say of files that are short or old.
+            else input.asOf(operand)?.removeSuffix(".") ?: "no delivery figures for this stock"
+
+        /** Why a figure worked out from others is unknown though the page has them; null when one is not there. */
+        private fun noRatio(word: String, page: Fundamentals): String? {
+            fun newest(vararg names: String) = page.yearly(*names).values.lastOrNull()
+            return when (word) {
+                "intcover" -> newest("Interest")?.let { if (it <= 0) "no interest to cover" else null }
+                "debtequity" -> if (newest("Borrowings", "Borrowing") == null || newest("Equity Capital") == null && newest("Reserves") == null) null
+                else "no positive net worth"
+                "salesyoy", "profityoy" -> {
+                    val sales = word == "salesyoy"
+                    fun of(q: Quarter?) = if (sales) q?.sales else q?.netProfit
+                    val last = page.quarters.lastOrNull()
+                    val before = last?.let { Periods.yearBefore(page.quarters, it) }
+                    val then = of(before)
+                    when {
+                        of(last) == null || before != null && then == null -> null
+                        then != null && then <= 0 -> if (sales) "no sales a year ago" else "a loss a year ago"
+                        // No column of the same length a year back.
+                        else -> NO_RATIO.takeIf { page.quarters.size > 1 }
+                    }
+                }
+                "cashprofit" -> page.lastYear("Net Profit")?.let { if (it <= 0) "a loss last year" else null }
+                "pb" -> page.bookValue?.let { if (it <= 0) "no positive book value" else null }
+                "margin" -> NO_RATIO
+                else -> null
+            }
         }
 
         /** What a company fact off the page is of. */
