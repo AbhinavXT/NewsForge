@@ -272,10 +272,11 @@ private fun StockRow(ui: TableUi, columns: List<ScanValue>, row: ScanTable.Row, 
                 val number = cell.value
                 Column(
                     Modifier.width(width).heightIn(min = 48.dp)
+                        // Silent, and ahead of the tap so that TalkBack keeps one stop a row: the row's words hold the reason.
+                        .clearAndSetSemantics { }
                         // A dash says why on a tap; a figure leaves the tap to the row.
                         .then(if (number != null) Modifier else Modifier.clickable { ui.why = "${row.symbol}, ${ScanValues.name(value.operand())}: ${reason(cell)}." })
-                        .padding(horizontal = 4.dp, vertical = 4.dp)
-                        .clearAndSetSemantics { },
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
                     horizontalAlignment = Alignment.End,
                     verticalArrangement = Arrangement.Center,
                 ) {
