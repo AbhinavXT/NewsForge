@@ -18,6 +18,10 @@ object TickBudget {
     const val PRICE_EVENTS_MS = 5_000L
     const val BOARD_MS = 90_000L
     const val FOLLOWED_BARS_MS = 30_000L
+    /** For one pass over the scan alerts while the market is open; the rest go first next time. */
+    const val SCAN_ALERTS_MS = 30_000L
+    /** After the close, when no live alert waits for them. */
+    const val CLOSED_SCAN_ALERTS_MS = 120_000L
     /** For delivery files still arriving; they go on loading after it. */
     const val DELIVERY_MS = 20_000L
 
@@ -32,6 +36,13 @@ object TickBudget {
 
     /** What is left for the year's files after a sync that has run for [elapsed]. */
     fun oldFilesMillis(elapsed: Long): Long = (WORKER_MS - elapsed).coerceIn(0, OLD_FILES_MS)
+
+    /** For the digests and what else follows the scan alerts in a sync. */
+    private const val AFTER_ALERTS_MS = 2L * 60 * 1000
+
+    /** For the scan alerts of a sync that has run for [elapsed]. */
+    fun scanAlertsMillis(open: Boolean, elapsed: Long): Long =
+        if (open) SCAN_ALERTS_MS else (WORKER_MS - AFTER_ALERTS_MS - elapsed).coerceIn(SCAN_ALERTS_MS, CLOSED_SCAN_ALERTS_MS)
 
     /** After the tick, outside its lock. */
     const val WARM_UP_MS = 60_000L

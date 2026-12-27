@@ -1,4 +1,4 @@
-"""Flag non-exhaustive `when` over project enums.
+"""Flag non-exhaustive `when` over project enums and sealed types.
 
     python3 tools/check_exhaustive_when.py
 
@@ -35,6 +35,11 @@ for f in sources:
                 entries.append(em.group(1))
         if entries:
             enums.append((name, entries))
+    # A sealed type's members in its own file, by the name a branch gives: "is Formula.Node.Test ->".
+    for name in re.findall(r"^[ \t]*(?:\w+ )*sealed (?:interface|class) (\w+)", text, re.M):
+        entries = re.findall(rf"^[ \t]*(?:\w+ )*(?:class|object) (\w+)(?:\(.*\))? : {name}\b", text, re.M)
+        if entries:
+            enums.append((name, entries))
 
 problems = []
 for f in sources:
@@ -65,5 +70,5 @@ for f in sources:
 
 for p in sorted(set(problems)):
     print("MISSING BRANCH:", p)
-print(f"checked {len(sources)} files, {len(enums)} enums, {len(set(problems))} problems")
+print(f"checked {len(sources)} files, {len(enums)} enums and sealed types, {len(set(problems))} problems")
 sys.exit(1 if problems else 0)

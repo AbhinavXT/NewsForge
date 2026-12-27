@@ -10,11 +10,12 @@ enum class AlertHealth(val line: String, val action: String) {
     BATTERY_LIMITED("Battery optimisation can stop the live watch starting and delay alerts.", "Allow");
 
     companion object {
-        /** Null when nothing is in the way. */
-        fun of(canPost: Boolean, alertsOn: Boolean, watchOn: Boolean, refused: Boolean, batteryExempt: Boolean, sessionActive: Boolean): AlertHealth? =
+        /** Null when nothing is in the way. The live watch is not, for alerts not checked during the session: [live] false. */
+        fun of(canPost: Boolean, alertsOn: Boolean, watchOn: Boolean, refused: Boolean, batteryExempt: Boolean, sessionActive: Boolean, live: Boolean = true): AlertHealth? =
             when {
                 !canPost -> BLOCKED
                 !alertsOn -> ALERTS_OFF
+                !live -> null
                 !watchOn -> WATCH_OFF
                 !batteryExempt -> if (refused) REFUSED else BATTERY_LIMITED
                 // Exempt now: an old refusal only matters while the session it cost is still on.

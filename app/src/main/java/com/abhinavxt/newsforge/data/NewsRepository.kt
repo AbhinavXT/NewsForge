@@ -272,6 +272,10 @@ class NewsRepository(
     fun resultsMeetings(): Flow<Map<String, List<ResultsMeeting>>> = calendarDao.observeResults()
         .map { rows -> rows.groupBy({ it.symbol }) { ResultsMeeting(it.dateMillis, it.seenAt, it.title) } }
 
+    /** When NSE's list of board meetings last came without fail, whether or not it had anything new. */
+    suspend fun resultsMeetingsAt(): Long? =
+        feedStateDao.get(DefaultFeeds.NSE_FEEDS.first { it.kind == FeedKind.NSE_BOARD_MEETING }.id)?.lastSuccessAt
+
     private suspend fun storeCalendar(events: List<UpcomingEvent>) {
         if (events.isEmpty()) return
         val at = clock()

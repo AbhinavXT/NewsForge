@@ -178,6 +178,8 @@ fun NewsForgeRoot(
     onStoryLinkConsumed: () -> Unit = {},
     openLogin: Boolean = false,
     onLoginConsumed: () -> Unit = {},
+    openScan: com.abhinavxt.newsforge.data.ScanAlert? = null,
+    onScanConsumed: () -> Unit = {},
 ) {
     var nav by rememberSaveable(stateSaver = NavSaver) { mutableStateOf(NavState()) }
     // What each screen had saved (scroll, search text), kept while it is covered by another.
@@ -344,6 +346,16 @@ fun NewsForgeRoot(
         }
     }
 
+    // Consumed by the Scans screen itself, which selects the scan.
+    LaunchedEffect(openScan) {
+        if (openScan != null) nav = Nav.pushOn(nav, Tab.NEWS, Detail.Scans)
+    }
+    // The list of the alert opened last, until Scans is left for good.
+    var visiting by rememberSaveable { mutableStateOf<com.abhinavxt.newsforge.data.ScanUniverse?>(null) }
+    LaunchedEffect(nav) {
+        if (openScan == null && nav.stacks.values.none { Detail.Scans in it }) visiting = null
+    }
+
     LaunchedEffect(openBrief) {
         if (openBrief) {
             nav = Nav.pushOn(nav, Tab.NEWS, Detail.MorningBrief)
@@ -496,6 +508,7 @@ fun NewsForgeRoot(
                             onSetTier = symbolViewModel::setTier,
                             onSetAlertLevel = symbolViewModel::setAlertLevel,
                             onOpenStory = openStory,
+                            onOpenSymbol = pushSymbol,
                             onToggleSave = { scored ->
                                 feedViewModel.toggleSaved(scored.article.id, !scored.article.saved)
                             },
@@ -749,19 +762,29 @@ fun NewsForgeRoot(
                                 unmetered = app.unmetered,
                             ),
                         )
+                        LaunchedEffect(openScan) {
+                            if (openScan != null) {
+                                scansViewModel.select(openScan.ruleId)
+                                visiting = openScan.list
+                                onScanConsumed()
+                            }
+                        }
+                        LaunchedEffect(visiting) { scansViewModel.visit(visiting) }
                         val scans by scansViewModel.uiState.collectAsStateWithLifecycle()
                         val preview by scansViewModel.previewCount.collectAsStateWithLifecycle()
                         com.abhinavxt.newsforge.ui.scan.ScansScreen(
                             state = scans,
                             onSelectRule = scansViewModel::select,
                             onExplain = scansViewModel::explain,
-                            onSetUniverse = scansViewModel::setUniverse,
+                            onSetUniverse = { visiting = null; scansViewModel.setUniverse(it) },
                             onAddPipe = scansViewModel::addPipe,
                             onUpdatePipe = scansViewModel::updatePipe,
                             onRenamePipe = scansViewModel::renamePipe,
                             onDuplicatePipe = scansViewModel::duplicatePipe,
                             onRemovePipe = scansViewModel::removePipe,
                             onRestorePipe = scansViewModel::restorePipe,
+                            onSetAlert = scansViewModel::setAlert,
+                            onRemoveAlert = scansViewModel::removeAlert,
                             previewCount = preview,
                             liveScanAlerts = tradingPreferences.settings.collectAsStateWithLifecycle().value.liveScanAlerts,
                             alertsEnabled = alertsEnabled,
@@ -1382,7 +1405,6 @@ fun NewsForgeRoot(
                             onOpenIpos = { nav = Nav.push(nav, Detail.Ipos) },
                             onOpenTools = { nav = Nav.push(nav, Detail.Tools) },
                             onToggleWatchlist = feedViewModel::toggleWatchlistOnly,
-                            onSelectSymbol = feedViewModel::setSymbol,
                             onToggleSymbol = feedViewModel::toggleWatchlist,
                             onSetTier = { symbol, tier ->
                                 if (tier == null) {

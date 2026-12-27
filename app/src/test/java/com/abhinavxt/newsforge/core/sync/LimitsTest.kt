@@ -14,6 +14,14 @@ class LimitsTest {
     }
 
     @Test
+    fun theScanAlertsHaveMoreTimeAfterTheCloseButLeaveTheSyncItsRest() {
+        assertEquals(30_000L, TickBudget.scanAlertsMillis(open = true, elapsed = 0))
+        assertEquals(120_000L, TickBudget.scanAlertsMillis(open = false, elapsed = 5 * 60_000))
+        assertEquals(60_000L, TickBudget.scanAlertsMillis(open = false, elapsed = 6 * 60_000))
+        assertEquals(30_000L, TickBudget.scanAlertsMillis(open = false, elapsed = 8 * 60_000))
+    }
+
+    @Test
     fun aHungHistorySourceStillLetsEachHitRingOnce() = runBlocking {
         val rung = ArrayList<String>()
         ringEach(listOf("a", "b", "c"), describeMillis = 20, describe = { if (it == "b") awaitCancellation() else "$it+" }) { rung += it }

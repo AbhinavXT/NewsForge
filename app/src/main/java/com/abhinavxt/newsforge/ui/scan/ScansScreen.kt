@@ -48,7 +48,7 @@ import com.abhinavxt.newsforge.core.scan.GroupNames
 import com.abhinavxt.newsforge.core.scan.ScanEdit
 import com.abhinavxt.newsforge.core.scan.scanAlertNote
 import com.abhinavxt.newsforge.core.scan.AlertUse
-import com.abhinavxt.newsforge.core.scan.NO_LIVE_ALERTS
+import com.abhinavxt.newsforge.core.scan.noteAtSwitch
 import com.abhinavxt.newsforge.data.ScanPreferences
 import com.abhinavxt.newsforge.ui.components.UndoHost
 import com.abhinavxt.newsforge.ui.components.rememberUndo
@@ -103,6 +103,8 @@ fun ScansScreen(
     onDuplicatePipe: (String) -> ScanRule?,
     onRemovePipe: (String) -> Unit,
     onRestorePipe: (ScanRule, Int) -> Unit,
+    onSetAlert: (String, ScanUniverse) -> Unit,
+    onRemoveAlert: (String) -> Unit,
     previewCount: PreviewCount,
     /** Read only to say, in the builder, what a saved scan joins. */
     liveScanAlerts: Boolean,
@@ -132,6 +134,10 @@ fun ScansScreen(
         AlertUse(s.morningDigest, s.closeDigest, liveScanAlerts, s.paperTrade, alertsEnabled, s.universe.label.takeIf { s.universe.index != null }, wholeMarket = s.universe == ScanUniverse.ALL)
     }
 
+    val alerts = state.settings.activeAlerts()
+    fun alerting(id: String?) = alerts.any { it.second.ruleId == id }
+    fun chip(rule: ScanRule) = if (alerting(rule.id)) "${rule.name} · alert on" else rule.name
+
     editing?.let { edit ->
         ScanBuilderScreen(
             edit = edit,
@@ -140,7 +146,11 @@ fun ScansScreen(
             onPreview = onPreview,
             loadGroups = loadGroups,
             hadAlerts = state.liveRecords.any { it.ruleId == edit.id },
-            joins = { scanAlertNote(it, alertUse) },
+            joins = { rule ->
+                val again = alerting(edit.id) && edit.id?.let(state.settings::rule)?.sameConditions(rule) == false
+                scanAlertNote(rule, alertUse.copy(entry = alerting(edit.id))) +
+                    if (again) " Its alert starts again quietly: stocks already in it when first checked do not ring." else ""
+            },
             onSave = { rule ->
                 val id = edit.id
                 if (id == null) onAddPipe(rule.name, rule.steps, edit.draft.text, rule.bias)
@@ -175,9 +185,12 @@ fun ScansScreen(
             item(key = "universe") {
                 ChipStrip {
                     for (u in ScanUniverse.entries) {
-                        NfChip(u.label, selected = state.settings.universe == u, onClick = { onSetUniverse(u) })
+                        NfChip(u.label, selected = state.list == u, onClick = { onSetUniverse(u) })
                     }
                 }
+            }
+            if (state.list != state.settings.universe) {
+                item(key = "visiting") { Note("${state.list.label} is shown for the alert you opened. ${state.settings.universe.label} is still your chosen list.") }
             }
             state.prices?.let { item(key = "prices") { PriceLoadNote(it, onLoadRest, onLoadNow) } }
             item(key = "build") {
@@ -188,7 +201,7 @@ fun ScansScreen(
                     for (rule in state.rules.filter { it !in ScanRule.SCREENS && it !in ScanRule.MOVES }) {
                         val count = results.hits[rule.id]?.size ?: 0
                         NfChip(
-                            label = rule.name,
+                            label = chip(rule),
                             selected = rule.id == state.selectedId,
                             onClick = { onSelectRule(rule.id) },
                             count = count.takeIf { it > 0 },
@@ -203,7 +216,7 @@ fun ScansScreen(
                         Text(title, style = MaterialTheme.typography.labelMedium, color = Chalk500, modifier = Modifier.padding(start = ScreenGutter + 2.dp, top = 6.dp))
                         ChipStrip {
                             for (rule in ScanRule.MOVES.filter { it.side == side }) {
-                                NfChip(rule.name, selected = rule.id == state.selectedId, onClick = { onSelectRule(rule.id) }, count = results.hits[rule.id]?.size, accent = sideColor(side))
+                                NfChip(chip(rule), selected = rule.id == state.selectedId, onClick = { onSelectRule(rule.id) }, count = results.hits[rule.id]?.size, accent = sideColor(side))
                             }
                         }
                     }
@@ -218,7 +231,7 @@ fun ScansScreen(
                         Text(title, style = MaterialTheme.typography.labelMedium, color = Chalk500, modifier = Modifier.padding(start = ScreenGutter + 2.dp, top = 6.dp))
                         ChipStrip {
                             for (rule in screens) {
-                                NfChip(rule.name, selected = rule.id == state.selectedId, onClick = { onSelectRule(rule.id) }, count = results.hits[rule.id]?.size)
+                                NfChip(chip(rule), selected = rule.id == state.selectedId, onClick = { onSelectRule(rule.id) }, count = results.hits[rule.id]?.size)
                             }
                         }
                     }
@@ -244,13 +257,8 @@ fun ScansScreen(
                         if (state.loading.affects(rule)) {
                             Text("Still loading, so these numbers can change.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                         }
-                        // A ready-made scan is in the summaries only when picked for them, so only what never changes is said of it.
-                        val heard = when {
-                            rule.unreadable != null -> null
-                            rule.custom -> scanAlertNote(rule, alertUse)
-                            else -> NO_LIVE_ALERTS.takeIf { rule.neverRings }
-                        }
-                        heard?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Chalk500) }
+                        noteAtSwitch(rule, alertUse.copy(entry = alerting(rule.id)))?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Chalk500) }
+                        ScanAlertSwitch(rule, state.settings, state.list, state.alert, onSetAlert, onRemoveAlert, onLoadRest)
                         FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (rule.custom) {
                                 TonalButton("Edit", { editing = ScanEdit.of(rule) })
@@ -258,7 +266,8 @@ fun ScansScreen(
                                 TonalButton("Duplicate", {
                                     onDuplicatePipe(rule.id)?.let { copy ->
                                         val note = if (copy.unreadable != null) "" else " " + scanAlertNote(copy, alertUse, where = false)
-                                        undo.offer("Copy saved.$note", stays = true) {
+                                        val alone = if (alerting(rule.id)) " The copy has no alert." else ""
+                                        undo.offer("Copy saved.$alone$note", stays = true) {
                                             onRemovePipe(copy.id)
                                             onSelectRule(rule.id)
                                         }
@@ -268,8 +277,9 @@ fun ScansScreen(
                                     "Delete",
                                     {
                                         val position = state.settings.custom.indexOfFirst { it.id == rule.id }
+                                        val had = if (alerting(rule.id)) " and its alert" else ""
                                         onRemovePipe(rule.id)
-                                        undo.offer("Deleted ${rule.name}", stays = true) { onRestorePipe(rule, position) }
+                                        undo.offer("Deleted ${rule.name}$had", stays = true) { onRestorePipe(rule, position) }
                                     },
                                     contentColor = QuoteDown,
                                 )
@@ -351,6 +361,11 @@ fun ScansScreen(
                     failed = state.optionsFailed,
                     onLoad = onLoadOptions,
                 )
+            }
+
+            if (alerts.isNotEmpty()) {
+                item(key = "alerts-title") { SectionTitle("Scan alerts", count = alerts.size) }
+                item(key = "alerts") { ScanAlertList(alerts, onRemoveAlert) }
             }
 
             item(key = "digest-title") { SectionTitle("Digests") }

@@ -215,8 +215,7 @@ fun StoryCard(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            // Tap filters the feed to that company; long-press follows or
-                            // unfollows it. Tap gets the reversible, more common action.
+                            // Tap opens the company's page; long-press follows or unfollows it.
                             for (symbol in article.symbols.take(4)) {
                                 TickerChip(
                                     symbol = symbol,
@@ -322,6 +321,7 @@ fun FilingRow(
     nowMillis: Long,
     watchlist: Set<String>,
     onOpen: () -> Unit,
+    onSelectSymbol: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val symbol = article.symbols.firstOrNull()
@@ -336,7 +336,7 @@ fun FilingRow(
         Row(
             modifier = Modifier
                 .clickable(onClick = onOpen)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -353,7 +353,10 @@ fun FilingRow(
                 overflow = TextOverflow.Ellipsis,
                 // Fixed, so the subjects line up into a readable second column. A symbol
                 // long enough to overflow it is rarer than a ragged column is annoying.
+                // The tap takes the row's full height: the chip alone is too thin to hit.
                 modifier = Modifier
+                    .then(if (symbol != null) Modifier.clickable { onSelectSymbol(symbol) } else Modifier)
+                    .padding(vertical = 10.dp)
                     .width(92.dp)
                     .clip(RoundedCornerShape(6.dp))
                     .background(
@@ -447,6 +450,7 @@ fun SwipeableFilingRow(
     nowMillis: Long,
     watchlist: Set<String>,
     onOpen: () -> Unit,
+    onSelectSymbol: (String) -> Unit,
     onToggleSave: () -> Unit,
     onToggleRead: () -> Unit,
     modifier: Modifier = Modifier,
@@ -458,7 +462,7 @@ fun SwipeableFilingRow(
         shape = MaterialTheme.shapes.small,
         modifier = modifier,
     ) {
-        FilingRow(article = article, nowMillis = nowMillis, watchlist = watchlist, onOpen = onOpen)
+        FilingRow(article = article, nowMillis = nowMillis, watchlist = watchlist, onOpen = onOpen, onSelectSymbol = onSelectSymbol)
     }
 }
 

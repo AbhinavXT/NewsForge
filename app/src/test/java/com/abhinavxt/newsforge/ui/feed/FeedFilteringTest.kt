@@ -107,7 +107,6 @@ class FeedFilteringTest {
             FeedFilter(watchlistOnly = true),
             FeedFilter(savedOnly = true),
             FeedFilter(query = "policy"),
-            FeedFilter(symbol = "TATASTEEL"),
         )
         for (filter in filters) {
             assertEquals(
@@ -179,15 +178,6 @@ class FeedFilteringTest {
     }
 
     @Test
-    fun symbolFilterKeepsOnlyStoriesMentioningIt() {
-        assertEquals(
-            listOf("order"),
-            FeedFiltering.apply(items, FeedFilter(symbol = "TATASTEEL")).map { it.article.id },
-        )
-        assertTrue(FeedFiltering.apply(items, FeedFilter(symbol = "NOSUCH")).isEmpty())
-    }
-
-    @Test
     fun filtersCompose() {
         val narrowed = FeedFiltering.apply(
             items,
@@ -200,7 +190,6 @@ class FeedFilteringTest {
     fun isNarrowedReportsWhetherAnythingIsActive() {
         assertFalse(FeedFilter().isNarrowed)
         assertTrue(FeedFilter(query = "x").isNarrowed)
-        assertTrue(FeedFilter(symbol = "INFY").isNarrowed)
         assertTrue(FeedFilter(savedOnly = true).isNarrowed)
         // A blank query is not a filter.
         assertFalse(FeedFilter(query = "  ").isNarrowed)

@@ -2,6 +2,9 @@ package com.abhinavxt.newsforge.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.abhinavxt.newsforge.core.scan.AlertList
+import com.abhinavxt.newsforge.core.scan.AlertTrouble
+import com.abhinavxt.newsforge.core.scan.ScanAlerts
 import com.abhinavxt.newsforge.core.scan.ScanEngine
 import com.abhinavxt.newsforge.core.scan.ScanRule
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -9,6 +12,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.time.LocalDate
 
 /**
  * Which names the scans cover.
@@ -28,11 +32,23 @@ enum class ScanUniverse(val label: String, val index: String?) {
     ALL("All NSE stocks", null),
     ;
 
+    val alertList: AlertList get() = when (this) {
+        FOLLOWED -> AlertList.FOLLOWED
+        ALL -> AlertList.ALL
+        else -> AlertList.INDEX
+    }
+
     companion object {
         /** For screens that fetch two years or a company page for every stock while you wait. */
         val QUICK = listOf(FOLLOWED, NIFTY_50, NEXT_50, NIFTY_100)
     }
 }
+
+/** Tell the reader when a stock of [list] newly enters the scan [ruleId]; one for each scan. */
+data class ScanAlert(val ruleId: String, val list: ScanUniverse)
+
+/** See [ScanPreferences.trouble]. */
+data class AlertProblem(val kind: AlertTrouble, val session: LocalDate, val times: Int)
 
 data class ScanSettings(
     val universe: ScanUniverse = ScanUniverse.FOLLOWED,
@@ -43,12 +59,33 @@ data class ScanSettings(
     val digestRules: Set<String> = emptySet(),
     /** Every fresh bullish hit at the close becomes a small paper trade. */
     val paperTrade: Boolean = false,
-)
+    /** May hold a deleted scan's alert, so that Undo brings it back; read [activeAlerts]. */
+    val alerts: List<ScanAlert> = emptyList(),
+) {
+    /** The scan [id], saved or ready-made; null when it was deleted. */
+    fun rule(id: String): ScanRule? = (custom + ScanRule.BUILT_IN + ScanRule.MOVES + ScanRule.SCREENS).firstOrNull { it.id == id }
+
+    /** Why the scan [ruleId]'s alert cannot be set to [list]; null when it can. */
+    fun alertRefusal(ruleId: String, list: ScanUniverse): String? {
+        val rule = rule(ruleId) ?: return "That scan is no longer saved."
+        if (ScanAlerts.timing(rule, list.alertList) == null) return ScanAlerts.timingNote(rule, list.alertList)
+        val others = activeAlerts().filter { it.second.ruleId != ruleId }
+        if (others.size < ScanPreferences.MAX_ALERTS) return null
+        return "At most ${ScanPreferences.MAX_ALERTS} scans can alert. Alerts are on for ${others.joinToString(", ") { it.first.name }}. Turn one off first, under Scan alerts further down."
+    }
+
+    /** The alert a tapped notification names; null for one that is not on. Its list is shown, the chosen one stays. */
+    fun opened(ruleId: String, list: String?): ScanAlert? = alerts.firstOrNull { it.ruleId == ruleId && it.list.name == list }
+
+    /** The alerts whose scan is there, each with its scan. */
+    fun activeAlerts(): List<Pair<ScanRule, ScanAlert>> = alerts.mapNotNull { a -> rule(a.ruleId)?.let { it to a } }
+}
 
 /** Scan settings, on SharedPreferences, behind a [StateFlow] for the screen and the worker. */
-class ScanPreferences(private val prefs: SharedPreferences) {
+class ScanPreferences(private val prefs: SharedPreferences, private val alertStates: ScanAlertStore? = null) {
 
-    constructor(context: Context) : this(context.applicationContext.getSharedPreferences("scans", Context.MODE_PRIVATE))
+    constructor(context: Context, alertStates: ScanAlertStore) :
+        this(context.applicationContext.getSharedPreferences("scans", Context.MODE_PRIVATE), alertStates)
 
     private val state = MutableStateFlow(read())
 
@@ -85,6 +122,7 @@ class ScanPreferences(private val prefs: SharedPreferences) {
         val changed = !old.sameConditions(rule)
         // Stored in the same write as the rule, so that a kill cannot keep one without the other.
         val owed = if (changed) pending() + "${rule.id}$AT${nextCustomId()}" else null
+        if (changed) forgetRang(rule.id)
         update(owed) { it.copy(custom = it.custom.map { r -> if (r.id == rule.id) rule else r }) }
         return changed
     }
@@ -103,6 +141,67 @@ class ScanPreferences(private val prefs: SharedPreferences) {
     private val forgetting = Mutex()
 
     private fun pending(): Set<String> = prefs.getStringSet(KEY_FORGET, null).orEmpty().toSet()
+
+    /**
+     * Turns the alert of the scan [ruleId] on, or moves it to another [list], which begins it afresh.
+     *
+     * @return why it was refused; null when done.
+     */
+    @Synchronized
+    fun setAlert(ruleId: String, list: ScanUniverse): String? {
+        val settings = state.value
+        settings.alertRefusal(ruleId, list)?.let { return it }
+        val old = settings.alerts.firstOrNull { it.ruleId == ruleId }
+        if (old?.list == list) return null
+        var others = settings.alerts.filter { it.ruleId != ruleId }
+        // A deleted scan's entry gives way only when its room is needed.
+        if (others.size >= MAX_ALERTS) others = others.filter { settings.rule(it.ruleId) != null }
+        val alert = ScanAlert(ruleId, list)
+        // What a check still running wrote after the alert was last off.
+        alertStates?.remove(alert)
+        old?.let { alertStates?.remove(it) }
+        forgetRang(ruleId)
+        update { it.copy(alerts = others + alert) }
+        return null
+    }
+
+    @Synchronized
+    fun removeAlert(ruleId: String) {
+        state.value.alerts.filter { it.ruleId == ruleId }.forEach { alertStates?.remove(it) }
+        forgetRang(ruleId)
+        update { s -> s.copy(alerts = s.alerts.filter { it.ruleId != ruleId }) }
+    }
+
+    /** The stocks [alert] has told of for [session], newest first. */
+    fun rang(alert: ScanAlert, session: LocalDate): List<String> {
+        val raw = prefs.getString(rangKey(alert), null) ?: return emptyList()
+        if (raw.substringBefore('|') != session.toEpochDay().toString()) return emptyList()
+        return raw.substringAfter('|').split(',')
+    }
+
+    fun setRang(alert: ScanAlert, session: LocalDate, symbols: List<String>) =
+        prefs.edit().putString(rangKey(alert), "${session.toEpochDay()}|${symbols.joinToString(",")}").apply()
+
+    private fun rangKey(alert: ScanAlert) = "$KEY_RANG${alert.ruleId}|${alert.list.name}"
+
+    /** What kept [alert] from being checked, in which session and how many times; null when nothing did. */
+    fun trouble(alert: ScanAlert): AlertProblem? = prefs.getString(troubleKey(alert), null)?.split('|')?.let { (kind, day, times) ->
+        AlertTrouble.entries.firstOrNull { it.name == kind }?.let { AlertProblem(it, LocalDate.ofEpochDay(day.toLong()), times.toInt()) }
+    }
+
+    /** Null when it was checked after all. */
+    fun setTrouble(alert: ScanAlert, problem: AlertProblem?) =
+        prefs.edit().putString(troubleKey(alert), problem?.run { "${kind.name}|${session.toEpochDay()}|$times" }).apply()
+
+    private fun troubleKey(alert: ScanAlert) = "$KEY_TROUBLE${alert.ruleId}|${alert.list.name}"
+
+    private fun forgetRang(ruleId: String) = ScanUniverse.entries.map { ScanAlert(ruleId, it) }
+        .forEach { prefs.edit().remove(rangKey(it)).remove(troubleKey(it)).apply() }
+
+    /** The day missing company pages were last asked for on behalf of the alerts. */
+    var lastAlertPagesDay: Long
+        get() = prefs.getLong(KEY_ALERT_PAGES_DAY, -1L)
+        set(value) = prefs.edit().putLong(KEY_ALERT_PAGES_DAY, value).apply()
 
     /** A blank name is ignored. */
     fun renameCustom(id: String, name: String) {
@@ -170,6 +269,7 @@ class ScanPreferences(private val prefs: SharedPreferences) {
             .putBoolean(KEY_CLOSE, next.closeDigest)
             .putBoolean(KEY_PAPER, next.paperTrade)
             .putStringSet(KEY_DIGEST_RULES, next.digestRules)
+            .putString(KEY_ALERTS, next.alerts.joinToString("\n") { "${it.ruleId}|${it.list.name}" })
             .apply { if (owed != null) putStringSet(KEY_FORGET, owed) }
             .apply()
     }
@@ -182,11 +282,28 @@ class ScanPreferences(private val prefs: SharedPreferences) {
         closeDigest = prefs.getBoolean(KEY_CLOSE, true),
         paperTrade = prefs.getBoolean(KEY_PAPER, false),
         digestRules = prefs.getStringSet(KEY_DIGEST_RULES, emptySet()).orEmpty(),
+        alerts = prefs.getString(KEY_ALERTS, null).orEmpty().lines().mapNotNull { line ->
+            val list = ScanUniverse.entries.firstOrNull { it.name == line.substringAfter('|') } ?: return@mapNotNull null
+            ScanAlert(line.substringBefore('|'), list)
+        },
     )
+
+    // A deleted scan's alert is dropped here, when the app's process next starts: Undo does not outlive it.
+    init {
+        val s = state.value
+        if (s.activeAlerts().size < s.alerts.size) update { it.copy(alerts = s.activeAlerts().map { a -> a.second }) }
+        alertStates?.keepOnly(state.value.alerts)
+    }
 
     companion object {
         const val MAX_NAME = 40
+        const val MAX_ALERTS = 10
 
+        private const val KEY_ALERTS = "alerts"
+        private const val KEY_ALERT_PAGES_DAY = "last_alert_pages_day"
+
+        private const val KEY_RANG = "rang:"
+        private const val KEY_TROUBLE = "trouble:"
         private const val KEY_FORGET = "forget"
         private const val AT = "@"
         private const val KEY_UNIVERSE = "universe"

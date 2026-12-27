@@ -106,7 +106,7 @@ data class ScanEdit(
 }
 
 /** The reader's settings that decide whether a saved scan is heard of. [index] is the chosen one, if any; [wholeMarket] when every NSE stock is. */
-data class AlertUse(val morning: Boolean, val close: Boolean, val live: Boolean, val paper: Boolean, val alerts: Boolean, val index: String?, val wholeMarket: Boolean = false)
+data class AlertUse(val morning: Boolean, val close: Boolean, val live: Boolean, val paper: Boolean, val alerts: Boolean, val index: String?, val wholeMarket: Boolean = false, val entry: Boolean = false)
 
 const val NO_LIVE_ALERTS = "No alerts during the session: company figures, delivery figures and results dates do not change in the day."
 
@@ -119,16 +119,25 @@ fun scanAlertNote(rule: ScanRule, use: AlertUse, where: Boolean = true): String 
         said += "The ${times.joinToString(" and ")} ${if (times.size == 1) "summary covers" else "summaries cover"} $stocks."
     }
     if (rule.neverRings) said += NO_LIVE_ALERTS
-    else if (use.live) said += "Live alerts, for followed stocks only, are checked every 10 minutes with the live watch on and about every 15 without."
+    else if (use.live) said += "Live scan alerts, for followed stocks only, are checked every 10 minutes with the live watch on and about every 15 without."
     // Only scans that expect a rise are bought on paper.
     if (use.paper && rule.side == ScanSide.BULL) said += if (use.wholeMarket) "New hits are paper traded where the stock's own price history is on this phone, as it is for followed stocks." else "New hits are paper traded."
     if (times.isEmpty() && !(use.live && !rule.neverRings) && !(use.paper && rule.side == ScanSide.BULL)) {
-        said.add(0, "No summary, live alert or paper trade uses this scan as set now.")
-    } else if (!use.alerts) {
+        // [use.entry]: the reader's own alert does use it, and says so itself.
+        said.add(0, if (use.entry) "No summary or paper trade uses this scan as set now." else "No summary, live alert or paper trade uses this scan as set now.")
+    } else if (!use.alerts && !use.entry) {
         said += "Alerts are off, so nothing is notified."
     }
     if (where) said += "Change this under Digests on the Scans page, and Live scan alerts on Today."
     return said.joinToString(" ")
+}
+
+/** What stands above the scan's own alert switch; with that on, nothing, as the switch says when it is checked. */
+fun noteAtSwitch(rule: ScanRule, use: AlertUse): String? = when {
+    use.entry || rule.unreadable != null -> null
+    rule.custom -> scanAlertNote(rule, use)
+    // A ready-made scan is in the summaries only when picked for them, so only what never changes is said of it.
+    else -> NO_LIVE_ALERTS.takeIf { rule.neverRings }
 }
 
 /** What is still being fetched while results are on screen. */

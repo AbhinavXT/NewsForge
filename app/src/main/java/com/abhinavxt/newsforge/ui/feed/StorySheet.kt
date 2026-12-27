@@ -350,7 +350,7 @@ private fun SymbolExposure(
                 modifier = Modifier.weight(1f),
             )
             Text(
-                text = "Filter feed",
+                text = "Open stock",
                 style = MaterialTheme.typography.labelMedium,
                 color = Chalk500,
             )

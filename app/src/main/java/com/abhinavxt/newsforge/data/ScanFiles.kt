@@ -75,6 +75,10 @@ suspend fun <T> scanWhenIdle(busy: Flow<Boolean>, block: suspend () -> T): T = b
 fun SessionBars.over(symbols: Set<String>, stored: Map<String, List<Candle>>, events: PriceEvents?, now: Long): Map<String, List<Candle>> =
     ScanBars.merged(symbols, stored, this.symbols, ::bars, events?.let { it::between }, now)
 
+/** The stocks an alert on [list] judges: of an index its members alone, for the notification names it. */
+suspend fun alertSymbols(list: ScanUniverse, followed: suspend () -> Set<String>, members: suspend (String) -> List<String>, files: ScanFiles?): Set<String> =
+    list.index?.let { members(it).toSet() } ?: scanSymbols(list, followed(), members, files)
+
 /** Every name the scans cover: the followed ones, plus the chosen list's. */
 suspend fun scanSymbols(
     universe: ScanUniverse,
