@@ -109,6 +109,7 @@ class SyncWorker(
             // Again now that the files are in, and before the summary, which leaves out what these ring.
             tolerate(TAG, "scan alert pages") { loadScanAlertPages(container) }
             tolerate(TAG, "scan alerts") { checkScanAlertsInTurn(container, android.os.SystemClock.elapsedRealtime() - started) }
+            tolerate(TAG, "note conditions") { checkNotes(noteCheckSteps(container)) }
             tolerate(TAG, "scan digests") { postScanDigests(container) }
             tolerate(TAG, "evening wrap") { postEveningWrap(container) }
             tolerate(TAG, "thesis checks") { checkTheses(container) }

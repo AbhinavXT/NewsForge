@@ -61,6 +61,7 @@ enum class Tool(val group: ToolGroup, val title: String, val blurb: String, @Dra
     DELIVERY(ToolGroup.TRADING, "Delivery spikes", "Shares whose buyers took home far more than usual yesterday", R.drawable.ic_board),
     ASK(ToolGroup.RESEARCH, "Ask NewsForge", "Ask Claude or Gemini about your stocks, the market and the news; it reads the app's own data", R.drawable.ic_send),
     CHANGES(ToolGroup.RESEARCH, "What changed", "Your followed and held stocks: score, results, owners and fair value since the app last looked", R.drawable.ic_refresh),
+    NOTES(ToolGroup.RESEARCH, "My notes", "Why each stock interests you, what would prove you wrong, and what the app is watching for", R.drawable.ic_bookmark),
     STRENGTH(ToolGroup.RESEARCH, "Buy strength rankings", "Every signal in one score per stock, ranked, with red flags marked", R.drawable.ic_rank),
     VALUE(ToolGroup.RESEARCH, "Cheap and rising", "Below fair value, above their average price and beating the Nifty, ranked by strength", R.drawable.ic_rank),
     COMPARE(ToolGroup.RESEARCH, "Compare", "Up to five stocks rebased to 100 on one chart, with their drawdowns", R.drawable.ic_rank),

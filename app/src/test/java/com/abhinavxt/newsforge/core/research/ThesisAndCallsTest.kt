@@ -17,7 +17,7 @@ class ThesisAndCallsTest {
     fun `a reason survives storage, and old lines without one still load`() {
         val h = Holding("INFY", 10.0, 1500.0, "Margins | rising\nfast", "Below 15%")
         val back = Holdings.decode(Holdings.encode(listOf(h))).single()
-        assertEquals("Margins / rising fast", back.thesis)
+        assertEquals("Margins | rising\nfast", back.thesis)
         assertEquals("Below 15%", back.exitIf)
         assertNull(Holdings.decode("TCS|5|100").single().reasonText)
     }
@@ -32,6 +32,9 @@ class ThesisAndCallsTest {
         val n = ThesisCheck.nudges(held, stories, 7L, emptySet()).single()
         assertEquals("A results\nWhy you own it: Growth", n.detail)
         assertTrue(ThesisCheck.nudges(held, stories, 7L, setOf(n.key)).isEmpty())
+        // A note on a stock not held, too.
+        val noted = ThesisCheck.nudges(emptyList(), stories, 7L, emptySet(), mapOf("B" to "Why it interests you: cheap")).single()
+        assertEquals("B results\nWhy it interests you: cheap", noted.detail)
     }
 
     @Test

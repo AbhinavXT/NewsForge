@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.ui.health
 
+import com.abhinavxt.newsforge.core.research.ResearchNotes
 import android.content.ContentResolver
 import android.net.Uri
 import androidx.lifecycle.ViewModel
@@ -175,7 +176,9 @@ class FeedManagerViewModel(
                     resolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray()) }
                         ?: throw IOException("Could not write to the file you chose")
                 }
-                "Feeds, trades, holdings and chart lines backed up"
+                val unsaved = books.unsavedNotes()
+                "Feeds, trades, holdings, notes and chart lines backed up" +
+                    if (unsaved.isEmpty()) "" else ". Unsaved note text for ${unsaved.joinToString()} is not in the file: save it, then export again"
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -201,9 +204,11 @@ class FeedManagerViewModel(
                 val feeds = repository.importFeeds(text)
                 val saved = com.abhinavxt.newsforge.data.net.BackupJson.books(text)
                 val kept = books.keepsOwnTrader(saved)
+                val notTaken = books.wordsNotTaken(saved)
                 val rows = books.restore(saved)
-                "Feeds: ${summarise(feeds)}" + (if (rows > 0) ". $rows trades, holdings and chart lines added" else "") +
-                    if (kept) ". The auto trader already started here was left as it is" else ""
+                "Feeds: ${summarise(feeds)}" + (if (rows > 0) ". $rows trades, holdings, notes and chart lines added" else "") +
+                    (if (kept) ". The auto trader already started here was left as it is" else "") +
+                    ResearchNotes.notTaken(notTaken).let { if (it.isEmpty()) "" else ". $it" }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

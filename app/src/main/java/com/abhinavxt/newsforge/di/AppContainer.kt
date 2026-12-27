@@ -41,6 +41,7 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /**
  * Manual dependency container.
@@ -324,7 +325,7 @@ class AppContainer(context: Context) {
     }
 
     val tradeBooks: com.abhinavxt.newsforge.data.TradeBooks by lazy {
-        com.abhinavxt.newsforge.data.TradeBooks(paperRepository, scanPaperRepository, strategyPaperRepository, tradingPreferences, portfolioRepository, holdingsRepository, chartPreferences, autoTrader)
+        com.abhinavxt.newsforge.data.TradeBooks(paperRepository, scanPaperRepository, strategyPaperRepository, tradingPreferences, portfolioRepository, holdingsRepository, chartPreferences, autoTrader, researchNoteRepository)
     }
 
     val holidayRepository: com.abhinavxt.newsforge.data.HolidayRepository by lazy {
@@ -338,6 +339,13 @@ class AppContainer(context: Context) {
     /** Alerts on RSI, MACD, averages and any typed formula. */
     val indicatorAlertRepository: com.abhinavxt.newsforge.data.IndicatorAlertRepository by lazy {
         com.abhinavxt.newsforge.data.IndicatorAlertRepository(appContext)
+    }
+
+    val researchNoteRepository: com.abhinavxt.newsforge.data.ResearchNoteRepository by lazy {
+        com.abhinavxt.newsforge.data.ResearchNoteRepository(appContext, holdingsRepository).also { notes ->
+            // However a stock came to be held, what was written about it goes with the holding.
+            appScope.launch { holdingsRepository.holdings.collect { notes.adopt() } }
+        }
     }
 
     val priceAlertRepository: PriceAlertRepository by lazy {

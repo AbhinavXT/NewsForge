@@ -27,7 +27,8 @@ class PriceAlertRepository(
 
     suspend fun armed(): List<PriceAlertRule> = dao.armed().mapNotNull { it.toItem()?.rule }
 
-    suspend fun add(symbol: String, kind: PriceAlertKind, threshold: Double) {
+    /** @return the new alert's id. */
+    suspend fun add(symbol: String, kind: PriceAlertKind, threshold: Double): Long =
         dao.add(
             PriceAlertEntity(
                 symbol = symbol.uppercase(),
@@ -36,7 +37,6 @@ class PriceAlertRepository(
                 createdAt = clock(),
             )
         )
-    }
 
     /** @return false when another poller already fired it, so it must not ring twice. */
     suspend fun markTriggered(id: Long, price: Double): Boolean =

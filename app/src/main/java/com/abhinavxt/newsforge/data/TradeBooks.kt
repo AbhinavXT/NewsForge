@@ -1,6 +1,6 @@
 package com.abhinavxt.newsforge.data
 
-/** Everything the reader has recorded about their own trades, and their chart lines, for the backup file. */
+/** Everything the reader has recorded about their own trades and stocks, and their chart lines, for the backup file. */
 class TradeBooks(
     private val paper: PaperRepository,
     private val scanPaper: PaperRepository,
@@ -10,9 +10,17 @@ class TradeBooks(
     private val holdings: HoldingsRepository,
     private val charts: ChartPreferences,
     private val autoTrader: AutoTraderRepository,
+    private val notes: ResearchNoteRepository,
 ) {
     /** Whether restoring [books] would leave this phone's auto trader as it is although they carry one. */
     fun keepsOwnTrader(books: Map<String, String>): Boolean = "autoTrader" in books && autoTrader.started
+
+    /** Stocks whose words in [books] restoring them would leave out; to be asked before [restore]. */
+    fun wordsNotTaken(books: Map<String, String>): List<String> =
+        (holdings.wordsNotTaken(books["holdings"].orEmpty()) + notes.wordsNotTaken(books["notes"].orEmpty())).distinct().sorted()
+
+    /** Stocks with note text typed and not saved, which no backup holds. */
+    fun unsavedNotes(): List<String> = notes.drafts().sorted()
 
     fun export(): Map<String, String> = mapOf(
         "paper" to paper.export(),
@@ -21,6 +29,7 @@ class TradeBooks(
         "journal" to trading.exportJournal(),
         "portfolio" to portfolio.export(),
         "holdings" to holdings.export(),
+        "notes" to notes.export(),
         "chartLines" to charts.exportDrawings(),
     ) + listOfNotNull(autoTrader.export()?.let { "autoTrader" to it })
 
@@ -33,6 +42,7 @@ class TradeBooks(
             "journal" -> trading.restoreJournal(raw)
             "portfolio" -> portfolio.restore(raw)
             "holdings" -> holdings.restore(raw)
+            "notes" -> notes.restore(raw)
             "chartLines" -> charts.restoreDrawings(raw)
             "autoTrader" -> autoTrader.restore(raw)
             else -> 0
