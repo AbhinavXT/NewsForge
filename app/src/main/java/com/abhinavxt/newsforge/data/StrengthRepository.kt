@@ -308,18 +308,21 @@ class StrengthRepository(
     ): List<StrengthChange> =
         ledgerLock.withLock {
             val previous = latestSnapshots()
-            val changes = StrengthChanges.diff(previous, fresh, held)
+            val restated = restatedSymbols()
+            val changes = StrengthChanges.diff(previous.filterKeys { it.uppercase() !in restated }, fresh, held)
             val merged = previous + fresh.associateBy { it.symbol }
             if (changes.isNotEmpty()) guard { keep(changes) }
-            prefs.edit().putString(SNAPSHOTS, StrengthChanges.encode(merged.values)).apply()
+            prefs.edit().putString(SNAPSHOTS, StrengthChanges.encode(merged.values))
+                .putString(RESTATED, (restated - fresh.map { it.symbol.uppercase() }.toSet()).joinToString(",")).apply()
             changes
         }
 
-    /** [symbol]'s history changed scale: its next score is a first one, not a change of band. */
-    fun forget(symbol: String) {
-        val kept = latestSnapshots().filterKeys { !it.equals(symbol, ignoreCase = true) }
-        prefs.edit().putString(SNAPSHOTS, StrengthChanges.encode(kept.values)).apply()
+    /** [symbol]'s history changed scale: the kept score stays, with its date, but the next one is not compared with it. */
+    suspend fun restated(symbol: String) = ledgerLock.withLock {
+        prefs.edit().putString(RESTATED, (restatedSymbols() + symbol.uppercase()).joinToString(",")).apply()
     }
+
+    private fun restatedSymbols(): Set<String> = prefs.getString(RESTATED, null)?.split(',')?.filter { it.isNotEmpty() }.orEmpty().toSet()
 
     /** The last swing score kept per stock, best first. */
     fun latest(): List<StrengthSnapshot> = latestSnapshots().values.sortedByDescending { it.score }
@@ -409,6 +412,7 @@ class StrengthRepository(
         private const val KEY = "marks"
         private const val SWEPT = "swept_day"
         private const val SNAPSHOTS = "snapshots"
+        private const val RESTATED = "restated"
         private const val RECORDED = "recorded"
         private const val MAX_SWEEP = 60
         private const val MIN_SWEEP_BARS = 60

@@ -101,11 +101,7 @@ class AppContainer(context: Context) {
             broker = { symbol, interval, days -> kiteRepository.history(symbol, interval, days) },
             warmFile = java.io.File(appContext.noBackupFilesDir, "warm_up.txt"),
             events = { priceEventsNow() },
-            onRescaled = { symbol ->
-                indicatorAlertRepository.forget(symbol)
-                strategyRepository.forget(symbol)
-                strengthRepository.forget(symbol)
-            },
+            onRescaled = { symbol -> com.abhinavxt.newsforge.work.rebase(this, symbol) },
         )
     }
 

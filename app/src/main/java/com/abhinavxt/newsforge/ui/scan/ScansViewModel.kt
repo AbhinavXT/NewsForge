@@ -128,7 +128,7 @@ data class AlertStatus(val rule: ScanRule, val alert: ScanAlert, val lines: List
  * [AlertStatus] from what [coverage] found and the [held] sessions of the files, which serve [alert] unless its
  * stocks have their own history ([ownHistory]). [loads] when the rest comes without being asked for.
  */
-fun alertStatus(rule: ScanRule, alert: ScanAlert, coverage: AlertCoverage?, held: Int, ownHistory: Boolean, loads: Boolean, trouble: AlertTrouble?): AlertStatus {
+fun alertStatus(rule: ScanRule, alert: ScanAlert, coverage: AlertCoverage?, held: Int, ownHistory: Boolean, loads: Boolean, trouble: AlertTrouble?, skipped: List<String> = emptyList()): AlertStatus {
     val short = if (ownHistory || coverage?.let { it.judged == it.total } == true) null else PriceLoad.shortNote(held, rule.minBars)
     val rest = PriceLoad.restMegabytes(held).takeIf { short != null && it > 0 }
     val lines = listOfNotNull(
@@ -138,6 +138,9 @@ fun alertStatus(rule: ScanRule, alert: ScanAlert, coverage: AlertCoverage?, held
         short?.let { if (rest != null && loads) "$it The rest is loading by itself." else it },
         trouble?.takeIf { it != AlertTrouble.SESSION || ScanAlerts.timing(rule, alert.list.alertList) == AlertTiming.LIVE }
             ?.let { ScanAlerts.troubleNote(it, alert.list.label) },
+        skipped.takeIf { it.isNotEmpty() }?.let {
+            "The price history of ${it.joinToString(", ")} was corrected, so it could not be told whether it had already matched: it rings from the next time it enters."
+        },
     )
     return AlertStatus(rule, alert, lines, rest.takeIf { !loads })
 }
@@ -391,6 +394,7 @@ class ScansViewModel(
         alertStatus(
             rule, alert, coverage, files?.run()?.size ?: 0, ownHistory = alert.list == ScanUniverse.FOLLOWED,
             loads = rest || unmetered(), trouble = trouble,
+            skipped = preferences.skipped(alert, java.time.Instant.ofEpochMilli(clock()).atZone(MarketClock.ZONE).toLocalDate()),
         )
     }.flowOn(Dispatchers.Default).onStart { emit(null) }
 

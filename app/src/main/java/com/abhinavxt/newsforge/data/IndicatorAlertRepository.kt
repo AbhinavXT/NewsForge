@@ -29,9 +29,10 @@ class IndicatorAlertRepository(context: Context) {
     @Synchronized
     fun rearm(id: String) = write(state.value.map { if (it.id == id) it.copy(armed = true, lastHeld = null, lastBarMillis = null) else it })
 
-    /** [symbol]'s daily history changed scale: what its alerts last saw of it is no longer where it stood. */
+    /** [symbol]'s daily [bars] changed scale: see [IndicatorAlerts.rebased]. */
     @Synchronized
-    fun forget(symbol: String) = write(state.value.map { if (it.symbol.equals(symbol, ignoreCase = true) && it.frame == com.abhinavxt.newsforge.core.ta.Timeframe.DAY) it.copy(lastHeld = null) else it })
+    fun rebase(symbol: String, bars: List<com.abhinavxt.newsforge.core.quote.Candle>, events: com.abhinavxt.newsforge.core.scan.EventLookup?, today: java.time.LocalDate) =
+        write(state.value.map { if (it.symbol.equals(symbol, ignoreCase = true)) IndicatorAlerts.rebased(it, bars, events, today) else it })
 
     @Synchronized
     fun setRepeat(id: String, repeat: Boolean) = write(state.value.map { if (it.id == id) it.copy(repeat = repeat) else it })

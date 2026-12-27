@@ -85,6 +85,7 @@ internal suspend fun runWatchTick(container: AppContainer): SyncReport? = tickTu
             // read after the refresh would judge this poll's headlines against the previous
             // ones. They are read at most every quarter hour (sooner after a failure), so
             // something just opened or closed can take that long to count.
+            tolerate(TAG_TICK, "rebase") { container.candleRepository.rebasePending() }
             tolerate(TAG_TICK, "login reminder") { remindZerodhaLogin(container) }
             syncPositions(container)
         },
@@ -109,11 +110,14 @@ private const val TAG_TICK = "Tick"
 private val scanAlerts = ScanAlertRunner()
 
 internal suspend fun checkScanAlerts(container: AppContainer, limitMillis: Long = TickBudget.SCAN_ALERTS_MS) {
+    if (container.scanPreferences.current().activeAlerts().isEmpty()) return
+    scanAlerts.run(scanAlertSteps(container), limitMillis)
+}
+
+private fun scanAlertSteps(container: AppContainer): ScanAlertSteps {
     val preferences = container.scanPreferences
-    if (preferences.current().activeAlerts().isEmpty()) return
     val repository = container.repository
-    scanAlerts.run(
-        ScanAlertSteps(
+    return ScanAlertSteps(
             preferences, container.scanAlertStore, container.scanFiles, container.factsRepository,
             followed = { repository.watchlistSymbols().keys },
             members = container.marketDataRepository::members,
@@ -137,10 +141,28 @@ internal suspend fun checkScanAlerts(container: AppContainer, limitMillis: Long 
             log = { log(container, listOf(it)) },
             failed = { Log.w(TAG_TICK, "scan alert failed", it) },
             settle = { container.finishScanEdits() },
-            rescaledSince = container.candleRepository::rescaledSince,
-        ),
-        limitMillis,
     )
+}
+
+/**
+ * Called for a stock whose daily history has changed scale, before anything more is judged: what the alerts,
+ * strategies, scans and notes held of it is worked out again from the bars as they now are, so that nothing
+ * rings because of the change and what happens after it still does.
+ */
+internal suspend fun rebase(container: AppContainer, symbol: String) {
+    val bars = container.candleRepository.dailySeries(listOf(symbol), finalOnly = true).first()[symbol].orEmpty()
+    val events = container.priceEventRepository.held()
+    container.indicatorAlertRepository.rebase(symbol, bars, events?.let { it::between }, java.time.Instant.ofEpochMilli(System.currentTimeMillis()).atZone(MarketClock.ZONE).toLocalDate())
+    container.strategyRepository.rebase(symbol, bars)
+    container.strengthRepository.restated(symbol)
+    scanAlerts.rebase(scanAlertSteps(container), symbol)
+    rebaseNote(noteCheckSteps(container), symbol)
+}
+
+/** [fetch] first and [read] after it: a fetch can repair a history, and with it what an alert was last judged. */
+internal suspend fun <T> readAfter(read: () -> List<com.abhinavxt.newsforge.core.scan.IndicatorAlert>, fetch: suspend (List<com.abhinavxt.newsforge.core.scan.IndicatorAlert>) -> T): Pair<List<com.abhinavxt.newsforge.core.scan.IndicatorAlert>, T> {
+    val fetched = fetch(read())
+    return read() to fetched
 }
 
 /**
@@ -827,8 +849,8 @@ internal suspend fun checkIndicatorAlerts(container: AppContainer) {
     // Nothing is marked fired while Alerts is off, so it can still ring once it is back on.
     if (!container.alertPreferences.enabled) return
     val repo = container.indicatorAlertRepository
-    val alerts = repo.alerts.value.filter { it.armed }
-    if (alerts.isEmpty()) return
+    fun armed() = repo.alerts.value.filter { it.armed }
+    if (armed().isEmpty()) return
     val quotes = container.quoteRepository.quotes().value
     val alerting = com.abhinavxt.newsforge.core.scan.IndicatorAlerts
     fun needs(alert: com.abhinavxt.newsforge.core.scan.IndicatorAlert): List<BarNeed> = when {
@@ -838,20 +860,23 @@ internal suspend fun checkIndicatorAlerts(container: AppContainer) {
             BarNeed(alert.symbol, com.abhinavxt.newsforge.core.quote.CandleInterval.FIVE_MINUTE).takeIf { alerting.needsAgreement(alert.formula) },
         )
     }
-    val got = fetchWithin(TickBudget.ALERT_BARS_MS, alerts.flatMap(::needs).distinct(), barTriedAt) { need ->
-        if (need.interval == com.abhinavxt.newsforge.core.quote.CandleInterval.DAY) {
-            tolerate(TAG_QUOTES, "bars for ${need.symbol}") { container.candleRepository.dailyBars(need.symbol, 300, upToLastClose = true) }.orEmpty()
-        } else {
-            intradayBars(container, need)
-        }
+    val (alerts, got) = readAfter(::armed) { asked ->
+        fetchWithin(TickBudget.ALERT_BARS_MS, asked.flatMap(::needs).distinct(), barTriedAt) { need ->
+            if (need.interval == com.abhinavxt.newsforge.core.quote.CandleInterval.DAY) {
+                tolerate(TAG_QUOTES, "bars for ${need.symbol}") { container.candleRepository.dailyBars(need.symbol, 300, upToLastClose = true) }.orEmpty()
+            } else {
+                intradayBars(container, need)
+            }
+        }.also { container.candleRepository.rebasePending() }
     }
     // One whose bars did not all arrive is left for the next tick, never judged on part of them.
     val ready = alerts.filter { alert -> needs(alert).all { it in got } }
     fun bars(interval: com.abhinavxt.newsforge.core.quote.CandleInterval) = got.filterKeys { it.interval == interval }.mapKeys { it.key.symbol }
+    val events = if (ready.isEmpty()) null else container.priceEventsNow()?.let { it::between }
     val (next, hits) = alerting.check(
         ready, bars(com.abhinavxt.newsforge.core.quote.CandleInterval.DAY), quotes, System.currentTimeMillis(),
         bars(com.abhinavxt.newsforge.core.quote.CandleInterval.FIVE_MINUTE), bars(com.abhinavxt.newsforge.core.quote.CandleInterval.MINUTE),
-        if (ready.isEmpty()) null else container.priceEventsNow()?.let { it::between },
+        events,
     )
     // Asked again: the switch can go off while the bars are fetched.
     if (!container.alertPreferences.enabled) return
@@ -1206,7 +1231,6 @@ internal suspend fun postLiveSetups(container: AppContainer) {
         val today = series.mapValues { (symbol, daily) -> com.abhinavxt.newsforge.core.scan.Intraday.withLiveBar(daily, quotes[symbol], now) }
         val gaps = com.abhinavxt.newsforge.core.scan.EventGaps.all(today, container.priceEventsNow()?.let { it::between })
         val facts = container.factsRepository.of(rules, today, gaps, live = true, filesMillis = TickBudget.DELIVERY_MS)
-        val rescaled = container.candleRepository.rescaledSince(day)
         for ((symbol, daily) in series) {
             val live = today.getValue(symbol)
             if (live === daily) continue
@@ -1219,8 +1243,7 @@ internal suspend fun postLiveSetups(container: AppContainer) {
                     (hit.changePercent?.let { String.format(java.util.Locale.US, ", %+.1f%% today", it) }.orEmpty()) +
                     if (hit.bonusUnchecked) ", ${com.abhinavxt.newsforge.core.scan.EventGaps.UNCHECKED}" else ""
                 log(container, listOf(DeskNotice(key, "Set-up", "$symbol: ${hit.rule.name}", detail)))
-                // New only because its history was put on another scale today: logged, not rung.
-                if (!open || budget == 0 || key in notified || symbol in rescaled || !LiveAlertGate.hears(symbol, "$symbol: ${hit.rule.name}", mutes, levels)) continue
+                if (!open || budget == 0 || key in notified || !LiveAlertGate.hears(symbol, "$symbol: ${hit.rule.name}", mutes, levels)) continue
                 if (container.notifier.postSetup(key, symbol, "$symbol: ${hit.rule.name}", detail)) {
                     markAnnounced(
                         mark = { container.repository.markNotified(listOf(key)) },

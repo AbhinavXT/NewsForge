@@ -33,11 +33,11 @@ class RescaleTest {
     private fun dayOf(millis: Long) = java.time.Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate()
 
     /** Split by 20 on [exDay]: as traded, with the ex-day opening [open] from where the ratio puts it. */
-    private inner class World(open: Double = 0.03, val factor: Double = 0.05) {
+    private inner class World(open: Double = 0.03, val factor: Double = 0.05, val base: Double = 36_000.0) {
         val raw = days.mapIndexed { i, day ->
-            val before = 36_000.0 + (i % 7) * 10
+            val before = base + (i % 7) * base / 3_600
             val close = if (day < exDay) before else before * factor * (1 + open)
-            val start = if (day == exDay) (36_000.0 + ((i - 1) % 7) * 10) * factor * (1 + open) else close
+            val start = if (day == exDay) (base + ((i - 1) % 7) * base / 3_600) * factor * (1 + open) else close
             Candle(time(day), start, maxOf(start, close) * 1.01, minOf(start, close) * 0.99, close, if (day < exDay) 100.0 else 2_000.0)
         }
         val events = PriceEvents(exDay.minusYears(2), exDay.plusDays(60), listOf(PriceEvent("AAA", exDay, PriceAction.SPLIT, factor)))
@@ -50,12 +50,15 @@ class RescaleTest {
         val dao = FinalBarsTest.Dao()
         val warmFile = folder.newFile()
         val rescaled = ArrayList<String>()
+        var broker: List<Candle>? = null
+        var refusing = false
 
         /** What the exchange gives: a top-up one window, a year four, more as many as hold them. */
         fun fetch(bars: Int): FetchedHistory {
             val windows = if (bars <= 50) 1 else if (bars <= 300) 4 else bars / 60 + 1
             repeat(windows) { asked += bars }
             if (dies) throw CancellationException("killed")
+            if (refusing) return FetchedHistory(emptyList(), false)
             var got = raw.filter { it.openTimeMillis in now - windows * 91 * DAY..now }
             // A walk cut off keeps its newest windows.
             if (!complete) got = got.takeLast(40)
@@ -67,7 +70,7 @@ class RescaleTest {
 
         fun repository() = CandleRepository(
             dao, clock = { now }, log = {}, warmFile = warmFile, whole = { _, bars -> fetch(bars) },
-            events = { events.takeIf { listed } }, onRescaled = { rescaled += it },
+            events = { events.takeIf { listed } }, onRescaled = { rescaled += it }, broker = { _, _, _ -> broker },
         )
 
         /** What a version without the list stored on [day]: the last year, sized by the gap. */
@@ -98,7 +101,7 @@ class RescaleTest {
         w.now = time(exDay.minusDays(1).plusDays(91))
         w.repository().topUp("AAA")
         w.assertFresh()
-        assertEquals(listOf("AAA", "AAA"), w.rescaled)
+        assertEquals(listOf("AAA"), w.rescaled)
     }
 
     @Test
@@ -135,8 +138,9 @@ class RescaleTest {
         w.repository().warm(listOf("AAA"), max = 4)
         assertEquals(4, w.asked.count { it > 50 })
         w.assertFresh()
-        assertEquals(setOf("AAA"), w.repository().also { it.warm(listOf("AAA"), max = 4) }.rescaledSince(dayOf(w.now)))
+        w.repository().warm(listOf("AAA"), max = 4)
         assertEquals(4, w.asked.count { it > 50 })
+        assertEquals(listOf("AAA"), w.rescaled)
     }
 
     @Test
@@ -169,14 +173,14 @@ class RescaleTest {
     }
 
     @Test
-    fun `an ex-day that opened unmoved is asked for once and left as it is`() = runBlocking {
+    fun `an ex-day that opened unmoved has nothing to repair and is not asked for`() = runBlocking {
         val w = World(open = 0.0)
         w.old(exDay.plusDays(20))
         repeat(3) {
             w.repository().warm(listOf("AAA"), max = 4)
             w.now += 40 * DAY
         }
-        assertEquals(1, w.asked.count { it > 50 } / 4)
+        assertTrue("${w.asked}", w.asked.none { it > 50 })
         w.assertFresh()
     }
 
@@ -235,6 +239,70 @@ class RescaleTest {
             }
             w.assertFresh("seed $seed $steps")
         }
+    }
+
+    @Test
+    fun `the broker's bars are never rescaled, though an ex-day opened unmoved and a small bonus came since`() = runBlocking {
+        val w = World(open = 0.0)
+        // Zerodha's: whole volumes, restated for the split and for a later 1 for 10.
+        val bonus = exDay.plusDays(10)
+        val sent = CorporateActions.scaled(w.raw, listOf(time(exDay) to 20.0, time(bonus) to 1.1)).map { it.copy(volume = Math.rint(it.volume)) }
+        w.dao.upsertAll(sent.filter { it.openTimeMillis < w.now }.map { CandleEntity("AAA", CandleInterval.DAY.wireName, it.openTimeMillis, it.open, it.high, it.low, it.close, it.volume) })
+        val before = w.held()
+        // The login has lapsed: only the exchange answers.
+        w.repository().warm(listOf("AAA"), max = 4)
+        assertEquals(before.filter { it.openTimeMillis < time(exDay) }, w.held().filter { it.openTimeMillis < time(exDay) })
+        assertTrue(w.rescaled.isEmpty())
+    }
+
+    @Test
+    fun `a repair by the broker is told of as one by the exchange is`() = runBlocking {
+        val w = World()
+        w.old(exDay.plusDays(20))
+        w.broker = CorporateActions.scaled(w.raw.filter { it.openTimeMillis < w.now }, listOf(time(exDay) to 20.0))
+        w.repository().warm(listOf("AAA"), max = 4)
+        w.assertFresh()
+        assertEquals(listOf("AAA"), w.rescaled)
+    }
+
+    @Test
+    fun `an older file scaled by the gap does not undo a repair`() = runBlocking {
+        val w = World()
+        w.repository().warm(listOf("AAA"), max = 4)
+        val file = CorporateActions.adjust(w.raw.filter { it.openTimeMillis < w.now }.takeLast(400))
+        w.repository().keep("AAA", file)
+        w.assertFresh()
+        // And over nothing it is kept as it is, to be repaired like any other.
+        val other = World()
+        other.repository().keep("AAA", file)
+        other.repository().warm(listOf("AAA"), max = 4)
+        other.assertFresh()
+    }
+
+    @Test
+    fun `a cheap stock is repaired whole`() = runBlocking {
+        // Adjusted to about Rs 2, where a tick is more than the 3 percent the gap was out by.
+        for (hole in listOf(false, true)) {
+            val w = World(base = 40.0)
+            w.old(exDay.plusDays(20)) { hole && it in exDay.minusDays(200)..exDay.minusDays(110) }
+            w.repository().warm(listOf("AAA"), max = 4)
+            w.assertFresh("hole $hole")
+        }
+    }
+
+    @Test
+    fun `a refused history is asked for less and less often, and five times at most`() = runBlocking {
+        val w = World()
+        w.old(exDay.plusDays(20))
+        w.refusing = true
+        val days = ArrayList<Int>()
+        for (day in 0 until 60) {
+            val before = w.asked.count { it > 50 }
+            w.repository().warm(listOf("AAA"), max = 4)
+            if (w.asked.count { it > 50 } > before) days += day
+            w.now += DAY + 1
+        }
+        assertEquals(listOf(0, 1, 3, 7, 14), days)
     }
 
     private companion object {

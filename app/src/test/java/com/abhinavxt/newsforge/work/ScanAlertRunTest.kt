@@ -156,8 +156,6 @@ class ScanAlertRunTest {
         assertNull(preferences().setAlert(rule.id, list))
     }
 
-    private var rescaled = emptySet<String>()
-
     private fun steps(): ScanAlertSteps {
         val preferences = preferences()
         return ScanAlertSteps(
@@ -187,7 +185,6 @@ class ScanAlertRunTest {
             notify = { _, _, title, text -> if (shown) told += title to text; shown },
             log = { logged += it },
             failed = { failures += it },
-            rescaledSince = { rescaled },
             clock = { now },
         )
     }
@@ -400,14 +397,44 @@ class ScanAlertRunTest {
         assertEquals(listOf("A"), rang())
     }
 
-    @Test fun `a stock whose history changed scale has not newly entered`() {
+    @Test fun `after a repair a stock that had matched all along does not ring, and a real entry does`() {
         turnOn()
         run(10, 10)
-        rescaled = setOf("A")
+        // The history is put right: A was over the line at the last finished session all along.
+        closes["A" to march(9)] = 110.0
+        runBlocking { runner.rebase(steps(), "A"); runner.rebase(steps(), "B") }
         prices["A"] = 110.0
         prices["B"] = 110.0
         run(10, 11)
         assertEquals(listOf("B"), rang())
+    }
+
+    @Test fun `a repair that puts a stock out lets today's entry ring`() {
+        closes["A" to march(9)] = 110.0
+        turnOn()
+        run(10, 10)
+        closes.remove("A" to march(9))
+        runBlocking { runner.rebase(steps(), "A") }
+        prices["A"] = 110.0
+        run(10, 11)
+        assertEquals(listOf("A"), rang())
+    }
+
+    @Test fun `where the past cannot be judged again the stock is skipped once and the reader told`() {
+        turnOn(rule = rule(formula = "close > 105 sort by close top 2"))
+        run(10, 10)
+        runBlocking { runner.rebase(steps(), "A") }
+        val alert = ScanAlert("custom:1", ScanUniverse.NIFTY_50)
+        assertEquals(listOf("A"), preferences().skipped(alert, at(now)))
+        prices["A"] = 110.0
+        run(10, 11)
+        assertTrue(told.isEmpty())
+        // Out at a close and in again, it rings as ever.
+        prices["A"] = 100.0
+        run(10, 16, 15)
+        prices["A"] = 110.0
+        run(11, 11)
+        assertEquals(listOf("A"), rang())
     }
 
     @Test fun `muted names are left out`() {

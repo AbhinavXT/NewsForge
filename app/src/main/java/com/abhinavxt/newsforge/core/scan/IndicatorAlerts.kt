@@ -195,6 +195,18 @@ object IndicatorAlerts {
         Formula.judge(query, input, i) ?: if (input.breaks.isNotEmpty() && Formula.judge(query, input.unguarded, i) != null) null else false
 
     /**
+     * [alert] after its stock's daily [bars] were put on another scale: where it stood is that of the sessions
+     * before [today] on those, so that only today can ring it; null, to be told anew without ringing, where
+     * that cannot be said. One that rang today keeps its answer.
+     */
+    fun rebased(alert: IndicatorAlert, bars: List<Candle>, events: EventLookup?, today: java.time.LocalDate): IndicatorAlert {
+        if (!alert.armed || alert.frame != Timeframe.DAY || alert.lastHeld == null) return alert
+        if (alert.lastFiredMillis?.let { istDay(it) >= today.toEpochDay() } == true) return alert
+        val before = bars.filter { istDay(it.openTimeMillis) < today.toEpochDay() }
+        return alert.copy(lastHeld = holds(alert.formula, before, emptyMap(), EventGaps.of(alert.symbol, before, events).known.keys))
+    }
+
+    /**
      * The check: each armed alert against its bars. Returns the alerts as they should be
      * stored after it, and the ones that fired.
      */

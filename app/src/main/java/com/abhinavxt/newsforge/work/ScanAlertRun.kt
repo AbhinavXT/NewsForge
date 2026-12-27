@@ -61,8 +61,6 @@ internal class ScanAlertSteps(
     val failed: (Exception) -> Unit,
     /** Finishes what an edit cut short, before the keys are read. */
     val settle: suspend () -> Unit = {},
-    /** Stocks whose older bars changed scale on this day or since. */
-    val rescaledSince: (LocalDate) -> Set<String> = { emptySet() },
     val clock: () -> Long = System::currentTimeMillis,
 )
 
@@ -128,6 +126,29 @@ internal class ScanAlertRunner(private val closedMillis: Long = TickBudget.CLOSE
             if (alert !in done && alone && (open || limitMillis >= closedMillis)) trouble(alert, if (open) AlertTrouble.SESSION else AlertTrouble.SLOW)
         }
         Unit
+    }
+
+    /**
+     * [symbol]'s bars changed scale: whether each alert had it matching at its last finished session is worked
+     * out again, so that the next check rings only what enters after that. Where it cannot be, for a scan on
+     * figures of a past day or one that ranks the whole list, it is passed over once and the reader told.
+     */
+    suspend fun rebase(steps: ScanAlertSteps, symbol: String) = turn.withLock {
+        for ((rule, alert) in steps.preferences.current().activeAlerts()) {
+            val state = steps.store.read(alert) ?: continue
+            if (ScanAlerts.needsBaseline(state, rule)) continue
+            val listed = alertSymbols(alert.list, steps.followed, steps.members, steps.files)
+            if (symbol !in listed && symbol !in state.out) continue
+            val past = !rule.needsAccounts && !ScanAlerts.usesDates(rule) && rule.formula?.top == null
+            val answer = if (!past) null else {
+                val bars = steps.stored(setOf(symbol)).mapValues { (_, own) ->
+                    own.filter { Instant.ofEpochMilli(it.openTimeMillis).atZone(MarketClock.ZONE).toLocalDate() <= state.session }
+                }
+                alertAnswers(rule, setOf(symbol), state.session, finished = true, bars, null, steps.events(), steps.facts, steps.clock(), heldOnly = true)[symbol]
+            }
+            steps.store.write(alert, state.copy(out = if (answer == false) state.out + (symbol to (state.out[symbol] ?: state.session)) else state.out - symbol))
+            if (answer == null) steps.preferences.setSkipped(alert, Instant.ofEpochMilli(steps.clock()).atZone(MarketClock.ZONE).toLocalDate(), symbol)
+        }
     }
 
     private class Pass(
@@ -223,9 +244,7 @@ internal class ScanAlertRunner(private val closedMillis: Long = TickBudget.CLOSE
         ): AlertState? {
             val inside = if (state == null || ScanAlerts.needsBaseline(state, rule)) emptySet() else ScanAlerts.places(state, session)
             val answers = alertAnswers(rule, symbols, session, finished, stored, steps.files, events, steps.facts, now, live.orEmpty(), inside)
-            // Out on bars of another scale is not out: nothing has newly entered.
-            val rescaled = state?.let { steps.rescaledSince(it.session) }.orEmpty()
-            val step = ScanAlerts.step(rule, state, answers, session, finished, rung) { it in rescaled || !hears(it, "$it: ${rule.name}") }
+            val step = ScanAlerts.step(rule, state, answers, session, finished, rung) { !hears(it, "$it: ${rule.name}") }
             val on = { steps.preferences.current().let { s -> alert in s.alerts && s.rule(alert.ruleId)?.sameConditions(rule) == true } }
             val kept = withContext(NonCancellable) {
                 if (!on()) return@withContext false

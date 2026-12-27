@@ -39,6 +39,17 @@ data class Flip(val symbol: String, val watched: Watched, val buy: Boolean, val 
             return now to flips
         }
 
+        /** [states] with [symbol]'s worked out again from [bars], which end at the close they were last judged on. */
+        fun rebased(states: Map<String, Boolean>, watched: List<Watched>, symbol: String, bars: List<Candle>): Map<String, Boolean> {
+            val out = HashMap(states)
+            for (w in watched) {
+                val key = "$symbol|${w.key}"
+                if (key !in states) continue
+                if (bars.size < 60) out.remove(key) else out[key] = w.strategy.positions(bars, w.params).last()
+            }
+            return out
+        }
+
         fun encode(states: Map<String, Boolean>): String = states.entries.joinToString("\n") { "${it.key}\t${if (it.value) 1 else 0}" }
 
         fun decode(raw: String?): Map<String, Boolean> = raw.orEmpty().lineSequence().filter { '\t' in it }.associate { it.substringBefore('\t') to (it.substringAfter('\t') == "1") }
