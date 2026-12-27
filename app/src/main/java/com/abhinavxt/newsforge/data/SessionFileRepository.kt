@@ -96,16 +96,18 @@ class SessionFileRepository(
 
     /** The phone is online again: a lost connection is no reason to wait any more. */
     fun online() {
-        if (File(folder, WAIT).delete()) released.update { it + 1 }
+        synchronized(released) { if (File(folder, WAIT).delete()) released.update { it + 1 } }
     }
 
     /** The reader asks to go on now; nothing happens after a refusal. */
     fun tryNow() {
-        if (hold()?.refused != false) return
-        File(folder, PAUSE).delete()
-        File(folder, WAIT).delete()
-        told.clear()
-        released.update { it + 1 }
+        synchronized(released) {
+            if (hold()?.refused != false) return
+            File(folder, PAUSE).delete()
+            File(folder, WAIT).delete()
+            told.clear()
+            released.update { it + 1 }
+        }
     }
 
     private fun today() = Instant.ofEpochMilli(clock()).atZone(MarketClock.ZONE)
@@ -289,6 +291,7 @@ class SessionFileRepository(
      * @return the sessions of [run] among those wanted.
      */
     suspend fun load(count: Int, limit: () -> Int = { count }, progress: (Int, Int) -> Unit = { _, _ -> }): Int = withContext(Dispatchers.IO) {
+        val seen = released.value
         adopt()
         val held = days()
         val target = minOf(count, KEEP)
@@ -298,8 +301,13 @@ class SessionFileRepository(
             if (days() != held) version.update { it + 1 }
         }
         val size = minOf(run().size, target)
-        if (size == target) File(folder, WAIT).delete()
-        else if (size < limit() && hold() == null) wait(afresh = days() != held)
+        val short = size < limit()
+        val afresh = days() != held
+        // A wait cut short while this load was ending must not be set again.
+        synchronized(released) {
+            if (size == target) File(folder, WAIT).delete()
+            else if (short && hold() == null && released.value == seen) wait(afresh)
+        }
         size
     }
 
