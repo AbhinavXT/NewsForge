@@ -34,6 +34,21 @@ object CorporateActions {
     fun gapScaled(sorted: List<Candle>, at: Int): Boolean =
         at > 0 && at < sorted.size && sorted[at].open > 0 && kotlin.math.abs(sorted[at - 1].close / sorted[at].open - 1) < 1e-3
 
+    /**
+     * Whether [bars] can be the exchange's as traded divided by [factor]: every volume over it is whole, as traded
+     * volumes are. Divided by a gap that is not the factor they are not, unless every one of them happens to be a
+     * multiple of the difference. Prices tell less: a 5-paisa tick times a ratio such as 1.2 still falls on a paisa.
+     */
+    fun sizedBy(bars: List<Candle>, factor: Double): Boolean = bars.isNotEmpty() && bars.all { whole(it.volume / factor) }
+
+    /** Whether [bars] are as a source sends them: prices on a paisa and whole volumes, which a division by a gap seldom leaves. */
+    fun asSent(bars: List<Candle>): Boolean =
+        bars.isNotEmpty() && bars.all { b -> listOf(b.open, b.high, b.low, b.close).all(::paise) && whole(b.volume) }
+
+    private fun paise(price: Double) = (price * 100).let { kotlin.math.abs(it - Math.rint(it)) < 1e-6 }
+
+    private fun whole(volume: Double) = kotlin.math.abs(volume - Math.rint(volume)) < 1e-3
+
     /** The smallest announced ratio that a gap can have been sized by: [MIN_GAP] less a band's move. */
     const val MIN_ANNOUNCED = MIN_GAP / (1 + BAND)
 

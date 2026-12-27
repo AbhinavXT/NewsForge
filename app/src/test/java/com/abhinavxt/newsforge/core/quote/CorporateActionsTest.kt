@@ -4,6 +4,8 @@ import com.abhinavxt.newsforge.core.portfolio.Dividends
 import com.abhinavxt.newsforge.core.portfolio.PriceAction
 import com.abhinavxt.newsforge.core.portfolio.PriceEvent
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
 
@@ -70,5 +72,19 @@ class CorporateActionsTest {
         val adjusted = CorporateActions.adjustDays(days) { after, through -> asked += after to through; listOf(split(0.05)) }
         assertEquals(1_800.0, adjusted[0].close, 1e-9)
         assertEquals(listOf(exDay to exDay), asked)
+    }
+
+    @Test
+    fun `bars divided by a gap that came out whole keep whole volumes but not the ratio's`() {
+        val raw = listOf(Candle(1, 980.05, 995.0, 975.5, 990.0, 12_345.0), Candle(2, 990.0, 1001.2, 985.0, 997.35, 54_321.0))
+        val byGap = CorporateActions.scaled(raw, listOf(3L to 11.0))
+        assertTrue(CorporateActions.asSent(raw))
+        assertTrue(byGap.all { it.volume == Math.rint(it.volume) })
+        assertFalse(CorporateActions.asSent(byGap))
+        assertFalse(CorporateActions.sizedBy(byGap, 10.0))
+        assertTrue(CorporateActions.sizedBy(CorporateActions.scaled(raw, listOf(3L to 10.0)), 10.0))
+        // A ratio that is not whole leaves volumes that are not, and still tells.
+        assertTrue(CorporateActions.sizedBy(CorporateActions.scaled(raw, listOf(3L to 1.5)), 1.5))
+        assertFalse(CorporateActions.sizedBy(CorporateActions.scaled(raw, listOf(3L to 1.5 * 1.03)), 1.5))
     }
 }

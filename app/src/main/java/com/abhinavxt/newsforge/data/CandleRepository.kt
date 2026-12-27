@@ -107,7 +107,7 @@ class CandleRepository(
     @Synchronized
     private fun saveWarmed() {
         val from = clock() - WARM_KEEP_MS
-        // [Warm.resized] and [Warm.refused] are kept for good: they stop a stock being asked for again.
+        // [Warm.resized] and [Warm.refused] are kept for good: they stop a stock being asked for again, or space the asking.
         warmed.values.removeIf { w -> w.resized == 0L && w.refused == 0L && w.times.none { past(it) && it >= from } }
         val file = warmFile ?: return
         try {
@@ -145,22 +145,54 @@ class CandleRepository(
         }
     }
 
-    /** Whether a held close among [bars]' days is to change by more than two sources differ: a change of scale. */
+    /**
+     * Whether storing [bars] puts held closes on another scale: a run of [MIN_RESCALED] held sessions moving by one
+     * ratio, more than two sources differ by. The newest [QUOTE_BUILT] held are left out: a bar made from a quote
+     * is replaced by the official close, which can differ from it by more than that and is no change of scale.
+     */
     private suspend fun moves(symbol: String, bars: List<Candle>): Boolean {
         if (bars.isEmpty()) return false
         val held = dao.observeSeries(symbol, CandleInterval.DAY.wireName, bars.minOf { it.openTimeMillis }, CANDLE_LIMIT).first()
-            .associate { it.openTimeMillis to it.close }
-        return bars.any { bar -> held[bar.openTimeMillis]?.let { kotlin.math.abs(bar.close / it - 1) > CLOSE_ROUNDING } == true }
+            .dropLast(QUOTE_BUILT).associate { it.openTimeMillis to it.close }
+        var run = 0
+        var by = 1.0
+        for (bar in bars.sortedBy { it.openTimeMillis }) {
+            val was = held[bar.openTimeMillis]?.takeIf { it > 0 && bar.close > 0 } ?: continue
+            fun near(to: Double) = kotlin.math.abs(bar.close - was * to) <= maxOf(bar.close * CLOSE_ROUNDING, CLOSE_TICK)
+            run = when {
+                near(1.0) -> 0
+                run > 0 && near(by) -> run + 1
+                else -> 1.also { by = bar.close / was }
+            }
+            if (run >= MIN_RESCALED) return true
+        }
+        return false
     }
 
     /**
-     * Whether the app divided the bars before bar [at] of [line] by the overnight gap: the open is the close before
-     * it to the last digit, and volumes before it are not whole. A broker's bars and the exchange's own have whole
-     * ones, so they are never taken for this, however a day opened.
+     * Whether the app divided the bars before bar [at] of [line] by the overnight gap and not by the ratio that sized
+     * the action: the open is the close before it to the last digit, and the bars before it are neither as a source
+     * sends them nor the exchange's divided by any of [ratios]. A gap that came out whole, as 990 to 90 does, leaves
+     * whole volumes, so those alone tell nothing; a broker's bars, restated by the ratio, are sized by it.
      */
-    private fun byGap(line: List<Candle>, at: Int): Boolean =
-        CorporateActions.gapScaled(line, at) && kotlin.math.abs(line[at - 1].close / line[at].open - 1) < 1e-9 &&
-            line.subList(maxOf(0, at - 20), at).any { kotlin.math.abs(it.volume - Math.rint(it.volume)) > 1e-3 }
+    private fun byGap(line: List<Candle>, at: Int, ratios: List<Double> = emptyList()): Boolean {
+        if (!CorporateActions.gapScaled(line, at) || kotlin.math.abs(line[at - 1].close / line[at].open - 1) >= 1e-9) return false
+        val before = line.subList(maxOf(0, at - 20), at)
+        return !CorporateActions.asSent(before) && ratios.none { CorporateActions.sizedBy(before, it) }
+    }
+
+    /**
+     * What the bars before the ex-day bar [at] of [symbol]'s [line] are divided by if the listed ratio sized it:
+     * that ratio, and that with each later listed one too. Empty without a ratio.
+     */
+    private fun ratios(symbol: String, line: List<Candle>, at: Int, list: PriceEvents?): List<Double> {
+        if (list == null) return emptyList()
+        val ex = dayOf(line[at].openTimeMillis)
+        val ratio = CorporateActions.announced(list.between(symbol, dayOf(line[at - 1].openTimeMillis).plusDays(1), ex).orEmpty()) ?: return emptyList()
+        val later = list.between(symbol, ex.plusDays(1), dayOf(line.last().openTimeMillis)).orEmpty()
+            .groupBy { it.exDate }.values.mapNotNull { CorporateActions.announced(it) }
+        return listOf(ratio, later.fold(ratio, Double::times)).distinct()
+    }
 
     /** How many runs of [warm] are fetching. */
     val warming = MutableStateFlow(0)
@@ -624,10 +656,11 @@ class CandleRepository(
         var bettered = false
         // Both are the app's own arithmetic on the exchange's prices, so any difference is one of scale, at any price.
         fun rescaledHere(bar: Candle) = held[bar.openTimeMillis] != null && isFinal(bar) && kotlin.math.abs(times(bar) - 1) > 1e-6
+        val list = if (fetched.sized.values.any { it }) events() else null
         for ((ex, announced) in fetched.sized) {
             val at = line.indexOfFirst { it.openTimeMillis == ex }
             if (at <= 0 || fetched.bars.none { it.openTimeMillis == line[at - 1].openTimeMillis && rescaledHere(it) }) continue
-            val byGap = byGap(line, at)
+            val byGap = byGap(line, at, if (announced) ratios(symbol, line, at, list) else emptyList())
             if (announced && byGap) resized = true
             if (!announced && !byGap) bettered = true
         }
@@ -675,9 +708,9 @@ class CandleRepository(
      */
     private suspend fun holed(symbol: String, list: PriceEvents?): Mend? {
         val w = warmed[symbol]
-        if (w != null && waiting(w)) return null
-        gapSized(symbol, list, w?.resized ?: 0)?.let { return it }
-        if (w != null && past(w.mended)) return null
+        if (w == null || !waiting(w)) gapSized(symbol, list, w?.resized ?: 0)?.let { return it }
+        // A hole waits a day after a refusal however many came before: it was never given up on.
+        if (w != null && (past(w.mended) || past(w.cut) && clock() - w.cut < DAY_MS)) return null
         val days = dao.openTimesWithVolume(symbol, CandleInterval.DAY.wireName, clock() - DAILY_KEEP_MS).sorted().map(::dayOf)
         if (days.isEmpty()) return null
         val year = dayOf(clock()).minusDays(YEAR_DAYS)
@@ -692,9 +725,12 @@ class CandleRepository(
         return Mend(barsBackTo(days.first()))
     }
 
-    /** A day after a mending was cut off or refused, twice as long after each refusal up to a week, and never after five. */
-    private fun waiting(w: Warm) = w.refused >= MAX_REFUSALS ||
-        past(w.cut) && clock() - w.cut < DAY_MS * minOf(7L, 1L shl (w.refused - 1).coerceIn(0, 3).toInt())
+    /**
+     * Whether a repair waits: a day after it was cut off or refused, twice as long after each refusal up to a week,
+     * and after [MAX_REFUSALS] in a row [REFUSED_PAUSE_MS], so that a long outage does not end the asking for good.
+     */
+    private fun waiting(w: Warm) = past(w.cut) && clock() - w.cut <
+        if (w.refused >= MAX_REFUSALS) REFUSED_PAUSE_MS else DAY_MS * minOf(7L, 1L shl (w.refused - 1).coerceIn(0, 3).toInt())
 
     private fun barsBackTo(first: java.time.LocalDate): Int {
         if (first >= dayOf(clock()).minusDays(YEAR_DAYS)) return defaultBars(CandleInterval.DAY)
@@ -715,7 +751,7 @@ class CandleRepository(
         val found = own.mapNotNull { event ->
             val at = days.indexOfFirst { it >= event.exDate }
             at.takeIf {
-                it > 0 && bars[it].openTimeMillis > done && byGap(bars, it) &&
+                it > 0 && bars[it].openTimeMillis > done && byGap(bars, it, ratios(symbol, bars, it, list)) &&
                     (CorporateActions.announced(list.between(symbol, days[it - 1].plusDays(1), days[it]).orEmpty()) ?: 0.0) >= CorporateActions.MIN_ANNOUNCED
             }
         }
@@ -938,6 +974,15 @@ class CandleRepository(
         private const val CLOSE_TICK = 0.051
 
         private const val MAX_REFUSALS = 5
+
+        /** How long a repair refused [MAX_REFUSALS] times in a row waits before it is asked for again. */
+        private const val REFUSED_PAUSE_MS = 30L * DAY_MS
+
+        /** Held sessions a change of scale is looked for in, together; see [moves]. */
+        private const val MIN_RESCALED = 3
+
+        /** The newest held sessions, which may have been made from a quote; see [moves]. */
+        private const val QUOTE_BUILT = 2
 
         const val DAILY_STALE_MS = 12L * 60 * 60 * 1000
         const val INTRADAY_STALE_MS = 5L * 60 * 1000

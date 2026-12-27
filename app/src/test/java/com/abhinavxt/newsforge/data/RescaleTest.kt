@@ -33,14 +33,37 @@ class RescaleTest {
     private fun dayOf(millis: Long) = java.time.Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate()
 
     /** Split by 20 on [exDay]: as traded, with the ex-day opening [open] from where the ratio puts it. */
-    private inner class World(open: Double = 0.03, val factor: Double = 0.05, val base: Double = 36_000.0) {
-        val raw = days.mapIndexed { i, day ->
-            val before = base + (i % 7) * base / 3_600
-            val close = if (day < exDay) before else before * factor * (1 + open)
-            val start = if (day == exDay) (base + ((i - 1) % 7) * base / 3_600) * factor * (1 + open) else close
-            Candle(time(day), start, maxOf(start, close) * 1.01, minOf(start, close) * 0.99, close, if (day < exDay) 100.0 else 2_000.0)
+    private fun traded(open: Double, factor: Double, base: Double) = days.mapIndexed { i, day ->
+        val before = base + (i % 7) * base / 3_600
+        val close = if (day < exDay) before else before * factor * (1 + open)
+        val start = if (day == exDay) (base + ((i - 1) % 7) * base / 3_600) * factor * (1 + open) else close
+        Candle(time(day), start, maxOf(start, close) * 1.01, minOf(start, close) * 0.99, close, if (day < exDay) 100.0 else 2_000.0)
+    }
+
+    /**
+     * As the exchange shows a stock: prices on a 5-paisa tick moving up to 2 percent a session, volumes of no
+     * pattern, the session before [exDay] closing at [last] and the ex-day opening at [exOpen].
+     */
+    private fun ticked(last: Double, exOpen: Double, seed: Long = 1): List<Candle> {
+        val random = Random(seed)
+        fun tick(price: Double) = Math.rint(price * 20) / 20
+        val lastBefore = days.last { it < exDay }
+        return days.map { day ->
+            val level = if (day < exDay) last else exOpen
+            val open = if (day == exDay) exOpen else tick(level * (1 + (random.nextDouble() - 0.5) * 0.02))
+            val close = if (day == lastBefore) last else tick(level * (1 + (random.nextDouble() - 0.5) * 0.02))
+            val wide = maxOf(0.05, tick(level * 0.01))
+            Candle(time(day), open, maxOf(open, close) + wide, minOf(open, close) - wide, close, 1_000.0 + random.nextInt(90_000))
         }
-        val events = PriceEvents(exDay.minusYears(2), exDay.plusDays(60), listOf(PriceEvent("AAA", exDay, PriceAction.SPLIT, factor)))
+    }
+
+    private inner class World(
+        open: Double = 0.03, val factor: Double = 0.05, val base: Double = 36_000.0,
+        val raw: List<Candle> = traded(open, factor, base),
+        /** Events listed besides the split. */
+        more: List<PriceEvent> = emptyList(),
+    ) {
+        val events = PriceEvents(exDay.minusYears(2), exDay.plusDays(60), listOf(PriceEvent("AAA", exDay, PriceAction.SPLIT, factor)) + more)
 
         var now = time(exDay.plusDays(20), 20)
         var listed = true
@@ -291,19 +314,105 @@ class RescaleTest {
     }
 
     @Test
-    fun `a refused history is asked for less and less often, and five times at most`() = runBlocking {
+    fun `a refused history is asked for less and less often, and after five times once a month`() = runBlocking {
         val w = World()
         w.old(exDay.plusDays(20))
         w.refusing = true
         val days = ArrayList<Int>()
-        for (day in 0 until 60) {
+        for (day in 0 until 80) {
             val before = w.asked.count { it > 50 }
             w.repository().warm(listOf("AAA"), max = 4)
             if (w.asked.count { it > 50 } > before) days += day
             w.now += DAY + 1
         }
-        assertEquals(listOf(0, 1, 3, 7, 14), days)
+        assertEquals(listOf(0, 1, 3, 7, 14, 44, 74), days)
     }
+
+    @Test
+    fun `a split whose gap came out whole is repaired, though its volumes stayed whole`() = runBlocking {
+        // 1 for 10, opened at 90 from 990 and at 111 from 999: divided by 11 and by 9 where 10 was right.
+        for ((last, open) in listOf(990.0 to 90.0, 999.0 to 111.0, 2_000.0 to 180.0)) {
+            val w = World(factor = 0.1, raw = ticked(last, open))
+            w.old(exDay.plusDays(20))
+            val before = w.held().last { it.openTimeMillis < time(exDay) }
+            assertEquals(last / (last / open), before.close, 1e-9)
+            if (last != 2_000.0) assertEquals(Math.rint(before.volume), before.volume, 1e-9)
+            w.repository().warm(listOf("AAA"), max = 4)
+            w.assertFresh("$last to $open")
+            assertEquals(listOf("AAA"), w.rescaled)
+        }
+    }
+
+    @Test
+    fun `the broker's bars on the paisa are never rescaled, though they open unmoved past a bonus the list lacks`() = runBlocking {
+        val raw = ticked(990.0, 99.0)
+        val w = World(factor = 0.1, raw = raw)
+        // Restated for the split and a later 1 for 10, rounded to the paisa: the ex-day opens at the close before it.
+        val sent = CorporateActions.scaled(raw, listOf(time(exDay) to 10.0, time(exDay.plusDays(10)) to 1.1))
+            .map { it.copy(open = paisa(it.open), high = paisa(it.high), low = paisa(it.low), close = paisa(it.close), volume = Math.rint(it.volume)) }
+        w.dao.upsertAll(sent.filter { it.openTimeMillis < w.now }.map { CandleEntity("AAA", CandleInterval.DAY.wireName, it.openTimeMillis, it.open, it.high, it.low, it.close, it.volume) })
+        val at = w.held().indexOfFirst { it.openTimeMillis == time(exDay) }
+        assertEquals(w.held()[at - 1].close, w.held()[at].open, 0.0)
+        val before = w.held()
+        repeat(3) {
+            w.repository().warm(listOf("AAA"), max = 4)
+            w.now += 2 * DAY
+        }
+        assertEquals(before.filter { it.openTimeMillis < time(exDay) }, w.held().filter { it.openTimeMillis < time(exDay) })
+        assertTrue(w.rescaled.isEmpty())
+    }
+
+    @Test
+    fun `a history sized by a ratio that is not whole, where the stock opened at it, is not asked for`() = runBlocking {
+        // A 1:2 bonus, three shares for two, opened at exactly two thirds of the close before.
+        val w = World(factor = 2.0 / 3, raw = ticked(150.0, 100.0))
+        w.old(exDay.plusDays(20))
+        repeat(3) {
+            w.repository().warm(listOf("AAA"), max = 4)
+            w.now += 2 * DAY
+        }
+        assertTrue("${w.asked}", w.asked.none { it > 50 })
+        w.assertFresh()
+        assertTrue(w.rescaled.isEmpty())
+    }
+
+    @Test
+    fun `a close put right after a quote, or one session restated, is no change of scale`() = runBlocking {
+        val w = World()
+        w.now = time(exDay.plusDays(200), 20)
+        val r = w.repository()
+        val recent = w.raw.filter { it.openTimeMillis < w.now }.takeLast(40)
+        r.keep("AAA", recent)
+        // The newest two made from quotes 0.8 percent off the close, then the closes.
+        r.keep("AAA", recent.dropLast(2) + recent.takeLast(2).map { it.copy(close = it.close * 1.008) })
+        r.keep("AAA", recent)
+        // An older session restated alone, as a source can.
+        r.keep("AAA", recent.mapIndexed { i, b -> if (i == 20) b.copy(close = b.close * 1.008) else b })
+        assertTrue(w.rescaled.isEmpty())
+        // A change of scale moves them all.
+        r.keep("AAA", recent.map { it.copy(open = it.open * 1.1, high = it.high * 1.1, low = it.low * 1.1, close = it.close * 1.1) })
+        assertEquals(listOf("AAA"), w.rescaled)
+    }
+
+    @Test
+    fun `a hole is filled the day the exchange answers again, however long it refused`() = runBlocking {
+        val w = World()
+        // Small enough that the bars left are a whole first load, which is not asked for again.
+        val hole = exDay.minusDays(150)..exDay.minusDays(130)
+        w.old(exDay.plusDays(20)) { it in hole }
+        assertTrue(w.held().size >= CandleRepository.FIRST_LOAD_BARS)
+        w.refusing = true
+        repeat(20) {
+            w.repository().warm(listOf("AAA"), max = 4)
+            w.now += DAY + 1
+        }
+        w.refusing = false
+        w.repository().warm(listOf("AAA"), max = 4)
+        assertTrue(w.held().any { dayOf(it.openTimeMillis) in hole })
+        w.assertFresh()
+    }
+
+    private fun paisa(price: Double) = Math.rint(price * 100) / 100
 
     private companion object {
         const val DAY = 24L * 60 * 60 * 1000
