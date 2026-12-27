@@ -508,6 +508,7 @@ fun NewsForgeRoot(
                             onSetTier = symbolViewModel::setTier,
                             onSetAlertLevel = symbolViewModel::setAlertLevel,
                             onOpenStory = openStory,
+                            onOpenSymbol = pushSymbol,
                             onToggleSave = { scored ->
                                 feedViewModel.toggleSaved(scored.article.id, !scored.article.saved)
                             },
@@ -1404,7 +1405,6 @@ fun NewsForgeRoot(
                             onOpenIpos = { nav = Nav.push(nav, Detail.Ipos) },
                             onOpenTools = { nav = Nav.push(nav, Detail.Tools) },
                             onToggleWatchlist = feedViewModel::toggleWatchlistOnly,
-                            onSelectSymbol = feedViewModel::setSymbol,
                             onToggleSymbol = feedViewModel::toggleWatchlist,
                             onSetTier = { symbol, tier ->
                                 if (tier == null) {

@@ -109,7 +109,6 @@ fun FeedScreen(
     onMarkRead: (ScoredArticle) -> Unit,
     onToggleRead: (ScoredArticle) -> Unit,
     onToggleSave: (ScoredArticle) -> Unit,
-    onSelectSymbol: (String?) -> Unit,
     onToggleSymbol: (String) -> Unit,
     onSetTier: (String, WatchTier?) -> Unit,
     onSelectSector: (Sector?) -> Unit,
@@ -255,18 +254,7 @@ fun FeedScreen(
                     ActiveFilterBanner(
                         kind = "Sector",
                         label = sector.label,
-                        action = null,
-                        onAction = {},
                         onClear = { onSelectSector(null) },
-                    )
-                }
-                ready.filter.symbol?.let { symbol ->
-                    ActiveFilterBanner(
-                        kind = "Company",
-                        label = symbol,
-                        action = "Timeline",
-                        onAction = { onOpenSymbol(symbol) },
-                        onClear = { onSelectSymbol(null) },
                     )
                 }
                 // Above the category chips, not among them. A screen narrows to a set of
@@ -344,6 +332,7 @@ fun FeedScreen(
                                     detailFallback = scored
                                     onMarkRead(scored)
                                 },
+                                onSelectSymbol = onOpenSymbol,
                                 onToggleSave = { onToggleSave(scored) },
                                 onToggleRead = { onToggleRead(scored) },
                             )
@@ -363,7 +352,7 @@ fun FeedScreen(
                                 },
                                 onToggleSave = { onToggleSave(scored) },
                                 onToggleRead = { onToggleRead(scored) },
-                                onSelectSymbol = onSelectSymbol,
+                                onSelectSymbol = onOpenSymbol,
                                 onToggleSymbol = onToggleSymbol,
                                 lead = lead,
                                 // Nothing above a flat list says what kind of story this
@@ -492,7 +481,7 @@ fun FeedScreen(
             onOpen = { onOpenStory(selected); detailId = null },
             onShare = { onShareStory(selected) },
             onToggleSave = { onToggleSave(selected) },
-            onSelectSymbol = { symbol -> onSelectSymbol(symbol); detailId = null },
+            onSelectSymbol = { symbol -> onOpenSymbol(symbol); detailId = null },
             onSetTier = onSetTier,
             onSelectSector = { onSelectSector(it); detailId = null },
             onMute = { onMute(it); detailId = null },
@@ -789,8 +778,6 @@ private fun SectionHeader(section: BriefSection) {
 private fun ActiveFilterBanner(
     kind: String,
     label: String,
-    action: String?,
-    onAction: () -> Unit,
     onClear: () -> Unit,
 ) {
     Row(
@@ -814,7 +801,6 @@ private fun ActiveFilterBanner(
                 color = MaterialTheme.colorScheme.primary,
             )
         }
-        if (action != null) TextButton(onClick = onAction) { Text(action) }
         IconCircleButton(
             icon = R.drawable.ic_close,
             contentDescription = "Clear $kind filter",

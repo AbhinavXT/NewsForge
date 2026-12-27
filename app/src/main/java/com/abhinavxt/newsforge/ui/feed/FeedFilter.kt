@@ -36,7 +36,7 @@ enum class FeedMode {
 /**
  * Everything narrowing the feed at once.
  *
- * A null [group] means "All"; a null [symbol] means "every company". [query] is free text.
+ * A null [group] means "All". [query] is free text.
  * All of them compose, so "unread order wins mentioning TATASTEEL" is expressible without
  * a separate screen for each combination.
  */
@@ -46,20 +46,18 @@ data class FeedFilter(
     val unreadOnly: Boolean = false,
     val savedOnly: Boolean = false,
     val query: String = "",
-    val symbol: String? = null,
     val sector: com.abhinavxt.newsforge.core.tag.Sector? = null,
     /**
      * A named screen from the desk, or null for no such narrowing.
      *
-     * Its own axis rather than a reuse of [symbol]: a screen is a set of companies, and
-     * collapsing it to one would ask the reader to pick which of twelve names they meant
-     * before they had seen any of the news.
+     * A screen is a set of companies: collapsing it to one would ask the reader to pick
+     * which of twelve names they meant before they had seen any of the news.
      */
     val screen: String? = null,
 ) {
     val isNarrowed: Boolean
         get() = group != null || watchlistOnly || unreadOnly || savedOnly ||
-            query.isNotBlank() || symbol != null || sector != null || screen != null
+            query.isNotBlank() || sector != null || screen != null
 }
 
 object FeedFiltering {
@@ -115,7 +113,6 @@ object FeedFiltering {
             when {
                 filter.screen != null && article.symbols.none { it in screenSymbols } -> false
                 filter.group != null && article.category.group != filter.group -> false
-                filter.symbol != null && filter.symbol !in article.symbols -> false
                 filter.sector != null && filter.sector.name !in article.sectors -> false
                 filter.watchlistOnly && !matchesWatchlist(article.symbols, watchlist) -> false
                 filter.unreadOnly && article.read -> false

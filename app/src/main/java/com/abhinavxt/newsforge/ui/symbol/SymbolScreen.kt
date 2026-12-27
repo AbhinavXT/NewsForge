@@ -121,6 +121,7 @@ fun SymbolScreen(
     onSetTier: (WatchTier?) -> Unit,
     onSetAlertLevel: (CompanyAlertLevel) -> Unit,
     onOpenStory: (ScoredArticle) -> Unit,
+    onOpenSymbol: (String) -> Unit,
     onToggleSave: (ScoredArticle) -> Unit,
     onBack: () -> Unit,
     /** Measured aftermath per article id; absent for anything older than the samples. */
@@ -322,9 +323,9 @@ fun SymbolScreen(
                                             watchlist = state.tier?.let { setOf(state.symbol) }.orEmpty(),
                                             onOpen = { onOpenStory(scored) },
                                             onToggleSave = { onToggleSave(scored) },
-                                            // Symbols are inert here: you are already looking at this
-                                            // company, so navigating to it again would look broken.
-                                            onSelectSymbol = {},
+                                            // This company's own symbol is inert: opening the page you are
+                                            // already on would look broken.
+                                            onSelectSymbol = { if (it != state.symbol) onOpenSymbol(it) },
                                             onToggleSymbol = {},
                                             // Grouped by date here, not by kind, so nothing above the
                                             // card says what sort of story it is.

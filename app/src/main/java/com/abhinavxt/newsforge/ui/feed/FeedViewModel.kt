@@ -303,22 +303,8 @@ class FeedViewModel(
 
     fun setQuery(query: String) = filter.update { it.copy(query = query) }
 
-    /**
-     * Focuses the feed on one company.
-     *
-     * Clears [FeedFilter.group] at the same time: arriving at a symbol from inside the
-     * "Movers" chip and then seeing only that company's movers is almost never what was
-     * meant — you tapped the ticker to see everything about it.
-     */
-    fun setSymbol(symbol: String?) = filter.update { it.copy(symbol = symbol, group = null) }
-
-    /**
-     * Focuses a sector, clearing the symbol.
-     *
-     * Arriving at "Defence" from one company and still seeing only that company would
-     * defeat the point — you tapped the sector to widen, not to narrow twice.
-     */
-    fun setSector(sector: Sector?) = filter.update { it.copy(sector = sector, symbol = null) }
+    /** Focuses the feed on a sector; null clears it. */
+    fun setSector(sector: Sector?) = filter.update { it.copy(sector = sector) }
 
     /**
      * Picks a scan screen, or clears it by tapping the one already on.
