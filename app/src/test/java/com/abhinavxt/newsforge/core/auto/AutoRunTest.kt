@@ -68,6 +68,18 @@ class AutoRunTest {
     }
 
     @Test
+    fun `a large bonus taken out by its announced ratio is not missing beside a small one told with it`() {
+        // Traded 220, then 1:10 and 1:1 on the next two days; NSE's history has divided the large one, by 2 and not by the open.
+        val history = listOf(candle(monday, 110.0), candle(monday + 1, 101.0), candle(monday + 2, 104.0))
+        val told = listOf((monday + 1) to 1.1, (monday + 2) to 2.0)
+        val traded = told.associate { it.first to (monday to 220.0) }
+        val out = AutoRun.restate(history, told, traded, monday)
+        assertEquals(3, out.size)
+        assertEquals(100.0, out[0].close, 1e-9)
+        assertEquals(101.0, out[1].close, 1e-9)
+    }
+
+    @Test
     fun theCloseAsTradedSaysWhetherTheBarsWereAlreadyAdjusted() {
         val ex = monday + 2
         val traded = mapOf(ex to ((monday + 1) to 100.0))

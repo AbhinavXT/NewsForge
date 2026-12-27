@@ -375,4 +375,21 @@ class NoteCheckTest {
         assertEquals(epoch(27), note().happened)
         assertEquals(1, rang.size)
     }
+
+    @Test fun `a condition that a repair shows to have held already is noted and not rung`() = runBlocking {
+        val notes = notes()
+        assertTrue(notes.save("AAA", "", "it breaks", null, "close < 99.5"))
+        closes[9] = 100.0
+        closes[10] = 100.0
+        checkNotes(steps(notes))
+        assertNull(notes.note("AAA").happened)
+        // Put right, the close already judged was under the line.
+        closes[10] = 99.0
+        rebaseNote(steps(notes), "AAA")
+        assertEquals(epoch(10), notes.note("AAA").happened)
+        now = millis(11, 19)
+        closes[11] = 99.0
+        checkNotes(steps(notes))
+        assertTrue(rang.isEmpty())
+    }
 }

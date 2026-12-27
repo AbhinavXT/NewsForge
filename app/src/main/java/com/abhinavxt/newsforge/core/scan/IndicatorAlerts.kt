@@ -36,6 +36,8 @@ data class IndicatorAlert(
     val frame: Timeframe = Timeframe.DAY,
     /** The newest intraday bar already judged, so a late check still sees every bar once. */
     val lastBarMillis: Long? = null,
+    /** The epoch day it passed over because the price history was corrected; see [IndicatorAlerts.skippedNote]. */
+    val skippedDay: Long? = null,
 )
 
 /** One condition's two sides as they stood when an alert fired. */
@@ -195,6 +197,24 @@ object IndicatorAlerts {
         Formula.judge(query, input, i) ?: if (input.breaks.isNotEmpty() && Formula.judge(query, input.unguarded, i) != null) null else false
 
     /**
+     * [alert] after its stock's daily [bars] were put on another scale: where it stood is that of the sessions
+     * before [today] on those, so that only today can ring it; null, to be told anew without ringing, where
+     * that cannot be said, which is noted for the reader. One that rang today keeps its answer.
+     */
+    fun rebased(alert: IndicatorAlert, bars: List<Candle>, events: EventLookup?, today: java.time.LocalDate): IndicatorAlert {
+        if (!alert.armed || alert.frame != Timeframe.DAY || alert.lastHeld == null) return alert
+        if (alert.lastFiredMillis?.let { istDay(it) >= today.toEpochDay() } == true) return alert
+        val before = bars.filter { istDay(it.openTimeMillis) < today.toEpochDay() }
+        val held = holds(alert.formula, before, emptyMap(), EventGaps.of(alert.symbol, before, events).known.keys)
+        return alert.copy(lastHeld = held, skippedDay = if (held == null) today.toEpochDay() else alert.skippedDay)
+    }
+
+    /** What the alert's row says of the check it passed over; null when there was none. */
+    fun skippedNote(alert: IndicatorAlert): String? = alert.skippedDay?.let {
+        "Not checked on ${ANCHOR_DAY.format(java.time.LocalDate.ofEpochDay(it))}: the price history was corrected for a split or bonus."
+    }
+
+    /**
      * The check: each armed alert against its bars. Returns the alerts as they should be
      * stored after it, and the ones that fired.
      */
@@ -228,10 +248,14 @@ object IndicatorAlerts {
             val now = holds(alert.formula, series, facts, gaps.known.keys)
                 // Hidden by a bonus: where it stood is kept, and one never judged starts from "no".
                 ?: return@map if (alert.lastHeld == null && holds(alert.formula, series, facts) != null) alert.copy(lastHeld = false) else alert
+            // The check that only sets where it stands is the one passed over, and dates the note; the note
+            // stays for that day, and goes with the first judgement of a later one.
+            val today = istDay(nowMillis)
+            val skipped = alert.skippedDay?.let { if (alert.lastHeld == null) today else it.takeIf { day -> day >= today } }
             val rising = now && alert.lastHeld == false
-            if (!rising) return@map alert.copy(lastHeld = now)
+            if (!rising) return@map alert.copy(lastHeld = now, skippedDay = skipped)
             hits += hit(alert, ScanInput(series, facts, gaps.known.keys), series.size - 1, quote, gaps, events)
-            alert.copy(lastHeld = true, lastFiredMillis = nowMillis, armed = alert.repeat)
+            alert.copy(lastHeld = true, lastFiredMillis = nowMillis, armed = alert.repeat, skippedDay = null)
         }
         return next to hits
     }
@@ -332,7 +356,7 @@ object IndicatorAlerts {
         listOf(
             a.id, a.symbol, a.label.replace('\t', ' ').replace('\n', ' '), a.formula.replace('\t', ' ').replace('\n', ' '),
             a.repeat.toString(), a.armed.toString(), a.lastHeld?.toString().orEmpty(), a.lastFiredMillis?.toString().orEmpty(),
-            a.frame.name, a.lastBarMillis?.toString().orEmpty(),
+            a.frame.name, a.lastBarMillis?.toString().orEmpty(), a.skippedDay?.toString().orEmpty(),
         ).joinToString("\t")
     }
 
@@ -346,6 +370,7 @@ object IndicatorAlerts {
             lastFiredMillis = p.getOrNull(7)?.toLongOrNull(),
             frame = Timeframe.entries.firstOrNull { it.name == p.getOrNull(8) } ?: Timeframe.DAY,
             lastBarMillis = p.getOrNull(9)?.toLongOrNull(),
+            skippedDay = p.getOrNull(10)?.toLongOrNull(),
         )
     }.toList()
 

@@ -187,6 +187,18 @@ class ScanPreferences(private val prefs: SharedPreferences, private val alertSta
 
     private fun rangKey(alert: ScanAlert) = "$KEY_RANG${alert.ruleId}|${alert.list.name}"
 
+    /** The stocks [alert] passes over once because a price history was corrected, noted in the last week. */
+    fun skipped(alert: ScanAlert, today: LocalDate): List<String> {
+        val raw = prefs.getString(skippedKey(alert), null) ?: return emptyList()
+        if (raw.substringBefore('|').toLong() < today.toEpochDay() - 7) return emptyList()
+        return raw.substringAfter('|').split(',')
+    }
+
+    fun setSkipped(alert: ScanAlert, today: LocalDate, symbol: String) =
+        prefs.edit().putString(skippedKey(alert), "${today.toEpochDay()}|${(skipped(alert, today) - symbol + symbol).joinToString(",")}").apply()
+
+    private fun skippedKey(alert: ScanAlert) = "skipped:${alert.ruleId}|${alert.list.name}"
+
     /** What kept [alert] from being checked, in which session and how many times; null when nothing did. */
     fun trouble(alert: ScanAlert): AlertProblem? = prefs.getString(troubleKey(alert), null)?.split('|')?.let { (kind, day, times) ->
         AlertTrouble.entries.firstOrNull { it.name == kind }?.let { AlertProblem(it, LocalDate.ofEpochDay(day.toLong()), times.toInt()) }
@@ -199,7 +211,7 @@ class ScanPreferences(private val prefs: SharedPreferences, private val alertSta
     private fun troubleKey(alert: ScanAlert) = "$KEY_TROUBLE${alert.ruleId}|${alert.list.name}"
 
     private fun forgetRang(ruleId: String) = ScanUniverse.entries.map { ScanAlert(ruleId, it) }
-        .forEach { prefs.edit().remove(rangKey(it)).remove(troubleKey(it)).apply() }
+        .forEach { prefs.edit().remove(rangKey(it)).remove(troubleKey(it)).remove(skippedKey(it)).apply() }
 
     /** The day missing company pages were last asked for on behalf of the alerts. */
     var lastAlertPagesDay: Long

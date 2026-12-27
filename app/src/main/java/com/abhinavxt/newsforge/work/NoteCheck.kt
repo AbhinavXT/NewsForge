@@ -87,6 +87,19 @@ internal suspend fun checkNotes(steps: NoteCheckSteps, only: String? = null, atS
     true
 }
 
+/**
+ * [symbol]'s history changed scale: a condition that the bars as they now are show to have held at the close
+ * already judged is noted as happened then, and not rung.
+ */
+internal suspend fun rebaseNote(steps: NoteCheckSteps, symbol: String) = turn.withLock {
+    val note = steps.notes.records.value.firstOrNull { it.symbol == symbol } ?: return@withLock
+    val checked = note.checked ?: return@withLock
+    if (note.condition.isEmpty() || note.happened != null || ResearchNotes.rule(note.condition)?.accountsOnly != false) return@withLock
+    val session = LocalDate.ofEpochDay(checked)
+    val tried = attempt { judging(steps, symbol, note.condition, session)(session) }.value
+    if (tried?.holds == true) steps.notes.update(symbol, note.condition) { it.copy(happened = checked, rung = true, cannot = "", from = null) }
+}
+
 private suspend fun judgeDue(steps: NoteCheckSteps, stored: ResearchNote, current: LocalDate, atSave: Boolean) {
     val symbol = stored.symbol
     val condition = stored.condition

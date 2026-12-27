@@ -128,6 +128,29 @@ internal class ScanAlertRunner(private val closedMillis: Long = TickBudget.CLOSE
         Unit
     }
 
+    /**
+     * [symbol]'s bars changed scale: whether each alert had it matching at its last finished session is worked
+     * out again, so that the next check rings only what enters after that. Where it cannot be, for a scan on
+     * figures of a past day or one that ranks the whole list, it is passed over once and the reader told.
+     */
+    suspend fun rebase(steps: ScanAlertSteps, symbol: String) = turn.withLock {
+        for ((rule, alert) in steps.preferences.current().activeAlerts()) {
+            val state = steps.store.read(alert) ?: continue
+            if (ScanAlerts.needsBaseline(state, rule)) continue
+            val listed = alertSymbols(alert.list, steps.followed, steps.members, steps.files)
+            if (symbol !in listed && symbol !in state.out) continue
+            val past = !rule.needsAccounts && !ScanAlerts.usesDates(rule) && rule.formula?.top == null
+            val answer = if (!past) null else {
+                val bars = steps.stored(setOf(symbol)).mapValues { (_, own) ->
+                    own.filter { Instant.ofEpochMilli(it.openTimeMillis).atZone(MarketClock.ZONE).toLocalDate() <= state.session }
+                }
+                alertAnswers(rule, setOf(symbol), state.session, finished = true, bars, null, steps.events(), steps.facts, steps.clock(), heldOnly = true)[symbol]
+            }
+            steps.store.write(alert, state.copy(out = if (answer == false) state.out + (symbol to (state.out[symbol] ?: state.session)) else state.out - symbol))
+            if (answer == null) steps.preferences.setSkipped(alert, Instant.ofEpochMilli(steps.clock()).atZone(MarketClock.ZONE).toLocalDate(), symbol)
+        }
+    }
+
     private class Pass(
         val steps: ScanAlertSteps,
         val now: Long,
