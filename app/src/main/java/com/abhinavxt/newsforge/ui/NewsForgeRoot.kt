@@ -767,6 +767,7 @@ fun NewsForgeRoot(
                                 files = app.scanFiles,
                                 zerodha = { app.kiteRepository.hasHistory },
                                 unmetered = app.unmetered,
+                                columns = app.columnChoices,
                             ),
                         )
                         LaunchedEffect(openScan) {
@@ -779,8 +780,15 @@ fun NewsForgeRoot(
                         LaunchedEffect(visiting) { scansViewModel.visit(visiting) }
                         val scans by scansViewModel.uiState.collectAsStateWithLifecycle()
                         val preview by scansViewModel.previewCount.collectAsStateWithLifecycle()
+                        val choices by scansViewModel.choices.collectAsStateWithLifecycle()
+                        val table by scansViewModel.table.collectAsStateWithLifecycle()
                         com.abhinavxt.newsforge.ui.scan.ScansScreen(
                             state = scans,
+                            choices = choices,
+                            table = table,
+                            onSetTable = scansViewModel::setTable,
+                            onSort = scansViewModel::setSort,
+                            onSetColumns = scansViewModel::setColumns,
                             onSelectRule = scansViewModel::select,
                             onExplain = scansViewModel::explain,
                             onSetUniverse = { visiting = null; scansViewModel.setUniverse(it) },

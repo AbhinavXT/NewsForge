@@ -127,6 +127,19 @@ class ScanTableDataTest {
         assertEquals(emptyList<String>(), network.toList())
     }
 
+    @Test fun `the screen's table has the cards' stocks, close, change and the reader's order, with no request`() = runBlocking {
+        val rule = ScanRule("custom:t", "T", emptyList(), custom = true, formula = (Formula.parse("close > 0 sort by rsi(14)") as Formula.Parsed.Ok).query)
+        val results = evaluateScans(symbols, bars, listOf(rule), facts, { null }, now, heldOnly = true)
+        val hits = results.hits[rule.id].orEmpty()
+        assertTrue(hits.size > 1)
+        val table = com.abhinavxt.newsforge.ui.scan.hitTable(hits.map { it.symbol }, results.paged, listOf("pe", "rsi"), bars, facts, null)
+        assertEquals(hits.map { it.symbol }, table.rows.map { it.symbol })
+        assertEquals(listOf("close", "change", "pe", "rsi"), table.columns.map { it.word })
+        assertEquals(hits.map { it.close }, table.rows.map { it.cells[0].value })
+        assertEquals(hits.map { it.changePercent }, table.rows.map { it.cells[1].value })
+        assertEquals(emptyList<String>(), network.toList())
+    }
+
     @Test fun `rows follow the hits, with industry, figures and a rank among all scanned`() = runBlocking {
         val columns = ScanTable.columns(ScanTable.FIXED + "rs")
         val table = scanTable(listOf("NOPAGE", "TCS"), columns, bars, facts, null)
