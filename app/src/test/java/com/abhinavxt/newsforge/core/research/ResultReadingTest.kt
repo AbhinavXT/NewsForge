@@ -10,6 +10,14 @@ class ResultReadingTest {
         ResultReadings.of(listOf(Quarter("Sep 2025", salesThen, profitThen), Quarter("Jun 2026", 1.0, 1.0), Quarter("Sep 2026", salesNow, profitNow)))
 
     @Test
+    fun smallMovesAreNotCalledGrowthAndNoLossIsNotAProfit() {
+        assertEquals("Profit grew on flat sales" to true, read(1000.0, 100.0, 985.0, 103.0)!!.let { it.text to it.good })
+        assertEquals("Profit grew on flat sales" to true, read(1000.0, 100.0, 1015.0, 130.0)!!.let { it.text to it.good })
+        assertEquals("Broke even, after a loss a year ago", read(100.0, -5.0, 100.0, 0.0)!!.text)
+        assertEquals("Made a loss, after breaking even a year ago", read(100.0, 0.0, 100.0, -5.0)!!.text)
+    }
+
+    @Test
     fun saysWhatHappenedInOneLine() {
         assertEquals("Profit grew faster than sales" to true, read(100.0, 10.0, 110.0, 13.0)!!.let { it.text to it.good })
         assertEquals("Sales grew but profit fell" to false, read(100.0, 10.0, 130.0, 9.0)!!.let { it.text to it.good })

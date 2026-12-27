@@ -28,8 +28,10 @@ object ResultReadings {
         val line = lines(quarters).last()
         val sales = line.salesYoY
         val (text, good) = when {
-            profit >= 0 && before < 0 -> "Back in profit, from a loss a year ago" to true
-            profit < 0 && before >= 0 -> "Made a loss, from a profit a year ago" to false
+            profit > 0 && before < 0 -> "Back in profit, from a loss a year ago" to true
+            profit == 0.0 && before < 0 -> "Broke even, after a loss a year ago" to true
+            profit < 0 && before == 0.0 -> "Made a loss, after breaking even a year ago" to false
+            profit < 0 && before > 0 -> "Made a loss, from a profit a year ago" to false
             profit < 0 -> if (profit > before) "Still losing money, but less than a year ago" to null else "Losing more money than a year ago" to false
             else -> grown(sales, line.profitYoY ?: return null)
         }
@@ -41,6 +43,7 @@ object ResultReadings {
         profit > 0 -> when {
             sales == null -> "Profit grew" to true
             sales <= -FLAT -> "Profit grew even though sales fell" to null
+            sales < FLAT -> "Profit grew on flat sales" to true
             profit > sales + GAP -> "Profit grew faster than sales" to true
             sales > profit + GAP -> "Profit grew, but slower than sales" to null
             else -> "Sales and profit grew together" to true

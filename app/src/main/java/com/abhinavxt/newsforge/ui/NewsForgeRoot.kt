@@ -486,6 +486,7 @@ fun NewsForgeRoot(
                                 candles = candleRepository,
                                 quotes = quoteRepository,
                                 strength = strengthRepository,
+                                onPage = { com.abhinavxt.newsforge.work.noteOpenedPage(app, it) },
                             ),
                         )
                         val report = reportViewModel.uiState.collectAsStateWithLifecycle().value.report
@@ -548,7 +549,7 @@ fun NewsForgeRoot(
                                 )
                             },
                             companyName = symbolMeta?.companyName,
-                            startTab = symbolViewModel.openTab,
+                            startTab = detail.tab ?: symbolViewModel.openTab,
                             onTab = { symbolViewModel.openTab = it },
                             swipeTabs = appearancePreferences.swipeStockTabs.collectAsStateWithLifecycle().value,
                             holding = app.holdingsRepository.holdings.collectAsStateWithLifecycle().value.firstOrNull { it.symbol == detail.symbol },
@@ -860,6 +861,12 @@ fun NewsForgeRoot(
                         )
                     }
 
+                    is Detail.Changes -> com.abhinavxt.newsforge.ui.research.ChangesScreen(
+                        app = app,
+                        onOpen = { symbol, tab -> nav = Nav.push(nav, Detail.Symbol(symbol, tab)) },
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                    )
+
                     is Detail.Rankings -> {
                         val rankingViewModel: com.abhinavxt.newsforge.ui.research.RankingViewModel = viewModel(
                             factory = com.abhinavxt.newsforge.ui.research.RankingViewModel.factory(
@@ -942,6 +949,7 @@ fun NewsForgeRoot(
                                     com.abhinavxt.newsforge.ui.tools.Tool.INVESTORS -> Detail.Investors
                                     com.abhinavxt.newsforge.ui.tools.Tool.FUNDS -> Detail.Funds
                                     com.abhinavxt.newsforge.ui.tools.Tool.STRENGTH -> Detail.Rankings
+                                    com.abhinavxt.newsforge.ui.tools.Tool.CHANGES -> Detail.Changes
                                     com.abhinavxt.newsforge.ui.tools.Tool.SCORE_CHECK -> Detail.ScoreCheck
                                     com.abhinavxt.newsforge.ui.tools.Tool.BACKTEST -> Detail.Backtest
                                     com.abhinavxt.newsforge.ui.tools.Tool.HOLDINGS -> Detail.Holdings
@@ -1687,6 +1695,7 @@ internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, St
                         is Detail.Journal -> add("${tab.name}:JOURNAL:")
                         is Detail.Research -> add("${tab.name}:RESEARCH:")
                         is Detail.Rankings -> add("${tab.name}:RANKINGS:")
+                        is Detail.Changes -> add("${tab.name}:CHANGES:")
                         is Detail.Ipos -> add("${tab.name}:IPOS:")
                         // The name may hold anything but a newline; the id goes first.
                         is Detail.Ipo -> add("${tab.name}:IPO:${detail.id}|${detail.name}")
@@ -1749,6 +1758,7 @@ internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, St
                 // Older versions kept a stock's report here; it is part of the stock's page now.
                 "RESEARCH" -> if (parts[2].isBlank()) Detail.Research else Detail.Symbol(parts[2])
                 "RANKINGS" -> Detail.Rankings
+                "CHANGES" -> Detail.Changes
                 "IPOS" -> Detail.Ipos
                 "IPO" -> parts[2].substringBefore('|').toIntOrNull()
                     ?.let { Detail.Ipo(it, parts[2].substringAfter('|', "")) } ?: continue

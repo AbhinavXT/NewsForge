@@ -124,7 +124,7 @@ class SyncWorker(
             tolerate(TAG, "reading positions") { container.readerRepository.prune() }
             // The widget draws from its own fetch; this only tells it a fresh one is due.
             tolerate(TAG, "strength ledger") {
-                val sweep = container.strengthRepository.sweep()
+                val sweep = container.strengthRepository.sweep { changes, day -> container.researchChangeRepository.addScores(changes, day) }
                 if (container.alertPreferences.strengthAlerts && container.alertPreferences.enabled) {
                     val reasons = container.holdingsRepository.holdings.value.associate { it.symbol to it.reasonText }
                     container.notifier.postStrengthChanges(sweep.changes.map { it.copy(thesis = reasons[it.symbol]) })
@@ -135,6 +135,8 @@ class SyncWorker(
                     if (left == 0) container.strengthRepository.reviewDaily()?.let { container.backtestRepository.learn(it) }
                 }
             }
+            // After the sweep, which warms what a score reads; only from pages already on the phone.
+            tolerate(TAG, "what changed") { checkResearchChanges(container) }
             tolerate(TAG, "widget") { com.abhinavxt.newsforge.widget.MarketWidget.refreshAll(applicationContext) }
             Log.i(
                 TAG,

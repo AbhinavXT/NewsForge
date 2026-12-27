@@ -83,6 +83,9 @@ class ResearchRepository(
         it.exists() && ScoreLedger.dayOf(it.lastModified()) == ScoreLedger.dayOf(clock())
     }
 
+    /** Screener's last word on [symbol], on any day, was that it has no accounts, as for a fund. */
+    fun isWithoutAccounts(symbol: String): Boolean = symbol.trim().uppercase().let { noneFile(it).lastModified() > pageFile(it).lastModified() }
+
     private fun noneFile(symbol: String): File = File(File(cacheDir, "screener"), "$symbol.none")
 
     /** Market value and a year's sales from cached pages only; no network. */

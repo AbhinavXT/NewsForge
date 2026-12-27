@@ -59,6 +59,8 @@ data class Fundamentals(
     val quarterColumns: List<String> = emptyList(),
     val holdingColumns: List<String> = emptyList(),
     val fetchedAtMillis: Long,
+    /** False for the parent company's own accounts, which cannot be compared with the group's. */
+    val consolidated: Boolean = true,
     /** Screener's table of others like it; null when the page has none. */
     val peers: PeerTable? = null,
 ) {
@@ -175,6 +177,7 @@ object ScreenerParser {
             quarterColumns = columns(doc.selectFirst("#quarters table")),
             holdingColumns = columns(doc.selectFirst("#shareholding table")),
             fetchedAtMillis = nowMillis,
+            consolidated = doc.selectFirst("[data-consolidated]")?.attr("data-consolidated") != "false",
             // A fault in this one table must not cost the rest of the page.
             peers = runCatching { PeerTable.parse(doc) }.getOrNull(),
         )
