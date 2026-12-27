@@ -11,6 +11,9 @@ import com.abhinavxt.newsforge.core.scan.EventLookup
 import com.abhinavxt.newsforge.core.scan.ScanBars
 import com.abhinavxt.newsforge.core.scan.ScanResults
 import com.abhinavxt.newsforge.core.scan.ScanRule
+import com.abhinavxt.newsforge.core.scan.ScanValue
+import com.abhinavxt.newsforge.core.scan.ScanTable
+import com.abhinavxt.newsforge.core.scan.ScanInput
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -80,6 +83,60 @@ suspend fun evaluateScans(
         val known = sources?.let { facts.of(rules, ScanBars.joined(bars, priced), gaps, it) }.orEmpty()
         ScanResults.of(symbols, bars, priced, rules, known, now, gaps) { context.ensureActive() }
     }
+}
+
+/**
+ * [columns] for [symbols] from what the phone holds; no server is asked. SLOW: it may read a company page
+ * a stock, all of [bars] for a column in [ScanTable.NEEDS_ALL_SCANNED], and waits for a scan that is running.
+ * It moves itself off the main thread; call it from a coroutine, and again when the data changes.
+ *
+ * For a scan's hits give the bars it read and its [ScanResults.paged] as [paged], so that a column is what
+ * the scan's own filter saw. The Nifty's prices (rs, beta, lead) and delivery files are used only when
+ * something has already read them.
+ *
+ * @throws NotEnoughMemory when it could not be finished.
+ */
+suspend fun scanTable(
+    symbols: List<String>,
+    columns: List<ScanValue>,
+    bars: Map<String, List<Candle>>,
+    facts: FactsRepository,
+    events: PriceEvents?,
+    paged: Set<String> = emptySet(),
+): ScanTable {
+    val rules = listOf(ScanTable.rule(columns))
+    val sources = facts.sources(rules, awaitFiles = false, heldOnly = true)
+    return scanAlone {
+        withContext(Dispatchers.Default) {
+            val all = columns.any { it.word in ScanTable.NEEDS_ALL_SCANNED }
+            val pool = if (all) bars.keys + paged + symbols else symbols.toSet()
+            val own = pool.mapNotNull { s -> bars[s]?.takeIf { it.isNotEmpty() }?.let { s to it } }.toMap()
+            val priced = facts.pagePrices(pool - own.keys)
+            val every = own + priced
+            val gaps = every.mapValues { (symbol, candles) ->
+                ensureActive()
+                EventGaps.of(symbol, candles, events?.let { it::between })
+            }
+            val known = facts.of(rules, every, gaps, sources)
+            val pages = facts.pages(symbols)
+            ScanTable(columns, symbols.map { s ->
+                ensureActive()
+                val input = every[s]?.let { ScanInput(it, known[s].orEmpty(), gaps[s]?.known?.keys.orEmpty()) }
+                ScanTable.row(s, columns, input, pages[s], paged = s in priced)
+            })
+        }
+    }
+}
+
+/**
+ * The figures [words] of one stock, as a table of one row; [bars] are its daily bars, or none. SLOW as
+ * [scanTable]. A rank among one stock says nothing, so rs is not known.
+ */
+suspend fun stockFigures(symbol: String, words: List<String>, bars: List<Candle>, facts: FactsRepository, events: PriceEvents?): ScanTable {
+    val table = scanTable(listOf(symbol), ScanTable.columns(words), mapOf(symbol to bars), facts, events)
+    return table.copy(rows = table.rows.map { row ->
+        row.copy(cells = row.cells.mapIndexed { i, cell -> if (table.columns[i].word == "rs") ScanTable.Cell() else cell })
+    })
 }
 
 /**

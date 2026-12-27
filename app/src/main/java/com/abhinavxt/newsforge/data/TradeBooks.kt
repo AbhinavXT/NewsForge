@@ -1,6 +1,6 @@
 package com.abhinavxt.newsforge.data
 
-/** Everything the reader has recorded about their own trades and stocks, and their chart lines, for the backup file. */
+/** Everything the reader has recorded about their own trades and stocks, and their chart lines and columns, for the backup file. */
 class TradeBooks(
     private val paper: PaperRepository,
     private val scanPaper: PaperRepository,
@@ -11,6 +11,7 @@ class TradeBooks(
     private val charts: ChartPreferences,
     private val autoTrader: AutoTraderRepository,
     private val notes: ResearchNoteRepository,
+    private val columns: ColumnChoices,
 ) {
     /** Whether restoring [books] would leave this phone's auto trader as it is although they carry one. */
     fun keepsOwnTrader(books: Map<String, String>): Boolean = "autoTrader" in books && autoTrader.started
@@ -30,6 +31,7 @@ class TradeBooks(
         "portfolio" to portfolio.export(),
         "holdings" to holdings.export(),
         "notes" to notes.export(),
+        "columns" to columns.export(),
         "chartLines" to charts.exportDrawings(),
     ) + listOfNotNull(autoTrader.export()?.let { "autoTrader" to it })
 
@@ -43,6 +45,7 @@ class TradeBooks(
             "portfolio" -> portfolio.restore(raw)
             "holdings" -> holdings.restore(raw)
             "notes" -> notes.restore(raw)
+            "columns" -> columns.restore(raw)
             "chartLines" -> charts.restoreDrawings(raw)
             "autoTrader" -> autoTrader.restore(raw)
             else -> 0
