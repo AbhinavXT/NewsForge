@@ -89,12 +89,15 @@ data class PeerTable(
     }
 }
 
-/** The figures "Look closer" adds, each worked out from one company's own page. */
+fun closerIntro(lender: Boolean) =
+    "Reads the ticked companies' own pages for growth" + (if (lender) "" else ", margin, debt") + " and return on equity."
+
+/** The figures "Look closer" adds, each from one company's own page. */
 enum class CloserMeasure(val title: String, val hiddenForLender: Boolean = false) {
     SALES_3("Sales growth over 3 years"),
     SALES_5("Sales growth over 5 years"),
-    PROFIT_3("Net profit growth over 3 years"),
-    PROFIT_5("Net profit growth over 5 years"),
+    PROFIT_3("Profit growth over 3 years"),
+    PROFIT_5("Profit growth over 5 years"),
     MARGIN("Operating margin", true),
     DEBT("Debt to equity", true),
     ROE("Return on equity"),
@@ -103,10 +106,11 @@ enum class CloserMeasure(val title: String, val hiddenForLender: Boolean = false
     fun text(f: Fundamentals): String {
         if (hiddenForLender && f.isLender) return "not shown for a lender"
         return when (this) {
-            SALES_3 -> growth(f, CompanyLine.SALES, 3)
-            SALES_5 -> growth(f, CompanyLine.SALES, 5)
-            PROFIT_3 -> growth(f, CompanyLine.PROFIT, 3)
-            PROFIT_5 -> growth(f, CompanyLine.PROFIT, 5)
+            // The page's own compounded figures, as the stock page shows them.
+            SALES_3 -> growth(f.salesGrowth, "3 Years")
+            SALES_5 -> growth(f.salesGrowth, "5 Years")
+            PROFIT_3 -> growth(f.profitGrowth, "3 Years")
+            PROFIT_5 -> growth(f.profitGrowth, "5 Years")
             MARGIN -> CompanyLines.yearly(f, CompanyLine.OPM).let { dated(it.value()?.let { v -> "${whole(v)}%" }, it) }
             DEBT -> {
                 val debt = CompanyLines.yearly(f, CompanyLine.DEBT)
@@ -118,14 +122,10 @@ enum class CloserMeasure(val title: String, val hiddenForLender: Boolean = false
         }
     }
 
-    private fun growth(f: Fundamentals, line: CompanyLine, years: Int): String {
-        val figures = CompanyLines.yearly(f, line)
-        val all = (0..years).map { figures.ago(it) ?: return "not known" }
-        // The helper looks at the two ends only; a loss in between makes a yearly rate mislead.
-        if (all.any { it <= 0 }) return "not given: a year in between is zero or below"
-        val rate = figures.growth(years) ?: return "not known"
-        val word = if (rate >= 0.05) "up " else if (rate <= -0.05) "down " else ""
-        return dated("$word${String.format(Locale.US, "%.1f", abs(rate))}% a year", figures)
+    private fun growth(table: Map<String, Double>, period: String): String {
+        val rate = table[period] ?: return "not known"
+        val word = if (rate > 0) "up " else if (rate < 0) "down " else ""
+        return "$word${whole(abs(rate))}%"
     }
 
     private fun whole(v: Double) = String.format(Locale.US, "%.0f", v)

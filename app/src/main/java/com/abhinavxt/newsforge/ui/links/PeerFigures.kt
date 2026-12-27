@@ -34,6 +34,7 @@ import com.abhinavxt.newsforge.core.research.CloserMeasure
 import com.abhinavxt.newsforge.core.research.Fundamentals
 import com.abhinavxt.newsforge.core.research.PeerMeasure
 import com.abhinavxt.newsforge.core.research.PeerRow
+import com.abhinavxt.newsforge.core.research.closerIntro
 import com.abhinavxt.newsforge.data.ResearchRepository
 import com.abhinavxt.newsforge.ui.components.NfCard
 import com.abhinavxt.newsforge.ui.components.ScreenGutter
@@ -175,7 +176,7 @@ internal fun LazyListScope.peerFigures(symbol: String, state: PeerFiguresState, 
     item(key = "closer-pick") {
         Block("Look closer at up to $MAX_PEERS") {
             Text(
-                "Reads the ticked companies' own pages for growth, margin, debt and return on equity." +
+                closerIntro(company.isLender) +
                     // Said as well as greyed, so the dead boxes are not told by colour alone.
                     if (state.ticked.size == MAX_PEERS) " $MAX_PEERS are ticked, the most: untick one to choose another." else "",
                 style = MaterialTheme.typography.bodySmall,
@@ -219,7 +220,7 @@ internal fun LazyListScope.peerFigures(symbol: String, state: PeerFiguresState, 
         }
     }
     item(key = "closer-dates") {
-        Note("Growth is worked out from the yearly accounts, so it can differ from the growth figures on a company's page. Screener.in pages read: " + all.joinToString("; ") { (name, f) -> "${name.removeSuffix(" (this company)")} ${readOn(f.fetchedAtMillis)}" } + ".")
+        Note("Screener.in pages read: " + all.joinToString("; ") { (name, f) -> "${name.removeSuffix(" (this company)")} ${readOn(f.fetchedAtMillis)}" } + ".")
     }
 }
 

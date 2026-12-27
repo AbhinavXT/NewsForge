@@ -76,13 +76,19 @@ class PeerTableTest {
         assertNotNull(f.pe)
     }
 
-    @Test fun `no growth rate across a loss in between`() {
+    @Test fun `growth is the figure printed on the company's page`() {
         val f = company("tcs")
-        assertTrue(CloserMeasure.PROFIT_3.text(f).endsWith("a year, to Mar 2026"))
-        val profit = f.statements.getValue("Net Profit") + ("Mar 2025" to -1.0)
-        val loss = f.copy(statements = f.statements + ("Net Profit" to profit))
-        assertEquals("not given: a year in between is zero or below", CloserMeasure.PROFIT_3.text(loss))
-        val gap = f.copy(statements = f.statements + ("Net Profit" to (profit - "Mar 2025")))
-        assertEquals("not known", CloserMeasure.PROFIT_3.text(gap))
+        assertEquals(
+            listOf("up 6%", "up 10%", "up 8%", "up 9%"),
+            listOf(CloserMeasure.SALES_3, CloserMeasure.SALES_5, CloserMeasure.PROFIT_3, CloserMeasure.PROFIT_5).map { it.text(f) },
+        )
+        assertEquals("Profit growth over 3 years", CloserMeasure.PROFIT_3.title)
+        assertEquals("down 13%", CloserMeasure.PROFIT_3.text(f.copy(profitGrowth = mapOf("3 Years" to -13.0))))
+        assertEquals("not known", CloserMeasure.PROFIT_3.text(f.copy(profitGrowth = emptyMap())))
+    }
+
+    @Test fun `a lender is promised only what is shown`() {
+        assertEquals("Reads the ticked companies' own pages for growth and return on equity.", closerIntro(lender = true))
+        assertEquals("Reads the ticked companies' own pages for growth, margin, debt and return on equity.", closerIntro(lender = false))
     }
 }
