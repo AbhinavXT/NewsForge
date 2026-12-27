@@ -49,16 +49,12 @@ internal fun LazyListScope.trendItems(f: Fundamentals) {
 
 private val CARD = Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp)
 private val MONTH: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM yyyy", Locale.US)
-private const val SHOWN = 4
 
 @Composable
 private fun WarningsCard(t: Trends) = NfCard(CARD) {
     Text("Worth a look", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
-    if (t.years < Trends.MIN_YEARS) {
-        Sentence("Only ${t.years} ${if (t.years == 1) "year" else "years"} of accounts known; the yearly checks need ${Trends.MIN_YEARS}.")
-    }
-    t.warnings.take(SHOWN).forEach { Sentence(it) }
-    if (t.warnings.size > SHOWN) Sentence("${t.warnings.size - SHOWN} more of the checks found a warning; the figures are below.")
+    t.shortHistory?.let { Sentence(it) }
+    t.warnings.forEach { Sentence(it) }
     if (t.warnings.isEmpty()) {
         Sentence(
             when (t.checksMade) {

@@ -43,6 +43,11 @@ data class Trends(
     val checksNotMade: Int,
     val lines: List<TrendLine>,
 ) {
+    /** Said when there are too few years for the yearly checks. A moved year end or a missing year also leaves too few. */
+    val shortHistory: String?
+        get() = if (years >= MIN_YEARS) null else
+            "Only $years ${if (years == 1) "year" else "years"} of accounts ending in the same month are known; the yearly checks need $MIN_YEARS."
+
     companion object {
         const val MIN_YEARS = 5
 
@@ -78,7 +83,12 @@ data class Trends(
 
         private fun lines(f: Fundamentals, years: Years, lender: Boolean): List<TrendLine> {
             fun amount(name: String, line: CompanyLine) = TrendLine(name, false, years.points(line)).let { it.copy(growth = growth(it)) }
-            val profit = amount("Profit", CompanyLine.PROFIT)
+
+            /** For a line that can be negative: from first to last says little if a year between was not above zero. */
+            fun signed(name: String, line: CompanyLine, why: String = "a year at zero or below in between") = amount(name, line).let {
+                if (it.points.any { p -> p.value != null && p.value <= 0 }) it.copy(growth = null, note = "Not given: $why") else it
+            }
+            val profit = signed("Profit", CompanyLine.PROFIT, "losses in between")
             if (lender) {
                 // ROE and bad loans are not lines a scan can name, so they are read by their labels.
                 val roe = TrendLine("Return on equity (ROE)", true, years.periods.map { TrendPoint(it, byMonth(f, f.statements["ROE %"])[it]) })
@@ -90,7 +100,7 @@ data class Trends(
                     if (ChronoUnit.MONTHS.between(known, quarters.last()) <= 15) return line
                     return line.copy(note = "Last known ${known.format(MONTH)}.")
                 }
-                return listOf(amount("Revenue", CompanyLine.SALES), profit, roe, badLoans("Gross bad loans", "Gross NPA %"), badLoans("Net bad loans", "Net NPA %"))
+                return listOf(signed("Revenue", CompanyLine.SALES), profit, roe, badLoans("Gross bad loans", "Gross NPA %"), badLoans("Net bad loans", "Net NPA %"))
             }
             val debt = amount("Borrowings", CompanyLine.DEBT).let {
                 if (crossesLeaseChange(it.first?.period, it.last?.period)) {
@@ -100,16 +110,16 @@ data class Trends(
                 }
             }
             return listOf(
-                amount("Sales", CompanyLine.SALES),
+                signed("Sales", CompanyLine.SALES),
                 profit,
                 TrendLine("Operating margin", true, years.points(CompanyLine.OPM)),
-                amount("Cash from operations", CompanyLine.OCF),
+                signed("Cash from operations", CompanyLine.OCF),
                 debt,
                 TrendLine("Return on capital (ROCE)", true, years.points(CompanyLine.ROCE)),
             )
         }
 
-        private fun byMonth(f: Fundamentals, row: Map<String, Double>?): Map<YearMonth, Double> =
+        fun byMonth(f: Fundamentals, row: Map<String, Double>?): Map<YearMonth, Double> =
             row.orEmpty().mapNotNull { (label, v) -> CompanyLines.month(label)?.let { it to v } }.toMap()
 
         private fun growth(line: TrendLine): Double? {
@@ -142,7 +152,10 @@ data class Trends(
         private val MONTH = DateTimeFormatter.ofPattern("MMM yyyy", Locale.US)
     }
 
-    /** The full years of the accounts, counted back by month and year so a missing year stays a gap. */
+    /**
+     * The full years of the accounts, each figure read by its own month and year, so a missing year stays a gap.
+     * A column marked as other than twelve months ("Mar 2026 15m") is not a year and is left out.
+     */
     private class Years(private val f: Fundamentals) {
         private val columns = f.yearColumns.mapNotNull(CompanyLines::month)
         private val newest = columns.maxOrNull()
@@ -155,14 +168,22 @@ data class Trends(
         val known: Int = points(CompanyLine.PROFIT).count { it.value != null }
 
         fun points(line: CompanyLine): List<TrendPoint> {
-            val figures = CompanyLines.yearly(f, line)
-            return periods.indices.map { TrendPoint(periods[it], figures.ago(periods.lastIndex - it)) }
+            val values = values(line)
+            return periods.map { TrendPoint(it, values[it]) }
+        }
+
+        /** Net worth is two rows added; any other line is the first of its labels the page has. */
+        private fun values(line: CompanyLine): Map<YearMonth, Double> {
+            if (line != CompanyLine.NET_WORTH) return byMonth(f, line.rows.firstNotNullOfOrNull { f.statements[it] })
+            val (capital, reserves) = line.rows.map { byMonth(f, f.statements[it]) }
+            return capital.mapNotNull { (month, v) -> reserves[month]?.let { month to v + it } }.toMap()
         }
 
         /** [size] years ending [back] years before the newest, oldest first; null if one is not known. */
         private fun window(line: CompanyLine, size: Int, back: Int = 0): List<Double>? {
-            val figures = CompanyLines.yearly(f, line)
-            return (back + size - 1 downTo back).map { figures.ago(it) ?: return null }
+            val values = values(line)
+            val end = newest ?: return null
+            return (back + size - 1 downTo back).map { values[end.minusYears(it.toLong())] ?: return null }
         }
 
         private fun year(back: Int): Int = newest!!.year - back
@@ -227,8 +248,12 @@ data class Trends(
             val profit = growth(CompanyLine.PROFIT) ?: return null
             val eps = growth(CompanyLine.EPS) ?: return null
             if (profit - eps < 3 - EPSILON) return CLEAR
-            return "Earnings per share grew slower than profit: %.1f%% a year against %.1f%% (%d to %d)."
-                .format(Locale.US, eps, profit, year(5), year(0))
+            val said = if (eps >= 0) {
+                "Earnings per share grew slower than profit: %.1f%% a year against %.1f%%".format(Locale.US, eps, profit)
+            } else {
+                "Earnings per share fell %.1f%% a year while profit %s %.1f%%".format(Locale.US, -eps, if (profit >= 0) "grew" else "fell", abs(profit))
+            }
+            return "$said (${year(5)} to ${year(0)})."
         }
 
         fun dividendsAboveCash(): String? {

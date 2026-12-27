@@ -181,6 +181,51 @@ class TrendsTest {
         assertNull(note("Jun 2025")) // 15 months
     }
 
+    @Test fun `a newest column that is not twelve months is left out and shifts nothing`() {
+        val base = company("Sales" to years(1, 2, 3, 4, 5, 6))
+        val marked = base.copy(
+            statements = base.statements.mapValues { (_, row) -> row + ("Mar 2027 15m" to 999.0) },
+            yearColumns = base.yearColumns.dropLast(1) + "Mar 2027 15m" + "TTM",
+        )
+        val t = Trends.of(marked)
+        val sales = t.lines.first()
+        assertEquals(listOf(1.0, 2.0, 3.0, 4.0, 5.0, 6.0), sales.points.map { it.value })
+        assertEquals(YearMonth.of(2026, 3), sales.last!!.period)
+        assertEquals(6, t.years)
+        assertEquals(8, t.checksMade)
+    }
+
+    @Test fun `earnings per share says whether each rose or fell`() {
+        fun said(profit: Int, eps: Int) =
+            warnings("Net Profit" to years(100, 100, 100, 100, 100, profit), "EPS in Rs" to years(10, 10, 10, 10, 10, eps)).single { it.startsWith("Earnings") }
+        assertEquals("Earnings per share grew slower than profit: 11.2% a year against 14.9% (2021 to 2026).", said(200, 17))
+        assertEquals("Earnings per share fell 4.4% a year while profit grew 14.9% (2021 to 2026).", said(200, 8))
+        assertEquals("Earnings per share fell 12.9% a year while profit fell 2.1% (2021 to 2026).", said(90, 5))
+    }
+
+    @Test fun `few years with the same year-end are called that`() {
+        val t = Trends.of(company(years = (2023..2026).toList()))
+        assertEquals("Only 4 years of accounts ending in the same month are known; the yearly checks need 5.", t.shortHistory)
+        assertNull(Trends.of(company()).shortHistory)
+    }
+
+    @Test fun `no yearly growth across a loss`() {
+        val t = Trends.of(
+            company(
+                "Net Profit" to years(100, 100, -5, 100, 100, 200),
+                "Cash from Operating Activity" to years(100, 0, 100, 100, 100, 200),
+                "Borrowings" to years(10, 0, 10, 10, 10, 20),
+            ),
+        )
+        fun line(name: String) = t.lines.first { it.name == name }
+        assertNull(line("Profit").growth)
+        assertEquals("Not given: losses in between", line("Profit").note)
+        assertNull(line("Cash from operations").growth)
+        assertEquals("Not given: a year at zero or below in between", line("Cash from operations").note)
+        assertNotNull(line("Borrowings").growth)
+        assertNotNull(line("Sales").growth)
+    }
+
     @Test fun `TCS shows twelve years and no debt warning`() {
         val t = Trends.of(page("tcs"))
         println("TCS ${t.checksMade}/${t.checksNotMade} ${t.warnings}")
