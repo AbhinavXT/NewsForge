@@ -2,8 +2,10 @@
 
 package com.abhinavxt.newsforge.ui.scan
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -185,10 +187,12 @@ class ScansViewModel(
     private val files: ScanFiles? = null,
     private val zerodha: () -> Boolean = { false },
     private val unmetered: () -> Boolean = { false },
+    saved: SavedStateHandle = SavedStateHandle(),
 ) : ViewModel() {
 
     private val runner = ScanRunner(news, candles, market, preferences, facts, events, clock, files)
-    private val selected = MutableStateFlow(ScanRule.PRESETS.first().id)
+    // Outlives the process, as the scan being edited does.
+    private val selected = chosenScan(saved)
     /** The id of the chosen scan. */
     val selectedRule: kotlinx.coroutines.flow.StateFlow<String> get() = selected
     private val options = MutableStateFlow<OptionChainSummary?>(null)
@@ -598,10 +602,13 @@ class ScansViewModel(
             zerodha: () -> Boolean,
             unmetered: () -> Boolean,
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { ScansViewModel(news, quotes, volumes, candles, market, preferences, tracked, facts, events, heldEvents = heldEvents, offline = offline, finishEdits = finishEdits, eventsArrived = eventsArrived, files = files, zerodha = zerodha, unmetered = unmetered) }
+            initializer { ScansViewModel(news, quotes, volumes, candles, market, preferences, tracked, facts, events, heldEvents = heldEvents, offline = offline, finishEdits = finishEdits, eventsArrived = eventsArrived, files = files, zerodha = zerodha, unmetered = unmetered, saved = createSavedStateHandle()) }
         }
     }
 }
+
+/** The id of the chosen scan, kept in [saved]. */
+internal fun chosenScan(saved: SavedStateHandle) = saved.getMutableStateFlow("selected", ScanRule.PRESETS.first().id)
 
 private const val COUNTING = "Counting how many stocks can be judged."
 private const val UNDATED = "A stock with no results date known counts as outside this scan, so it can ring once a date is announced."

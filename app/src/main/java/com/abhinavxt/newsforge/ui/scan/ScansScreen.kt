@@ -119,6 +119,7 @@ fun ScansScreen(
     onBack: () -> Unit,
     onLoadRest: () -> Unit = {},
     onLoadNow: () -> Unit = {},
+    onOpenFeeds: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var editing by rememberSaveable(stateSaver = ScanEditSaver) { mutableStateOf<ScanEdit?>(null) }
@@ -258,7 +259,7 @@ fun ScansScreen(
                             Text("Still loading, so these numbers can change.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                         }
                         noteAtSwitch(rule, alertUse.copy(entry = alerting(rule.id)))?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Chalk500) }
-                        ScanAlertSwitch(rule, state.settings, state.list, state.alert, onSetAlert, onRemoveAlert, onLoadRest)
+                        ScanAlertSwitch(rule, state.settings, state.list, state.alert, onSetAlert, onRemoveAlert, onLoadRest, onOpenFeeds)
                         FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (rule.custom) {
                                 TonalButton("Edit", { editing = ScanEdit.of(rule) })

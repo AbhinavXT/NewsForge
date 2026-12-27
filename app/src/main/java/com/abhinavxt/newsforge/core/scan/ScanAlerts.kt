@@ -79,6 +79,10 @@ data class AlertStep(
  * ones too, needs a finished check once a session; one that was missed shows as "since" an older day.
  */
 object ScanAlerts {
+    /** What an alert says when [rule] asks for results dates and [feed], which brings them, is off; null otherwise. */
+    fun feedOffNote(rule: ScanRule, feed: String, enabled: Boolean): String? =
+        "The feed \"$feed\" is off, so no new results dates are read and this alert can stay silent."
+            .takeIf { !enabled && rule.formula?.facts.orEmpty().any { it in Formula.DATE_FACTS } }
 
     /** Changes with what the scan matches, not with its name. "sort by" counts only where "top" cuts by it. */
     fun fingerprint(rule: ScanRule): String {

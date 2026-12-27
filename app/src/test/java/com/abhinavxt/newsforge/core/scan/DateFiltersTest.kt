@@ -142,7 +142,7 @@ class DateFiltersTest {
         assertFalse(results.fresh.getValue("A").accounts)
         assertEquals("Checked 1 of 2 stocks. 1 could not be checked: no results date announced.", results.checkedNote(dated))
         val none = ScanResults.of(bars.keys, bars, emptyMap(), listOf(dated), emptyMap(), now)
-        assertEquals("No match among the 0 of 2 stocks checked. 2 could not be checked: no results date announced.", none.emptyNote(dated))
+        assertEquals("None of the 2 stocks could be checked. 2 could not be checked: no results date announced.", none.emptyNote(dated))
         val reading = ScanEngine.explain(dated, ScanInput(listOf(bar), nowMillis = now)).single()
         assertNull(reading.holds)
         assertTrue(reading.values, "no results date announced" in reading.values)
