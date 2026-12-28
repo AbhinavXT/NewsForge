@@ -179,7 +179,7 @@ object PredictionReview {
         val at = days.indexOfLast { it <= day }
         if (at < 0) return null
         val bar = series[at]
-        val taken = mark.pricedAtMillis.takeIf { it > 0 }
+        val taken = takenAt(mark)
         val open = MarketClock.openMillis(day)
         val close = closeOf(day)
         fun closing(from: CountedFrom) = Start(bar.close, index[days[at]], from)
@@ -227,7 +227,8 @@ object PredictionReview {
             val series = bars[symbol].orEmpty()
             val days = series.map { dayOf(it.openTimeMillis) }
             var freeFrom = LocalDate.MIN
-            own.sortedBy { it.day }.mapNotNull { mark ->
+            // As given: on a day with two, the one given before the close comes first.
+            own.sortedWith(compareBy({ it.day }, { !ScoreLedger.givenBeforeClose(it) })).mapNotNull { mark ->
                 val day = runCatching { LocalDate.parse(mark.day) }.getOrNull() ?: return@mapNotNull null
                 if (day < freeFrom) return@mapNotNull null
                 val from = days.indexOfLast { it <= day }
@@ -246,8 +247,12 @@ object PredictionReview {
         }.sortedByDescending { it.mark.day }
     }
 
+    /** When the mark's price was taken; one read off the daily bars has only the time it was given. */
+    internal fun takenAt(mark: ScoreMark): Long? = mark.pricedAtMillis.takeIf { it > 0 } ?: mark.givenAtMillis.takeIf { it > 0 }
+
     /** When the score was given, as far as is known: what came out later it could not have seen. */
     private fun givenAt(mark: ScoreMark, day: LocalDate): Long {
+        if (mark.givenAtMillis > 0) return mark.givenAtMillis
         val taken = mark.pricedAtMillis.takeIf { it > 0 } ?: return closeOf(day)
         return if (mark.swept) maxOf(taken, closeOf(day)) else taken
     }

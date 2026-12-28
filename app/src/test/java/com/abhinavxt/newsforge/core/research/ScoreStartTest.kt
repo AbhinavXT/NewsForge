@@ -195,4 +195,77 @@ class ScoreStartTest {
         val report = ScoreLedger.report(listOf(mark(price = 1010.0)), mapOf("ABC" to bars))
         assertEquals(percent(101.0, 106.0), report.all.average5!!, 1e-9)
     }
+
+    // ---- Two marks a day -----------------------------------------------------------------
+
+    private fun shown(hour: Int, minute: Int = 0, score: Int = 64, complete: Boolean = false, day: LocalDate = tuesday) =
+        mark(millis(day, hour, minute), day = day).copy(score = score, complete = complete, givenAtMillis = millis(day, hour, minute))
+
+    private fun swept(score: Int = 40, day: LocalDate = tuesday) =
+        mark(millis(day, 18), price = 387.28, day = day).copy(score = score, verdict = Verdict.WEAK)
+
+    private fun record(vararg steps: Pair<ScoreMark, Boolean>) =
+        steps.fold(emptyList<ScoreMark>()) { held, (m, afterClose) -> ScoreLedger.record(held, listOf(m), afterClose) }
+
+    private fun judged(marks: List<ScoreMark>) =
+        PredictionReview.judge(marks, mapOf("ABC" to fall), nifty, emptyMap(), later)
+
+    @Test
+    fun theSweepLeavesTheMorningScoreAndItIsTheOneJudged() {
+        val kept = record(shown(8, 30) to false, swept() to true)
+        assertEquals(listOf(64, 40), kept.map { it.score })
+        val call = judged(kept).single()
+        assertEquals(64, call.mark.score)
+        assertEquals(false, call.correct)
+        // Stored order is no matter, and the next day's mark waits for the window.
+        assertEquals(64, judged(kept.reversed() + shown(8, 30, day = weekdays[2])).single().mark.score)
+        assertEquals(kept, ScoreLedger.decode(ScoreLedger.encode(kept)))
+        assertTrue(ScoreLedger.encode(kept).lines().all { it.split('|').size in 5..7 })
+    }
+
+    @Test
+    fun aLaterScoreTheSameDayDoesNotReplaceTheFirstUnlessItWasPartial() {
+        assertEquals(listOf(64), record(shown(8, 30) to false, shown(11, score = 50) to false).map { it.score })
+        val full = record(shown(8, 30) to false, shown(11, score = 50, complete = true) to false)
+        assertEquals(listOf(50), full.map { it.score })
+        assertEquals(full, ScoreLedger.record(full, listOf(shown(12, score = 70, complete = true))))
+        assertEquals(full, ScoreLedger.record(full, listOf(shown(12, score = 70))))
+    }
+
+    @Test
+    fun aScoreAfterTheCloseTakesTheOtherPlaceAsBefore() {
+        val kept = record(shown(8, 30) to false, shown(16, score = 55) to false)
+        assertEquals(listOf(64, 55), kept.map { it.score })
+        assertEquals(listOf(64, 57), ScoreLedger.record(kept, listOf(shown(17, score = 57))).map { it.score })
+        assertEquals(listOf(64, 40), ScoreLedger.record(kept, listOf(swept()), afterClose = true).map { it.score })
+        // With nothing before the close, the sweep replaces it, and a sweep alone stands.
+        assertEquals(listOf(40), record(shown(16) to false, swept() to true).map { it.score })
+        assertEquals(listOf(40), record(swept() to true).map { it.score })
+    }
+
+    @Test
+    fun aDayCountsOnceAndShowsItsLast() {
+        val kept = record(shown(8, 30) to false, swept() to true, swept(score = 45, day = weekdays[2]) to true)
+        assertEquals(listOf(40, 45), ScoreLedger.lastOfDay(kept).map { it.score })
+        assertEquals(listOf(64, 45), ScoreLedger.firstOfDay(kept.reversed()).map { it.score })
+        val report = ScoreLedger.report(kept, mapOf("ABC" to fall))
+        assertEquals(2, report.total)
+        assertEquals(2, report.all.marks)
+        assertEquals(1, report.bands.first { it.verdict == Verdict.FAVOURABLE }.marks)
+        assertEquals(1, report.bands.first { it.verdict == Verdict.WEAK }.marks)
+    }
+
+    @Test
+    fun pastCallsListsBothTheLaterOneFirst() {
+        val kept = record(shown(8, 30) to false, swept() to true)
+        val rows = PastCalls.of(kept, fall, nifty, emptyList(), later).calls
+        assertEquals(listOf(40, 64), rows.map { it.mark.score })
+        assertTrue(ScoreLedger.givenBeforeClose(rows[1].mark) && !ScoreLedger.givenBeforeClose(rows[0].mark))
+        assertEquals(judged(kept).single(), (rows[1].five as FiveSessions.Judged).call)
+    }
+
+    @Test
+    fun aPriceFromTheBarsCountsFromTheTimeItWasGiven() {
+        assertEquals(CountedFrom.SCORE, judged(listOf(shown(8, 30).copy(pricedAtMillis = 0))).single().countedFrom)
+    }
 }

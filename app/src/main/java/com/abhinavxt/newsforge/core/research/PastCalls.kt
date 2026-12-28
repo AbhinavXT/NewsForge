@@ -97,7 +97,9 @@ data class PastCalls(
                 !(d !in held && d !in indexDays && indexFirst != null && indexLast != null && d > indexFirst && d < indexLast)
             // Whether the bars reach the last finished session: if not, a gap at the end is a wait.
             val current = days.isNotEmpty() && days.last() >= MarketClock.lastFinal(nowMillis).first
-            val calls = marks.filter { it.verdict != Verdict.UNKNOWN }.sortedByDescending { it.day }.mapNotNull { mark ->
+            // Newest first: on a day with two, the one given before the close is the older.
+            val newest = compareByDescending<ScoreMark> { it.day }.thenBy { ScoreLedger.givenBeforeClose(it) }
+            val calls = marks.filter { it.verdict != Verdict.UNKNOWN }.sortedWith(newest).mapNotNull { mark ->
                 val day = runCatching { LocalDate.parse(mark.day) }.getOrNull() ?: return@mapNotNull null
                 val dayOver = MarketClock.isFinalDaily(MarketClock.closeMillis(day), nowMillis)
                 val rest = restOfDay(mark, day, dayOver, series, days, ::trades)
@@ -105,7 +107,7 @@ data class PastCalls(
                 // Until the day's own bar is in, only a score from before the bell is sure of its start.
                 val countedFrom = start?.from?.takeIf {
                     day in held || !trades(day) ||
-                        it == CountedFrom.SCORE && mark.pricedAtMillis in 1 until MarketClock.openMillis(day)
+                        it == CountedFrom.SCORE && (PredictionReview.takenAt(mark) ?: Long.MAX_VALUE) < MarketClock.openMillis(day)
                 }
                 val against = countedFrom != CountedFrom.SCORE && against(mark.verdict, rest)
                 val from = days.indexOfLast { it <= day }

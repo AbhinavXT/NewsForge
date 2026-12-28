@@ -25,6 +25,8 @@ data class ScoreMark(
     val pricedAtMillis: Long = 0,
     /** The Nifty's level at that time, when one was held. */
     val nifty: Double? = null,
+    /** When the reader was given this score; 0 on the after-close run's and on older marks. */
+    val givenAtMillis: Long = 0,
 )
 
 /** How marks in one verdict band did afterwards. */
@@ -52,8 +54,8 @@ data class LedgerReport(
  * A record of the scores the app gave, and a check of what the stocks did next.
  *
  * The honest test of any score is forward returns by band: if "Strong" names do not beat
- * the average of everything scored, the score is decoration. One mark per stock per day,
- * the newest [MAX_MARKS] kept, encoded one per line so a corrupt line costs only itself.
+ * the average of everything scored, the score is decoration. A stock keeps up to two marks a
+ * day: the first the reader was given before the close, and the latest besides. The newest [MAX_MARKS] kept, encoded one per line so a corrupt line costs only itself.
  */
 object ScoreLedger {
 
@@ -69,6 +71,7 @@ object ScoreLedger {
             // Flags, not fields: releases that drop longer lines ignore a flag they do not know.
             m.pricedAtMillis.takeIf { it > 0 }?.let { "at=$it" },
             m.nifty?.let { String.format(Locale.US, "nifty=%.2f", it) },
+            m.givenAtMillis.takeIf { it > 0 }?.let { "seen=$it" },
         ).joinToString(",").let { if (it.isEmpty()) "" else "|$it" }
     }
 
@@ -89,6 +92,7 @@ object ScoreLedger {
             p[0], p[1], score, verdict, price, pillars, "full" in flags, "close" in flags,
             pricedAtMillis = value("at")?.toLongOrNull() ?: 0L,
             nifty = value("nifty")?.toDoubleOrNull()?.takeIf { it > 0 },
+            givenAtMillis = value("seen")?.toLongOrNull() ?: 0L,
         )
     }.toList()
 
@@ -122,35 +126,59 @@ object ScoreLedger {
 
     fun dayOf(millis: Long): String = Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate().toString()
 
+    /** Whether the reader was given [mark] before the close of its day: the one a later score leaves alone. */
+    fun givenBeforeClose(mark: ScoreMark): Boolean = !mark.swept && mark.givenAtMillis > 0 &&
+        mark.givenAtMillis < MarketClock.closeMillis(LocalDate.parse(mark.day))
+
+    /** By day, and within one the score given before the close first: the order they were given in. */
+    private val GIVEN_ORDER = compareBy<ScoreMark>({ it.day }, { !givenBeforeClose(it) })
+
+    /** One mark per stock and day, the last: what a history or a latest band reads. */
+    fun lastOfDay(marks: List<ScoreMark>): List<ScoreMark> =
+        marks.sortedWith(GIVEN_ORDER).associateBy { it.symbol to it.day }.values.toList()
+
+    /** One mark per stock and day, the first given: what a day counts as when it may count once. */
+    fun firstOfDay(marks: List<ScoreMark>): List<ScoreMark> =
+        marks.sortedWith(GIVEN_ORDER).distinctBy { it.symbol to it.day }
+
     /**
-     * Adds [fresh], replacing any mark for the same stock on the same day, except a complete one with a
-     * partial one. [afterClose] is the sweep on the day's final prices, which replaces either; after it
-     * no mark priced before the close gets in, complete or not.
+     * Adds [fresh]. A stock's day holds two places. The first score given before the close keeps its
+     * own, giving way only to a complete one when it was partial. Every other mark shares the second,
+     * where the newest wins, except a partial one over a complete one. [afterClose] is the sweep on the
+     * day's final prices, which takes the second place whatever is in it; after it no mark priced
+     * before the close gets in there, complete or not.
      */
     fun record(existing: List<ScoreMark>, fresh: List<ScoreMark>, afterClose: Boolean = false): List<ScoreMark> {
         if (fresh.isEmpty()) return existing
-        val full = existing.filter { it.complete }.map { it.symbol to it.day }.toSet()
-        val swept = existing.filter { it.swept }.map { it.symbol to it.day }.toSet()
-        val added = fresh.filter { m ->
-            val key = m.symbol to m.day
-            afterClose || (m.complete || key !in full) &&
-                (key !in swept || m.pricedAtMillis >= MarketClock.closeMillis(LocalDate.parse(m.day)))
-        }.map { if (afterClose || (it.symbol to it.day) in swept) it.copy(swept = true) else it }
-        val keys = added.map { it.symbol to it.day }.toSet()
-        return (existing.filterNot { (it.symbol to it.day) in keys } + added)
-            .sortedBy { it.day }
+        fun place(m: ScoreMark) = Triple(m.symbol, m.day, givenBeforeClose(m))
+        val held = existing.associateBy(::place)
+        val added = fresh.mapNotNull { m ->
+            if (afterClose) return@mapNotNull m.copy(swept = true)
+            val old = held[place(m)]
+            when {
+                givenBeforeClose(m) -> m.takeIf { old == null || m.complete && !old.complete }
+                !m.complete && old?.complete == true -> null
+                old?.swept != true -> m
+                m.pricedAtMillis >= MarketClock.closeMillis(LocalDate.parse(m.day)) -> m.copy(swept = true)
+                else -> null
+            }
+        }
+        val places = added.map(::place).toSet()
+        return (existing.filterNot { place(it) in places } + added)
+            .sortedWith(GIVEN_ORDER)
             .takeLast(MAX_MARKS)
     }
 
     /**
      * Forward returns per band, from each mark's price to the close [5] and [20] sessions
      * after its day. [bars] holds daily bars per symbol; marks without bars are left out. A price
-     * no longer on the bars' scale gives way to the close of the mark's day.
+     * no longer on the bars' scale gives way to the close of the mark's day. A day counts once,
+     * by the first score given.
      */
     fun report(marks: List<ScoreMark>, bars: Map<String, List<Candle>>): LedgerReport {
         data class Row(val mark: ScoreMark, val r5: Double?, val r20: Double?)
 
-        val rows = marks.filter { it.verdict != Verdict.UNKNOWN }.map { m ->
+        val rows = firstOfDay(marks.filter { it.verdict != Verdict.UNKNOWN }).map { m ->
             val series = bars[m.symbol].orEmpty()
             val day = runCatching { LocalDate.parse(m.day) }.getOrNull()
             if (series.isEmpty() || day == null) return@map Row(m, null, null)
@@ -191,7 +219,7 @@ object ScoreLedger {
             bands = bands,
             all = outcome(Verdict.UNKNOWN, rows),
             firstDay = marks.minOfOrNull { it.day },
-            total = marks.size,
+            total = firstOfDay(marks).size,
         )
     }
 }

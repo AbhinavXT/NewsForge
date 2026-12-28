@@ -433,7 +433,7 @@ private fun VerdictCard(r: LedgerReport) {
         Eyebrow("What it says")
         Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
         Text(
-            "Returns are from the price when scored to the close 5 and 20 sessions later, before costs. One score per stock per day. " +
+            "Returns are from the price when scored to the close 5 and 20 sessions later, before costs. One score per stock per day, the first you were given. " +
                 "A price that no longer matches the stock's history, after a split say, gives way to that day's close.",
             style = MaterialTheme.typography.bodySmall,
             color = Chalk500,
