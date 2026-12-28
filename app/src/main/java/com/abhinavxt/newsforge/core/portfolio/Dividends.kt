@@ -9,7 +9,13 @@ import java.time.ZoneId
 data class Payout(val symbol: String, val exDate: LocalDate, val perShare: Double)
 
 /** A company's dividends, and the splits and bonuses that changed its share count. */
-data class ShareEvents(val payouts: List<Payout>, val factors: List<Pair<LocalDate, Double>>)
+data class ShareEvents(
+    val payouts: List<Payout>,
+    val factors: List<Pair<LocalDate, Double>>,
+    /** Those of [factors] that are bonuses, which raise the equity capital where a split does not. */
+    val bonuses: List<Pair<LocalDate, Double>> = emptyList(),
+    val demergers: List<LocalDate> = emptyList(),
+)
 
 /** Rupees received or due on one payout. */
 data class DividendLine(val payout: Payout, val shares: Double) {
@@ -83,6 +89,7 @@ object Dividends {
         val payouts = ArrayList<Payout>()
         // Kept by kind, so a bonus and a split of the same size on one day both count.
         val factors = ArrayList<Triple<LocalDate, Regex, Double>>()
+        val demergers = ArrayList<LocalDate>()
         for (row in rows) {
             val symbol = row["symbol"]?.trim()?.uppercase()?.takeIf { it.isNotEmpty() } ?: continue
             val subject = row["subject"] ?: row["purpose"] ?: continue
@@ -91,8 +98,15 @@ object Dividends {
             AMOUNT.findAll(subject).sumOf { it.groupValues[1].toDouble() }.takeIf { it > 0 }?.let { payouts += Payout(symbol, date, it) }
             bonusShares(subject)?.let { factors += Triple(date, BONUS, it) }
             splitShares(subject)?.let { factors += Triple(date, SPLIT, it) }
+            if (PRICE_ACTIONS.getValue(PriceAction.DEMERGER).containsMatchIn(subject)) demergers += date
         }
-        return ShareEvents(payouts.distinct().sortedBy { it.exDate }, factors.distinct().sortedBy { it.first }.map { it.first to it.third })
+        val kept = factors.distinct().sortedBy { it.first }
+        return ShareEvents(
+            payouts.distinct().sortedBy { it.exDate },
+            kept.map { it.first to it.third },
+            bonuses = kept.filter { it.second == BONUS }.map { it.first to it.third },
+            demergers = demergers.distinct().sorted(),
+        )
     }
 
     /**
