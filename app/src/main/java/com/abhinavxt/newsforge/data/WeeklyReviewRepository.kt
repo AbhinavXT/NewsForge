@@ -1,6 +1,8 @@
 package com.abhinavxt.newsforge.data
 
 import com.abhinavxt.newsforge.core.ipo.IpoListing
+import com.abhinavxt.newsforge.core.mute.MuteRule
+import com.abhinavxt.newsforge.core.mute.MuteRules
 import com.abhinavxt.newsforge.core.portfolio.PriceEvent
 import com.abhinavxt.newsforge.core.portfolio.ShareEvents
 import com.abhinavxt.newsforge.core.quote.Candle
@@ -24,6 +26,8 @@ interface WeeklySources {
     /** Followed stocks, and the shares held by symbol (0 for a holding without a quantity). */
     suspend fun stocks(): Pair<Set<String>, Map<String, Double>>
 
+    suspend fun muteRules(): List<MuteRule>
+
     /** Stored daily bars, finished ones only. */
     suspend fun bars(symbols: Set<String>): Map<String, List<Candle>>
 
@@ -46,6 +50,8 @@ class LiveWeeklySources(private val container: AppContainer) : WeeklySources {
         val quantities = container.holdingsRepository.holdings.value.associate { it.symbol.uppercase() to (it.quantity ?: 0.0) }
         return watched.followed to watched.held.associateWith { quantities[it] ?: 0.0 }
     }
+
+    override suspend fun muteRules() = container.repository.muteRulesNow()
 
     override suspend fun bars(symbols: Set<String>) =
         container.candleRepository.dailySeries(symbols, windowMillis = BARS_MILLIS, finalOnly = true).first()
@@ -90,6 +96,7 @@ class WeeklyReviewRepository(
         val (followed, holdings) = sources.stocks()
         val stocks = followed + holdings.keys
         val alerts = sources.alerts()
+        val mutes = sources.muteRules()
         val review = WeeklyReview.build(
             nowMillis = clock(),
             followed = followed,
@@ -101,6 +108,7 @@ class WeeklyReviewRepository(
             dividends = sources.dividends(),
             ipos = sources.ipos(),
             alertsSince = logStart(alerts.firstOrNull()?.at),
+            muted = stocks.filterTo(HashSet()) { MuteRules.isMuted("", "", listOf(it), mutes) },
         )
         withContext(Dispatchers.IO) { write(reviewFile, WeeklyReviewJson.encode(review)) }
         return review
@@ -109,10 +117,12 @@ class WeeklyReviewRepository(
     /** The last review built; null when there is none that can be read. */
     suspend fun saved(): WeeklyReview? = withContext(Dispatchers.IO) { read(reviewFile)?.let(WeeklyReviewJson::decode) }
 
-    /**
-     * The day the alert log began: the first time this was asked, or the day of the [oldest]
-     * entry when that is earlier. Called at every sync, so that it is the day of the update.
-     */
+    /** Writes down today as the day the alert log began, once. Called at every sync, so it only looks for the file. */
+    suspend fun noteLogStart() = withContext(Dispatchers.IO) {
+        if (!sinceFile.exists()) write(sinceFile, day(clock()).toString())
+    }
+
+    /** The day the alert log began: the one noted, or the day of the [oldest] entry when that is earlier. */
     suspend fun logStart(oldest: Long? = null): LocalDate = withContext(Dispatchers.IO) {
         val noted = read(sinceFile)?.let(::date) ?: day(clock()).also { write(sinceFile, it.toString()) }
         minOf(noted, oldest?.let(::day) ?: noted)

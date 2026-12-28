@@ -331,7 +331,7 @@ class Notifier(
     fun postEveningWrap(lines: List<String>): Boolean = postBrief(AlertType.EVENING_WRAP, "How today went", lines, EVENING_WRAP_ID, silent = true)
 
     /** The week behind and the one ahead; tapping it opens the weekly review. */
-    fun postWeekly(lines: List<String>): Boolean = postBrief(AlertType.WEEKLY, "Your week", lines, WEEKLY_ID, silent = false, open = MainActivity.EXTRA_OPEN_REVIEW)
+    fun postWeekly(lines: List<String>): Boolean = postBrief(AlertType.WEEKLY, "Your week", lines, WEEKLY_ID, silent = false, open = MainActivity.EXTRA_OPEN_REVIEW, onceOnly = true)
 
     /** A followed or held company has filed its quarter. A revised filing replaces the earlier notice. */
     fun postResults(symbol: String, title: String, text: String): Boolean {
@@ -389,6 +389,8 @@ class Notifier(
         silent: Boolean,
         /** The extra that tells the activity which screen to open. */
         open: String = MainActivity.EXTRA_OPEN_BRIEF,
+        /** Posted again while still in the shade, it changes without ringing. */
+        onceOnly: Boolean = false,
     ): Boolean {
         if (lines.isEmpty() || !canPost()) return false
         ensureChannels()
@@ -410,6 +412,7 @@ class Notifier(
                 ),
             )
             .setSilent(silent)
+            .setOnlyAlertOnce(onceOnly)
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
             .build()

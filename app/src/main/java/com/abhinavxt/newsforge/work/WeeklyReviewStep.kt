@@ -22,8 +22,10 @@ internal suspend fun weeklyReview(
     nowMillis: Long,
     post: (List<String>) -> Boolean,
 ) {
-    repository.logStart()
-    val week = WeeklyReview.dueWeek(nowMillis, repository.lastSent(), settings, weeklyOn) ?: return
+    repository.noteLogStart()
+    // The time first: outside the window no file is read.
+    val week = WeeklyReview.dueWeek(nowMillis, null, settings, weeklyOn) ?: return
+    if (week == repository.lastSent()) return
     val lines = WeeklyReview.lines(repository.refresh())
     if (lines.isNotEmpty() && post(lines)) repository.markSent(week)
 }

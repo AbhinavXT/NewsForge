@@ -1,6 +1,8 @@
 package com.abhinavxt.newsforge.work
 
 import com.abhinavxt.newsforge.core.ipo.IpoListing
+import com.abhinavxt.newsforge.core.mute.MuteKind
+import com.abhinavxt.newsforge.core.mute.MuteRule
 import com.abhinavxt.newsforge.core.notify.AlertSettings
 import com.abhinavxt.newsforge.core.notify.AlertType
 import com.abhinavxt.newsforge.core.portfolio.PriceEvent
@@ -9,6 +11,7 @@ import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.scan.ResultsMeeting
 import com.abhinavxt.newsforge.core.summary.RungAlert
+import com.abhinavxt.newsforge.core.summary.WeekMove
 import com.abhinavxt.newsforge.data.WeeklyReviewRepository
 import com.abhinavxt.newsforge.data.WeeklySources
 import kotlinx.coroutines.runBlocking
@@ -30,14 +33,17 @@ class WeeklyReviewStepTest {
     private var log = emptyList<RungAlert>()
     private val posted = ArrayList<List<String>>()
     private var accepts = true
+    private var mutes = emptyList<MuteRule>()
+    private var shares = emptyMap<String, Double>()
 
     private fun at(day: LocalDate, hour: Int, minute: Int = 0) = day.atTime(hour, minute).atZone(MarketClock.ZONE).toInstant().toEpochMilli()
 
     private fun bar(day: LocalDate, close: Double) = Candle(at(day, 9, 15), close, close, close, close, 1.0)
 
     private val sources = object : WeeklySources {
-        override suspend fun stocks() = followed to emptyMap<String, Double>()
+        override suspend fun stocks() = followed to shares
         override suspend fun bars(symbols: Set<String>) = mapOf("ITC" to listOf(bar(monday.minusDays(3), 100.0), bar(monday.plusDays(4), 110.0)))
+        override suspend fun muteRules() = mutes
         override suspend fun priceEvents() = emptyList<PriceEvent>()
         override suspend fun alerts() = log
         override suspend fun meetings() = emptyMap<String, List<ResultsMeeting>>()
@@ -86,6 +92,14 @@ class WeeklyReviewStepTest {
         accepts = true
         run()
         assertEquals(1, posted.size)
+    }
+
+    @Test fun `a muted stock is not named, but its holding still counts`() = runBlocking {
+        shares = mapOf("ITC" to 10.0)
+        mutes = listOf(MuteRule(MuteKind.SYMBOL, "itc"))
+        run()
+        assertEquals(listOf("Your holdings +10.0% on the week"), posted.single())
+        assertEquals(emptyList<WeekMove>(), repository().saved()!!.moves)
     }
 
     @Test fun `no stocks, no notification`() {
