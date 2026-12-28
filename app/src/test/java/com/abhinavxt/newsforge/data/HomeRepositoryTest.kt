@@ -5,6 +5,7 @@ import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.home.AccountSource
 import com.abhinavxt.newsforge.core.home.HomeLayout
 import com.abhinavxt.newsforge.core.home.HomeList
+import com.abhinavxt.newsforge.core.home.HomeUniverse
 import com.abhinavxt.newsforge.core.home.SparkDirection
 import com.abhinavxt.newsforge.core.kite.KitePosition
 import com.abhinavxt.newsforge.core.kite.KiteQuote
@@ -81,11 +82,15 @@ class HomeRepositoryTest {
         override val rows = MutableStateFlow<Map<String, DeskPayload>>(emptyMap())
         override val quotes = MutableStateFlow<Map<String, DeskPayload>>(emptyMap())
         val rowReads = CopyOnWriteArrayList<Long>()
-        override suspend fun refreshRows() { rowReads += 1 }
+        var rowsBroken = false
+        var onRows: () -> Unit = {}
+        override suspend fun refreshRows() { rowReads += 1; onRows() }
+        override fun rowsFailed() = rowsBroken
         val priced = CopyOnWriteArrayList<String>()
         var onPrice: () -> Unit = {}
         override suspend fun refreshQuotes(symbols: List<String>) { priced += symbols; onPrice() }
-        override suspend fun members(index: String) = emptyList<String>()
+        var memberList = emptyList<String>()
+        override suspend fun members(index: String) = memberList
         override val followed: Flow<List<String>> = flowOf(emptyList())
         override val named: Flow<List<NamedList>> = flowOf(emptyList())
         override val holdings = MutableStateFlow<List<Holding>>(emptyList())
@@ -373,6 +378,41 @@ class HomeRepositoryTest {
         fake.signedIn.value = true
         fake.onRead = { failing() }
         assertEquals("Could not read Zerodha", repository().refresh())
+    }
+
+    @Test fun `prices that cannot be fetched are said so, and a pull recovers`() = runBlocking {
+        fake.rowsBroken = true
+        val repository = repository()
+        val none = withTimeout(5_000) { repository.list(HomeList.MOST_ACTIVE).first { it.unreachable } }
+        assertEquals(0, none.universe)
+        assertEquals("Could not update. Check the connection.", repository.refresh())
+
+        fake.onRows = { fake.rowsBroken = false; fake.rows.value = mapOf(row("A", 100.0)) }
+        assertNull(repository.refresh())
+        val read = withTimeout(5_000) { repository.list(HomeList.MOST_ACTIVE).first { it.universe == 1 } }
+        assertFalse(read.unreachable)
+    }
+
+    @Test fun `a member list that did not arrive is asked for again on a pull`() = runBlocking {
+        layout = layout.copy(universe = HomeUniverse.Index("NIFTY 100"))
+        fake.rows.value = mapOf(row("A", 100.0))
+        val repository = repository()
+        val seen = CopyOnWriteArrayList<HomeListState>()
+        val job = launch(Dispatchers.Default) { repository.list(HomeList.MOST_ACTIVE).collect { seen += it } }
+        withTimeout(5_000) { while (seen.lastOrNull()?.unreachable != true) delay(5) }
+        fake.memberList = listOf("A")
+        repository.refresh()
+        withTimeout(5_000) { while (seen.last().universe != 1) delay(5) }
+        assertFalse(seen.last().unreachable)
+        job.cancelAndJoin()
+    }
+
+    @Test fun `a deleted list gives way to the default index and says so`() = runBlocking {
+        layout = layout.copy(universe = HomeUniverse.Named("gone"))
+        fake.rows.value = mapOf(row("A", 100.0))
+        val state = withTimeout(5_000) { repository().list(HomeList.MOST_ACTIVE).first() }
+        assertTrue(state.listDeleted)
+        assertEquals(1, state.universe)
     }
 
     @Test fun `a tick and two pulls at once read Zerodha once`() = runBlocking {

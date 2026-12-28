@@ -28,15 +28,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.abhinavxt.newsforge.NewsForgeApp
 import com.abhinavxt.newsforge.R
 import com.abhinavxt.newsforge.core.home.HomeEvent
 import com.abhinavxt.newsforge.core.home.HomeItem
@@ -51,6 +56,7 @@ import com.abhinavxt.newsforge.ui.components.Pill
 import com.abhinavxt.newsforge.ui.components.SymbolField
 import com.abhinavxt.newsforge.ui.theme.Accent
 import com.abhinavxt.newsforge.ui.theme.Chalk500
+import kotlinx.coroutines.launch
 
 /** The index strip stays at the top, so it is switched but not moved. */
 private val MOVABLE_SECTIONS = HomeLayout.SECTION_IDS - HomeSection.INDICES.id
@@ -103,7 +109,10 @@ fun CustomiseHomeSheet(
                     (HomeUniverse.Followed to "Followed stocks") +
                     named.map { HomeUniverse.Named(it.id) to it.name }
             items(choices, key = { "u-" + it.first }) { (choice, label) ->
-                val selected = layout.shownUniverse == choice
+                val shown = layout.shownUniverse
+                // A deleted list shows the default index, so that is what is marked.
+                val deleted = shown is HomeUniverse.Named && named.none { it.id == shown.id }
+                val selected = choice == if (deleted) HomeUniverse.DEFAULT else shown
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -182,14 +191,14 @@ private fun androidx.compose.foundation.lazy.LazyListScope.ordered(
 }
 
 @Composable
-private fun SwitchRow(label: String, shown: Boolean, isNew: Boolean = false, onShown: (Boolean) -> Unit, after: @Composable () -> Unit = {}) {
+private fun SwitchRow(label: String, shown: Boolean, isNew: Boolean = false, enabled: Boolean = true, onShown: (Boolean) -> Unit, after: @Composable () -> Unit = {}) {
     Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(
-            Modifier.weight(1f).heightIn(min = 48.dp).toggleable(shown, role = Role.Switch, onValueChange = onShown),
+            Modifier.weight(1f).heightIn(min = 48.dp).toggleable(shown, enabled = enabled, role = Role.Switch, onValueChange = onShown),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Switch(shown, onCheckedChange = null)
+            Switch(shown, onCheckedChange = null, enabled = enabled)
             Column(Modifier.weight(1f)) {
                 Text(label, style = MaterialTheme.typography.bodyLarge)
                 if (isNew) Pill("New", color = Accent)
@@ -225,23 +234,35 @@ private fun IndexChoice(which: String, chosen: String?, onChoose: (String) -> Un
 @Composable
 private fun ChartChoice(layout: HomeLayout, onChange: ((HomeLayout) -> HomeLayout) -> Unit) {
     val indices = HomePreferences.HEADER_INDICES
-    var typed by remember(layout.chartSymbol) {
-        mutableStateOf(layout.chartSymbol.takeIf { chartable(it, indices) }.orEmpty())
-    }
-    fun choose(symbol: String) {
-        val clean = symbol.trim()
-        if (chartable(clean, indices)) onChange { it.copy(chartSymbol = clean, chartButton = true) }
+    val directory = (LocalContext.current.applicationContext as NewsForgeApp).container.symbolDirectory
+    val scope = rememberCoroutineScope()
+    val usable = chartable(layout.chartSymbol, indices)
+    var typed by remember(layout.chartSymbol) { mutableStateOf(layout.chartSymbol.takeIf { usable }.orEmpty()) }
+    var unlisted by remember(layout.chartSymbol) { mutableStateOf(false) }
+    fun choose(entered: String) {
+        scope.launch {
+            val symbol = listedSymbol(entered, indices) { directory.search(it).map { match -> match.symbol } }
+            unlisted = symbol == null && entered.isNotBlank()
+            if (symbol != null) onChange { it.copy(chartSymbol = symbol, chartButton = true) }
+        }
     }
     Column {
-        SwitchRow("Show a floating chart button", layout.chartButton, onShown = { on -> onChange { it.copy(chartButton = on) } })
-        SymbolField(typed, { typed = it }, "Stock it opens", onDone = { choose(typed) }, onPick = { typed = it; choose(it) })
-        if (!chartable(layout.chartSymbol, indices)) {
+        // On only when the button is there; without a stock there is nothing to switch.
+        SwitchRow("Show a floating chart button", layout.chartShown(indices), enabled = usable, onShown = { on -> onChange { it.copy(chartButton = on) } })
+        val note = when {
+            unlisted -> "Not a listed symbol"
+            !usable -> "Charts are of stocks, not indices. Choose a stock to show the button."
+            else -> null
+        }
+        note?.let {
             Text(
-                "Charts are of stocks, not indices. Choose a stock to show the button.",
+                it,
                 style = MaterialTheme.typography.labelMedium,
-                color = Chalk500,
-                modifier = Modifier.padding(top = 4.dp),
+                color = if (unlisted) MaterialTheme.colorScheme.error else Chalk500,
+                modifier = Modifier.padding(vertical = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
+        // Under the note, which the keyboard would otherwise cover.
+        SymbolField(typed, { typed = it; unlisted = false }, "Stock it opens", onDone = { choose(typed) }, onPick = { typed = it; choose(it) })
     }
 }

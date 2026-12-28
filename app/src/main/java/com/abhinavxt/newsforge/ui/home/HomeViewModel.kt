@@ -33,7 +33,11 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+/** A few words about the last pull. */
+class HomeMessage(val text: String, val error: Boolean)
 
 /** The list tabs the layout shows, in order. */
 internal fun HomeLayout.shownLists(): List<HomeList> =
@@ -56,17 +60,16 @@ class HomeViewModel(
 ) : ViewModel() {
     private val work: CoroutineScope = scope ?: viewModelScope
 
-    private val current = MutableStateFlow<HomeLayout?>(null)
-
     /** Null until the stored layout has been read. */
-    val layout: StateFlow<HomeLayout?> = current.asStateFlow()
+    val layout: StateFlow<HomeLayout?> = preferences.current
 
     init {
-        work.launch { preferences.layout.catch { }.collect { current.value = it } }
+        // Collecting is what reads the stored layout.
+        work.launch { preferences.layout.catch { }.collect { } }
     }
 
     /** The list tab shown: the one last chosen while it is still switched on, else the first. */
-    val selectedList: StateFlow<HomeList?> = combine(current, saved.getStateFlow(LIST_KEY, "")) { layout, id ->
+    val selectedList: StateFlow<HomeList?> = combine(layout, saved.getStateFlow(LIST_KEY, "")) { layout, id ->
         val shown = layout?.shownLists().orEmpty()
         shown.firstOrNull { it.id == id } ?: shown.firstOrNull()
     }.distinctUntilChanged().held(null)
@@ -87,10 +90,10 @@ class HomeViewModel(
     private val refreshingState = MutableStateFlow(false)
     val refreshing: StateFlow<Boolean> = refreshingState.asStateFlow()
 
-    private val messageState = MutableStateFlow<String?>(null)
+    private val messageState = MutableStateFlow<HomeMessage?>(null)
 
-    /** Why a refresh failed, for a few seconds. */
-    val message: StateFlow<String?> = messageState.asStateFlow()
+    /** How the last pull went, for a few seconds. */
+    val message: StateFlow<HomeMessage?> = messageState.asStateFlow()
 
     fun selectList(list: HomeList) {
         saved[LIST_KEY] = list.id
@@ -109,19 +112,15 @@ class HomeViewModel(
             } finally {
                 refreshingState.value = false
             }
-            messageState.value = problem
-            if (problem != null) {
-                delay(MESSAGE_MS)
-                messageState.compareAndSet(problem, null)
-            }
+            val said = HomeMessage(problem ?: "Updated", error = problem != null)
+            messageState.value = said
+            delay(if (said.error) MESSAGE_MS else UPDATED_MS)
+            // Only this pull's own message: a later one has its own time to run.
+            messageState.update { if (it === said) null else it }
         }
     }
 
-    fun update(change: (HomeLayout) -> HomeLayout) {
-        val next = change(current.value ?: return)
-        current.value = next
-        preferences.save(next)
-    }
+    fun update(change: (HomeLayout) -> HomeLayout) = preferences.update(change)
 
     fun reset() = preferences.reset()
 
@@ -132,6 +131,7 @@ class HomeViewModel(
         private const val LIST_KEY = "home.list"
         private const val KEEP_MS = 5_000L
         private const val MESSAGE_MS = 5_000L
+        private const val UPDATED_MS = 2_500L
 
         fun factory(repository: HomeRepository, preferences: HomePreferences, named: Flow<List<NamedList>>): ViewModelProvider.Factory =
             viewModelFactory { initializer { HomeViewModel(repository, preferences, named, createSavedStateHandle()) } }

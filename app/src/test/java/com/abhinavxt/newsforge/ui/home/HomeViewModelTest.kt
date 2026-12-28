@@ -6,6 +6,7 @@ import com.abhinavxt.newsforge.core.calendar.UpcomingEvent
 import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.home.HomeLayout
 import com.abhinavxt.newsforge.core.home.HomeList
+import com.abhinavxt.newsforge.core.home.HomeUniverse
 import com.abhinavxt.newsforge.core.kite.KiteQuote
 import com.abhinavxt.newsforge.core.lists.NamedList
 import com.abhinavxt.newsforge.core.plan.PaperTrade
@@ -25,6 +26,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -35,7 +37,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class HomeViewModelTest {
@@ -125,6 +127,24 @@ class HomeViewModelTest {
         assertEquals(HomeLayout.DEFAULT_CHART, await(model.layout) { it?.chartSymbol != "INFY" }!!.chartSymbol)
     }
 
+    @Test fun `a save then a reset at once ends at the default, in the screen's copy and on disk`() {
+        val model = model()
+        await(model.layout) { it != null }
+        val start = HomeLayout.default(HomePreferences.LIST_IDS)
+        repeat(50) {
+            model.update { it.copy(sections = HomeLayout.show(it.sections, "account", false)) }
+            model.update { it.copy(universe = HomeUniverse.Index("NIFTY 100")) }
+            // Both changes hold: the second did not start from an older copy.
+            assertEquals(false, model.layout.value!!.sections.first { s -> s.id == "account" }.visible)
+            assertEquals(HomeUniverse.Index("NIFTY 100"), model.layout.value!!.universe)
+            model.reset()
+            assertEquals(start, model.layout.value)
+        }
+        runBlocking { delay(100) }
+        assertEquals(start, model.layout.value)
+        await(HomePreferences({ stored }, Dispatchers.Default).layout) { it == start }
+    }
+
     @Test fun `a part that fails says so, keeps what it showed and is tried again`() {
         val model = model()
         val job = scope.launch { model.earnings.collect { } }
@@ -143,11 +163,12 @@ class HomeViewModelTest {
         fake.problem = "Zerodha did not answer"
         val model = model()
         model.refresh()
-        assertEquals("Zerodha did not answer", await(model.message) { it != null })
+        assertEquals("Zerodha did not answer", await(model.message) { it != null }!!.text)
         fake.problem = null
         val other = model()
         other.refresh()
-        await(other.refreshing) { !it }
-        assertNull(other.message.value)
+        val said = await(other.message) { it != null }!!
+        assertEquals("Updated", said.text)
+        assertFalse(said.error)
     }
 }

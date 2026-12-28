@@ -30,6 +30,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -68,6 +69,9 @@ data class HomeIndex(val name: String, val last: Double? = null, val changePerce
  */
 data class HomeAccount(val summary: AccountSummary, val signedIn: Boolean, val atMillis: Long? = null, val error: String? = null)
 
+/** [HomeAccount.error] when a read of Zerodha failed without saying why. */
+const val ZERODHA_UNREAD = "Could not read Zerodha"
+
 /** A stock on a list. [figure] is what ordered it, see HomeEntry; [spark] is null when no honest line can be drawn. */
 data class HomeRow(val symbol: String, val last: Double?, val changePercent: Double?, val figure: Double?, val spark: Sparkline?)
 
@@ -84,6 +88,10 @@ data class HomeListState(
     val tooFewPages: Boolean,
     val asOfMillis: Long?,
     val failed: Boolean = false,
+    /** The stocks or their prices were asked for and did not arrive. */
+    val unreachable: Boolean = false,
+    /** The reader's list chosen for the page is gone; the rows are the default index's. */
+    val listDeleted: Boolean = false,
 )
 
 /**
@@ -105,11 +113,13 @@ interface HomeSources {
     val headline: StateFlow<Headline>
     suspend fun refreshIndices()
 
-    /** The index rows held while the home page is visible. */
+    /** The index rows of the last read that worked. */
     val rows: StateFlow<Map<String, DeskPayload>>
     val quotes: StateFlow<Map<String, DeskPayload>>
     /** The app's own quote refresh, with its own minimum gap. */
     suspend fun refreshRows()
+    /** Whether the last request behind [refreshRows] did not work. */
+    fun rowsFailed(): Boolean = false
     suspend fun refreshQuotes(symbols: List<String>)
 
     suspend fun members(index: String): List<String>
@@ -160,7 +170,8 @@ suspend fun savedFigures(facts: FactsRepository, rules: List<ScanRule>, symbols:
  * - [ipos], [earnings], [economy]: the calendar tabs; [economy] has expected dates and no figures.
  * - [refresh]: pull to refresh.
  *
- * A list with a [HomeListState.universe] of nought is still waiting for its stocks.
+ * A list with a [HomeListState.universe] of nought is still waiting for its stocks, unless it says
+ * they are [HomeListState.unreachable].
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class HomeRepository(
@@ -188,6 +199,10 @@ class HomeRepository(
     private val accountTurn = Mutex()
     private val rowsTurn = Mutex()
     private val heldTurn = Mutex()
+    /** The last asking for the index rows left none. */
+    private val rowsFailed = MutableStateFlow(false)
+    /** Goes up at each pull, so that a member list that did not arrive is asked for again. */
+    private val pulls = MutableStateFlow(0)
     @Volatile private var accountReadsDone = 0
     /** When a held stock's quote page was last asked, over all and for each; guarded by [heldTurn]. */
     private var heldAt: Long? = null
@@ -258,7 +273,8 @@ class HomeRepository(
             val key = symbols to version
             return files?.takeIf { it.first == key }?.second ?: sources.sessionBars(BARS, symbols).also { files = key to it }
         }
-        suspend fun state(symbols: Set<String>, rows: Map<String, DeskPayload>, fileVersion: Int, pageVersion: Int): HomeListState {
+        suspend fun state(universe: Universe, rows: Map<String, DeskPayload>, fileVersion: Int, pageVersion: Int): HomeListState {
+            val symbols = universe.symbols
             val times = symbols.mapNotNull { s -> rows[s]?.takeIf { it.timeKnown }?.timestampMillis }
             val asOf = times.maxOrNull()
             // The trading day the rows are of, which at a weekend is not today.
@@ -302,13 +318,17 @@ class HomeRepository(
                 list.fromPages && result.tooFewPages,
                 asOf,
                 linesUnread,
+                listDeleted = universe.deleted,
             )
         }
-        val data = combine(universe().retried(), prices, changed, again) { symbols, rows, versions, _ -> Triple(symbols, rows, versions) }
+        val data = combine(universe().retried(), prices, changed, again, rowsFailed) { universe, rows, versions, _, noRows ->
+            Asked(universe, rows, versions, noRows)
+        }
             .conflate()
-            .map { (symbols, rows, versions) ->
+            .map { (universe, rows, versions, noRows) ->
+                val unreachable = (rows.isEmpty() && noRows) || (universe?.members == true && universe.symbols.isEmpty())
                 val read = try {
-                    symbols?.let { state(it, rows, versions.first, versions.second) }
+                    universe?.let { state(it, rows, versions.first, versions.second).copy(unreachable = unreachable) }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -316,7 +336,8 @@ class HomeRepository(
                 }
                 failed.set(read == null || read.failed)
                 if (read != null) read.also { good = it }
-                else good?.copy(failed = true) ?: HomeListState(list, emptyList(), 0, symbols?.size ?: 0, false, null, failed = true)
+                else good?.copy(failed = true)
+                    ?: HomeListState(list, emptyList(), 0, universe?.symbols?.size ?: 0, false, null, failed = true, unreachable = unreachable)
             }
         emitAll(
             shown(
@@ -361,7 +382,7 @@ class HomeRepository(
 
     /**
      * Pull to refresh: the account now, when signed in; the indices and the quotes subject to their
-     * own minimum gaps. Returns why Zerodha could not be read, or null.
+     * own minimum gaps. Returns why Zerodha or the exchange's prices could not be read, or null.
      */
     suspend fun refresh(): String? {
         var signedIn = false
@@ -375,8 +396,14 @@ class HomeRepository(
         }
         if (signedIn) problem = readAccount(force = true)
         quietly { readIndices(layout.first().indices, force = true) }
-        quietly { sources.refreshRows() }
-        return problem
+        pulls.update { it + 1 }
+        var rowsRead = false
+        quietly {
+            sources.refreshRows()
+            rowsRead = !sources.rowsFailed()
+        }
+        rowsFailed.value = sources.rows.value.isEmpty()
+        return problem ?: UPDATE_FAILED.takeIf { !rowsRead }
     }
 
     private suspend fun readIndices(names: List<String>, force: Boolean) = indicesTurn.withLock {
@@ -463,6 +490,7 @@ class HomeRepository(
     private suspend fun readRows() = rowsTurn.withLock {
         if (sources.rows.value.isNotEmpty()) {
             rowsAsked = 0
+            rowsFailed.value = false
             return@withLock
         }
         val now = clock()
@@ -471,28 +499,43 @@ class HomeRepository(
         if (rowsAskedAt != 0L && now - rowsAskedAt < gap) return@withLock
         rowsAskedAt = now
         rowsAsked++
-        sources.refreshRows()
+        quietly { sources.refreshRows() }
+        rowsFailed.value = sources.rows.value.isEmpty()
     }
 
-    private fun universe(): Flow<Set<String>> = layout.map { it.shownUniverse }.distinctUntilChanged().flatMapLatest { chosen ->
+    /**
+     * The stocks the lists are drawn from. [members]: an index's member list was asked for, so an
+     * empty one did not arrive. [deleted]: the reader's chosen list is gone.
+     */
+    private data class Universe(val symbols: Set<String>, val members: Boolean = false, val deleted: Boolean = false)
+
+    private data class Asked(val universe: Universe?, val rows: Map<String, DeskPayload>, val versions: Pair<Int, Int>, val noRows: Boolean)
+
+    private fun universe(): Flow<Universe> = layout.map { it.shownUniverse }.distinctUntilChanged().flatMapLatest { chosen ->
         when (chosen) {
-            HomeUniverse.Followed -> sources.followed.map { it.toSet() }
-            is HomeUniverse.Named -> sources.named.map { all -> all.firstOrNull { it.id == chosen.id }?.symbols.orEmpty().toSet() }
+            HomeUniverse.Followed -> sources.followed.map { Universe(it.toSet()) }
+            is HomeUniverse.Named -> sources.named.flatMapLatest { all ->
+                val list = all.firstOrNull { it.id == chosen.id }
+                if (list != null) flowOf(Universe(list.symbols.toSet())) else rowStocks().map { Universe(it, deleted = true) }
+            }
             is HomeUniverse.Index -> if (chosen.name == ROWS_INDEX) {
-                // The index's own row is among its stocks, under a name with spaces.
-                sources.rows.map { rows -> rows.keys.filterTo(HashSet()) { ' ' !in it } }
+                rowStocks().map { Universe(it) }
             } else flow {
                 while (true) {
+                    val seen = pulls.value
                     val members = sources.members(chosen.name).toSet()
-                    emit(members)
+                    emit(Universe(members, members = true))
                     if (members.isNotEmpty()) break
-                    delay(IDLE_ROWS_GAP_MS)
+                    withTimeoutOrNull(IDLE_ROWS_GAP_MS) { pulls.first { it != seen } }
                 }
             }
             // Never: shownUniverse has replaced it.
-            is HomeUniverse.Unknown -> flowOf(emptySet())
+            is HomeUniverse.Unknown -> flowOf(Universe(emptySet()))
         }
     }.distinctUntilChanged()
+
+    /** The index's own row is among its stocks, under a name with spaces. */
+    private fun rowStocks(): Flow<Set<String>> = sources.rows.map { rows -> rows.keys.filterTo(HashSet()) { ' ' !in it } }
 
     private class History(val events: PriceEvents?, val stored: Map<String, List<Candle>>)
 
@@ -597,7 +640,7 @@ class HomeRepository(
         /** Between two quote pages for held stocks, and before the same stock's again. */
         const val HELD_SPACING_MS = 25_000L
         const val HELD_GAP_MS = 5L * 60 * 1000
-        const val ZERODHA_UNREAD = "Could not read Zerodha"
+        const val UPDATE_FAILED = "Could not update. Check the connection."
         const val SAVED_UNREAD = "Could not read what is saved on this phone"
     }
 }
@@ -614,6 +657,7 @@ class LiveHomeSources(private val app: AppContainer) : HomeSources {
     override val rows get() = app.quoteRepository.rows()
     override val quotes get() = app.quoteRepository.quotes()
     override suspend fun refreshRows() = app.quoteRepository.refresh(app.repository.pricedSymbols())
+    override fun rowsFailed() = app.quoteRepository.lastFetchFailed
     override suspend fun refreshQuotes(symbols: List<String>) = app.quoteRepository.refreshLive(symbols, minGapMillis = HELD_GAP_MS)
     override suspend fun members(index: String) = app.marketDataRepository.members(index)
     override val followed get() = app.repository.watchlist()

@@ -69,11 +69,19 @@ class QuoteRepository(
     private val keepRows: () -> Boolean = { false },
 ) {
 
-    /** Every row of the last index response, for the scan alerts and the home page: never recorded anywhere. */
+    /** Every row of the last index response while [keepRows] held, for the scan alerts: never recorded anywhere. */
     private val indexRows = MutableStateFlow<Map<String, DeskPayload>>(emptyMap())
 
-    /** Every row of the last index response while [keepRows] held, for the home page's lists; otherwise empty. */
-    fun rows(): StateFlow<Map<String, DeskPayload>> = indexRows.asStateFlow()
+    /** Kept whether or not anyone is looking, so that the home page has its lists the moment it is shown. */
+    private val lastRows = MutableStateFlow<Map<String, DeskPayload>>(emptyMap())
+
+    /** Every row of the last index response that was read, for the home page's lists; each carries its own time. */
+    fun rows(): StateFlow<Map<String, DeskPayload>> = lastRows.asStateFlow()
+
+    /** Whether the last request for the index did not work. */
+    @Volatile
+    var lastFetchFailed = false
+        private set
 
     /** Today's bars so far, of the index rows held and the quotes; a stock not in it is not known today. */
     fun today(): Map<String, DeskPayload> = ScanAlerts.today(indexRows.value + state.value, clock())
@@ -235,11 +243,13 @@ class QuoteRepository(
                     throw e
                 } catch (e: Exception) {
                     Log.w(TAG, "quote fetch failed", e)
+                    lastFetchFailed = true
                     return@withContext
                 }
 
                 if (result !is FetchResult.Success) {
                     Log.w(TAG, "quotes: $result")
+                    lastFetchFailed = true
                     return@withContext
                 }
 
@@ -249,11 +259,15 @@ class QuoteRepository(
                     throw e
                 } catch (e: Exception) {
                     Log.w(TAG, "quote parse failed", e)
+                    lastFetchFailed = true
                     return@withContext
                 }
                 // An empty set would keep every row.
                 val quotes = if (wanted.isEmpty()) emptyList() else ExchangeQuotes.fromRows(rows, wanted, clock())
-                if (keep) indexRows.value = ExchangeQuotes.fromRows(rows, emptySet(), clock()).associateBy { it.symbol }
+                val all = ExchangeQuotes.fromRows(rows, emptySet(), clock()).associateBy { it.symbol }
+                if (keep) indexRows.value = all
+                if (all.isNotEmpty()) lastRows.value = all
+                lastFetchFailed = all.isEmpty()
                 // Taken from every row, before the narrowing. The four hundred and eighty
                 // constituents nobody has tagged are what makes the twenty that were
                 // tagged mean anything.

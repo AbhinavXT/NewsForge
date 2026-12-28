@@ -11,10 +11,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 
 /**
@@ -31,6 +34,12 @@ class HomePreferences(
     private val writes = CoroutineScope(SupervisorJob() + io)
     private val state = MutableStateFlow<HomeLayout?>(null)
 
+    /**
+     * The layout as it is now, null until [layout] has read it. It changes within [save], [update] and
+     * [reset], so a screen showing this never has an older copy of its own to write back.
+     */
+    val current: StateFlow<HomeLayout?> = state.asStateFlow()
+
     /** The stored layout, read off the main thread on first collection, then every change. */
     val layout: Flow<HomeLayout> = flow {
         // A save that came first wins over what was on disk.
@@ -41,6 +50,15 @@ class HomePreferences(
     /** Seen by [layout] at once; the file is opened and written off the caller's thread. */
     fun save(layout: HomeLayout) {
         state.value = layout
+        write()
+    }
+
+    /** [change] applied to the newest layout; nothing before it has been read. */
+    fun update(change: (HomeLayout) -> HomeLayout) {
+        if (state.updateAndGet { it?.let(change) } != null) write()
+    }
+
+    private fun write() {
         writes.launch {
             // The newest, whichever save this write is for: two can run out of order.
             synchronized(writes) { prefs.edit { putString(KEY, state.value?.encode()) } }

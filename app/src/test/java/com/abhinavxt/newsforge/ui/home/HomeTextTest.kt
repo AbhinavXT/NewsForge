@@ -1,5 +1,9 @@
 package com.abhinavxt.newsforge.ui.home
 
+import org.junit.Assert.assertNull
+import kotlinx.coroutines.runBlocking
+import com.abhinavxt.newsforge.data.HomeAccount
+import com.abhinavxt.newsforge.core.home.AccountSummary
 import com.abhinavxt.newsforge.core.home.AccountSource
 import com.abhinavxt.newsforge.core.home.HeldTotals
 import com.abhinavxt.newsforge.data.HomePreferences
@@ -32,6 +36,22 @@ class HomeTextTest {
             listOf("5 shares of B have no buy price, not in P&L", "1 holding without a price, not in Current", "2 holdings at an old price"),
             captions(held),
         )
+    }
+
+    @Test fun `only a listed stock is taken for the chart button`() = runBlocking {
+        val search: suspend (String) -> List<String> = { q -> listOf("INFY", "INFIBEAM").filter { it.startsWith(q) } }
+        assertEquals("INFY", listedSymbol(" infy ", HomePreferences.HEADER_INDICES, search))
+        assertNull(listedSymbol("INF", HomePreferences.HEADER_INDICES, search))
+        assertNull(listedSymbol("NIFTY 50", HomePreferences.HEADER_INDICES, search))
+    }
+
+    @Test fun `no holdings is said only once Zerodha has been read`() {
+        val none = AccountSummary(null, null, null)
+        assertEquals("Reading your Zerodha account…", accountNote(HomeAccount(none, signedIn = true)))
+        assertEquals("Could not read Zerodha", accountNote(HomeAccount(none, signedIn = true, error = "Could not read Zerodha")))
+        assertEquals("Could not read Zerodha. Login expired", accountNote(HomeAccount(none, signedIn = true, atMillis = 1, error = "Login expired")))
+        assertEquals("No holdings in your Zerodha account.", accountNote(HomeAccount(none, signedIn = true, atMillis = 1)))
+        assertNull(accountNote(HomeAccount(none, signedIn = false)))
     }
 
     @Test fun `the chart button is for stocks only`() {

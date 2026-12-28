@@ -15,13 +15,20 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.PlainTooltip
+import androidx.compose.material3.TooltipAnchorPosition
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -73,17 +80,27 @@ fun HomeScreen(model: HomeViewModel, actions: HomeActions, modifier: Modifier = 
     var customising by rememberSaveable { mutableStateOf(false) }
     val list = rememberLazyListState()
     val shown = layout
+    // The list holds its place by what is at the top, so a section switched back on above that
+    // would be out of sight: a change of sections starts the page from the top.
+    val order = shown?.shownSections?.joinToString { it.id }
+    var seenOrder by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(order) {
+        if (order == null) return@LaunchedEffect
+        if (seenOrder != null && seenOrder != order) list.scrollToItem(0)
+        seenOrder = order
+    }
 
     Column(modifier.fillMaxSize()) {
         HomeHeader(model, shown?.shownSections?.contains(HomeSection.INDICES) == true, { customising = true }, actions.openSettings)
         message?.let {
+            val colors = MaterialTheme.colorScheme
             Text(
-                it,
+                it.text,
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onErrorContainer,
+                color = if (it.error) colors.onErrorContainer else colors.onSecondaryContainer,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.errorContainer)
+                    .background(if (it.error) colors.errorContainer else colors.secondaryContainer)
                     .padding(horizontal = ScreenGutter, vertical = 8.dp)
                     .semantics { liveRegion = LiveRegionMode.Polite },
             )
@@ -104,7 +121,10 @@ fun HomeScreen(model: HomeViewModel, actions: HomeActions, modifier: Modifier = 
                         when (section) {
                             HomeSection.ACCOUNT -> AccountSection(model, actions.openHoldings, actions.openZerodha, actions.openPaper, actions.signIn)
                             HomeSection.LISTS -> ListsSection(model, shown, actions.openStock, actions.openScans) { customising = true }
-                            HomeSection.EVENTS -> EventsSection(model, shown, actions.openStock, actions.openIpo, actions.openIpos, actions.openCalendar)
+                            HomeSection.EVENTS -> EventsSection(model, shown, actions.openStock, actions.openIpo, actions.openIpos, actions.openCalendar) {
+                                val before = shown.shownSections.filter { it != HomeSection.INDICES }.indexOf(HomeSection.EVENTS)
+                                list.animateScrollToItem(before + if (indicesInPage) 1 else 0)
+                            }
                             HomeSection.INDICES -> Unit
                         }
                     }
@@ -155,7 +175,7 @@ private fun HomeHeader(model: HomeViewModel, showIndices: Boolean, onCustomise: 
         indices.forEach { IndexFigure(it, Modifier.weight(1f)) }
         Row {
             HeaderButton(R.drawable.ic_edit, "Customise home", onCustomise)
-            HeaderButton(R.drawable.ic_settings, "Settings", onSettings)
+            HeaderButton(R.drawable.ic_settings_gear, "Settings", onSettings)
         }
     }
 }
@@ -169,11 +189,19 @@ private fun LargeIndices(model: HomeViewModel) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun HeaderButton(icon: Int, label: String, onClick: () -> Unit) {
-    // IconButton for its 48 dp touch target.
-    IconButton(onClick = onClick) {
-        Icon(painterResource(icon), contentDescription = label, tint = MaterialTheme.colorScheme.onBackground, modifier = Modifier.size(22.dp))
+    // A long press names the button for those who see it.
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Below),
+        tooltip = { PlainTooltip { Text(label) } },
+        state = rememberTooltipState(),
+    ) {
+        // IconButton for its 48 dp touch target.
+        IconButton(onClick = onClick) {
+            Icon(painterResource(icon), contentDescription = label, tint = MaterialTheme.colorScheme.onBackground, modifier = Modifier.size(22.dp))
+        }
     }
 }
 

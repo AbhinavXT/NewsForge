@@ -44,7 +44,7 @@ data class HomeLayout(
     /** The two indices in the header, in order. */
     val indices: List<String> = DEFAULT_INDICES,
     val chartSymbol: String = DEFAULT_CHART,
-    val chartButton: Boolean = true,
+    val chartButton: Boolean = false,
     /** List tabs that appeared since the layout was saved: hidden, and to be marked "New". Not stored. */
     val newIds: Set<String> = emptySet(),
 ) {
@@ -76,7 +76,8 @@ data class HomeLayout(
     companion object {
         const val VERSION = 1
         val DEFAULT_INDICES = listOf("NIFTY 50", "NIFTY BANK")
-        const val DEFAULT_CHART = "NIFTY 50"
+        /** No stock: the button is off until the reader picks one, as the chart draws stocks only. */
+        const val DEFAULT_CHART = ""
 
         val SECTION_IDS = HomeSection.entries.map { it.id }
         val EVENT_IDS = HomeEvent.entries.map { it.id }
@@ -119,7 +120,7 @@ data class HomeLayout(
                 universe = universe,
                 indices = indices.ifEmpty { DEFAULT_INDICES },
                 chartSymbol = json.string("chart")?.uppercase(Locale.US) ?: DEFAULT_CHART,
-                chartButton = json.optBoolean("chartButton", true),
+                chartButton = json.optBoolean("chartButton", default.chartButton),
                 newIds = new.map { it.id }.toSet(),
             )
         }

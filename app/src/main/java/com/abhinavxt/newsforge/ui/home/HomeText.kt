@@ -8,6 +8,8 @@ import com.abhinavxt.newsforge.core.ipo.IpoListing
 import com.abhinavxt.newsforge.core.ipo.IpoStatus
 import com.abhinavxt.newsforge.core.lists.NamedList
 import com.abhinavxt.newsforge.core.rank.MarketClock
+import com.abhinavxt.newsforge.data.HomeAccount
+import com.abhinavxt.newsforge.data.ZERODHA_UNREAD
 import java.time.Instant
 import java.time.LocalDate
 import java.util.Locale
@@ -87,7 +89,7 @@ internal fun indexLabel(name: String): String =
 internal fun universeLabel(universe: HomeUniverse, named: List<NamedList>): String = when (universe) {
     is HomeUniverse.Index -> indexLabel(universe.name)
     HomeUniverse.Followed -> "Followed stocks"
-    is HomeUniverse.Named -> named.firstOrNull { it.id == universe.id }?.name ?: "A removed list"
+    is HomeUniverse.Named -> named.firstOrNull { it.id == universe.id }?.name ?: universeLabel(HomeUniverse.DEFAULT, named)
     is HomeUniverse.Unknown -> universeLabel(HomeUniverse.DEFAULT, named)
 }
 
@@ -96,6 +98,33 @@ internal fun chartable(symbol: String, indices: Collection<String>): Boolean =
     symbol.isNotBlank() && ' ' !in symbol && symbol !in indices
 
 internal fun HomeLayout.chartShown(indices: Collection<String>): Boolean = chartButton && chartable(chartSymbol, indices)
+
+/** [typed] as a ticker the chart button can open: a stock that [search] knows by that very symbol; else null. */
+internal suspend fun listedSymbol(typed: String, indices: Collection<String>, search: suspend (String) -> List<String>): String? {
+    val symbol = typed.trim().uppercase(Locale.US)
+    return symbol.takeIf { chartable(it, indices) && it in search(it) }
+}
+
+/**
+ * What the account card says beside or in place of its figures; null when the figures say it all.
+ * "No holdings" is said only after Zerodha has been read.
+ */
+internal fun accountNote(account: HomeAccount): String? {
+    val error = account.error
+    return when {
+        !account.signedIn -> error
+        error != null -> if (error == ZERODHA_UNREAD) error else "$ZERODHA_UNREAD. $error"
+        account.atMillis == null -> "Reading your Zerodha account…"
+        account.summary.holdings == null -> "No holdings in your Zerodha account."
+        else -> null
+    }
+}
+
+/** What a list says while it has no stocks or no prices because they could not be fetched. */
+internal const val PULL_AGAIN = "Could not update. Pull to try again."
+
+internal fun deletedListNotice(): String =
+    "The list chosen for Home was deleted. Showing ${universeLabel(HomeUniverse.DEFAULT, emptyList())}."
 
 /** A header index changed at [at]; choosing the other one's name swaps the two. */
 internal fun chooseIndex(indices: List<String>, at: Int, name: String): List<String> {

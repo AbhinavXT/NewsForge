@@ -21,6 +21,8 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -28,6 +30,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -123,10 +129,18 @@ internal fun AccountSection(
             return@Column
         }
         val held = shown.summary.holdings
+        val note = accountNote(shown)
+        val failed = shown.error != null
         if (held != null) {
             HoldingsCard(held, shown.atMillis, if (held.source == AccountSource.ZERODHA) onOpenZerodha else onOpenHoldings, card)
+            note?.let {
+                val below = Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 4.dp)
+                if (failed) CouldNotUpdate(below, it) else Quiet(it, below)
+            }
         } else if (shown.signedIn) {
-            NfCard(card, onClick = onOpenZerodha) { Quiet("No holdings in your Zerodha account.") }
+            NfCard(card, onClick = onOpenZerodha) {
+                note?.let { if (failed) CouldNotUpdate(text = it) else Quiet(it) }
+            }
         } else {
             NfCard(card) {
                 Text(
@@ -136,15 +150,20 @@ internal fun AccountSection(
                 TextButton(onClick = onSignIn, modifier = Modifier.heightIn(min = 48.dp)) { Text("Sign in to Zerodha") }
                 TextButton(onClick = onOpenHoldings, modifier = Modifier.heightIn(min = 48.dp)) { Text("Or add holdings by hand") }
             }
+            note?.let { CouldNotUpdate(Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 4.dp), it) }
         }
-        shown.error?.let { CouldNotUpdate(Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 4.dp), it) }
 
         val funds = shown.summary.funds
         val positions = shown.summary.positions
         if (funds != null || positions != null) {
+            // With no holdings card to say it, these say whose figures they are and from when.
+            val from = shown.atMillis?.takeIf { held == null }?.let { "${AccountSource.ZERODHA.label} · ${asOf(it)}" }
             val cards: @Composable (Modifier) -> Unit = { each ->
-                if (funds != null) SmallCard("Funds", money(funds), Color.Unspecified, "Free to trade", "Funds, ${spokenMoney(funds)} free to trade", onOpenZerodha, each)
-                if (positions != null) PositionsCard(positions, if (positions.source == AccountSource.PAPER) onOpenPaper else onOpenZerodha, each)
+                if (funds != null) SmallCard("Funds", money(funds), Color.Unspecified, "Free to trade", "Funds, ${spokenMoney(funds)} free to trade", from, onOpenZerodha, each)
+                if (positions != null) {
+                    val paper = positions.source == AccountSource.PAPER
+                    PositionsCard(positions, from.takeIf { !paper }, if (paper) onOpenPaper else onOpenZerodha, each)
+                }
             }
             val place = Modifier.fillMaxWidth().padding(start = ScreenGutter, end = ScreenGutter, top = 8.dp)
             if (largeText() || funds == null || positions == null) {
@@ -196,7 +215,7 @@ private fun Figure(label: String, value: String?, spoken: String, color: Color =
 }
 
 @Composable
-private fun PositionsCard(positions: OpenPositions, onClick: () -> Unit, modifier: Modifier) {
+private fun PositionsCard(positions: OpenPositions, from: String?, onClick: () -> Unit, modifier: Modifier) {
     val paper = positions.source == AccountSource.PAPER
     val pnl = positions.openPnl
     val count = "${positions.count} open" + (if (paper) ", before charges" else "") + (if (positions.partial) ", old prices" else "")
@@ -207,18 +226,20 @@ private fun PositionsCard(positions: OpenPositions, onClick: () -> Unit, modifie
         pnl?.let { moveColor(it, 0) } ?: Color.Unspecified,
         count,
         "$title, " + (pnl?.let { "${if (it < 0) "loss" else "profit"} ${spokenMoney(kotlin.math.abs(it))}" } ?: "not known") + ", $count",
+        from,
         onClick,
         modifier,
     )
 }
 
 @Composable
-private fun SmallCard(title: String, value: String, color: Color, under: String, spoken: String, onClick: () -> Unit, modifier: Modifier) {
+private fun SmallCard(title: String, value: String, color: Color, under: String, spoken: String, from: String?, onClick: () -> Unit, modifier: Modifier) {
     NfCard(modifier, onClick = onClick) {
-        Column(Modifier.clearAndSetSemantics { contentDescription = spoken }) {
+        Column(Modifier.clearAndSetSemantics { contentDescription = listOfNotNull(spoken, from).joinToString(", ") }) {
             Text(title, style = MaterialTheme.typography.titleSmall)
             Text(value, style = NumStyle.copy(fontSize = 16.sp, lineHeight = 22.sp), color = color, modifier = Modifier.padding(top = 6.dp))
             Quiet(under)
+            from?.let { Quiet(it) }
         }
     }
 }
@@ -249,11 +270,18 @@ internal fun ListsSection(
             Quiet(chosen.about, Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             val shown = state?.takeIf { it.list == chosen }
-            if (shown?.failed == true) CouldNotUpdate(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            // Said once: by the line in place of the rows when there are none.
+            val nothing = shown != null && (shown.universe == 0 || (shown.considered == 0 && !chosen.fromPages))
+            val unread = shown != null && nothing && (shown.unreachable || (shown.failed && shown.universe == 0))
+            if (shown?.failed == true && !unread) CouldNotUpdate(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            val deleted = shown?.listDeleted == true
+            if (deleted) Quiet(deletedListNotice(), Modifier.padding(horizontal = 16.dp, vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite })
+            val drawn = if (deleted) HomeUniverse.DEFAULT else layout.shownUniverse
             when {
                 shown == null -> Notice("Loading…")
+                unread -> Notice(PULL_AGAIN)
                 shown.universe == 0 -> Notice(
-                    if (layout.shownUniverse is HomeUniverse.Index) "Loading…" else "No stocks in ${universeLabel(layout.shownUniverse, named)} yet.",
+                    if (drawn is HomeUniverse.Index) "Loading…" else "No stocks in ${universeLabel(drawn, named)} yet.",
                 )
                 shown.tooFewPages -> Notice(
                     "Too few company pages are saved to make this list: ${shown.considered} of ${shown.universe}. " +
@@ -268,14 +296,23 @@ internal fun ListsSection(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(horizontal = 16.dp))
                 }
             }
-            ListFooter(shown, universeLabel(layout.shownUniverse, named))
+            ListFooter(shown, universeLabel(drawn, named))
         }
     }
 }
 
 @Composable
 internal fun TabStrip(labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+    // Scrolled mostly under the header, what is left is the underline alone, which reads as a stray
+    // line below the title: the strip goes with its labels.
+    var cut by remember { mutableStateOf(false) }
     PrimaryScrollableTabRow(
+        modifier = Modifier
+            .onGloballyPositioned {
+                val seen = it.boundsInWindow()
+                cut = seen.top > it.positionInWindow().y && seen.height < it.size.height / 2f
+            }
+            .graphicsLayer { alpha = if (cut) 0f else 1f },
         selectedTabIndex = selected,
         edgePadding = ScreenGutter,
         containerColor = MaterialTheme.colorScheme.background,
@@ -371,20 +408,28 @@ internal fun EventsSection(
     onOpenIpo: (Int, String) -> Unit,
     onOpenIpos: () -> Unit,
     onOpenCalendar: () -> Unit,
+    /** Brings the top of this section to the top of the page. */
+    onShow: suspend () -> Unit,
 ) {
     val tabs = layout.shownEvents
     if (tabs.isEmpty()) return
     var chosen by rememberSaveable { mutableStateOf("") }
     val tab = tabs.firstOrNull { it.id == chosen } ?: tabs.first()
     val today = eventDay(System.currentTimeMillis())
+    // Set by a tap, so that a tab restored or first shown does not move the page.
+    var tapped by remember { mutableStateOf(0) }
+    var filled by remember(tab) { mutableStateOf(false) }
+    // Again once the tab's rows arrive: a short page cannot be scrolled far enough before.
+    LaunchedEffect(tapped, filled) { if (tapped > 0) onShow() }
     Column(Modifier.fillMaxWidth().padding(top = 16.dp)) {
-        TabStrip(tabs.map { it.label() }, tabs.indexOf(tab)) { chosen = tabs[it].id }
+        TabStrip(tabs.map { it.label() }, tabs.indexOf(tab)) { chosen = tabs[it].id; tapped++ }
         NfCard(Modifier.padding(start = ScreenGutter, end = ScreenGutter, top = 8.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
             when (tab) {
                 HomeEvent.IPOS -> {
                     val read by model.ipos.collectAsStateWithLifecycle()
                     if (read.failed) CouldNotUpdate(Modifier.padding(start = 16.dp, top = 8.dp))
                     val listings = read.value?.listings
+                    filled = listings != null
                     if (listings == null) {
                         Notice("IPO details are not available yet.")
                     } else {
@@ -398,6 +443,7 @@ internal fun EventsSection(
                     val read by model.earnings.collectAsStateWithLifecycle()
                     if (read.failed) CouldNotUpdate(Modifier.padding(start = 16.dp, top = 8.dp))
                     val all = read.value
+                    filled = all != null
                     if (all == null) {
                         Notice("Loading…")
                     } else {
@@ -410,6 +456,7 @@ internal fun EventsSection(
                 HomeEvent.ECONOMY -> {
                     val events by model.economy.collectAsStateWithLifecycle()
                     val all = events
+                    filled = all != null
                     if (all == null) {
                         Notice("Loading…")
                     } else {
