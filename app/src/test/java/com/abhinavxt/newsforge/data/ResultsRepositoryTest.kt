@@ -77,6 +77,19 @@ class ResultsRepositoryTest {
     }
 
     @Test
+    fun `a filing that never comes is given up after three tries, restarts included`() = runBlocking {
+        yearBeforeFails = true
+        assertEquals(ResultsCheckOutcome.FAILED, repository().check("TCS"))
+        assertEquals(ResultsCheckOutcome.FAILED, repository().check("TCS"))
+        assertEquals(ResultsCheckOutcome.HELD, repository().check("TCS"))
+        read.clear()
+        val repository = repository()
+        assertEquals(ResultsCheckOutcome.HELD, repository.check("TCS"))
+        assertEquals("only the list", 1, read.size)
+        assertEquals(listOf(73188.0), repository.book.value.getValue("TCS").map { it.sales })
+    }
+
+    @Test
     fun `a line cut short is skipped`() = runBlocking {
         repository().check("TCS")
         dir.resolve("results.jsonl").appendText("{\"s\":\"TC")

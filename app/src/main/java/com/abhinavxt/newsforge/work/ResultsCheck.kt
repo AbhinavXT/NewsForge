@@ -79,7 +79,8 @@ internal class ResultsCheck(
             }
             // A year-ago filing that did not come the first time is waited for a while.
             if (yearAgo == null && state.getString(DONE + symbol, null) != quarter && nowMillis - filed < SETTLED_MS) continue
-            val line = ResultFigures.notificationLine(ResultFigures.compare(now, yearAgo))
+            val said = ResultFigures.notificationLine(ResultFigures.compare(now, yearAgo))
+            val line = if (yearAgo == null) "$said, year-ago not available" else said
             val text = if (now.consolidated) line else "$line (standalone)"
             if (post(symbol, title, text)) state.edit().putString(SENT + symbol, quarter).apply()
         }

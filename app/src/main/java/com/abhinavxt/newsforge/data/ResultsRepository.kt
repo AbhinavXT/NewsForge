@@ -44,8 +44,9 @@ class ResultsRepository(
     private var loaded = false
     private val asked = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
-    /** Filings that could not be read, so they are not downloaded again while the app runs. */
-    private val unreadable = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    /** How often each filing has failed to come; one at [GIVE_UP] is not asked for again. A revision has a new address. */
+    private val failures = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private val failuresFile = File(folder, "results-failed.txt")
 
     val book: StateFlow<Map<String, List<QuarterFigures>>> = bookState.asStateFlow()
 
@@ -54,6 +55,10 @@ class ResultsRepository(
             if (loaded) return@withLock
             val lines = if (file.exists()) file.readLines().mapNotNull(ResultFigures::decode) else emptyList()
             bookState.value = bounded(lines)
+            if (failuresFile.exists()) for (line in failuresFile.readLines()) {
+                val count = line.substringBefore(' ').toIntOrNull() ?: continue
+                failures[line.substringAfter(' ')] = count
+            }
             loaded = true
         }
     }
@@ -94,13 +99,24 @@ class ResultsRepository(
     /** The last quarter to have ended by now. */
     fun ended() = Segments.ended(Instant.ofEpochMilli(clock()).atZone(IST).toLocalDate())
 
-    /** False when NSE did not answer. */
+    /** False when NSE did not answer and the filing is worth asking for again. */
     private suspend fun read(filing: ResultFiling): Boolean {
-        if (held(filing) || filing.url in unreadable) return true
-        val bytes = nse.get(filing.url) ?: return false
+        if (held(filing) || (failures[filing.url] ?: 0) >= GIVE_UP) return true
+        val bytes = nse.get(filing.url) ?: return failed(filing.url, 1) >= GIVE_UP
         val figures = ResultFigures.parse(bytes, filing)
-        if (figures == null) unreadable.add(filing.url) else keep(figures)
+        // One that cannot be read will not read any better next time.
+        if (figures == null) failed(filing.url, GIVE_UP) else keep(figures)
         return true
+    }
+
+    private suspend fun failed(url: String, times: Int): Int = writing.withLock {
+        val count = (failures[url] ?: 0) + times
+        failures[url] = count
+        folder.mkdirs()
+        // Appended, the later line standing; started afresh if it ever grows long.
+        if (failuresFile.length() > MOST_FAILURE_BYTES) failuresFile.delete()
+        failuresFile.appendText("\n$count $url")
+        count
     }
 
     private fun held(filing: ResultFiling) = bookState.value[filing.symbol].orEmpty()
@@ -126,6 +142,8 @@ class ResultsRepository(
 
     private companion object {
         const val PER_SYMBOL = 6
+        const val GIVE_UP = 3
+        const val MOST_FAILURE_BYTES = 100_000L
         const val MOST = 600
         val IST: ZoneId = ZoneId.of("Asia/Kolkata")
     }

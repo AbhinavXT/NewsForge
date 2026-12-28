@@ -106,6 +106,6 @@ class ResultsCheckTest {
         assertEquals(emptyList<String>(), posted)
         now = now.plusHours(2)
         check.run()
-        assertEquals(listOf("ABC results filed | ABC Q2: results filed"), posted)
+        assertEquals(listOf("ABC results filed | ABC Q2: results filed, year-ago not available"), posted)
     }
 }
