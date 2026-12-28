@@ -130,11 +130,12 @@ fun KiteScreen(kite: KiteRepository, candles: CandleRepository, alerts: Indicato
                     }
                 }
                 summary.positions?.let { pos ->
-                    item("pos-title") { SectionTitle("Open positions", count = a.positions.size) }
+                    val anyOpen = a.positions.isNotEmpty()
+                    item("pos-title") { if (anyOpen) SectionTitle("Open positions", count = a.positions.size) else SectionTitle("Positions") }
                     item("pos-sum") {
                         fun stat(label: String, v: Double?) =
                             Stat(label, v?.let { rs(it) } ?: "not known", color = v?.let { if (it >= 0) QuoteUp else QuoteDown } ?: Chalk500)
-                        StatStrip(listOf(stat("Open P&L", pos.openPnl), stat("Today", pos.dayPnl)), Modifier.padding(horizontal = ScreenGutter))
+                        StatStrip(listOfNotNull(if (anyOpen) stat("Open P&L", pos.openPnl) else null, stat("Today", pos.dayPnl)), Modifier.padding(horizontal = ScreenGutter))
                     }
                     items(a.positions, key = { "p:${it.symbol}:${it.product}" }) { PositionCard(it, last(it), candles, it.symbol in stopAlerts, { toggleStop(it.symbol) }) { onOpenSymbol(it.symbol) } }
                 }
