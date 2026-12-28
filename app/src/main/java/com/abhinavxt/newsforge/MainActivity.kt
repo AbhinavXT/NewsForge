@@ -23,10 +23,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.core.content.ContextCompat
+import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import com.abhinavxt.newsforge.core.appearance.TextSize
 import com.abhinavxt.newsforge.core.home.HomePins
+import com.abhinavxt.newsforge.core.home.LauncherShortcut
 import com.abhinavxt.newsforge.core.home.LauncherShortcuts
 import com.abhinavxt.newsforge.core.home.PinScreen
 import com.abhinavxt.newsforge.ui.LockScreen
@@ -243,11 +245,18 @@ class MainActivity : ComponentActivity() {
         // This activity is exported: a screen is opened by a known name, a stock by something shaped like a symbol.
         intent?.getStringExtra(EXTRA_OPEN_SCREEN)?.let { id ->
             intent.removeExtra(EXTRA_OPEN_SCREEN)
-            LauncherShortcuts.screen(id)?.let { pendingScreen.value = it }
+            LauncherShortcuts.screen(id)?.let {
+                pendingScreen.value = it
+                used(LauncherShortcut.Screen(it))
+            }
         }
         intent?.getStringExtra(EXTRA_SYMBOL)?.let { symbol ->
             intent.removeExtra(EXTRA_SYMBOL)
-            HomePins.stock(symbol)?.let { pendingSymbol.value = it.symbol }
+            HomePins.stock(symbol)?.let {
+                pendingSymbol.value = it.symbol
+                // A shortcut's intent says "view"; a notification's, which carries a symbol too, says nothing.
+                if (intent.action == Intent.ACTION_VIEW) used(LauncherShortcut.Stock(it.symbol))
+            }
         }
         val link = intent?.getStringExtra(EXTRA_STORY_LINK) ?: return
         // Consumed so a configuration change does not reopen the story.
@@ -263,6 +272,11 @@ class MainActivity : ComponentActivity() {
             }
         }
         pendingStoryLink.value = link
+    }
+
+    /** Tells the launcher, which ranks what it suggests by use. */
+    private fun used(shortcut: LauncherShortcut) {
+        runCatching { ShortcutManagerCompat.reportShortcutUsed(this, shortcut.id) }
     }
 
     /**
