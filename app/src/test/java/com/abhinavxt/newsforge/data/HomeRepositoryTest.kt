@@ -164,6 +164,23 @@ class HomeRepositoryTest {
         assertEquals(HomePinQuote(null, null), prices["SMALL"])
     }
 
+    @Test fun `pinned and held stocks take turns from one queue, one quote at a time`() {
+        layout = layout.copy(pins = listOf(HomePin.Stock("SMALL")))
+        fake.holdings.value = (1..30).map { Holding("H$it", 1.0, 10.0) }
+        fake.rows.value = mapOf(row("INFY", 1500.0))
+        val repository = repository()
+        runBlocking {
+            val jobs = listOf(repository.account(), repository.pinned()).map { launch(Dispatchers.Default) { it.collect { } } }
+            repeat(3) {
+                delay(60)
+                assertEquals(it + 1, fake.priced.size)
+                now += 25_000
+            }
+            jobs.forEach { it.cancelAndJoin() }
+        }
+        assertTrue("SMALL" in fake.priced)
+    }
+
     @Test fun `indices are asked two minutes apart while the market trades`() {
         fake.onIndices = { fake.headline.value = Headline(layout.indices.map { HeadlineIndex(it, 1.0, null, null, null, null, null, null, null) }, now) }
         watch(repository().indices()) {

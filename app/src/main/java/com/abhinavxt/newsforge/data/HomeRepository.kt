@@ -193,6 +193,9 @@ class HomeRepository(
     private val tickMillis: Long = TICK_MS,
 ) {
     private val watching = AtomicInteger()
+    /** Whose stocks [priceHeld] prices: those of the account card and the shortcuts being collected. */
+    private val accountWatching = AtomicInteger()
+    private val pinsWatching = AtomicInteger()
 
     /** True while the header, the account or a list is being collected: the quote rows are kept meanwhile. */
     val visible: Boolean get() = watching.get() > 0
@@ -242,7 +245,7 @@ class HomeRepository(
             shown(
                 work = {
                     if (sources.checkLogin()) readAccount(force = false)
-                    else priceHeld { sources.holdings.value.map { it.symbol } + sources.paper.first().filter { it.open && !it.pending }.map { it.symbol } }
+                    else priceHeld()
                 },
                 data = combine(sources.signedIn, sources.account, book, prices, accountError) { signedIn, account, (held, paper), rows, error ->
                     if (paper != null) lastPaper = paper
@@ -259,7 +262,7 @@ class HomeRepository(
                 },
             ),
         )
-    }
+    }.onStart { accountWatching.incrementAndGet() }.onCompletion { accountWatching.decrementAndGet() }
 
     /**
      * Prices of the pinned stocks, from the index rows; one outside them is asked for in the same
@@ -268,11 +271,11 @@ class HomeRepository(
     fun pinned(): Flow<Map<String, HomePinQuote>> {
         val wanted = layout.map { layout -> layout.pins.filterIsInstance<HomePin.Stock>().map { it.symbol } }.distinctUntilChanged()
         return shown(
-            work = { priceHeld { wanted.first() } },
+            work = { priceHeld() },
             data = combine(wanted, combine(sources.rows, sources.quotes, ::merged)) { symbols, rows ->
                 symbols.associateWith { HomePinQuote(rows[it]?.ltp, rows[it]?.changePercent) }
             },
-        )
+        ).onStart { pinsWatching.incrementAndGet() }.onCompletion { pinsWatching.decrementAndGet() }
     }
 
     fun list(list: HomeList): Flow<HomeListState> = flow {
@@ -512,11 +515,17 @@ class HomeRepository(
      * page at most every [HELD_SPACING_MS] however many ticks and collectors ask, which is never
      * more than twelve in five minutes and never a burst; a read that fails has had its turn.
      */
-    private suspend fun priceHeld(symbols: suspend () -> List<String>) {
+    private suspend fun priceHeld() {
         readRows()
         val rows = sources.rows.value
         if (rows.isEmpty()) return
-        val wanted = symbols().distinct().filter { it !in rows }
+        // One queue for every caller: were each to pick from its own, one could take every turn.
+        val pinned = if (pinsWatching.get() == 0) emptyList() else
+            layout.first().pins.filterIsInstance<HomePin.Stock>().map { it.symbol }
+        val held = if (accountWatching.get() == 0 || sources.checkLogin()) emptyList() else
+            sources.holdings.value.map { it.symbol } + sources.paper.first().filter { it.open && !it.pending }.map { it.symbol }
+        // Shortcuts first among the never asked: they are few and at the top of the page.
+        val wanted = (pinned + held).distinct().filter { it !in rows }
         heldTurn.withLock {
             val now = clock()
             if (heldAt?.let { now - it < HELD_SPACING_MS } == true) return@withLock
