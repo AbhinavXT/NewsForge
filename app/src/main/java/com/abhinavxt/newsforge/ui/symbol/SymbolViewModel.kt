@@ -617,9 +617,16 @@ class SymbolViewModel(
     ) { quarters, listed -> HeldResults(quarters, listed) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HeldResults())
 
-    /** Reads what is held, and asks NSE for the quarter only when the company met about results lately. */
+    private var soughtResults = false
+
+    /**
+     * Reads what is held, and asks NSE for the quarter only when the company met about results lately. Once for this
+     * page: the card's row calls again each time it scrolls back into view.
+     */
     fun lookForResults() {
         val store = results ?: return
+        if (soughtResults) return
+        soughtResults = true
         viewModelScope.launch {
             runCatching {
                 store.load()
