@@ -175,6 +175,8 @@ fun NewsForgeRoot(
     onDeskConsumed: () -> Unit = {},
     openBrief: Boolean = false,
     onBriefConsumed: () -> Unit = {},
+    openWords: Boolean = false,
+    onWordsConsumed: () -> Unit = {},
     openStoryLink: String? = null,
     onStoryLinkConsumed: () -> Unit = {},
     openLogin: Boolean = false,
@@ -369,6 +371,13 @@ fun NewsForgeRoot(
         if (openBrief) {
             nav = Nav.pushOn(nav, Tab.NEWS, Detail.MorningBrief)
             onBriefConsumed()
+        }
+    }
+
+    LaunchedEffect(openWords) {
+        if (openWords) {
+            nav = Nav.pushOn(nav, Tab.NEWS, Detail.Words)
+            onWordsConsumed()
         }
     }
 
@@ -932,6 +941,11 @@ fun NewsForgeRoot(
                         onBack = { Nav.pop(nav)?.let { nav = it } },
                     )
 
+                    is Detail.Words -> com.abhinavxt.newsforge.ui.alerts.WordAlertsScreen(
+                        app = app,
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                    )
+
                     is Detail.Note -> com.abhinavxt.newsforge.ui.research.NoteScreen(
                         app = app,
                         symbol = detail.symbol,
@@ -1023,6 +1037,7 @@ fun NewsForgeRoot(
                                     com.abhinavxt.newsforge.ui.tools.Tool.STRENGTH -> Detail.Rankings
                                     com.abhinavxt.newsforge.ui.tools.Tool.CHANGES -> Detail.Changes
                                     com.abhinavxt.newsforge.ui.tools.Tool.NOTES -> Detail.Notes
+                                    com.abhinavxt.newsforge.ui.tools.Tool.WORDS -> Detail.Words
                                     com.abhinavxt.newsforge.ui.tools.Tool.SCORE_CHECK -> Detail.ScoreCheck
                                     com.abhinavxt.newsforge.ui.tools.Tool.BACKTEST -> Detail.Backtest
                                     com.abhinavxt.newsforge.ui.tools.Tool.HOLDINGS -> Detail.Holdings
@@ -1772,6 +1787,7 @@ internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, St
                         is Detail.Rankings -> add("${tab.name}:RANKINGS:")
                         is Detail.Changes -> add("${tab.name}:CHANGES:")
                         is Detail.Notes -> add("${tab.name}:NOTES:")
+                        is Detail.Words -> add("${tab.name}:WORDS:")
                         is Detail.Note -> add("${tab.name}:NOTE:${detail.symbol}")
                         is Detail.Ipos -> add("${tab.name}:IPOS:")
                         // The name may hold anything but a newline; the id goes first.
@@ -1839,6 +1855,7 @@ internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, St
                 "DOCUMENTS" -> Detail.Documents(parts[2])
                 "CHANGES" -> Detail.Changes
                 "NOTES" -> Detail.Notes
+                "WORDS" -> Detail.Words
                 "NOTE" -> Detail.Note(parts[2])
                 "IPOS" -> Detail.Ipos
                 "IPO" -> parts[2].substringBefore('|').toIntOrNull()

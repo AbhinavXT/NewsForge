@@ -38,11 +38,21 @@ class TradeBooksColumnsTest {
         }
         private val noSources = Proxy.newProxyInstance(AutoSources::class.java.classLoader, arrayOf(AutoSources::class.java)) { _, _, _ -> null } as AutoSources
         val forecasts = ForecastRepository(phone)
+        val words = WordAlertRepository(FakePreferences(), folder.newFolder().resolve("word_matches"), { emptySet() })
         val books = TradeBooks(
             PaperRepository(phone), PaperRepository(phone, "scan"), PaperRepository(phone, "strategy"), TradingPreferences(phone),
             PortfolioRepository(phone), holdings, ChartPreferences(phone), AutoTraderRepository(noTrader, noSources, folder.root),
             ResearchNoteRepository(phone, holdings), columns, forecasts,
+            words,
         )
+    }
+
+    @Test fun `words for filings travel in the backup`() {
+        val old = App()
+        old.words.add("buyback", true)
+        val new = App()
+        assertEquals(0, new.books.restore(old.books.export()))
+        assertEquals(listOf("buyback"), new.words.alerts.value.map { it.phrase })
     }
 
     private fun used() = App().apply {
@@ -99,6 +109,7 @@ class TradeBooksColumnsTest {
         assertEquals(". 1 trades, holdings, notes, forecasts and chart lines added. Table columns and figures restored", TradeBooks.restoredNote(1, 2))
         assertEquals(". Table columns and figures restored", TradeBooks.restoredNote(0, 1))
         assertEquals("", TradeBooks.restoredNote(0, 0))
+        assertEquals(". Words for filings restored: 2", TradeBooks.restoredNote(0, 0, 2))
     }
 
     @Test fun `the phone's own choice wins a restore`() {

@@ -16,6 +16,7 @@ enum class AlertType(
     val note: String,
 ) {
     STORY("News on followed and held stocks, and the market-wide big ones", "post", true, true, ""),
+    WORDS("Words you chose, found in a company's filing", "postWords", true, true, "One notice for all a check found; what quiet hours held rings after them."),
     QUIET_DIGEST("What quiet hours held back", "postDigest", true, true, "Once, after they end."),
     PRICE("Price alerts", "postPriceAlerts", true, false, "When the price crosses your level."),
     INDICATOR("Indicator alerts", "postIndicatorAlerts", true, false, "When your formula turns true."),
