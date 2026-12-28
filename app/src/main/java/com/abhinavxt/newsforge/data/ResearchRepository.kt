@@ -2,30 +2,34 @@ package com.abhinavxt.newsforge.data
 
 import android.util.Log
 import com.abhinavxt.newsforge.core.feed.FeedParser
-import com.abhinavxt.newsforge.core.model.Category
-import com.abhinavxt.newsforge.core.research.CompanyMatch
-import com.abhinavxt.newsforge.core.research.Fundamentals
-import com.abhinavxt.newsforge.core.research.SavedAccounts
-import com.abhinavxt.newsforge.core.research.ScoreLedger
 import com.abhinavxt.newsforge.core.links.Industries
 import com.abhinavxt.newsforge.core.links.Industry
 import com.abhinavxt.newsforge.core.links.Listed
+import com.abhinavxt.newsforge.core.model.Category
 import com.abhinavxt.newsforge.core.quote.BrokerTarget
 import com.abhinavxt.newsforge.core.quote.TargetPrices
+import com.abhinavxt.newsforge.core.rank.MarketClock
+import com.abhinavxt.newsforge.core.research.CompanyMatch
+import com.abhinavxt.newsforge.core.research.Documents
+import com.abhinavxt.newsforge.core.research.Fundamentals
+import com.abhinavxt.newsforge.core.research.SavedAccounts
+import com.abhinavxt.newsforge.core.research.SavedDocuments
+import com.abhinavxt.newsforge.core.research.ScoreLedger
 import com.abhinavxt.newsforge.core.research.ScreenerParser
 import com.abhinavxt.newsforge.data.model.ScoredArticle
 import com.abhinavxt.newsforge.data.net.FeedFetcher
 import com.abhinavxt.newsforge.data.net.FetchResult
 import com.abhinavxt.newsforge.data.tag.SymbolDirectory
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.URLEncoder
+import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
@@ -84,6 +88,16 @@ class ResearchRepository(
         val file = pageFile(symbol.trim().uppercase())
         if (!file.exists()) return null
         return runCatching { ScreenerParser.accounts(readPage(file))?.let { SavedAccounts(it, file.lastModified()) } }.getOrNull()
+    }
+
+    /** The documents [symbol]'s saved page lists, however old; as [savedAccounts], never asks the network. */
+    fun savedDocuments(symbol: String): SavedDocuments? {
+        val file = pageFile(symbol.trim().uppercase())
+        if (!file.exists()) return null
+        return runCatching {
+            val readOn = Instant.ofEpochMilli(file.lastModified()).atZone(MarketClock.ZONE).toLocalDate()
+            Documents.parse(readPage(file), readOn)?.let { SavedDocuments(it, file.lastModified()) }
+        }.getOrNull()
     }
 
     /** When [symbol]'s page was last stored, or Screener last said it has none; 0 for never. */
