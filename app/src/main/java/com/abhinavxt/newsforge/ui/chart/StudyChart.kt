@@ -64,6 +64,7 @@ import com.abhinavxt.newsforge.core.ta.ChartStudies
 import com.abhinavxt.newsforge.core.ta.ChartType
 import com.abhinavxt.newsforge.core.ta.DrawingShape
 import com.abhinavxt.newsforge.core.ta.Placement
+import com.abhinavxt.newsforge.core.portfolio.PriceEvent
 import com.abhinavxt.newsforge.core.ta.PriceNote
 import com.abhinavxt.newsforge.core.ta.PriceNotes
 import com.abhinavxt.newsforge.core.ta.Timeframe
@@ -132,11 +133,19 @@ class FullChart(
 
 /** [symbol]'s bonuses, splits and the like on [bars]; none while [listed] has not arrived or does not know. */
 @Composable
-internal fun priceNotes(listed: PriceEvents?, symbol: String, bars: List<Candle>, frame: Timeframe): List<PriceNote> = remember(listed, symbol, bars, frame) {
-    if (listed == null || bars.isEmpty()) emptyList() else {
+internal fun priceNotes(
+    listed: PriceEvents?,
+    symbol: String,
+    bars: List<Candle>,
+    frame: Timeframe,
+    /** The company's own ex-dates, where they reach further back than [listed]. */
+    own: List<PriceEvent> = emptyList(),
+): List<PriceNote> = remember(listed, symbol, bars, frame, own) {
+    if (bars.isEmpty()) emptyList() else {
         // A week early, for an ex-date on a holiday just before the first bar's period.
-        val found = listed.between(symbol.trim().uppercase(), PriceNotes.dayOf(bars.first()).minusDays(7), PriceNotes.dayOf(bars.last()))
-        PriceNotes.place(bars, found.orEmpty(), frame)
+        val from = PriceNotes.dayOf(bars.first()).minusDays(7)
+        val found = listed?.between(symbol.trim().uppercase(), from, PriceNotes.dayOf(bars.last())).orEmpty()
+        PriceNotes.place(bars, found + own.filter { it.exDate >= from }, frame)
     }
 }
 

@@ -30,12 +30,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.abhinavxt.newsforge.core.market.DeliveryDay
 import com.abhinavxt.newsforge.core.portfolio.ShareEvents
-import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.research.Fundamentals
 import com.abhinavxt.newsforge.core.research.Periods
 import com.abhinavxt.newsforge.core.research.RatioSeries
 import com.abhinavxt.newsforge.core.research.ValueHistory
 import com.abhinavxt.newsforge.core.research.ValueRatios
+import com.abhinavxt.newsforge.data.LongBars
 import com.abhinavxt.newsforge.di.AppContainer
 import com.abhinavxt.newsforge.ui.components.NfCard
 import com.abhinavxt.newsforge.ui.components.ScreenGutter
@@ -51,9 +51,9 @@ private enum class History(val label: String) { SALES("Sales and margin"), BOOK(
 private val MONTH = DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH)
 private val DAY = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
 
-/** The company's figures over time. [bars] is the long history the tab has already asked for; null while it is read. */
+/** The company's figures over time. [history] is the long history the tab has already asked for; null while it is read. */
 @Composable
-internal fun HistoryCharts(symbol: String, f: Fundamentals, bars: List<Candle>?, app: AppContainer) {
+internal fun HistoryCharts(symbol: String, f: Fundamentals, history: LongBars?, app: AppContainer) {
     var chosen by rememberSaveable { mutableStateOf(History.SALES) }
     SectionTitle("Over the years", Modifier.semantics(mergeDescendants = true) { heading() })
     NfCard(Modifier.padding(horizontal = ScreenGutter)) {
@@ -63,7 +63,7 @@ internal fun HistoryCharts(symbol: String, f: Fundamentals, bars: List<Candle>?,
         when (chosen) {
             History.SALES -> SalesAndMargin(f)
             History.DELIVERY -> Delivery(symbol, app)
-            History.BOOK, History.CAP -> Ratio(symbol, f, bars, chosen == History.BOOK, app)
+            History.BOOK, History.CAP -> Ratio(symbol, f, history, chosen == History.BOOK, app)
         }
     }
 }
@@ -111,7 +111,7 @@ private fun SalesAndMargin(f: Fundamentals) {
 }
 
 @Composable
-private fun Ratio(symbol: String, f: Fundamentals, bars: List<Candle>?, book: Boolean, app: AppContainer) {
+private fun Ratio(symbol: String, f: Fundamentals, history: LongBars?, book: Boolean, app: AppContainer) {
     if (!book && f.isLender) return Small("Not worked out for a bank or other lender: its sales are interest.")
     val today = remember { LocalDate.now() }
     val from = remember(today) { today.minusYears(5) }
@@ -126,9 +126,9 @@ private fun Ratio(symbol: String, f: Fundamentals, bars: List<Candle>?, book: Bo
         }
     }
     val asked = events
-    if (bars == null) return Small("Reading the price history…")
+    if (history == null) return Small("Reading the price history…")
     if (asked == null) return Small("Asking NSE for bonuses…")
-    val ratios: ValueRatios = remember(f, bars, asked) { ValueHistory.ratios(f, bars, asked.getOrNull(), from, today) }
+    val ratios: ValueRatios = remember(f, history, asked) { ValueHistory.ratios(f, history.bars, asked.getOrNull(), from, today, history.source) }
     RatioChart(if (book) "Price to book" else "Market cap to sales", if (book) ratios.priceToBook else ratios.capToSales)
     ratios.note?.let { Small(it) }
 }

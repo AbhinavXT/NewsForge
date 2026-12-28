@@ -2,9 +2,10 @@ package com.abhinavxt.newsforge.core.research
 
 import com.abhinavxt.newsforge.core.market.DeliveryDay
 import com.abhinavxt.newsforge.core.portfolio.ShareEvents
+import com.abhinavxt.newsforge.core.quote.BarSource
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.quote.CorporateActions
-import com.abhinavxt.newsforge.core.quote.NseSeries
+import com.abhinavxt.newsforge.core.quote.LongHistory
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import java.time.Instant
 import java.time.LocalDate
@@ -39,8 +40,6 @@ object ValueHistory {
     private const val TOLERANCE = 0.03
     /** How many days before a year ends a bonus can go ex and still be allotted after it. */
     private const val ALLOTMENT_DAYS = 15L
-    /** How many sessions before an ex-date are read to tell whether the long history divided them. */
-    private const val SIZED_BARS = 20
 
     private val LONG_YEAR = Regex(""" (\d+)m$""")
     private val DAY = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
@@ -68,7 +67,14 @@ object ValueHistory {
      * Price to book and market cap to sales at month ends over up to five years. [events] are the
      * company's since [eventsFrom]; a year that ended before then may have had a bonus not listed, so it is not used.
      */
-    fun ratios(f: Fundamentals, bars: List<Candle>, events: ShareEvents?, eventsFrom: LocalDate, today: LocalDate): ValueRatios {
+    fun ratios(
+        f: Fundamentals,
+        bars: List<Candle>,
+        events: ShareEvents?,
+        eventsFrom: LocalDate,
+        today: LocalDate,
+        source: BarSource = BarSource.UNKNOWN,
+    ): ValueRatios {
         fun none(why: String) = RatioSeries(emptyList(), why).let { ValueRatios(it, if (f.isLender) RatioSeries(emptyList(), LENDER) else it) }
         if (bars.isEmpty()) return none("No price history held.")
         if (events == null) return none("NSE did not give the list of bonuses, so the number of shares is not known.")
@@ -96,7 +102,7 @@ object ValueHistory {
 
         // [ShareEvents.factors] holds the bonuses too, one entry each.
         val splits = bonuses.fold(events.factors) { left, bonus -> left - bonus }
-        val (adjusted, cut, note) = adjust(bars.sortedBy { it.openTimeMillis }, bonuses, splits, events.demergers)
+        val (adjusted, cut, note) = adjust(bars.sortedBy { it.openTimeMillis }, bonuses, splits, events.demergers, source)
         val ends = adjusted.associateBy { YearMonth.from(day(it)) }.values.sortedBy { it.openTimeMillis }
             .filter { bar -> cut == null || !day(bar).isBefore(cut) }.takeLast(MONTHS)
 
@@ -129,23 +135,19 @@ object ValueHistory {
     }
 
     /**
-     * The long history takes out only gaps of [CorporateActions.MIN_GAP] or more, so a small bonus is still in it.
-     * [bonuses] are those whose ex-date has come. A large fall on a small bonus's ex-date can make a gap the long
-     * history did take out; the volumes before it show that, and it is left alone. Otherwise one is taken out here when the gap at its ex-date is near its
-     * size, and left when the gap is near none, as in a history that arrived adjusted; in the middle third between
-     * the two it cannot be told. The second value is the first day whose prices can be used.
+     * The bars restated for the small bonuses left in them, see [LongHistory.bonusSteps]. A month that cannot
+     * be restated is left out here: the second value is the first day whose prices can be used.
      *
-     * Known limits: a 1:10 bonus the source had adjusted, falling about 6 to 9 % on its ex-date, is adjusted again;
-     * and a 1:10 bonus late in March with a buyback or issue in the same year can leave earlier years about 10 % off,
-     * as the [TOLERANCE] check guards only the latest year.
+     * Known limit besides that function's: a 1:10 bonus late in March with a buyback or issue in the same year
+     * can leave earlier years about 10 % off, as the [TOLERANCE] check guards only the latest year.
      */
     private fun adjust(
         sorted: List<Candle>,
         bonuses: List<Pair<LocalDate, Double>>,
         splits: List<Pair<LocalDate, Double>>,
         demergers: List<LocalDate>,
+        source: BarSource,
     ): Triple<List<Candle>, LocalDate?, String?> {
-        val factors = ArrayList<Pair<Long, Double>>()
         var cut: LocalDate? = null
         var note: String? = null
         fun leaveOut(before: LocalDate, why: String) {
@@ -154,50 +156,15 @@ object ValueHistory {
                 note = "Months before ${DAY.format(before)} are left out: $why"
             }
         }
-        // The bonuses after the one in hand that the long history divided out, which the bars before it carry too.
-        var later = 1.0
-        // So do they the splits it divided out: those the bars reach and whose gap is no longer there. A
-        // consolidation raises the price, which it never divides out.
-        val divided = splits.filter { (ex, factor) ->
-            val at = sorted.indexOfFirst { !day(it).isBefore(ex) }
-            val open = if (at > 0) sorted[at].open.takeIf { it > 0 } ?: sorted[at].close else 0.0
-            factor > 1 && open > 0 && sorted[at - 1].close / open < 1 + (factor - 1) / 2
-        }
-        val newestFirst = bonuses.sortedByDescending { it.first }
-        for ((i, bonus) in newestFirst.withIndex()) {
-            val (ex, factor) = bonus
-            val at = sorted.indexOfFirst { !day(it).isBefore(ex) }
-            // Every bar is after it.
-            if (at == 0) continue
-            if (at < 0) {
-                // The history ends before it, so none of it can have been restated.
-                factors += (sorted.last().openTimeMillis + 1) to factor
-                continue
-            }
-            if (NseSeries.sessionsBetween(day(sorted[at - 1]), day(sorted[at])) > NseSeries.HOLE) {
-                leaveOut(day(sorted[at]), "prices are missing around a bonus, so it cannot be told whether they allow for it.")
-                continue
-            }
-            val previous = newestFirst.getOrNull(i + 1)?.first
-            val since = if (previous == null) 0 else sorted.indexOfFirst { !day(it).isBefore(previous) }
-            val before = sorted.subList(maxOf(since, at - SIZED_BARS), at)
-            // The long history divided this one out if the volumes before it are no longer as traded, and are whole
-            // once divided by its ratio times that of every later action divided out. The later ones alone must
-            // not be enough: after a 1:10 split, volumes ten times those traded are whole over 1.25 as well.
-            val split = divided.filter { !it.first.isBefore(ex) }.fold(1.0) { all, s -> all * s.second }
-            if (!CorporateActions.asSent(before) && CorporateActions.sizedBy(before, factor * later * split)) {
-                later *= factor
-                continue
-            }
-            val open = sorted[at].open.takeIf { it > 0 } ?: sorted[at].close
-            if (open <= 0) continue
-            val gap = sorted[at - 1].close / open
-            val third = (factor - 1) / 3
-            if (gap > 1 + 2 * third) {
-                factors += sorted[at].openTimeMillis to factor
-            } else if (gap >= 1 + third) {
-                leaveOut(day(sorted[at]), "the price moved so much on a bonus's ex-date that it cannot be told whether they allow for it.")
-            }
+        val steps = LongHistory.bonusSteps(sorted, bonuses, splits, source)
+        for ((day, why) in steps.unclear) {
+            leaveOut(
+                day,
+                when (why) {
+                    LongHistory.Unclear.MISSING_PRICES -> "prices are missing around a bonus, so it cannot be told whether they allow for it."
+                    LongHistory.Unclear.BIG_MOVE -> "the price moved so much on a bonus's ex-date that it cannot be told whether they allow for it."
+                },
+            )
         }
         for (ex in demergers) {
             val at = sorted.indexOfFirst { !day(it).isBefore(ex) }
@@ -205,7 +172,7 @@ object ValueHistory {
                 leaveOut(day(sorted[at]), "the company demerged, and the earlier prices were restated while its accounts were not.")
             }
         }
-        return Triple(CorporateActions.scaled(sorted, factors), cut, note)
+        return Triple(CorporateActions.scaled(sorted, steps.factors), cut, note)
     }
 
     /** One line's figure for the year ending in [year], matched by its heading's month and year. */

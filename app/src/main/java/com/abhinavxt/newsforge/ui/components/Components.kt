@@ -1,5 +1,7 @@
 package com.abhinavxt.newsforge.ui.components
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.Switch
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.runtime.getValue
@@ -822,6 +824,8 @@ fun SegmentedControl(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
     height: Dp = 36.dp,
+    /** What a screen reader says for each option, where its label reads badly. */
+    spoken: List<String>? = null,
 ) {
     val position by animateFloatAsState(
         targetValue = selectedIndex.coerceIn(0, options.lastIndex.coerceAtLeast(0)).toFloat(),
@@ -859,6 +863,7 @@ fun SegmentedControl(
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(8.dp))
                     .selectable(selected, role = androidx.compose.ui.semantics.Role.Tab) { onSelect(index) }
+                    .then(spoken?.getOrNull(index)?.let { said -> Modifier.semantics { contentDescription = said } } ?: Modifier)
                     .padding(horizontal = 4.dp, vertical = 2.dp),
                 contentAlignment = Alignment.Center,
             ) {

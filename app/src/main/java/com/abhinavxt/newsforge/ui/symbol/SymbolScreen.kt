@@ -5,6 +5,9 @@
 
 package com.abhinavxt.newsforge.ui.symbol
 
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import com.abhinavxt.newsforge.ui.components.AlertHealthLine
 import com.abhinavxt.newsforge.ui.util.Links
 import androidx.compose.ui.semantics.Role
@@ -540,28 +543,40 @@ private fun ChartSection(
             if (zones != null) {
                 NfChip(label = "Order blocks", selected = showZones, onClick = { showZones = !showZones })
             }
-            compareRow()
+            if (!chart.range.weekly) compareRow()
         }
 
         // The whole stored series, so studies are warmed up from the first visible bar
         // and the reader can scroll back past the range.
         val history = chart.history.ifEmpty { chart.candles }
         val overlayStart = (history.size - chart.candles.size).coerceAtLeast(0)
+        val frame = when {
+            chart.range.weekly -> com.abhinavxt.newsforge.core.ta.Timeframe.WEEK
+            chart.range.interval.isIntraday -> com.abhinavxt.newsforge.core.ta.Timeframe.M5
+            else -> com.abhinavxt.newsforge.core.ta.Timeframe.DAY
+        }
+        if (chart.range.weekly && history.size < 2) {
+            Text(
+                if (chart.longLoading && chart.longSlow) "Loading, about 25 seconds from NSE."
+                else if (chart.longLoading) "Loading…"
+                else "No price history for this range. Tap it again to retry.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Chalk500,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
         if (history.size >= 2) {
             com.abhinavxt.newsforge.ui.chart.StudyChart(
                 candles = history,
                 visibleBars = chart.candles.size.coerceAtLeast(20),
                 instances = studies,
                 intraday = chart.range.interval.isIntraday,
-                title = "$symbol · ${if (chart.range.interval.isIntraday) "5m" else "1D"} · NSE",
+                title = "$symbol · ${frame.label} · NSE",
                 modifier = Modifier.padding(start = 10.dp, top = 6.dp),
                 yearHigh = chart.yearRange?.high,
                 yearLow = chart.yearRange?.low,
                 storyTimes = chart.storyTimes,
-                notes = com.abhinavxt.newsforge.ui.chart.priceNotes(
-                    priceEvents, symbol, history,
-                    if (chart.range.interval.isIntraday) com.abhinavxt.newsforge.core.ta.Timeframe.M5 else com.abhinavxt.newsforge.core.ta.Timeframe.DAY,
-                ),
+                notes = com.abhinavxt.newsforge.ui.chart.priceNotes(priceEvents, symbol, history, frame, chart.longEvents),
                 compare = chart.compare?.line.orEmpty(),
                 compareColor = CompareColor,
                 compareLabel = chart.compare?.symbol,
@@ -575,6 +590,16 @@ private fun ChartSection(
                 color = Chalk500,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
+        }
+
+        chart.longNotes.forEach {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
+        }
+
+        if (chart.range.weekly && chart.longFailed) {
+            // Choosing the range again reads it again.
+            if (chart.longLoading) Text("Loading…", style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(horizontal = 16.dp))
+            else NfChip(label = "Retry", selected = false, onClick = { onSetRange(chart.range) }, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         }
 
         if (picking && settings != null) {
@@ -608,7 +633,7 @@ private fun ChartSection(
         chart.yearRange?.let { RangeBar("52-week range", it) }
         chart.targets?.let { TargetStrip(it, chart.price?.last) }
 
-        if (chart.candles.isEmpty()) {
+        if (chart.candles.isEmpty() && !chart.range.weekly) {
             // Said once, plainly. The desk is the only source of bars, and a reader whose
             // bridge is not set up would otherwise be left staring at an empty frame
             // wondering whether it is loading.
@@ -678,7 +703,9 @@ private fun RangeChips(selected: ChartRange, onSetRange: (ChartRange) -> Unit) {
         selectedIndex = ChartRange.entries.indexOf(selected),
         onSelect = { onSetRange(ChartRange.entries[it]) },
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-        height = 32.dp,
+        // Less the control's own padding, 48 dp to touch.
+        height = 54.dp,
+        spoken = ChartRange.entries.map { it.spoken },
     )
 }
 

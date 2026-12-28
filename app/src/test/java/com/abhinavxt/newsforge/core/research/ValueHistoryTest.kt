@@ -5,6 +5,7 @@ import com.abhinavxt.newsforge.core.portfolio.Dividends
 import com.abhinavxt.newsforge.core.portfolio.PriceAction
 import com.abhinavxt.newsforge.core.portfolio.PriceEvent
 import com.abhinavxt.newsforge.core.portfolio.ShareEvents
+import com.abhinavxt.newsforge.core.quote.BarSource
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.quote.CorporateActions
 import com.abhinavxt.newsforge.core.rank.MarketClock
@@ -284,5 +285,15 @@ class ValueHistoryTest {
         }
         assertEquals(52.0, ValueHistory.averageDelivery(days)!!, 0.0001)
         assertNull(ValueHistory.averageDelivery(emptyList()))
+    }
+    @Test
+    fun `the source of the prices decides here as on the chart`() {
+        // A rally on the ex-date of a 1:10 bonus: the gap alone reads the close before as adjusted.
+        val ex = LocalDate.parse("2025-09-30")
+        val events = ShareEvents(emptyList(), listOf(ex to 1.1), bonuses = listOf(ex to 1.1))
+        val month = listOf(bar("2025-08-29", 2_400.0), bar("2025-09-30", 2_400.0, open = 2_500.0))
+        fun first(source: BarSource) = ValueHistory.ratios(tcs, month, events, from, today, source).priceToBook.points.first().value!!
+        assertEquals(first(BarSource.ZERODHA) / 1.1, first(BarSource.NSE), 1e-9)
+        assertEquals(first(BarSource.ZERODHA), first(BarSource.UNKNOWN), 1e-9)
     }
 }
