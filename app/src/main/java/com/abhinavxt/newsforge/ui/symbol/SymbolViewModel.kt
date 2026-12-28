@@ -186,6 +186,12 @@ data class CompareLine(
     val otherPercent: Double?,
 )
 
+/** The quarters held for a company, and the splits and bonuses that restate the older ones. */
+data class HeldResults(
+    val quarters: List<com.abhinavxt.newsforge.core.research.QuarterFigures> = emptyList(),
+    val events: List<com.abhinavxt.newsforge.core.portfolio.PriceEvent> = emptyList(),
+)
+
 class SymbolViewModel(
     private val repository: NewsRepository,
     private val quoteRepository: QuoteRepository,
@@ -203,6 +209,9 @@ class SymbolViewModel(
     private val webTargets: suspend () -> List<BrokerTarget> = { emptyList() },
     /** As [listEvents], but not waited for long: the scans need it so that a bonus is not read as a fall. */
     private val events: suspend () -> PriceEvents? = { null },
+    private val results: com.abhinavxt.newsforge.data.ResultsRepository? = null,
+    /** The ex-dates already held; never asks for them. */
+    private val heldEvents: suspend () -> PriceEvents? = { null },
     /** The market's bonus, split and similar ex-dates; null while not known. */
     private val listEvents: suspend () -> PriceEvents? = { null },
     /** Up to five years of the stock, restated; many requests the first time, so asked only for a weekly range. */
@@ -602,6 +611,32 @@ class SymbolViewModel(
         }
     }
 
+    val heldResults: StateFlow<HeldResults> = combine(
+        results?.book?.map { it[symbol.trim().uppercase()].orEmpty() } ?: flowOf(emptyList()),
+        kotlinx.coroutines.flow.flow { emit(runCatching { heldEvents() }.getOrNull()?.all.orEmpty()) },
+    ) { quarters, listed -> HeldResults(quarters, listed) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HeldResults())
+
+    private var soughtResults = false
+
+    /**
+     * Reads what is held, and asks NSE for the quarter only when the company met about results lately. Once for this
+     * page: the card's row calls again each time it scrolls back into view.
+     */
+    fun lookForResults() {
+        val store = results ?: return
+        if (soughtResults) return
+        soughtResults = true
+        viewModelScope.launch {
+            runCatching {
+                store.load()
+                val key = symbol.trim().uppercase()
+                val meetings = repository.resultsMeetings().first()[key].orEmpty()
+                if (com.abhinavxt.newsforge.core.research.ResultsCards.metLately(meetings, clock())) store.ensure(key)
+            }
+        }
+    }
+
     fun setRange(selected: ChartRange) {
         range.value = selected
         if (selected.weekly) return loadLong()
@@ -802,6 +837,8 @@ class SymbolViewModel(
                     snapshots = snapshots,
                     webTargets = webTargets,
                     events = events,
+                    results = app.resultsRepository,
+                    heldEvents = { app.priceEventRepository.held() },
                     listEvents = listEvents,
                     longChart = {
                         val today = java.time.LocalDate.now(MarketClock.ZONE)

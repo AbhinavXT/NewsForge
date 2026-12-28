@@ -128,6 +128,22 @@ class ResultsRepositoryTest {
     }
 
     @Test
+    fun `after NSE fails the page does not ask again for an hour, restarts included`() = runBlocking {
+        quarterFails = true
+        val repository = repository()
+        repository.ensure("TCS")
+        quarterFails = false
+        read.clear()
+        today = today.plusMinutes(59)
+        repository.ensure("TCS")
+        repository().ensure("TCS")
+        assertEquals(0, read.size)
+        today = today.plusMinutes(1)
+        repository.ensure("TCS")
+        assertEquals(2, repository.book.value.getValue("TCS").size)
+    }
+
+    @Test
     fun `the page asks once and not at all for a held quarter`() = runBlocking {
         val repository = repository()
         repository.ensure("TCS")

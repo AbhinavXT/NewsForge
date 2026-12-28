@@ -90,15 +90,22 @@ class ResultsRepository(
         }
     }
 
-    /** For a company's page: asks at most once while the app runs, unless NSE did not answer, and not when the quarter is held. */
+    /**
+     * For a company's page: asks at most once while the app runs, and not when the quarter is held. When NSE did not
+     * answer it may be asked again, but not for an hour, restarts included.
+     */
     suspend fun ensure(symbol: String) {
         load()
         val key = symbol.trim().uppercase()
         val quarter = ended()
+        // Kept among the filings' failures, under a name no address can have.
+        val page = "page:$key"
+        if (failures[page]?.let { clock() - it.at in 0 until PAGE_RETRY_MS } == true) return
         if (bookState.value[key].orEmpty().any { it.quarterEnd == quarter } || !asked.add(key)) return
         var answered = false
         try {
             answered = check(key) != ResultsCheckOutcome.FAILED
+            if (!answered) failed(page, 1)
         } finally {
             // Leaving the page part-way counts as not asked.
             if (!answered) asked.remove(key)
@@ -176,6 +183,7 @@ class ResultsRepository(
     private companion object {
         const val PER_SYMBOL = 6
         const val GIVE_UP = 3
+        const val PAGE_RETRY_MS = 60L * 60 * 1000
         const val RETRY_MS = 24L * 60 * 60 * 1000
         const val MOST_A_DAY = 150
         const val KEPT_FOR_HOURLY = 60

@@ -542,6 +542,17 @@ fun NewsForgeRoot(
                         holding = app.holdingsRepository.holdings.collectAsStateWithLifecycle().value.firstOrNull { it.symbol == detail.symbol },
                         zerodhaCost = { buy, shares, price -> app.kiteRepository.cost(detail.symbol, buy, shares, price) },
                         noteCard = { com.abhinavxt.newsforge.ui.research.NoteCard(app, detail.symbol) { nav = Nav.push(nav, Detail.Note(detail.symbol)) } },
+                        resultsCard = {
+                            LaunchedEffect(detail.symbol) { symbolViewModel.lookForResults() }
+                            val held by symbolViewModel.heldResults.collectAsStateWithLifecycle()
+                            com.abhinavxt.newsforge.ui.symbol.ResultsDayCard(
+                                held = held,
+                                symbol = detail.symbol,
+                                fundamentals = report?.fundamentals,
+                                forecasts = app.forecastRepository,
+                                onOpenAnnouncements = { nav = Nav.push(nav, Detail.Documents(detail.symbol, announcements = true)) },
+                            )
+                        },
                         scoreCard = { open -> com.abhinavxt.newsforge.ui.research.ScoreCard(report?.strength?.get(com.abhinavxt.newsforge.core.research.Horizon.SWING), open) },
                         scoreItems = {
                             report?.let {
@@ -859,6 +870,8 @@ fun NewsForgeRoot(
                     symbol = detail.symbol,
                     onBack = { Nav.pop(nav)?.let { nav = it } },
                     onCompany = { toCompany(detail.symbol) },
+                    start = if (detail.announcements) com.abhinavxt.newsforge.core.research.DocumentKind.ANNOUNCEMENT
+                    else com.abhinavxt.newsforge.core.research.DocumentKind.ANNUAL_REPORT,
                 )
 
                 is Detail.Accounts -> com.abhinavxt.newsforge.ui.research.AccountsScreen(
