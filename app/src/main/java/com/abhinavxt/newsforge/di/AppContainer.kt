@@ -321,6 +321,24 @@ class AppContainer(context: Context) {
         com.abhinavxt.newsforge.data.FlowsRepository(appContext, marketDataRepository)
     }
 
+    /** The Nifty 50's weights, from the same read the heatmap makes, at most once a day. */
+    val indexWeightsRepository: com.abhinavxt.newsforge.data.IndexWeightsRepository by lazy {
+        com.abhinavxt.newsforge.data.IndexWeightsRepository({ marketDataRepository.indexRows("NIFTY 50") }, appContext.cacheDir)
+    }
+
+    /** The reader's limits for how much one stock, sector or top three should be. */
+    val balancePreferences: com.abhinavxt.newsforge.data.BalancePreferences by lazy {
+        com.abhinavxt.newsforge.data.BalancePreferences(appContext)
+    }
+
+    /** Sectors of held stocks and of the index, from the symbol list and saved pages only. */
+    val holdingSectors: com.abhinavxt.newsforge.data.HoldingSectors by lazy {
+        com.abhinavxt.newsforge.data.HoldingSectors(
+            com.abhinavxt.newsforge.core.tag.SeedSymbols.SECTORS::sectorOf,
+            { researchRepository.cachedFundamentals(it, 30L * 24 * 60 * 60 * 1000) },
+        )
+    }
+
     /** The paper-trading book. */
     val paperRepository: com.abhinavxt.newsforge.data.PaperRepository by lazy {
         com.abhinavxt.newsforge.data.PaperRepository(appContext)
