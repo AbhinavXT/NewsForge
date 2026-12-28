@@ -24,6 +24,10 @@ class NewsForgeApp : Application() {
         }
         // An edit to a saved scan that the last run did not finish.
         container.appScope.launch { container.finishScanEdits() }
+        // Follows the pins from any screen, and catches up with a layout restored from a backup.
+        container.appScope.launch {
+            com.abhinavxt.newsforge.widget.StockShortcuts.keepInStep(this@NewsForgeApp, container.homePreferences.layout)
+        }
         // Touched first: every clock check below and in the workers reads the list it loads.
         container.holidayRepository
         com.abhinavxt.newsforge.data.BacktestRepository.loadApplied(this)
