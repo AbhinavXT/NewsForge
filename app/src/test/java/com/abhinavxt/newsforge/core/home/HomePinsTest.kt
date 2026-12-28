@@ -35,7 +35,6 @@ class HomePinsTest {
             """{"alert":"7"}""",
             """{"screen":"futures"}""",
             """{"stock":"not a symbol"}""",
-            """{"stock":"INFY","note":"x"}""",
             """{"scan":null}""",
             """{"list":5}""",
             "{}",
@@ -44,7 +43,17 @@ class HomePinsTest {
         assertEquals(rows.size, pins.size)
         assertEquals(emptyList<HomePin>(), HomePins.shown(pins))
         assertEquals(pins, HomePins.decode(JSONArray(HomePins.encode(pins).toString())))
-        assertEquals("x", HomePins.encode(pins).getJSONObject(3).getString("note"))
+    }
+
+    @Test
+    fun aStockRowWithMoreThanWeReadIsStillThatStock() {
+        val pins = decode("""[{"stock":"infy","note":"x"}]""")
+        assertEquals("stock:INFY", pins.single().key)
+        assertEquals(pins, HomePins.shown(pins))
+        assertEquals("Already pinned.", HomePins.refusal(pins, infy))
+        assertNotNull(HomePins.refusal(stocks(7) + pins, HomePin.Stock("TCS")))
+        assertEquals("x", HomePins.encode(pins).getJSONObject(0).getString("note"))
+        assertEquals(emptyList<HomePin>(), HomePins.unpin(pins, infy.key))
     }
 
     @Test
