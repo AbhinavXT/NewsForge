@@ -48,7 +48,7 @@ class WeeklyReviewTest {
             ShareEvents(payouts.filter { it.symbol == symbol }, emptyList(), unpriced = unpriced[symbol].orEmpty())
         }
 
-    private fun weekTo(close: Double) = listOf(bar("2026-12-18", 100.0), bar("2026-12-21", 101.0), bar("2026-12-24", close))
+    private fun weekTo(close: Double) = listOf(bar("2026-12-18", 100.0), bar("2026-12-21", 101.0), bar("2026-12-25", close))
 
     private fun moveOf(vararg bars: Candle, events: List<PriceEvent> = emptyList()) =
         build(followed = setOf("X"), bars = mapOf("X" to bars.toList()), events = events).moves.singleOrNull()
@@ -127,7 +127,7 @@ class WeeklyReviewTest {
         )
         assertEquals(listOf("A"), review.moves.map { it.symbol })
         assertEquals(listOf("NONE", "OLD", "ONE", "STALE"), review.notPriced)
-        assertEquals(day("2026-12-24"), review.pricedTo)
+        assertEquals(day("2026-12-25"), review.pricedTo)
     }
 
     @Test
