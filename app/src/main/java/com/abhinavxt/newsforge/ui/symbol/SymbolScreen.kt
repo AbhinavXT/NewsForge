@@ -524,11 +524,11 @@ private fun ChartSection(
     Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
         RangeChips(chart.range, onSetRange)
 
-        // Analysed from the very bars of the range, so the zone indices line up with the
-        // window; the chart shifts them onto the full history it draws.
+        // Analysed from the range's closed sessions, as the planner and score are. They start on
+        // the window's first bar, so the chart can shift the zone indices onto its full history.
         var showZones by rememberSaveable { mutableStateOf(false) }
-        val zones = remember(chart.candles, chart.price?.last) {
-            OrderBlocks.analyze(chart.candles, chart.price?.last)
+        val zones = remember(chart.closed, chart.price?.last) {
+            OrderBlocks.analyze(chart.closed, chart.price?.last)
         }
         val studies = settings?.studies?.collectAsStateWithLifecycle()?.value
             ?: com.abhinavxt.newsforge.core.ta.ChartStudies.defaults
