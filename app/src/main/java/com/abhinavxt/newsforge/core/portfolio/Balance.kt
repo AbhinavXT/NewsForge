@@ -22,10 +22,13 @@ data class SectorWeight(val name: String, val mine: Double, val nifty: Double?)
 
 enum class BreachKind { STOCK, SECTOR, TOP3 }
 
+/** What each holding is weighed at; [atCost] names those with no price, weighed at what was paid. */
+data class Weighed(val values: Map<String, Double?>, val atCost: List<String>)
+
 data class Breach(val kind: BreachKind, val name: String, val share: Double, val limit: Double)
 
 /**
- * How spread out the holdings are. Every share is of the priced holdings only; [unpriced]
+ * How spread out the holdings are. Every share is of the holdings with a value only; [unpriced]
  * names the ones left out.
  */
 data class Balance(
@@ -59,6 +62,17 @@ data class Balance(
             }.toMap()
             val total = caps.values.sum()
             return caps.mapValues { it.value / total }
+        }
+
+        /**
+         * Values for [of] from shares and cost a share. Without a price the cost stands in, as on
+         * the X-ray's total; with neither the value is null and [of] leaves the holding out.
+         */
+        fun weighed(held: Map<String, Pair<Double, Double?>>, prices: Map<String, Double>): Weighed {
+            fun usable(v: Double?) = v?.takeIf { it > 0 && it.isFinite() }
+            val values = held.mapValues { (symbol, p) -> (usable(prices[symbol]) ?: usable(p.second))?.let { it * p.first } }
+            val atCost = values.filter { it.value != null && usable(prices[it.key]) == null }.keys.sorted()
+            return Weighed(values, atCost)
         }
 
         /**

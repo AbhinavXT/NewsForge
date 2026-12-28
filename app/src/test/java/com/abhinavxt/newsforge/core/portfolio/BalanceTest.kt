@@ -109,6 +109,17 @@ class BalanceTest {
     }
 
     @Test
+    fun aHoldingWithoutAPriceIsWeighedAtCost() {
+        val w = Balance.weighed(
+            mapOf("A" to (10.0 to 50.0), "B" to (10.0 to 30.0), "C" to (5.0 to null), "D" to (2.0 to null)),
+            mapOf("A" to 100.0, "C" to 20.0),
+        )
+        assertEquals(mapOf("A" to 1000.0, "B" to 300.0, "C" to 100.0, "D" to null), w.values)
+        assertEquals(listOf("B"), w.atCost)
+        assertEquals(listOf("D"), balance(values = w.values).unpriced)
+    }
+
+    @Test
     fun indexWeightsComeFromFreeFloatCap() {
         val bytes = javaClass.classLoader!!.getResourceAsStream("nse/indices-data.json")!!.readBytes()
         val w = Balance.indexWeights(NseJson.rows(bytes))
