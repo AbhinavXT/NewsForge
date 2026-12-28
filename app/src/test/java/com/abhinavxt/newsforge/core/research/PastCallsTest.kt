@@ -3,6 +3,7 @@ package com.abhinavxt.newsforge.core.research
 import com.abhinavxt.newsforge.core.model.Category
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.rank.MarketClock
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -15,6 +16,11 @@ class PastCallsTest {
     private val weekdays = generateSequence(monday) { it.plusDays(1) }
         .filter { it.dayOfWeek != DayOfWeek.SATURDAY && it.dayOfWeek != DayOfWeek.SUNDAY }.take(20).toList()
     private val later = millis(monday.plusDays(60))
+
+    @After
+    fun noHolidays() {
+        MarketClock.holidays = emptySet()
+    }
 
     private fun millis(d: LocalDate, hour: Int = 0) = d.atTime(hour, 0).atZone(MarketClock.ZONE).toInstant().toEpochMilli()
     private fun bar(d: LocalDate, close: Double, open: Double = close) =
@@ -44,8 +50,11 @@ class PastCallsTest {
     @Test
     fun aHolidayMarkStartsFromTheCloseBeforeIt() {
         val holiday = monday.plusDays(2)
+        MarketClock.holidays = setOf(holiday)
         val call = one(holiday, bars(weekdays - holiday))
         assertEquals((102.0 / 101 - 1) * 100, moved(call), 1e-9)
+        assertNull(call.rest)
+        assertEquals(false, call.fromOwnClose)
     }
 
     @Test
@@ -73,8 +82,8 @@ class PastCallsTest {
     @Test
     fun barsThatStopShortAreNotAWait() {
         val call = one(monday, bars(weekdays.take(1)))
-        assertEquals(NextSession.NoPrices, call.next)
-        assertEquals(FiveSessions.NoPrices, call.five)
+        assertEquals(NextSession.NotInYet, call.next)
+        assertEquals(FiveSessions.NotInYet, call.five)
         assertEquals(NextSession.NoPrices, one(monday.minusDays(30)).next)
     }
 
@@ -123,5 +132,96 @@ class PastCallsTest {
         val call = judged(one(monday, verdict = Verdict.NEUTRAL))
         assertEquals(0, call.call)
         assertNull(call.correct)
+    }
+
+    // ---- The rest of the day scored -------------------------------------------------------
+
+    private val tuesday = weekdays[1]
+
+    /** Monday closes at 412, Tuesday 6% down from it, Wednesday 1.1% up, then on up. */
+    private val fall = listOf(412.0, 387.28, 391.54, 396.0, 400.0, 404.0, 408.0, 412.0)
+        .mapIndexed { i, c -> bar(weekdays[i], c, open = if (i == 1) 405.0 else c) }
+
+    private fun fromScore(call: PastCall) = call.rest as RestOfDay.FromScore
+
+    @Test
+    fun aFallOnTheDayScoredIsShownBesideTheVerdict() {
+        val call = one(tuesday, fall, price = 412.0)
+        assertEquals(-6.0, fromScore(call).movePercent, 1e-9)
+        assertEquals(412.0, fromScore(call).price, 1e-9)
+        assertEquals(1.1, moved(call), 0.01)
+        assertEquals("Right on the evidence it had", judged(call).why)
+        assertTrue(call.restAgainst)
+        // For a weak call the same fall is no contradiction.
+        assertEquals(false, one(tuesday, fall, price = 412.0, verdict = Verdict.WEAK).restAgainst)
+    }
+
+    @Test
+    fun aScoreBeforeTheOpenIsOnScaleThoughOutsideTheDaysRange() {
+        val gapped = fall.toMutableList().also { it[1] = bar(tuesday, 387.28, open = 390.0) }
+        assertEquals(412.0, fromScore(one(tuesday, gapped, price = 413.0)).price - 1, 1e-9)
+    }
+
+    @Test
+    fun aScoreDuringTheSessionCountsFromItsOwnPrice() {
+        assertEquals((387.28 / 400 - 1) * 100, fromScore(one(tuesday, fall, price = 400.0)).movePercent, 1e-9)
+    }
+
+    @Test
+    fun aSweptScoreHasNothingLeftOfItsDay() {
+        val swept = mark(tuesday, price = 387.28).copy(swept = true)
+        assertNull(PastCalls.of(listOf(swept), fall, flat, emptyList(), later).calls.single().rest)
+    }
+
+    @Test
+    fun aSplitShowsTheDaysOwnMove() {
+        val call = one(tuesday, fall, price = 4120.0)
+        assertEquals(-6.0, (call.rest as RestOfDay.WholeDay).movePercent, 1e-9)
+        assertTrue(call.restAgainst)
+    }
+
+    @Test
+    fun anUnfinishedDayIsSaidToBeUnfinished() {
+        val call = one(tuesday, fall.take(2), price = 412.0, now = millis(tuesday, 11))
+        assertEquals(RestOfDay.Pending, call.rest)
+        assertEquals(false, call.restAgainst)
+    }
+
+    // ---- Holes and late bars ----------------------------------------------------------------
+
+    @Test
+    fun aMissingDayIsNotReadAsTheNextSession() {
+        val holed = bars(weekdays - tuesday)
+        val call = one(monday, holed)
+        assertEquals(NextSession.Missing, call.next)
+        assertTrue((call.five as FiveSessions.Judged).dayMissing)
+        // The mark's own day missing: nothing to count the next session from.
+        val own = one(tuesday, holed)
+        assertEquals(NextSession.Missing, own.next)
+        assertEquals(RestOfDay.Missing, own.rest)
+        assertEquals(false, (one(monday).five as FiveSessions.Judged).dayMissing)
+    }
+
+    @Test
+    fun aSpecialWeekendSessionIsTheNextSession() {
+        val friday = weekdays[4]
+        val special = bars((weekdays + friday.plusDays(1)).sorted())
+        assertEquals((105.0 / 104 - 1) * 100, moved(one(friday, special)), 1e-9)
+    }
+
+    @Test
+    fun barsThatHaveNotCaughtUpAreNotAWaitOrAHole() {
+        // Scored Monday, Tuesday over, the bars still ending on Monday.
+        val call = one(monday, bars(weekdays.take(1)), now = millis(tuesday, 18))
+        assertEquals(NextSession.NotInYet, call.next)
+        assertEquals(FiveSessions.NotInYet, call.five)
+        assertEquals(RestOfDay.NotInYet, one(tuesday, bars(weekdays.take(1)), now = millis(tuesday, 18)).rest)
+    }
+
+    @Test
+    fun scoresOnTooLittleDataAreNotCalledNoScore() {
+        val past = PastCalls.of(listOf(mark(monday, Verdict.UNKNOWN)), bars(), flat, emptyList(), later)
+        assertTrue(past.calls.isEmpty() && past.onlyUnknown)
+        assertEquals(false, PastCalls.of(emptyList(), bars(), flat, emptyList(), later).onlyUnknown)
     }
 }

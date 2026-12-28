@@ -397,8 +397,25 @@ class StrengthRepository(
     private suspend fun storyFacts(symbol: String): List<StoryFact> = guard { news.storiesForSymbol(symbol).first() }.orEmpty()
         .map { StoryFact(it.article.publishedAt, it.article.title, ResultHeadlines.category(it.article.category, it.article.title, it.article.summary), it.article.outletCount) }
 
-    /** The Nifty's year of closes for [pastCalls], and the last finished session when it was read. */
-    @Volatile private var niftyYear: Pair<LocalDate, List<Pair<Long, Double>>>? = null
+    private class NiftyRead(val session: LocalDate, val closes: List<Pair<Long, Double>>, val atMillis: Long) {
+        val complete = closes.any { ScoreLedger.dayOf(it.first) == session.toString() }
+    }
+
+    /** The Nifty's year of closes for [pastCalls]. */
+    @Volatile private var niftyRead: NiftyRead? = null
+
+    /**
+     * Read once per finished session, however many stocks are opened. An answer without that
+     * session's close is asked for again, but not before [NIFTY_RETRY_MS].
+     */
+    private suspend fun niftyCloses(): List<Pair<Long, Double>> {
+        val now = clock()
+        val session = MarketClock.lastFinal(now).first
+        niftyRead?.takeIf { it.session == session && (it.complete || now - it.atMillis < NIFTY_RETRY_MS) }?.let { return it.closes }
+        val closes = guard { market.indexYear("NIFTY 50") }.orEmpty()
+        niftyRead = NiftyRead(session, closes, now)
+        return closes
+    }
 
     /**
      * One stock's kept scores beside what it did next, from the same bars, closes and stories
@@ -408,10 +425,7 @@ class StrengthRepository(
         val own = history(symbol)
         if (own.isEmpty()) return@withContext PastCalls(emptyList())
         val bars = guard { candles.dailyBars(symbol) }.orEmpty()
-        // Read again only once another session has finished, however many stocks are opened.
-        val session = MarketClock.lastFinal(clock()).first
-        val nifty = niftyYear?.takeIf { it.first == session }?.second
-            ?: guard { market.indexYear("NIFTY 50") }.orEmpty().also { if (it.isNotEmpty()) niftyYear = session to it }
+        val nifty = niftyCloses()
         val stories = storyFacts(symbol.uppercase())
         withContext(Dispatchers.Default) { PastCalls.of(own, bars, nifty, stories, clock()) }
     }
@@ -460,5 +474,6 @@ class StrengthRepository(
         private const val PARALLEL = 4
         private const val DAY_MS = 24L * 60 * 60 * 1000
         private const val RETRY_MS = 30L * 60 * 1000
+        private const val NIFTY_RETRY_MS = 15L * 60 * 1000
     }
 }

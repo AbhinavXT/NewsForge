@@ -17,6 +17,7 @@ import com.abhinavxt.newsforge.core.research.FiveSessions
 import com.abhinavxt.newsforge.core.research.NextSession
 import com.abhinavxt.newsforge.core.research.PastCall
 import com.abhinavxt.newsforge.core.research.PredictionReview
+import com.abhinavxt.newsforge.core.research.RestOfDay
 import com.abhinavxt.newsforge.core.research.Verdict
 import com.abhinavxt.newsforge.ui.components.NfCard
 import com.abhinavxt.newsforge.ui.components.ScreenGutter
@@ -42,13 +43,15 @@ internal fun LazyListScope.pastCallItems(
     val calls = past?.calls.orEmpty()
     item("past-title") {
         // Read only once this part of the tab is on screen.
-        LaunchedEffect(report.symbol, report.scoreHistory) { onLoad() }
+        // A refresh starts a report with no reading, often under the same history as before.
+        LaunchedEffect(report.symbol, report.scoreHistory, past == null) { onLoad() }
         SectionTitle("Past calls")
     }
     item("past-about") {
         PastNote(
             when {
                 past == null || (calls.isEmpty() && report.loading) -> "Reading past scores…"
+                past.onlyUnknown -> "Its kept scores had too little data to make a call."
                 calls.isEmpty() -> "No score kept for this stock yet."
                 else -> listOfNotNull(
                     "Every kept score is listed; Score check and learning count only calls that do not overlap.",
@@ -87,11 +90,22 @@ private fun PastCallCard(c: PastCall) {
     NfCard(Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 3.dp)) {
         val day = runCatching { LocalDate.parse(c.mark.day).format(PAST_DATE) }.getOrDefault(c.mark.day)
         Text("$day · ${c.mark.verdict.label} ${c.mark.score}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        val rest = c.rest?.let(::restLine)
+        // Against the call, it goes beside the verdict in the move's own colour.
+        val restColor = when {
+            !c.restAgainst -> null
+            c.mark.verdict == Verdict.WEAK || c.mark.verdict == Verdict.AVOID -> QuoteUp
+            else -> QuoteDown
+        }
+        if (rest != null && restColor == null) PastLine(rest)
+        val since = if (c.fromOwnClose) "from that day's close" else "from the close before"
         PastLine(
             when (val n = c.next) {
-                is NextSession.Moved -> "Next session %+.1f%%".format(Locale.US, n.movePercent) +
+                is NextSession.Moved -> "Next session %+.1f%% %s".format(Locale.US, n.movePercent, since) +
                     (n.gapPercent?.let { " (opened %+.1f%%)".format(Locale.US, it) }.orEmpty())
                 NextSession.Pending -> "Next session not over yet"
+                NextSession.NotInYet -> "Next session: latest prices not in yet"
+                NextSession.Missing -> "Next session: a day's price is missing"
                 NextSession.NoPrices -> "Next session: no daily prices"
             },
         )
@@ -99,14 +113,16 @@ private fun PastCallCard(c: PastCall) {
             is FiveSessions.Judged -> {
                 val call = five.call
                 PastLine(
-                    "Five sessions %+.1f%%, %+.1f pts against the Nifty".format(Locale.US, call.movePercent, call.excessPercent),
+                    "Five sessions %+.1f%% %s, %+.1f pts against the Nifty".format(Locale.US, call.movePercent, since, call.excessPercent),
                 )
+                if (five.dayMissing) PastLine(DAY_MISSING, Chalk500)
+                if (rest != null && restColor != null) PastLine(rest, restColor)
                 // No call, so nothing for later news to explain.
                 if (c.mark.verdict == Verdict.NEUTRAL) {
                     PastLine("No call made", Chalk500)
                 } else {
                     PastLine(
-                        call.why,
+                        "Over five sessions: ${call.why.replaceFirstChar { it.lowercase() }}".takeIf { c.restAgainst } ?: call.why,
                         when (call.correct) {
                             true -> QuoteUp
                             false -> QuoteDown
@@ -118,12 +134,26 @@ private fun PastCallCard(c: PastCall) {
             }
             is FiveSessions.Pending -> PastLine("Judged after ${PredictionReview.SESSIONS} sessions: ${five.done} done", Chalk500)
             is FiveSessions.NoNifty -> {
-                PastLine("Five sessions %+.1f%%".format(Locale.US, five.movePercent))
+                PastLine("Five sessions %+.1f%% %s".format(Locale.US, five.movePercent, since))
+                if (five.dayMissing) PastLine(DAY_MISSING, Chalk500)
                 PastLine("Not judged: Nifty closes missing", Chalk500)
             }
+            FiveSessions.NotInYet -> PastLine("Five sessions: latest prices not in yet", Chalk500)
+            FiveSessions.Missing -> PastLine("Five sessions: a day's price is missing", Chalk500)
             FiveSessions.NoPrices -> PastLine("Five sessions: no daily prices", Chalk500)
         }
+        if (rest != null && restColor != null && c.five !is FiveSessions.Judged) PastLine(rest, restColor)
     }
+}
+
+private const val DAY_MISSING = "A day's price is missing in between"
+
+private fun restLine(rest: RestOfDay): String = when (rest) {
+    is RestOfDay.FromScore -> "Rest of that day %+.1f%%, from ₹%,.2f when scored".format(Locale.US, rest.movePercent, rest.price)
+    is RestOfDay.WholeDay -> "That day %+.1f%%, close to close: the price when scored is not on the chart's scale".format(Locale.US, rest.movePercent)
+    RestOfDay.Pending -> "Rest of that day not over yet"
+    RestOfDay.NotInYet -> "Rest of that day: latest prices not in yet"
+    RestOfDay.Missing -> "Rest of that day: its price is missing"
 }
 
 @Composable
