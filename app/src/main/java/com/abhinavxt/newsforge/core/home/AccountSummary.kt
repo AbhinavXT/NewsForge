@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.core.home
 
+import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.kite.KitePosition
 import com.abhinavxt.newsforge.core.plan.PaperBook
 import com.abhinavxt.newsforge.core.plan.PaperTrade
@@ -36,6 +37,11 @@ data class HeldTotals(
 ) {
     val uncostedCount: Int get() = uncostedSymbols.size
 
+    /** Says what [pnl] leaves out; null when it leaves nothing out for want of a buy price. */
+    val uncostedNote: String?
+        get() = if (uncostedCount == 0) null
+        else "P&L leaves out $uncostedCount ${if (uncostedCount == 1) "holding" else "holdings"} with no buy price: ${uncostedSymbols.joinToString(", ")}"
+
     /** True when something held is left out of a figure, or priced at an old price. */
     val partial: Boolean get() = uncostedCount > 0 || unpriced > 0 || stalePrices > 0
 }
@@ -61,6 +67,14 @@ data class AccountSummary(
     val positions: OpenPositions?,
 ) {
     companion object {
+        /**
+         * The prices in [rows] that are newer than the account read at [atMillis]; Zerodha's own price is better than
+         * an older quote. [price] says what a row is worth as a price, or null when it has none.
+         */
+        fun newer(rows: Map<String, DeskPayload>, atMillis: Long, price: (DeskPayload) -> HomePrice?): Map<String, HomePrice> =
+            rows.filterValues { (it.timestampMillis ?: 0L) > atMillis }
+                .mapNotNull { (s, row) -> price(row)?.let { s to it } }.toMap()
+
         /** [prices] are newer than the account read; a symbol without one keeps Zerodha's own price. */
         fun zerodha(held: List<KitePosition>, positions: List<KitePosition>, free: Double?, prices: Map<String, HomePrice> = emptyMap()): AccountSummary {
             val views = held.map { p ->

@@ -239,9 +239,7 @@ class HomeRepository(
                     fun price(row: DeskPayload) = row.ltp?.takeIf { it > 0 }
                         ?.let { HomePrice(it, row.timestampMillis?.let { at -> dayOf(at) >= session } == true) }
                     if (signedIn && account != null) {
-                        // Only what is newer than the account read: Zerodha's own price is better than an older quote.
-                        val newer = rows.filterValues { (it.timestampMillis ?: 0L) > account.atMillis }
-                            .mapNotNull { (s, row) -> price(row)?.let { s to it } }.toMap()
+                        val newer = AccountSummary.newer(rows, account.atMillis, ::price)
                         HomeAccount(AccountSummary.zerodha(account.holdings, account.positions, account.free, newer), true, account.atMillis, error)
                     } else {
                         val known = rows.mapNotNull { (s, row) -> price(row)?.let { s to it } }.toMap()

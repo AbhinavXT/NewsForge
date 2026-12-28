@@ -112,18 +112,21 @@ fun KiteScreen(kite: KiteRepository, candles: CandleRepository, alerts: Indicato
             }
             account?.let { a ->
                 val held = a.holdings
-                fun last(p: KitePosition) = quotes[p.symbol]?.ltp ?: p.lastPrice
+                val prices = kitePrices(a, quotes)
+                val totals = kiteSummary(a, prices).holdings
+                fun last(p: KitePosition) = prices[p.symbol]?.last ?: p.lastPrice
                 item("sum") {
-                    val value = held.sumOf { it.quantity * last(it) }
-                    val cost = held.sumOf { it.quantity * it.averagePrice }
-                    StatStrip(
-                        listOf(
-                            Stat("Shares", rs(value)),
-                            Stat("Gain", rs(value - cost), color = if (value >= cost) QuoteUp else QuoteDown),
-                            a.free?.let { Stat("Free cash", rs(it)) } ?: Stat("Funds", rs(a.funds.sumOf { it.value })),
-                        ),
-                        Modifier.padding(horizontal = ScreenGutter),
-                    )
+                    val gain = totals?.pnl
+                    Column(Modifier.padding(horizontal = ScreenGutter)) {
+                        StatStrip(
+                            listOf(
+                                Stat("Shares", totals?.current?.let { rs(it) } ?: "—"),
+                                Stat("Gain", gain?.let { rs(it) } ?: "—", color = gain?.let { if (it >= 0) QuoteUp else QuoteDown } ?: Chalk500),
+                                a.free?.let { Stat("Free cash", rs(it)) } ?: Stat("Funds", rs(a.funds.sumOf { it.value })),
+                            ),
+                        )
+                        totals?.uncostedNote?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(top = 4.dp)) }
+                    }
                 }
                 if (a.positions.isNotEmpty()) {
                     item("pos-title") { SectionTitle("Open positions", count = a.positions.size) }
@@ -176,18 +179,19 @@ private fun PositionCard(p: KitePosition, last: Double, candles: CandleRepositor
         // A trailing stop under the price only suits something owned, not a short.
         value = if (p.quantity <= 0) null else try { Kite.trailingStop(candles.dailyBars(p.symbol), last) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
     }
-    val gain = p.quantity * (last - p.averagePrice)
+    // No buy price from Zerodha: no gain to show, rather than the whole value as one.
+    val gain = if (p.averagePrice > 0) p.quantity * (last - p.averagePrice) else null
     NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 3.dp), onClick = onOpen) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(p.symbol, style = NumStyle, fontWeight = FontWeight.Bold)
-                Text("${p.quantity} at ${rs(p.averagePrice, 2)} · now ${rs(last, 2)}", style = MaterialTheme.typography.labelSmall, color = Chalk500)
+                Text("${p.quantity} ${if (gain == null) "with no buy price" else "at ${rs(p.averagePrice, 2)}"} · now ${rs(last, 2)}", style = MaterialTheme.typography.labelSmall, color = Chalk500)
                 stop?.let { Text("Trailing stop ${rs(it.price, 2)}, %.1f%% below".format(Locale.US, it.belowPercent), style = MaterialTheme.typography.labelSmall, color = if (it.belowPercent < 0) QuoteDown else Chalk500) }
                 // Already through the stop: there is nothing left to warn about.
                 if (alertSet || (stop?.belowPercent ?: -1.0) > 0) NfChip(if (alertSet) "Stop alert on" else "Alert me if it is hit", selected = alertSet, onClick = onToggleAlert, modifier = Modifier.padding(top = 4.dp))
             }
             p.product?.let { Pill(it, Chalk500) }
-            Text(rs(gain), style = NumStyle, color = if (gain >= 0) QuoteUp else QuoteDown, modifier = Modifier.padding(start = 8.dp))
+            Text(gain?.let { rs(it) } ?: "—", style = NumStyle, color = gain?.let { if (it >= 0) QuoteUp else QuoteDown } ?: Chalk500, modifier = Modifier.padding(start = 8.dp))
         }
     }
 }
