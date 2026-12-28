@@ -300,6 +300,11 @@ class AppContainer(context: Context) {
         com.abhinavxt.newsforge.data.FlowsRepository(appContext, marketDataRepository)
     }
 
+    /** The Nifty 50's weights, from the same read the heatmap makes, at most once a day. */
+    val indexWeightsRepository: com.abhinavxt.newsforge.data.IndexWeightsRepository by lazy {
+        com.abhinavxt.newsforge.data.IndexWeightsRepository({ marketDataRepository.indexRows("NIFTY 50") }, appContext.cacheDir)
+    }
+
     /** The paper-trading book. */
     val paperRepository: com.abhinavxt.newsforge.data.PaperRepository by lazy {
         com.abhinavxt.newsforge.data.PaperRepository(appContext)
