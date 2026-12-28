@@ -213,6 +213,11 @@ class AppContainer(context: Context) {
         )
     }
 
+    /** The week behind and the one ahead, from what the phone holds. */
+    val weeklyReviewRepository: com.abhinavxt.newsforge.data.WeeklyReviewRepository by lazy {
+        com.abhinavxt.newsforge.data.WeeklyReviewRepository(appContext.noBackupFilesDir, com.abhinavxt.newsforge.data.LiveWeeklySources(this))
+    }
+
     /** Drops what was tracked and announced under conditions a saved scan no longer has. */
     suspend fun finishScanEdits() = scanPreferences.finishForgetting {
         tradingPreferences.forgetTracked(it)
@@ -236,6 +241,16 @@ class AppContainer(context: Context) {
     /** Sales and profit by business. Not backed up either. */
     val segmentRepository: com.abhinavxt.newsforge.data.SegmentRepository by lazy {
         com.abhinavxt.newsforge.data.SegmentRepository(nseFilings, java.io.File(appContext.noBackupFilesDir, "segments"))
+    }
+
+    /** Followed companies' quarterly figures, kept through cache clears. */
+    val resultsRepository: com.abhinavxt.newsforge.data.ResultsRepository by lazy {
+        com.abhinavxt.newsforge.data.ResultsRepository(nseFilings, appContext.filesDir)
+    }
+
+    internal val resultsCheck: com.abhinavxt.newsforge.work.ResultsCheck by lazy {
+        val state = appContext.getSharedPreferences(com.abhinavxt.newsforge.work.ResultsCheck.PREFERENCES, Context.MODE_PRIVATE)
+        com.abhinavxt.newsforge.work.ResultsCheck(resultsRepository, state, notifier::postResults)
     }
 
     private val nseFilings by lazy { com.abhinavxt.newsforge.data.net.NseFilingsClient(fetcher) }
@@ -309,6 +324,24 @@ class AppContainer(context: Context) {
     /** FII/DII flows kept day by day, and sector rotation. */
     val flowsRepository: com.abhinavxt.newsforge.data.FlowsRepository by lazy {
         com.abhinavxt.newsforge.data.FlowsRepository(appContext, marketDataRepository)
+    }
+
+    /** The Nifty 50's weights, from the same read the heatmap makes, at most once a day. */
+    val indexWeightsRepository: com.abhinavxt.newsforge.data.IndexWeightsRepository by lazy {
+        com.abhinavxt.newsforge.data.IndexWeightsRepository({ marketDataRepository.indexRows("NIFTY 50") }, appContext.cacheDir)
+    }
+
+    /** The reader's limits for how much one stock, sector or top three should be. */
+    val balancePreferences: com.abhinavxt.newsforge.data.BalancePreferences by lazy {
+        com.abhinavxt.newsforge.data.BalancePreferences(appContext)
+    }
+
+    /** Sectors of held stocks and of the index, from the symbol list and saved pages only. */
+    val holdingSectors: com.abhinavxt.newsforge.data.HoldingSectors by lazy {
+        com.abhinavxt.newsforge.data.HoldingSectors(
+            com.abhinavxt.newsforge.core.tag.SeedSymbols.SECTORS::sectorOf,
+            { researchRepository.cachedFundamentals(it, 30L * 24 * 60 * 60 * 1000) },
+        )
     }
 
     /** The paper-trading book. */

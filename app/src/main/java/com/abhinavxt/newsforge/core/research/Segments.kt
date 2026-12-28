@@ -5,6 +5,7 @@ import org.json.JSONObject
 import org.xml.sax.Attributes
 import org.xml.sax.helpers.DefaultHandler
 import java.io.ByteArrayInputStream
+import java.net.URI
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -53,15 +54,23 @@ data class SegmentTable(
 /** Sales and profit by business, from the results companies file with the exchange. */
 object Segments {
     private const val CRORE = 1e7
+    private val NSE_DOMAINS = listOf("nseindia.com", "nseindia.in")
 
     /** The newest version of each quarter's results, group and standalone apart. */
     fun filings(rows: List<Map<String, String?>>): List<ResultFiling> = rows.mapNotNull { row ->
         if (row["type"]?.contains("Financials") != true) return@mapNotNull null
         val quarter = runCatching { LocalDate.parse(row["qe_Date"].orEmpty().trim(), DAY) }.getOrNull() ?: return@mapNotNull null
         val at = runCatching { LocalDateTime.parse(row["broadcast_Date"].orEmpty().trim(), TIME) }.getOrNull() ?: return@mapNotNull null
-        val url = row["xbrl"]?.takeIf { it.startsWith("https://") && it.endsWith(".xml") } ?: return@mapNotNull null
+        val url = row["xbrl"]?.takeIf { it.endsWith(".xml") && fromNse(it) } ?: return@mapNotNull null
         ResultFiling(row["symbol"]?.trim()?.uppercase() ?: return@mapNotNull null, quarter, row["consolidated"] == "Consolidated", at, url)
     }.groupBy { it.quarter to it.consolidated }.map { (_, all) -> all.maxBy { it.filedAt } }
+
+    /** Over https from the exchange, which serves its archive on either domain. */
+    private fun fromNse(url: String): Boolean {
+        val uri = runCatching { URI(url) }.getOrNull() ?: return false
+        val host = uri.host?.lowercase(Locale.ROOT) ?: return false
+        return uri.scheme == "https" && NSE_DOMAINS.any { host == it || host.endsWith(".$it") }
+    }
 
     /** The newest quarter, for the whole group where that is filed, and the same quarter a year before on the same basis. */
     fun wanted(filings: List<ResultFiling>): List<ResultFiling> {

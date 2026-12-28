@@ -64,6 +64,13 @@ class DividendRepositoryTest {
         assertEquals(0, asked.size)
     }
 
+    @Test fun `what is held is read without asking, even when it starts late`() = runBlocking {
+        held = prices()
+        hear(row("NEW", day(3, 2)))
+        assertEquals(1, repository().held()!!.bySymbol["NEW"]!!.payouts.size)
+        assertEquals(0, asked.size)
+    }
+
     @Test fun `the first whole read through the hook needs no request of its own`() = runBlocking {
         held = prices()
         hear(row("ITC", day(2, 2)), from = today.minusYears(2))

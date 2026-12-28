@@ -162,6 +162,8 @@ fun SymbolScreen(
     scoreCard: @Composable (onOpen: () -> Unit) -> Unit = {},
     /** The reader's own note, on the Overview. */
     noteCard: @Composable () -> Unit = {},
+    /** A freshly filed quarter, near the top of the Overview; draws nothing otherwise. */
+    resultsCard: @Composable () -> Unit = {},
     scoreItems: LazyListScope.() -> Unit = {},
     ownerItems: LazyListScope.() -> Unit = {},
     newsItems: LazyListScope.() -> Unit = {},
@@ -231,6 +233,8 @@ fun SymbolScreen(
                         StockTab.OVERVIEW -> {
                             state.summary?.nextEvent?.let { event -> item(key = "event") { NextEvent(event, state.nowMillis) } }
                             if (holding?.quantity != null || state.positionWeight != null) item(key = "holding") { HoldingCard(holding, state.positionWeight, last) }
+                            // Never of no height: a list passes over such a first row, and the card would arrive out of sight above.
+                            item(key = "results-day") { Box(Modifier.heightIn(min = 1.dp)) { resultsCard() } }
                             item(key = "figures") { com.abhinavxt.newsforge.ui.research.OwnFigures(state.symbol, modifier = Modifier.padding(horizontal = ScreenGutter)) }
                             item(key = "score-card") { scoreCard { open(StockTab.SCORE) } }
                             item(key = "note") { noteCard() }

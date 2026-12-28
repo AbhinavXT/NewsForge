@@ -112,6 +112,7 @@ class SyncWorker(
             tolerate(TAG, "note conditions") { checkNotes(noteCheckSteps(container)) }
             tolerate(TAG, "scan digests") { postScanDigests(container) }
             tolerate(TAG, "evening wrap") { postEveningWrap(container) }
+            tolerate(TAG, "results") { checkResults(container) }
             tolerate(TAG, "thesis checks") { checkTheses(container) }
             tolerate(TAG, "strategy flips") { checkStrategies(container) }
             // Paper only: works through finished sessions and starts any learning that is due.
@@ -138,6 +139,7 @@ class SyncWorker(
             }
             // After the sweep, which warms what a score reads; only from pages already on the phone.
             tolerate(TAG, "what changed") { checkResearchChanges(container) }
+            tolerate(TAG, "weekly review") { weeklyReview(container) }
             tolerate(TAG, "widget") { com.abhinavxt.newsforge.widget.MarketWidget.refreshAll(applicationContext) }
             Log.i(
                 TAG,

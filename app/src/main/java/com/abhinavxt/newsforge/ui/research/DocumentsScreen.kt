@@ -68,6 +68,8 @@ fun DocumentsScreen(
     symbol: String,
     onBack: () -> Unit,
     onCompany: () -> Unit,
+    /** The kind showing when the screen is first opened. */
+    start: DocumentKind = DocumentKind.ANNUAL_REPORT,
 ) {
     val loaded by produceState<Result<SavedDocuments?>?>(null, symbol) {
         value = Result.success(withContext(Dispatchers.IO) { research.savedDocuments(symbol) })
@@ -82,7 +84,7 @@ fun DocumentsScreen(
         value = extras.filings(symbol)?.let { Result.success(withContext(Dispatchers.Default) { Documents.announcements(it) }) }
             ?: Result.failure(java.io.IOException())
     }
-    var kind by rememberSaveable { mutableStateOf(DocumentKind.ANNUAL_REPORT) }
+    var kind by rememberSaveable { mutableStateOf(start) }
     var query by rememberSaveable { mutableStateOf("") }
     Scaffold(
         modifier = Modifier.fillMaxSize(),

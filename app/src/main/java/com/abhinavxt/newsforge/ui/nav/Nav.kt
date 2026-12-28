@@ -41,7 +41,7 @@ sealed interface Detail {
     data class Accounts(val symbol: String) : Detail
 
     /** What a company has published. */
-    data class Documents(val symbol: String) : Detail
+    data class Documents(val symbol: String, val announcements: Boolean = false) : Detail
 
     /** Find a stock, or pick from the best scores. */
     data object Research : Detail

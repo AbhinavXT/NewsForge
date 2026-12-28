@@ -133,6 +133,7 @@ data class WeeklyReview(
          * @param priceEvents the market's ex-dates that change a price, past and ahead.
          * @param holdings shares held now, by symbol.
          * @param alertsSince the day the alert log began, if known.
+         * @param muted stocks left out of the moves and the week ahead; a muted holding still counts in [HoldingsMove].
          */
         fun build(
             nowMillis: Long,
@@ -145,6 +146,7 @@ data class WeeklyReview(
             dividends: Map<String, ShareEvents>,
             ipos: List<IpoListing>,
             alertsSince: LocalDate? = null,
+            muted: Set<String> = emptySet(),
         ): WeeklyReview {
             val week = weekOf(day(nowMillis))
             val end = week.plusDays(6)
@@ -156,7 +158,7 @@ data class WeeklyReview(
             val pricedTo = series.values.mapNotNull { it?.to }.maxOrNull()
             // A series that stops short of the others is a stale one, not a shorter week.
             val priced = series.mapNotNull { (symbol, s) -> s?.takeIf { it.to == pricedTo }?.let { symbol to it } }.toMap()
-            val moves = priced.map { (symbol, s) -> WeekMove(symbol, (s.last / s.base - 1) * 100, s.from, s.partial) }
+            val moves = priced.filterKeys { it !in muted }.map { (symbol, s) -> WeekMove(symbol, (s.last / s.base - 1) * 100, s.from, s.partial) }
                 .sortedWith(compareByDescending<WeekMove> { it.percent }.thenBy { it.symbol })
 
             val held = holdings.filterValues { it > 0 }
@@ -173,11 +175,11 @@ data class WeeklyReview(
                 moves = moves,
                 gainers = moves.filter { it.percent > 0 }.take(SHOWN),
                 losers = moves.filter { it.percent < 0 }.sortedWith(compareBy<WeekMove> { it.percent }.thenBy { it.symbol }).take(SHOWN),
-                notPriced = stocks.filter { it !in priced },
+                notPriced = stocks.filter { it !in priced && it !in muted },
                 pricedTo = pricedTo,
                 holdings = holdingsMove,
                 alerts = alerts(alerts, week, end, alertsSince),
-                ahead = ahead(week.plusWeeks(1), stocks.toSet(), meetings, dividends, priceEvents, ipos),
+                ahead = ahead(week.plusWeeks(1), stocks.toSet() - muted, meetings, dividends, priceEvents, ipos),
             )
         }
 
