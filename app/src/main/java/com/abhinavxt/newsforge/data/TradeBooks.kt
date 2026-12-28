@@ -98,7 +98,8 @@ class TradeBooks(
                 (if (mutes.added > 0) ". Mutes added: ${mutes.added}" else "") +
                 (if (mutes.leftOut > 0) ". Mutes left out: ${mutes.leftOut} (a file brings at most ${MuteBackup.MAX_MUTES})" else "") +
                 (if (mutes.unknownKinds.isNotEmpty()) {
-                    ". Mutes skipped, of kinds this version does not know: ${mutes.unknownKinds.joinToString()}"
+                    ". Mutes skipped, of kinds this version does not know: ${mutes.unknownKinds.take(3).joinToString()}" +
+                        (if (mutes.unknownKinds.size > 3) " and ${mutes.unknownKinds.size - 3} more" else "")
                 } else {
                     ""
                 })
