@@ -5,7 +5,7 @@ import org.json.JSONObject
 import java.util.Locale
 
 /** A part of the home page; [id] is what is stored. */
-enum class HomeSection(val id: String) { INDICES("indices"), ACCOUNT("account"), LISTS("lists"), EVENTS("events") }
+enum class HomeSection(val id: String) { INDICES("indices"), PINS("pins"), ACCOUNT("account"), LISTS("lists"), EVENTS("events") }
 
 /** A tab of the calendars section. The economy one shows expected dates only, so it starts hidden. */
 enum class HomeEvent(val id: String, val shownAtFirst: Boolean) { IPOS("ipos", true), EARNINGS("earnings", true), ECONOMY("economy", false) }
@@ -45,6 +45,8 @@ data class HomeLayout(
     val indices: List<String> = DEFAULT_INDICES,
     val chartSymbol: String = DEFAULT_CHART,
     val chartButton: Boolean = false,
+    /** The shortcuts, in order; changed with the rules in [HomePins]. */
+    val pins: List<HomePin> = emptyList(),
     /** List tabs that appeared since the layout was saved: hidden, and to be marked "New". Not stored. */
     val newIds: Set<String> = emptySet(),
 ) {
@@ -70,6 +72,7 @@ data class HomeLayout(
             .put("sections", items(sections)).put("lists", items(lists)).put("events", items(events))
             .put("universe", chosen).put("indices", JSONArray(indices))
             .put("chart", chartSymbol).put("chartButton", chartButton)
+            .put("pins", HomePins.encode(pins))
             .toString()
     }
 
@@ -121,6 +124,7 @@ data class HomeLayout(
                 indices = indices.ifEmpty { DEFAULT_INDICES },
                 chartSymbol = json.string("chart")?.uppercase(Locale.US) ?: DEFAULT_CHART,
                 chartButton = json.optBoolean("chartButton", default.chartButton),
+                pins = HomePins.decode(json.optJSONArray("pins")),
                 newIds = new.map { it.id }.toSet(),
             )
         }

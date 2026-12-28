@@ -34,6 +34,7 @@ class HomeLayoutTest {
             indices = listOf("NIFTY IT", "NIFTY AUTO"),
             chartSymbol = "INFY",
             chartButton = false,
+            pins = listOf(HomePin.Stock("INFY"), HomePin.Screen(PinScreen.BOARD), HomePin.Scan("custom:1")),
         )
         for (universe in listOf(HomeUniverse.Followed, HomeUniverse.Named("list-3"), HomeUniverse.Index("NIFTY 50"))) {
             val layout = changed.copy(universe = universe)
@@ -56,7 +57,7 @@ class HomeLayoutTest {
         assertFalse(d.lists.first().visible)
         assertFalse(d.lists.last().visible)
         assertEquals(setOf("bullish"), d.newIds)
-        assertEquals(listOf("indices", "account", "events", "lists"), ids(d.sections))
+        assertEquals(listOf("indices", "pins", "account", "events", "lists"), ids(d.sections))
     }
 
     @Test
@@ -64,7 +65,7 @@ class HomeLayoutTest {
         val raw = """{"v":9,"new":1,"sections":[["news",true],["lists",true]],"lists":[["scan:7",true],["active",true]],"universe":{"index":"NIFTY 1000"}}"""
         val d = decode(raw)
         assertEquals("news", d.sections.first { it.id == "news" }.id)
-        assertEquals(listOf(HomeSection.INDICES, HomeSection.ACCOUNT, HomeSection.LISTS, HomeSection.EVENTS).toSet(), d.shownSections.toSet())
+        assertEquals(HomeSection.entries.toSet(), d.shownSections.toSet())
         assertEquals(listOf("active"), HomeLayout.visible(d.lists, ids))
         assertEquals(setOf("bullish", "bearish"), d.newIds)
         assertEquals(HomeUniverse.DEFAULT, d.shownUniverse)
@@ -81,6 +82,33 @@ class HomeLayoutTest {
         assertEquals(ids, HomeLayout.visible(d.lists, ids + "fresh"))
         assertEquals(setOf("fresh"), d.newIds)
         assertEquals(emptySet<String>(), decode(d.encode(), listOf("fresh") + ids).newIds)
+    }
+
+    @Test
+    fun aLayoutSavedBeforePinsLoadsUnchanged() {
+        // As v1.26.0 wrote it.
+        val raw = """{"v":1,"sections":[["indices",true],["events",true],["account",false],["lists",true]],""" +
+            """"lists":[["bearish",true],["active",false],["bullish",true]],"events":[["economy",true],["ipos",false],["earnings",true]],""" +
+            """"universe":{"followed":true},"indices":["NIFTY IT","NIFTY AUTO"],"chart":"INFY","chartButton":true}"""
+        val d = decode(raw)
+        assertEquals(emptyList<HomePin>(), d.pins)
+        assertEquals(listOf("indices", "pins", "events", "account", "lists"), ids(d.sections))
+        assertTrue(d.sections.first { it.id == "pins" }.visible)
+        assertEquals(listOf(HomeItem("bearish"), HomeItem("active", false), HomeItem("bullish")), d.lists)
+        assertEquals(listOf(HomeEvent.ECONOMY, HomeEvent.EARNINGS), d.shownEvents)
+        assertEquals(HomeUniverse.Followed, d.universe)
+        assertEquals(listOf("NIFTY IT", "NIFTY AUTO"), d.indices)
+        assertEquals("INFY", d.chartSymbol)
+        assertTrue(d.chartButton)
+        assertEquals(emptySet<String>(), d.newIds)
+    }
+
+    @Test
+    fun unknownPinsSurviveASave() {
+        val raw = """{"pins":[{"alert":"7"},{"stock":"INFY"}]}"""
+        val saved = decode(decode(raw).encode())
+        assertEquals(listOf(HomePin.Unknown("""{"alert":"7"}"""), HomePin.Stock("INFY")), saved.pins)
+        assertTrue(saved.encode().contains("""{"alert":"7"}"""))
     }
 
     @Test
