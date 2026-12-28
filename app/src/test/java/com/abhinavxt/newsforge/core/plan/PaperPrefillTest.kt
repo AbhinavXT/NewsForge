@@ -68,4 +68,35 @@ class PaperPrefillTest {
         assertTrue("below your limit" in PaperPrefill.atOnce(long = true, limit = 100.0, live = 99.0, marketOpen = true)!!)
         assertTrue("next open" in PaperPrefill.atOnce(long = false, limit = 100.0, live = 101.0, marketOpen = false)!!)
     }
+
+    @Test
+    fun `the first price picks market or limit unless the reader already has`() {
+        val p = PaperPrefill("TCS", true, 100.0, 95.0, null, 1)
+        assertEquals(false to "100.00", p.onFirstPrice(100.0, tapped = false, limitOrder = false, typed = ""))
+        assertEquals(true to "100.00", p.onFirstPrice(101.0, tapped = false, limitOrder = false, typed = ""))
+        // Tapped while the price was on its way: Market stays Market, Limit stays Limit.
+        assertEquals(false to "100.00", p.onFirstPrice(101.0, tapped = true, limitOrder = false, typed = ""))
+        assertEquals(true to "100.00", p.onFirstPrice(100.0, tapped = true, limitOrder = true, typed = ""))
+        assertEquals(true to "99.5", p.onFirstPrice(101.0, tapped = true, limitOrder = true, typed = "99.5"))
+    }
+
+    @Test
+    fun `figures are read with separators, and others are called unreadable`() {
+        assertEquals(1250.0, PaperPrefill.figure("1,250")!!, 0.0)
+        assertEquals(123456.5, PaperPrefill.figure(" 1,23,456.5 ")!!, 0.0)
+        for (bad in listOf("112,5", "abc", "0", "-5")) assertTrue(bad, PaperPrefill.unreadable(bad))
+        assertFalse(PaperPrefill.unreadable(""))
+        assertFalse(PaperPrefill.unreadable("412"))
+    }
+
+    @Test
+    fun `a saved paper screen comes back, with a plan or as an earlier version left it`() {
+        val plan = PaperPrefill("TCS", false, 100.0, 104.0, 90.0, 5, "ORB")
+        assertEquals("TCS" to plan, PaperPrefill.fromRoute(PaperPrefill.route("TCS", plan)))
+        assertEquals("TCS" to null, PaperPrefill.fromRoute(PaperPrefill.route("TCS", null)))
+        assertEquals(null to null, PaperPrefill.fromRoute(PaperPrefill.route(null, null)))
+        // Saved before plans were carried: the symbol alone, or nothing.
+        assertEquals("M&M" to null, PaperPrefill.fromRoute("M&M"))
+        assertEquals(null to null, PaperPrefill.fromRoute(""))
+    }
 }

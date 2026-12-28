@@ -89,7 +89,7 @@ fun TradePlannerCard(
     LaunchedEffect(symbol, levels.last) {
         if (entryText.isEmpty()) levels.last?.let { entryText = "%.2f".format(Locale.US, it) }
     }
-    val entry = entryText.toDoubleOrNull()
+    val entry = PaperPrefill.figure(entryText)
     fun stopFrom(selected: StopBasis): Double? = entry?.let {
         TradePlans.stopFor(selected, it, levels.vwap, levels.dayLow, levels.previousLow, levels.blockBottom, levels.atr)
     }
@@ -102,7 +102,7 @@ fun TradePlannerCard(
     }
     var sharesText by rememberSaveable(symbol) { mutableStateOf("") }
     val sized = entry?.let { e ->
-        stopText.toDoubleOrNull()?.let { s ->
+        PaperPrefill.figure(stopText)?.let { s ->
             TradePlans.plan(PlanInputs(e, s, riskRupees, maxCapital.takeIf { it > 0 }, levels.atr))
         }
     }
@@ -113,7 +113,7 @@ fun TradePlannerCard(
 
     var targetText by rememberSaveable(symbol) { mutableStateOf("") }
     val known by produceState<PreTrade.Companion.Facts?>(null, symbol, plan != null) { if (plan != null && value == null) value = facts() }
-    val warnings = if (plan == null) emptyMap() else known?.let { PreTrade.check(plan, targetText.toDoubleOrNull(), it) }.orEmpty()
+    val warnings = if (plan == null) emptyMap() else known?.let { PreTrade.check(plan, PaperPrefill.figure(targetText), it) }.orEmpty()
 
     NfCard(modifier = modifier.padding(horizontal = ScreenGutter, vertical = 6.dp), contentPadding = PaddingValues(14.dp)) {
         Eyebrow("Trade planner · risk ₹%,.0f".format(Locale.US, riskRupees))
@@ -139,6 +139,8 @@ fun TradePlannerCard(
                 onValueChange = { entryText = it },
                 label = { Text("Entry") },
                 singleLine = true,
+                isError = PaperPrefill.unreadable(entryText),
+                supportingText = unreadableNote(entryText),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 modifier = Modifier.weight(1f),
             )
@@ -150,6 +152,8 @@ fun TradePlannerCard(
                 },
                 label = { Text("Stop") },
                 singleLine = true,
+                isError = PaperPrefill.unreadable(stopText),
+                supportingText = unreadableNote(stopText),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 modifier = Modifier.weight(1f),
             )
@@ -225,6 +229,8 @@ fun TradePlannerCard(
                     onValueChange = { targetText = it },
                     label = { Text("Target (optional)") },
                     singleLine = true,
+                    isError = PaperPrefill.unreadable(targetText),
+                    supportingText = unreadableNote(targetText),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -247,8 +253,9 @@ fun TradePlannerCard(
                         enabled = plan.quantity > 0,
                     ) { Text(if (logged) "Logged. Log again" else "Log to journal") }
                     TextButton(
-                        onClick = { onPaper(PaperPrefill.from(symbol, plan, targetText.toDoubleOrNull(), setup.trim())) },
-                        enabled = plan.quantity > 0,
+                        onClick = { onPaper(PaperPrefill.from(symbol, plan, PaperPrefill.figure(targetText), setup.trim())) },
+                        // A target that cannot be read would be left behind without a word.
+                        enabled = plan.quantity > 0 && !PaperPrefill.unreadable(targetText),
                     ) { Text("Paper trade this plan") }
                 }
                 Text("The journal is for trades you have really placed.", style = MaterialTheme.typography.labelSmall, color = Chalk500)
@@ -256,6 +263,9 @@ fun TradePlannerCard(
         }
     }
 }
+
+private fun unreadableNote(typed: String): (@Composable () -> Unit)? =
+    if (PaperPrefill.unreadable(typed)) ({ Text(PaperPrefill.UNREADABLE) }) else null
 
 /** Whether the account can pay for this plan, kept or for the day only, and what the order itself costs. */
 @Composable

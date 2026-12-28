@@ -5,6 +5,7 @@ import com.abhinavxt.newsforge.ui.components.rememberUndo
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -417,15 +418,15 @@ private fun TradeRow(
 }
 
 @Composable
-private fun NumberField(value: String, onChange: (String) -> Unit, label: String, modifier: Modifier = Modifier, whole: Boolean = false) {
+private fun NumberField(value: String, onChange: (String) -> Unit, label: String, modifier: Modifier = Modifier, whole: Boolean = false, help: String? = null) {
+    // Under the field, where it wraps; a label that long would run over the field above.
+    val below = if (!whole && PaperPrefill.unreadable(value)) PaperPrefill.UNREADABLE else help
     OutlinedTextField(
         value, { onChange(if (whole) it.filter(Char::isDigit) else it) }, label = { Text(label) }, singleLine = true, modifier = modifier,
+        isError = !whole && PaperPrefill.unreadable(value), supportingText = below?.let { { Text(it) } },
         keyboardOptions = KeyboardOptions(keyboardType = if (whole) KeyboardType.Number else KeyboardType.Decimal),
     )
 }
-
-/** A blank field means none; anything else has to be a positive number. */
-private fun okOrBlank(text: String) = text.isBlank() || (text.toDoubleOrNull() ?: 0.0) > 0
 
 @Composable
 private fun CloseDialog(t: PaperTrade, last: Double, why: String?, ready: Boolean, onDismiss: () -> Unit, onClose: (Int) -> Unit) {
@@ -459,11 +460,12 @@ private fun EditDialog(t: PaperTrade, last: Double?, onDismiss: () -> Unit, onSa
     var note by rememberSaveable(t.id) { mutableStateOf(t.note) }
     var mistakes by remember(t.id) { mutableStateOf(t.mistakes) }
     val from = if (t.pending) t.entry else last ?: t.entry
-    val st = stop.toDoubleOrNull()
-    val tg = target.toDoubleOrNull()
+    val st = PaperPrefill.figure(stop)
+    val tg = PaperPrefill.figure(target)
+    val unreadable = listOf(stop, target, trail).any(PaperPrefill::unreadable)
     // On the wrong side of the price either would close the trade the moment it was saved.
     val valid = !t.open || (
-        okOrBlank(stop) && okOrBlank(target) && okOrBlank(trail) &&
+        !unreadable &&
             (st == null || if (t.long) st < from else st > from) && (tg == null || if (t.long) tg > from else tg < from)
         )
     AlertDialog(
@@ -478,7 +480,7 @@ private fun EditDialog(t: PaperTrade, last: Double?, onDismiss: () -> Unit, onSa
                     }
                     NumberField(trail, { trail = it }, "Trail the stop by, ₹ (optional)")
                     if (!t.pending) TextButton(onClick = { stop = text(t.entry) }) { Text("Stop to entry price") }
-                    if (!valid) Text("The stop and target have to sit either side of ${price(from)}.", style = MaterialTheme.typography.labelSmall, color = QuoteDown)
+                    if (!valid && !unreadable) Text("The stop and target have to sit either side of ${price(from)}.", style = MaterialTheme.typography.labelSmall, color = QuoteDown)
                 }
                 OutlinedTextField(note, { note = it.take(280) }, label = { Text("Note") }, maxLines = 4)
                 if (!t.open) MistakeChips(mistakes) { mistakes = it }
@@ -486,7 +488,7 @@ private fun EditDialog(t: PaperTrade, last: Double?, onDismiss: () -> Unit, onSa
         },
         confirmButton = {
             TextButton(enabled = valid, onClick = {
-                val trailBy = trail.toDoubleOrNull()
+                val trailBy = PaperPrefill.figure(trail)
                 onSave { now ->
                     if (!now.open) now.copy(note = note.trim(), mistakes = mistakes)
                     // Risk is what the first stop allowed; one added late is the first there is.
@@ -506,6 +508,8 @@ private fun NewTradeDialog(
     var symbol by rememberSaveable { mutableStateOf(startSymbol.orEmpty()) }
     var long by rememberSaveable { mutableStateOf(plan?.long ?: true) }
     var limitOrder by rememberSaveable { mutableStateOf(false) }
+    // Market or Limit picked by hand: a price arriving later leaves it be.
+    var tapped by rememberSaveable { mutableStateOf(false) }
     var intraday by rememberSaveable { mutableStateOf(plan?.intraday ?: false) }
     // The live price, with the symbol it belongs to: a price must never open another stock.
     var quoted by rememberSaveable { mutableStateOf("") }
@@ -555,14 +559,15 @@ private fun NewTradeDialog(
                         fromPlan = false
                         qty = ""
                         setup = ""
-                        limitOrder = false
+                        if (!tapped) limitOrder = false
                     }
                     if (quoted != s || (stop.isBlank() && target.isBlank())) setLevels(now)
                     limit = String.format(Locale.US, "%.2f", now)
-                } else if (limit.isBlank()) {
+                } else if (quoted != s) {
                     // The first price decides how the plan's entry is asked for; later ones leave it be.
-                    limitOrder = planned.needsLimit(now)
-                    limit = PaperPrefill.field(if (limitOrder) planned.entry else now)
+                    val (asLimit, at) = planned.onFirstPrice(now, tapped, limitOrder, limit)
+                    limitOrder = asLimit
+                    limit = at
                 }
                 quoted = s
                 ltp = now
@@ -573,9 +578,9 @@ private fun NewTradeDialog(
     LaunchedEffect(Unit) { if (symbol.isNotBlank() && ltp == null) fetch() }
     val live = MarketClock.phase(System.currentTimeMillis()) == MarketPhase.OPEN
     val price = ltp?.takeIf { quoted == symbol.trim().uppercase() }
-    val e = if (limitOrder) limit.toDoubleOrNull()?.takeIf { it > 0 && price != null } else price?.let { PaperOrders.entry(it, long, null) }
-    val st = stop.toDoubleOrNull()
-    val tg = target.toDoubleOrNull()
+    val e = if (limitOrder) PaperPrefill.figure(limit)?.takeIf { price != null } else price?.let { PaperOrders.entry(it, long, null) }
+    val st = PaperPrefill.figure(stop)
+    val tg = PaperPrefill.figure(target)
     val suggested = e?.let { PaperBook.sizeFor(it, st, PaperOrders.riskRupees(risk.riskRupees), cash) }
     val q = if (qty.isBlank()) suggested ?: 0 else qty.toIntOrNull() ?: 0
     // By symbol, so an answer for another one is never used. The price's quote also says the series.
@@ -584,39 +589,39 @@ private fun NewTradeDialog(
     fun order(now: Long): PaperOrder? = if (price == null || e == null) null else PaperOrders.place(
         PaperAsk(
             symbol = quoted, long = long, price = price, quantity = if (qty.isBlank()) null else qty.toIntOrNull() ?: 0,
-            stop = st, target = tg, limit = e.takeIf { limitOrder }, trail = trail.toDoubleOrNull(), intraday = intraday, setup = setup.trim(),
+            stop = st, target = tg, limit = e.takeIf { limitOrder }, trail = PaperPrefill.figure(trail), intraday = intraday, setup = setup.trim(),
             tradeToTrade = inBe == true,
         ),
         cash, PaperOrders.riskRupees(risk.riskRupees), live, now,
     )
     // A field that cannot be read is not the same as one left blank.
-    val valid = inBe != null && order(0) is PaperOrder.Ok && okOrBlank(trail) && (st != null || stop.isBlank()) && (tg != null || target.isBlank())
+    val valid = inBe != null && order(0) is PaperOrder.Ok && listOf(stop, target, trail).none(PaperPrefill::unreadable)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("New paper trade") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    SymbolField(symbol, { symbol = it }, "Company or ticker", Modifier.weight(1f), onPick = { symbol = it; fetch() })
+                    SymbolField(symbol, { symbol = it }, "Stock", Modifier.weight(1f), onPick = { symbol = it; fetch() })
                     TextButton(onClick = ::fetch) { Text("Price") }
                 }
                 price?.let { Text("Last ${price(it)}", style = NumStyle) }
-                ChipStrip {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     NfChip("Long", selected = long, onClick = { setSide(true) }, accent = QuoteUp)
                     NfChip("Short", selected = !long, onClick = { setSide(false) }, accent = QuoteDown)
                     NfChip("Intraday", selected = intraday, onClick = { if (long) intraday = !intraday })
                 }
-                ChipStrip {
-                    NfChip("Market", selected = !limitOrder, onClick = { limitOrder = false })
-                    NfChip("Limit", selected = limitOrder, onClick = { limitOrder = true })
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    NfChip("Market", selected = !limitOrder, onClick = { limitOrder = false; tapped = true })
+                    NfChip("Limit", selected = limitOrder, onClick = { limitOrder = true; tapped = true })
                 }
                 if (limitOrder) NumberField(limit, { limit = it }, if (long) "Buy at or below" else "Sell at or above")
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     NumberField(stop, { stop = it }, "Stop", Modifier.weight(1f))
                     NumberField(target, { target = it }, "Target", Modifier.weight(1f))
                 }
-                NumberField(trail, { trail = it }, "Trail the stop by, ₹ (optional)")
-                NumberField(qty, { qty = it }, "Number of shares" + (suggested?.let { " (blank: $it)" } ?: ""), whole = true)
+                NumberField(trail, { trail = it }, "Trail, ₹", help = "Optional: how far the stop follows the price.")
+                NumberField(qty, { qty = it }, "Shares", whole = true, help = suggested?.let { "Blank: $it" })
                 OutlinedTextField(setup, { setup = it.take(40) }, label = { Text("Setup (optional)") }, singleLine = true)
                 if (e != null && q > 0) {
                     Text(
