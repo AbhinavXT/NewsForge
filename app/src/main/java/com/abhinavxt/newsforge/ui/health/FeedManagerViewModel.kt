@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.abhinavxt.newsforge.core.backup.FeedMergeResult
+import com.abhinavxt.newsforge.core.backup.FollowedBackup
 import com.abhinavxt.newsforge.core.feed.FeedKind
 import com.abhinavxt.newsforge.data.NewsRepository
 import com.abhinavxt.newsforge.core.mute.MuteRule
@@ -170,14 +171,14 @@ class FeedManagerViewModel(
     fun exportTo(uri: Uri) {
         viewModelScope.launch {
             backupMessage.value = try {
-                val text = repository.exportFeeds(books.export())
+                val text = repository.exportFeeds(books.export() + (FollowedBackup.NAME to repository.exportFollowed()))
                 withContext(Dispatchers.IO) {
                     // "wt": writing over a longer file must not leave its tail behind.
                     resolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray()) }
                         ?: throw IOException("Could not write to the file you chose")
                 }
                 val unsaved = books.unsavedNotes()
-                "Feeds, trades, holdings, notes, forecasts, chart lines and table columns backed up" +
+                "Feeds, followed stocks, trades, holdings, notes, forecasts, chart lines and table columns backed up" +
                     if (unsaved.isEmpty()) "" else ". Unsaved note text for ${unsaved.joinToString()} is not in the file: save it, then export again"
             } catch (e: CancellationException) {
                 throw e
@@ -209,7 +210,8 @@ class FeedManagerViewModel(
                 val namesBefore = books.followedCount
                 val rows = books.restore(saved)
                 val choices = books.restoreChoices(saved)
-                "Feeds: ${summarise(feeds)}" + com.abhinavxt.newsforge.data.TradeBooks.restoredNote(rows, choices, books.wordCount - wordsBefore, books.followedCount - namesBefore) +
+                val followed = repository.restoreFollowed(saved[FollowedBackup.NAME].orEmpty())
+                "Feeds: ${summarise(feeds)}" + com.abhinavxt.newsforge.data.TradeBooks.restoredNote(rows, choices, books.wordCount - wordsBefore, books.followedCount - namesBefore, followed) +
                     (if (kept) ". The auto trader already started here was left as it is" else "") +
                     ResearchNotes.notTaken(notTaken).let { if (it.isEmpty()) "" else ". $it" }
             } catch (e: CancellationException) {

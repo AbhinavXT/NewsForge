@@ -22,6 +22,7 @@ class PositionRowsTest {
         override suspend fun symbols() = rows.values.map { it.symbol }
         override suspend fun add(entry: WatchlistEntity) { rows[entry.symbol to entry.source] = entry }
         override suspend fun addAll(entries: List<WatchlistEntity>) = entries.forEach { add(it) }
+        override suspend fun addMissing(entries: List<WatchlistEntity>) = entries.forEach { rows.putIfAbsent(it.symbol to it.source, it) }
         override suspend fun entries() = rows.values.toList()
         override suspend fun entriesFrom(source: String) = rows.values.filter { it.source == source }
         override suspend fun setTier(symbol: String, tier: String, source: String) = Unit
