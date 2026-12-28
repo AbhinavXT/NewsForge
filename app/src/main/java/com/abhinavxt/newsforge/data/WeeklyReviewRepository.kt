@@ -117,6 +117,13 @@ class WeeklyReviewRepository(
     /** The last review built; null when there is none that can be read. */
     suspend fun saved(): WeeklyReview? = withContext(Dispatchers.IO) { read(reviewFile)?.let(WeeklyReviewJson::decode) }
 
+    /** Whether [saved] is to be built again; reads only what the phone holds. */
+    suspend fun outdated(saved: WeeklyReview?): Boolean {
+        // The stocks are only asked for when the saved review has none.
+        val hasStocksNow = saved?.hasStocks == false && sources.stocks().let { (followed, held) -> followed.isNotEmpty() || held.isNotEmpty() }
+        return WeeklyReview.outdated(saved, clock(), hasStocksNow)
+    }
+
     /** Writes down today as the day the alert log began, once. Called at every sync, so it only looks for the file. */
     suspend fun noteLogStart() = withContext(Dispatchers.IO) {
         if (!sinceFile.exists()) write(sinceFile, day(clock()).toString())

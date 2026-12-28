@@ -112,8 +112,12 @@ data class WeeklyReview(
             return if (today.dayOfWeek >= DayOfWeek.SATURDAY) monday else monday.minusWeeks(1)
         }
 
-        /** Whether [saved] is missing or about a week that is no longer the latest finished one. */
-        fun outdated(saved: WeeklyReview?, nowMillis: Long): Boolean = saved == null || saved.weekOf != weekOf(day(nowMillis))
+        /**
+         * Whether [saved] is missing, about a week that is no longer the latest finished one, or
+         * built when there was no stock and there is one now ([hasStocksNow]).
+         */
+        fun outdated(saved: WeeklyReview?, nowMillis: Long, hasStocksNow: Boolean): Boolean =
+            saved == null || saved.weekOf != weekOf(day(nowMillis)) || !saved.hasStocks && hasStocksNow
 
         /**
          * The week to send a review of now, to be remembered as [lastSent] once posted; null when

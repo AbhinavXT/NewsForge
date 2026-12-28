@@ -79,10 +79,17 @@ class WeeklyReviewTest {
 
     @Test
     fun `a saved review is outdated when a later week has finished`() {
-        val review = build()
-        assertEquals(true, WeeklyReview.outdated(null, sunday))
-        assertEquals(false, WeeklyReview.outdated(review, at("2027-01-01T18:00")))
-        assertEquals(true, WeeklyReview.outdated(review, at("2027-01-02T09:00")))
+        val review = build(followed = setOf("X"))
+        assertEquals(true, WeeklyReview.outdated(null, sunday, false))
+        assertEquals(false, WeeklyReview.outdated(review, at("2027-01-01T18:00"), true))
+        assertEquals(true, WeeklyReview.outdated(review, at("2027-01-02T09:00"), false))
+    }
+
+    @Test
+    fun `a review built with no stocks is outdated once there is one`() {
+        val empty = build(followed = emptySet(), holdings = emptyMap())
+        assertEquals(false, WeeklyReview.outdated(empty, sunday, false))
+        assertEquals(true, WeeklyReview.outdated(empty, sunday, true))
     }
 
     @Test

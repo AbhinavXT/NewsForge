@@ -15,15 +15,12 @@ import kotlinx.coroutines.launch
 
 data class WeeklyReviewState(val review: WeeklyReview? = null, val loading: Boolean = true, val failed: Boolean = false)
 
-class WeeklyReviewViewModel(
-    private val repository: WeeklyReviewRepository,
-    private val clock: () -> Long = System::currentTimeMillis,
-) : ViewModel() {
+class WeeklyReviewViewModel(private val repository: WeeklyReviewRepository) : ViewModel() {
     private val mutable = MutableStateFlow(WeeklyReviewState())
     val state: StateFlow<WeeklyReviewState> = mutable.asStateFlow()
     private var busy = false
 
-    /** Shows the saved review; one is built only when there is none for the latest finished week. */
+    /** Shows the saved review; one is built only when that is [WeeklyReviewRepository.outdated]. */
     fun load() = run(force = false)
 
     fun refresh() = run(force = true)
@@ -35,7 +32,7 @@ class WeeklyReviewViewModel(
             try {
                 val saved = repository.saved()
                 if (saved != null) mutable.value = mutable.value.copy(review = saved)
-                if (force || WeeklyReview.outdated(saved, clock())) {
+                if (force || repository.outdated(saved)) {
                     mutable.value = mutable.value.copy(loading = true)
                     mutable.value = WeeklyReviewState(repository.refresh(), loading = false)
                 } else {
