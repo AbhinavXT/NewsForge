@@ -37,6 +37,8 @@ object ValueHistory {
     const val MONTHS = 60
     /** How far the latest year's shares may be from market cap over price. */
     private const val TOLERANCE = 0.03
+    /** How many days before a year ends a bonus can go ex and still be allotted after it. */
+    private const val ALLOTMENT_DAYS = 15L
 
     private val LONG_YEAR = Regex(""" (\d+)m$""")
     private val DAY = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
@@ -75,7 +77,12 @@ object ValueHistory {
         // Shares in today's terms, in crore.
         fun shares(year: YearMonth): Double? {
             val capital = figure(f, "Equity Capital", year) ?: return null
-            val since = bonuses.filter { it.first.isAfter(year.atEndOfMonth()) }.fold(1.0) { all, b -> all * b.second }
+            val end = year.atEndOfMonth()
+            val before = figure(f, "Equity Capital", year.minusYears(1))
+            val since = bonuses.filter { (ex, factor) ->
+                // One that went ex just before the year end may not be in its capital yet: it is if capital rose.
+                ex.isAfter(end) || (ex.isAfter(end.minusDays(ALLOTMENT_DAYS)) && before != null && capital / before < (1 + factor) / 2)
+            }.fold(1.0) { all, b -> all * b.second }
             return (capital / face * since).takeIf { it > 0 }
         }
         val cap = f.marketCapCrore
@@ -85,7 +92,7 @@ object ValueHistory {
             return none("The equity capital of ${years.getValue(latest)} does not give the number of shares that market cap and price do.")
         }
 
-        val (adjusted, cut, note) = adjust(bars.sortedBy { it.openTimeMillis }, events)
+        val (adjusted, cut, note) = adjust(bars.sortedBy { it.openTimeMillis }, bonuses, events.demergers)
         val ends = adjusted.associateBy { YearMonth.from(day(it)) }.values.sortedBy { it.openTimeMillis }
             .filter { bar -> cut == null || !day(bar).isBefore(cut) }.takeLast(MONTHS)
 
@@ -119,10 +126,11 @@ object ValueHistory {
 
     /**
      * The long history takes out only gaps of [CorporateActions.MIN_GAP] or more, so a small bonus is still in it.
-     * One is taken out here when the gap at its ex-date is nearer to its size than to none; a history that
-     * arrived adjusted shows no such gap. The second value is the first day whose prices can be used.
+     * [bonuses] are those whose ex-date has come. One is taken out here when the gap at its ex-date is near its
+     * size, and left when the gap is near none, as in a history that arrived adjusted; in the middle third between
+     * the two it cannot be told. The second value is the first day whose prices can be used.
      */
-    private fun adjust(sorted: List<Candle>, events: ShareEvents): Triple<List<Candle>, LocalDate?, String?> {
+    private fun adjust(sorted: List<Candle>, bonuses: List<Pair<LocalDate, Double>>, demergers: List<LocalDate>): Triple<List<Candle>, LocalDate?, String?> {
         val factors = ArrayList<Pair<Long, Double>>()
         var cut: LocalDate? = null
         var note: String? = null
@@ -132,14 +140,13 @@ object ValueHistory {
                 note = "Months before ${DAY.format(before)} are left out: $why"
             }
         }
-        val last = day(sorted.last())
-        for ((ex, factor) in events.bonuses) {
+        for ((ex, factor) in bonuses) {
             val at = sorted.indexOfFirst { !day(it).isBefore(ex) }
             // Every bar is after it.
             if (at == 0) continue
             if (at < 0) {
-                // The history ends before it: none of it can have been restated, unless it is still to come.
-                if (!ex.isAfter(last.plusDays(7))) factors += (sorted.last().openTimeMillis + 1) to factor
+                // The history ends before it, so none of it can have been restated.
+                factors += (sorted.last().openTimeMillis + 1) to factor
                 continue
             }
             if (NseSeries.sessionsBetween(day(sorted[at - 1]), day(sorted[at])) > NseSeries.HOLE) {
@@ -147,9 +154,16 @@ object ValueHistory {
                 continue
             }
             val open = sorted[at].open.takeIf { it > 0 } ?: sorted[at].close
-            if (open > 0 && sorted[at - 1].close / open > (1 + factor) / 2) factors += sorted[at].openTimeMillis to factor
+            if (open <= 0) continue
+            val gap = sorted[at - 1].close / open
+            val third = (factor - 1) / 3
+            if (gap > 1 + 2 * third) {
+                factors += sorted[at].openTimeMillis to factor
+            } else if (gap >= 1 + third) {
+                leaveOut(day(sorted[at]), "the price moved so much on a bonus's ex-date that it cannot be told whether they allow for it.")
+            }
         }
-        for (ex in events.demergers) {
+        for (ex in demergers) {
             val at = sorted.indexOfFirst { !day(it).isBefore(ex) }
             if (at > 0 && CorporateActions.gapScaled(sorted, at)) {
                 leaveOut(day(sorted[at]), "the company demerged, and the earlier prices were restated while its accounts were not.")

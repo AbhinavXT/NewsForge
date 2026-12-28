@@ -100,6 +100,67 @@ class ValueHistoryTest {
         }
     }
 
+    private fun bonusOn(date: String, factor: Double) = ShareEvents(emptyList(), emptyList(), bonuses = listOf(LocalDate.parse(date) to factor))
+    private fun issued(factor: Double) = tcs.copy(marketCapCrore = tcs.marketCapCrore!! * factor)
+    private fun assertBook(expected: Double, count: Int, r: ValueRatios) {
+        assertEquals(count, r.priceToBook.points.size)
+        r.priceToBook.points.forEach { assertEquals(expected, it.value!!, 0.005) }
+    }
+
+    @Test
+    fun `a bonus still to come changes nothing`() {
+        val bars = listOf(bar("2026-10-30", 2_000.0), bar("2026-11-30", 2_000.0), bar("2026-12-24", 2_000.0))
+        // 2,000 x 362 / 107,240 = 6.75.
+        assertBook(6.75, 3, ratios(tcs, bars, bonusOn("2026-12-31", 2.0)))
+    }
+
+    @Test
+    fun `history that ends before a past bonus is adjusted for it`() {
+        // 1,000 x 724 / 107,240 = 6.75.
+        assertBook(6.75, 2, ratios(issued(2.0), listOf(bar("2026-09-30", 2_000.0), bar("2026-10-30", 2_000.0)), bonusOn("2026-12-01", 2.0)))
+    }
+
+    /** Month ends in June and July, then the ex-date of 3 August opening at [open]. */
+    private fun around(factor: Double, before: Double, open: Double) = ratios(
+        issued(factor),
+        listOf(bar("2026-06-30", before), bar("2026-07-31", before), bar("2026-08-03", 2_000.0, open)),
+        bonusOn("2026-08-03", factor),
+    )
+
+    @Test
+    fun `a clear gap at a small bonus is decided either way`() {
+        // 2,000 x 362 x factor / 107,240: 7.43 at 1:10 and 8.44 at 1:4.
+        for ((factor, value) in listOf(1.1 to 7.43, 1.25 to 8.44)) {
+            // Already adjusted, then not: the ex-day itself moving a little.
+            assertBook(value, 3, around(factor, 2_000.0, 1_990.0))
+            assertBook(value, 3, around(factor, 2_000.0 * factor, 2_010.0))
+        }
+    }
+
+    @Test
+    fun `an undecided gap leaves out the months before it and says so`() {
+        val cases = listOf(
+            around(1.1, 2_000.0, 1_880.0), // adjusted, fell 6%
+            around(1.1, 2_200.0, 2_100.0), // unadjusted, rose 5%
+            around(1.25, 2_000.0, 1_780.0),
+        )
+        for (r in cases) {
+            assertEquals(listOf(LocalDate.of(2026, 8, 3)), r.priceToBook.points.map { it.day })
+            assertTrue(r.note!!.startsWith("Months before 3 Aug 2026 are left out: "))
+        }
+    }
+
+    @Test
+    fun `a bonus allotted after the year end it went ex in is still counted`() {
+        val bars = listOf(bar("2026-06-30", 2_000.0))
+        // Capital is as the year before, so the new shares are not in it: 2,000 x 452.5 / 107,240 = 8.44.
+        assertBook(8.44, 1, ratios(issued(1.25), bars, bonusOn("2026-03-30", 1.25)))
+        // Capital already up by a quarter: not counted again. Book = 452.5 + 106,878.
+        val capital = tcs.statements.getValue("Equity Capital")
+        val allotted = issued(1.25).copy(statements = tcs.statements + ("Equity Capital" to (capital + ("Mar 2026" to 452.5))))
+        assertBook(8.43, 1, ratios(allotted, bars, bonusOn("2026-03-30", 1.25)))
+    }
+
     @Test
     fun `months before a gap in prices around a bonus are left out`() {
         val r = ratios(issued, listOf(bar("2026-06-30", 2_500.0), bar("2026-08-31", 2_000.0)), bonus)
