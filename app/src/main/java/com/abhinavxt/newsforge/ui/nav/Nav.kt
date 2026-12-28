@@ -209,6 +209,19 @@ object Nav {
         return state.copy(stacks = state.stacks + (state.tab to stack + detail))
     }
 
+    /**
+     * Opens [detail] from a list that stays visible next to it. A stock or article already
+     * open over that list is replaced, so trying five rows does not take five backs to undo.
+     * Anything else is pushed as usual.
+     */
+    fun openBeside(state: NavState, detail: Detail): NavState {
+        val stack = state.stacks[state.tab].orEmpty()
+        if (stack.lastOrNull() == detail) return state
+        val replaces = opensBeside(detail) && detailOverList(state.tab, stack)
+        return if (replaces) state.copy(stacks = state.stacks + (state.tab to stack.dropLast(1) + detail))
+        else push(state, detail)
+    }
+
     /** Pushes onto [tab], switching to it first. Used when one tab links into another. */
     fun pushOn(state: NavState, tab: Tab, detail: Detail): NavState =
         push(state.copy(tab = tab), detail)
