@@ -567,6 +567,13 @@ class NewsRepository(
             }
     }
 
+    private val followedStocks = FollowedStocks(watchlistDao, symbolAlertDao, clock)
+
+    suspend fun exportFollowed(): String = withContext(ioDispatcher) { followedStocks.export() }
+
+    /** See [FollowedStocks.restore]. */
+    suspend fun restoreFollowed(raw: String): Int = withContext(ioDispatcher) { followedStocks.restore(raw) }
+
     fun watchlist(): Flow<List<String>> = watchlistDao.observeSymbols()
 
     fun watchlistTiers(): Flow<Map<String, WatchTier>> =

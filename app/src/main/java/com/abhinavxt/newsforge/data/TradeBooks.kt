@@ -72,10 +72,11 @@ class TradeBooks(
 
     companion object {
         /** What a restore says of what it added. */
-        fun restoredNote(rows: Int, choices: Int, words: Int = 0, names: Int = 0): String =
+        fun restoredNote(rows: Int, choices: Int, words: Int = 0, names: Int = 0, stocks: Int = 0): String =
             (if (rows > 0) ". $rows trades, holdings, notes, forecasts and chart lines added" else "") +
                 (if (choices > 0) ". Table columns and figures restored" else "") +
                 (if (words > 0) ". Words for filings restored: $words" else "") +
-                (if (names > 0) ". Followed investors restored: $names" else "")
+                (if (names > 0) ". Followed investors restored: $names" else "") +
+                (if (stocks > 0) ". Followed stocks added: $stocks" else "")
     }
 }
