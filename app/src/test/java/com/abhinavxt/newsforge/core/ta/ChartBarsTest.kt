@@ -1,6 +1,9 @@
 package com.abhinavxt.newsforge.core.ta
 
+import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.quote.Candle
+import com.abhinavxt.newsforge.core.quote.Comparison
+import com.abhinavxt.newsforge.core.quote.LongHistory
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -45,6 +48,70 @@ class ChartBarsTest {
         assertEquals(3, next.size)
         assertEquals(at("2026-12-24T00:00"), next.last().openTimeMillis)
         assertEquals(bars, ChartBars.withSession(bars, bar("2026-12-22T14:00", 5.0, 5.0, 5.0, 5.0)))
+    }
+
+    @Test
+    fun `a running session is added to daily bars that end before it`() {
+        // Monday, after a Friday holiday: the exchange's history still ends on Thursday.
+        val bars = listOf(bar("2026-12-23T00:00", 1086.3, 1091.8, 1078.0, 1091.8), bar("2026-12-24T00:00", 1091.7, 1096.0, 1085.3, 1092.0))
+        fun quote(time: String) = DeskPayload("SBIN", kind = "quote", ltp = 1094.0, dayOpen = 1090.0, dayHigh = 1097.8, dayLow = 1083.0, volume = 3_975_000L, timestampMillis = at(time))
+        val live = ChartBars.withQuote(bars, quote("2026-12-28T13:00"))
+        assertEquals(Candle(at("2026-12-28T00:00"), 1090.0, 1097.8, 1083.0, 1094.0, 3_975_000.0), live.last())
+        assertEquals(bars, live.dropLast(1))
+        // Before the open, or on a shut day, there is no session to draw.
+        assertEquals(bars, ChartBars.withQuote(bars, quote("2026-12-28T09:05")))
+        assertEquals(bars, ChartBars.withQuote(bars, quote("2026-12-26T13:00")))
+        assertEquals(bars, ChartBars.withQuote(bars, null))
+    }
+
+    private fun quoteAt(time: String, open: Double? = 104.0, low: Double? = 102.0) = DeskPayload(
+        "SBIN", kind = "quote", ltp = 103.0, dayOpen = open, dayHigh = 105.0, dayLow = low, volume = 50L, timestampMillis = at(time),
+    )
+
+    @Test
+    fun `a zero open or low is not drawn as a price`() {
+        val bars = listOf(bar("2026-12-24T00:00", 99.0, 101.0, 98.0, 100.0))
+        val live = ChartBars.withQuote(bars, quoteAt("2026-12-28T11:00", open = 0.0, low = 0.0)).last()
+        assertEquals(Candle(at("2026-12-28T00:00"), 103.0, 105.0, 103.0, 103.0, 50.0), live)
+        val partial = bars + bar("2026-12-28T00:00", 101.0, 102.0, 100.5, 101.5)
+        val merged = ChartBars.withQuote(partial, quoteAt("2026-12-28T11:00", open = 0.0, low = 0.0)).last()
+        assertEquals(101.0, merged.open, 0.0)
+        assertEquals(100.5, merged.low, 0.0)
+    }
+
+    @Test
+    fun `a stored part of today takes the quote and is not yet closed`() {
+        val bars = listOf(bar("2026-12-24T00:00", 99.0, 101.0, 98.0, 100.0), bar("2026-12-28T00:00", 101.0, 102.0, 100.5, 101.5))
+        val live = ChartBars.withQuote(bars, quoteAt("2026-12-28T11:00"))
+        assertEquals(Candle(at("2026-12-28T00:00"), 101.0, 105.0, 100.5, 103.0, 50.0), live.last())
+        assertEquals(2, live.size)
+        assertEquals(bars.take(1), ChartBars.closed(bars, at("2026-12-28T11:00")))
+        assertEquals(bars, ChartBars.closed(bars, at("2026-12-29T09:00")))
+    }
+
+    @Test
+    fun `the last session's quote does not repeat a stored bar`() {
+        val bars = listOf(bar("2026-12-24T00:00", 104.0, 105.0, 102.0, 103.0, 50.0))
+        assertEquals(bars, ChartBars.withQuote(bars, quoteAt("2026-12-24T15:30")))
+    }
+
+    @Test
+    fun `today joins the current week of the long history`() {
+        val long = listOf(bar("2026-12-28T00:00", 100.0, 102.0, 99.0, 101.0), bar("2026-12-29T00:00", 101.0, 103.0, 100.0, 102.0))
+        val daily = ChartBars.withQuote(long, quoteAt("2026-12-30T11:00"))
+        val today = java.time.LocalDate.of(2026, 12, 30)
+        val week = ChartBars.resample(LongHistory.withToday(long, daily, today), Timeframe.WEEK)
+        assertEquals(listOf(Candle(at("2026-12-28T00:00"), 100.0, 105.0, 99.0, 103.0, 70.0)), week)
+        val closed = ChartBars.closed(daily, at("2026-12-30T11:00"))
+        assertEquals(102.0, ChartBars.resample(LongHistory.withToday(long, closed, today), Timeframe.WEEK).single().close, 0.0)
+    }
+
+    @Test
+    fun `a comparison ends on the last session both stocks have`() {
+        val main = listOf("2026-12-23", "2026-12-24", "2026-12-28").map { bar("${it}T00:00", 1.0, 2.0, 0.5, 1.5) }
+        assertEquals(main.take(2), Comparison.shared(main, main.take(2)))
+        assertEquals(main, Comparison.shared(main, main))
+        assertTrue(Comparison.shared(main, emptyList()).isEmpty())
     }
 
     @Test
