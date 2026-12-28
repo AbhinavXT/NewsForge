@@ -212,7 +212,7 @@ class AppContainer(context: Context) {
 
     /** Who owns more than 1% of each company. Not backed up: it can be read again. */
     val shareholderRepository: com.abhinavxt.newsforge.data.ShareholderRepository by lazy {
-        com.abhinavxt.newsforge.data.ShareholderRepository(nseFilings, java.io.File(appContext.noBackupFilesDir, "holders"))
+        com.abhinavxt.newsforge.data.ShareholderRepository(nseFilings, java.io.File(appContext.noBackupFilesDir, "holders"), followed = { followedInvestors.investors })
     }
 
     /** Sales and profit by business. Not backed up either. */
@@ -331,7 +331,11 @@ class AppContainer(context: Context) {
     }
 
     val tradeBooks: com.abhinavxt.newsforge.data.TradeBooks by lazy {
-        com.abhinavxt.newsforge.data.TradeBooks(paperRepository, scanPaperRepository, strategyPaperRepository, tradingPreferences, portfolioRepository, holdingsRepository, chartPreferences, autoTrader, researchNoteRepository, columnChoices, forecastRepository, wordAlertRepository)
+        com.abhinavxt.newsforge.data.TradeBooks(paperRepository, scanPaperRepository, strategyPaperRepository, tradingPreferences, portfolioRepository, holdingsRepository, chartPreferences, autoTrader, researchNoteRepository, columnChoices, forecastRepository, wordAlertRepository, followedInvestors)
+    }
+
+    val followedInvestors: com.abhinavxt.newsforge.data.FollowedInvestors by lazy {
+        com.abhinavxt.newsforge.data.FollowedInvestors(appContext)
     }
 
     val holidayRepository: com.abhinavxt.newsforge.data.HolidayRepository by lazy {

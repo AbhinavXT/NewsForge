@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.data
 
+import com.abhinavxt.newsforge.core.research.HolderIndex
 import com.abhinavxt.newsforge.core.research.QuarterHolders
 import com.abhinavxt.newsforge.core.research.Shareholders
 import com.abhinavxt.newsforge.data.net.FeedFetcher
@@ -27,8 +28,11 @@ class ShareholderRepositoryTest {
 
     private fun file(name: String) = javaClass.getResourceAsStream("/nse/$name")!!.readBytes()
 
+    private var requests = 0
+
     private fun repository(code: () -> Int = { 200 }, waitMillis: Long = 0): ShareholderRepository {
         val client = OkHttpClient.Builder().addInterceptor { chain ->
+            requests++
             val url = chain.request().url.toString()
             val body = when {
                 "share-holdings-master" in url -> file("shareholding-list.json").also { Thread.sleep(waitMillis) }
@@ -75,5 +79,15 @@ class ShareholderRepositoryTest {
         delay(200)
         reading.cancelAndJoin()
         assertEquals(listOf("TITAN"), repository.lackingPrevious(repository.book.value))
+    }
+
+    @Test
+    fun searchingAndFollowingAskNothingOfNse() = runBlocking {
+        val repository = repository()
+        repository.load()
+        HolderIndex.of(repository.book.value).search("titan")
+        val followed = FollowedInvestors(FakePreferences()).apply { follow("Ramesh Damani") }
+        followed.investors.forEach { Shareholders.positions(it, repository.book.value) }
+        assertEquals(0, requests)
     }
 }

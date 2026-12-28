@@ -1137,6 +1137,7 @@ fun NewsForgeRoot(
 
                     is Detail.Investors -> com.abhinavxt.newsforge.ui.investors.BigInvestorsScreen(
                         repository = app.shareholderRepository,
+                        followed = app.followedInvestors,
                         nifty500 = { marketDataRepository.members("NIFTY 500") },
                         onOpenSymbol = pushSymbol,
                         onBack = { Nav.pop(nav)?.let { nav = it } },
