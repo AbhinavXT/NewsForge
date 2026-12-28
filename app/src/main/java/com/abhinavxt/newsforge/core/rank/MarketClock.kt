@@ -42,6 +42,20 @@ object MarketClock {
     fun isTradingDay(day: LocalDate): Boolean =
         day.dayOfWeek != DayOfWeek.SATURDAY && day.dayOfWeek != DayOfWeek.SUNDAY && day !in holidays
 
+    /** The day whose session is trading, or that last traded: before the open, or on a shut day, an earlier one. */
+    fun lastSession(nowMillis: Long): LocalDate {
+        val now = Instant.ofEpochMilli(nowMillis).atZone(ZONE)
+        val day = now.toLocalDate()
+        return if (now.toLocalTime() >= OPEN_TIME && isTradingDay(day)) day else sessionBefore(day)
+    }
+
+    /** The last trading day before [day]. */
+    fun sessionBefore(day: LocalDate): LocalDate {
+        var before = day.minusDays(1)
+        while (!isTradingDay(before)) before = before.minusDays(1)
+        return before
+    }
+
     fun phase(nowMillis: Long, zone: ZoneId = ZONE): MarketPhase {
         val now = ZonedDateTime.ofInstant(Instant.ofEpochMilli(nowMillis), zone)
         if (!isTradingDay(now.toLocalDate())) {

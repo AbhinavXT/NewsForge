@@ -220,17 +220,18 @@ private fun PositionsCard(positions: OpenPositions, from: String?, onClick: () -
     val pnl = positions.openPnl
     val count = "${positions.count} open" + (if (paper) ", before charges" else "") + (if (positions.partial) ", old prices" else "")
     val title = if (paper) "Paper trading P&L" else "Open positions P&L"
+    val day = if (positions.dayIsToday) "Today" else "Last session"
     SmallCard(
         title,
         pnl?.let { money(it, signed = true) } ?: "—",
         pnl?.let { moveColor(it, 0) } ?: Color.Unspecified,
         count,
-        "$title, " + spokenPnl(pnl) + ", $count" + (if (paper) "" else ", today ${spokenPnl(positions.dayPnl)}"),
+        "$title, " + spokenPnl(pnl) + ", $count" + (if (paper) "" else ", ${day.lowercase()} ${spokenPnl(positions.dayPnl)}"),
         from,
         onClick,
         modifier,
         // Paper trades have no figure for the day.
-        today = if (paper) null else "Today " + (positions.dayPnl?.let { money(it, signed = true) } ?: "not known"),
+        today = if (paper) null else "$day " + (positions.dayPnl?.let { money(it, signed = true) } ?: "not known"),
         todayColor = positions.dayPnl?.let { moveColor(it, 0) } ?: Color.Unspecified,
     )
 }

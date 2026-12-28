@@ -9,13 +9,11 @@ import com.abhinavxt.newsforge.core.home.HomeLayout
 import com.abhinavxt.newsforge.core.home.HomeList
 import com.abhinavxt.newsforge.core.home.HomeListResult
 import com.abhinavxt.newsforge.core.home.HomeLists
-import com.abhinavxt.newsforge.core.home.HomePrice
 import com.abhinavxt.newsforge.core.home.HomeUniverse
 import com.abhinavxt.newsforge.core.home.PriorDay
 import com.abhinavxt.newsforge.core.home.SparkBars
 import com.abhinavxt.newsforge.core.home.Sparkline
 import com.abhinavxt.newsforge.core.kite.KiteQuote
-import com.abhinavxt.newsforge.core.kite.LoginPrompt
 import com.abhinavxt.newsforge.core.lists.NamedList
 import com.abhinavxt.newsforge.core.plan.PaperTrade
 import com.abhinavxt.newsforge.core.quote.Candle
@@ -236,13 +234,11 @@ class HomeRepository(
                 },
                 data = combine(sources.signedIn, sources.account, book, prices, accountError) { signedIn, account, (held, paper), rows, error ->
                     if (paper != null) lastPaper = paper
-                    val session = lastSession()
-                    fun price(row: DeskPayload) = row.ltp?.takeIf { it > 0 }
-                        ?.let { HomePrice(it, row.timestampMillis?.let { at -> dayOf(at) >= session } == true) }
+                    val now = clock()
+                    fun price(row: DeskPayload) = AccountSummary.price(row, now)
                     if (signedIn && account != null) {
                         val newer = AccountSummary.newer(rows, account.atMillis, ::price)
-                        val today = LoginPrompt.loginDay(account.atMillis) == LoginPrompt.loginDay(clock())
-                        HomeAccount(AccountSummary.zerodha(account.holdings, account.positions + account.closed, account.free, newer, today), true, account.atMillis, error)
+                        HomeAccount(AccountSummary.zerodha(account.holdings, account.positions + account.closed, account.free, newer, account.atMillis, now), true, account.atMillis, error)
                     } else {
                         val known = rows.mapNotNull { (s, row) -> price(row)?.let { s to it } }.toMap()
                         val problem = error.takeIf { signedIn } ?: SAVED_UNREAD.takeIf { paper == null }
@@ -616,14 +612,7 @@ class HomeRepository(
 
     private fun dayOf(millis: Long): LocalDate = Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate()
 
-    /** The session that is trading, or that last traded. */
-    private fun lastSession(): LocalDate {
-        val now = Instant.ofEpochMilli(clock()).atZone(MarketClock.ZONE)
-        var day = now.toLocalDate()
-        if (now.toLocalTime() < MarketClock.OPEN_TIME) day = day.minusDays(1)
-        while (!MarketClock.isTradingDay(day)) day = day.minusDays(1)
-        return day
-    }
+    private fun lastSession(): LocalDate = MarketClock.lastSession(clock())
 
     private companion object {
         /** The index whose rows the app polls, so that its stocks need no member list. */

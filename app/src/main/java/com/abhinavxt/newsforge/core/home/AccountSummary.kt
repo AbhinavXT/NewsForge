@@ -4,15 +4,17 @@ import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.kite.KitePosition
 import com.abhinavxt.newsforge.core.plan.PaperBook
 import com.abhinavxt.newsforge.core.plan.PaperTrade
+import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.research.Holding
 import com.abhinavxt.newsforge.core.research.HoldingView
 import com.abhinavxt.newsforge.core.research.Holdings
+import java.time.Instant
 
 /** Where a card's figures come from; [label] is shown with them. */
 enum class AccountSource(val label: String) { ZERODHA("Zerodha"), PHONE("On this phone"), PAPER("Paper") }
 
-/** A price for a symbol: [live], or else the last one known, which marks the totals partial. */
-data class HomePrice(val last: Double, val live: Boolean = true)
+/** A price for a symbol: [live], or else the last one known, which marks the totals partial. [atMillis] is when it was. */
+data class HomePrice(val last: Double, val live: Boolean = true, val atMillis: Long? = null)
 
 /** What is held, in rupees. A figure is null when nothing could be counted towards it. */
 data class HeldTotals(
@@ -57,10 +59,12 @@ data class OpenPositions(
     val openPnl: Double?,
     val partial: Boolean,
     /**
-     * Today's P&L on Zerodha's positions, those closed today among them; holdings are not in it. Null when
-     * it is not known: a position came without its figure, the read is from an earlier day, or this is paper.
+     * A session's P&L on Zerodha's positions, those closed in it among them; holdings are not in it. Null when
+     * it is not known: a position came without its figure, the read is older than the last session, or this is paper.
      */
     val dayPnl: Double? = null,
+    /** Whether [dayPnl] is of a session that has opened today; otherwise it is the last session's. */
+    val dayIsToday: Boolean = true,
 )
 
 data class AccountSummary(
@@ -72,6 +76,13 @@ data class AccountSummary(
     val positions: OpenPositions?,
 ) {
     companion object {
+        /** A quote row as a price: live when it is of the session trading now or last traded. Null when it has none. */
+        fun price(row: DeskPayload, nowMillis: Long): HomePrice? = row.ltp?.takeIf { it > 0 }?.let { ltp ->
+            val at = row.timestampMillis
+            val live = at != null && !Instant.ofEpochMilli(at).atZone(MarketClock.ZONE).toLocalDate().isBefore(MarketClock.lastSession(nowMillis))
+            HomePrice(ltp, live, at)
+        }
+
         /**
          * The prices in [rows] that are newer than the account read at [atMillis]; Zerodha's own price is better than
          * an older quote. [price] says what a row is worth as a price, or null when it has none.
@@ -82,11 +93,12 @@ data class AccountSummary(
 
         /**
          * [prices] are newer than the account read; a symbol without one keeps Zerodha's own price.
-         * [positions] may hold those closed today, at no shares. [readToday] is false for a read from an earlier day.
+         * [positions] may hold those closed in the session, at no shares. [readMillis], when Zerodha was read,
+         * and [nowMillis] say which session the day's figure is of; without them it is today's.
          */
         fun zerodha(
             held: List<KitePosition>, positions: List<KitePosition>, free: Double?, prices: Map<String, HomePrice> = emptyMap(),
-            readToday: Boolean = true,
+            readMillis: Long? = null, nowMillis: Long? = null,
         ): AccountSummary {
             val views = held.map { p ->
                 val last = prices[p.symbol]?.last ?: p.lastPrice.takeIf { it > 0 }
@@ -100,6 +112,15 @@ data class AccountSummary(
                 val now = prices[p.symbol]?.last
                 return if (now != null && p.lastPrice > 0) p.quantity * p.multiplier * (now - p.lastPrice) else 0.0
             }
+            val current = nowMillis?.let(MarketClock::lastSession)
+            val read = readMillis?.let(MarketClock::lastSession)
+            // Older than the session before the current one: neither today's figure nor the last session's.
+            val old = current != null && read != null && read < MarketClock.sessionBefore(current)
+            // A later session's price would put that session's move into this one's figure.
+            fun movedInSession(p: KitePosition): Double {
+                val at = prices[p.symbol]?.atMillis
+                return if (read != null && at != null && MarketClock.lastSession(at) > read) 0.0 else moved(p)
+            }
             return AccountSummary(
                 holdings = totals(AccountSource.ZERODHA, views, stale),
                 funds = free,
@@ -109,7 +130,8 @@ data class AccountSummary(
                     // Zerodha's figures, carried on by what the price has moved.
                     open.sumOf { it.pnl + moved(it) },
                     open.any { prices[it.symbol]?.live == false },
-                    if (!readToday || positions.any { it.m2m == null }) null else positions.sumOf { it.m2m!! + moved(it) },
+                    if (old || positions.any { it.m2m == null }) null else positions.sumOf { it.m2m!! + movedInSession(it) },
+                    nowMillis == null || (current == Instant.ofEpochMilli(nowMillis).atZone(MarketClock.ZONE).toLocalDate() && (read == null || read == current)),
                 ),
             )
         }

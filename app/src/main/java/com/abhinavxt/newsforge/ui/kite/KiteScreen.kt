@@ -135,7 +135,8 @@ fun KiteScreen(kite: KiteRepository, candles: CandleRepository, alerts: Indicato
                     item("pos-sum") {
                         fun stat(label: String, v: Double?) =
                             Stat(label, v?.let { rs(it) } ?: "not known", color = v?.let { if (it >= 0) QuoteUp else QuoteDown } ?: Chalk500)
-                        StatStrip(listOfNotNull(if (anyOpen) stat("Open P&L", pos.openPnl) else null, stat("Today", pos.dayPnl)), Modifier.padding(horizontal = ScreenGutter))
+                        val day = stat(if (pos.dayIsToday) "Today" else "Last session", pos.dayPnl)
+                        StatStrip(listOfNotNull(if (anyOpen) stat("Open P&L", pos.openPnl) else null, day), Modifier.padding(horizontal = ScreenGutter))
                     }
                     items(a.positions, key = { "p:${it.symbol}:${it.product}" }) { PositionCard(it, last(it), candles, it.symbol in stopAlerts, { toggleStop(it.symbol) }) { onOpenSymbol(it.symbol) } }
                 }

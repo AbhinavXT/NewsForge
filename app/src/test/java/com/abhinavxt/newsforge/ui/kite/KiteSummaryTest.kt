@@ -20,14 +20,21 @@ class KiteSummaryTest {
 
     @Test
     fun totalsAreTheHomeCardsWithAnUncostedHolding() {
-        val prices = kitePrices(account, mapOf(quote("A", 2_000, 110.0), quote("GIFT", 500, 1.0)))
+        val prices = kitePrices(account, mapOf(quote("A", 2_000, 110.0), quote("GIFT", 500, 1.0)), nowMillis = 3_000)
         // The older quote is not taken.
-        assertEquals(mapOf("A" to HomePrice(110.0)), prices)
+        assertEquals(mapOf("A" to HomePrice(110.0, live = true, atMillis = 2_000)), prices)
         val totals = kiteSummary(account, prices).holdings!!
         assertEquals(AccountSummary.zerodha(held, emptyList(), 1.0, prices).holdings, totals)
         assertEquals(100.0, totals.pnl!!, 1e-9)
         assertEquals(2100.0, totals.current!!, 1e-9)
         assertEquals("P&L leaves out 1 holding with no buy price: GIFT", totals.uncostedNote)
+    }
+
+    @Test
+    fun aQuoteFromBeforeTheLastSessionIsStaleAsOnHome() {
+        val days = 7L * 24 * 60 * 60 * 1000
+        val prices = kitePrices(account, mapOf(quote("A", 2_000, 110.0)), nowMillis = days)
+        assertEquals(1, kiteSummary(account, prices, days).holdings!!.stalePrices)
     }
 
     @Test
