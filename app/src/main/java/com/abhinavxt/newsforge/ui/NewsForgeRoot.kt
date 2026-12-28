@@ -288,6 +288,13 @@ fun NewsForgeRoot(
         if (Links.isFile(link)) Links.open(context, link)
         else nav = Nav.push(nav, Detail.Reader(link))
     }
+    // From a screen that needs the saved company page to the stock's Company tab.
+    val toCompany: (String) -> Unit = { symbol ->
+        // The stock's page below is on that tab already when the link to the screen was there.
+        val back = Nav.pop(nav) ?: nav
+        nav = if ((back.current as? Detail.Symbol)?.symbol == symbol) back
+        else Nav.push(back, Detail.Symbol(symbol, com.abhinavxt.newsforge.ui.symbol.COMPANY_TAB))
+    }
     val openStory: (ScoredArticle) -> Unit = { scored ->
         feedViewModel.onStoryOpened(scored.article.clusterId)
         openLink(scored.article.link)
@@ -638,7 +645,9 @@ fun NewsForgeRoot(
                                     )
                                 }
                                 item(key = "indices") { com.abhinavxt.newsforge.ui.research.IndexLine(detail.symbol, exchangeLive?.indices) }
-                                report?.let { accountItems(it) { nav = Nav.push(nav, Detail.Accounts(detail.symbol)) } }
+                                report?.let {
+                                    accountItems(it, { nav = Nav.push(nav, Detail.Accounts(detail.symbol)) }) { nav = Nav.push(nav, Detail.Documents(detail.symbol)) }
+                                }
                                 segmentItems(segmentBook[detail.symbol].orEmpty()) { app.segmentRepository.ensure(detail.symbol) }
                                 item(key = "insights") { com.abhinavxt.newsforge.ui.research.StockInsights(detail.symbol, report?.fundamentals, app) }
                                 item(key = "earnings-call") {
@@ -873,16 +882,19 @@ fun NewsForgeRoot(
                         )
                     }
 
+                    is Detail.Documents -> com.abhinavxt.newsforge.ui.research.DocumentsScreen(
+                        research = researchRepository,
+                        extras = app.marketExtrasRepository,
+                        symbol = detail.symbol,
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                        onCompany = { toCompany(detail.symbol) },
+                    )
+
                     is Detail.Accounts -> com.abhinavxt.newsforge.ui.research.AccountsScreen(
                         research = researchRepository,
                         symbol = detail.symbol,
                         onBack = { Nav.pop(nav)?.let { nav = it } },
-                        onCompany = {
-                            // The stock's page below is on that tab already, the link to here being there.
-                            val back = Nav.pop(nav) ?: nav
-                            nav = if ((back.current as? Detail.Symbol)?.symbol == detail.symbol) back
-                            else Nav.push(back, Detail.Symbol(detail.symbol, com.abhinavxt.newsforge.ui.symbol.COMPANY_TAB))
-                        },
+                        onCompany = { toCompany(detail.symbol) },
                     )
 
                     is Detail.Research -> {
@@ -1756,6 +1768,7 @@ internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, St
                         is Detail.Journal -> add("${tab.name}:JOURNAL:")
                         is Detail.Research -> add("${tab.name}:RESEARCH:")
                         is Detail.Accounts -> add("${tab.name}:ACCOUNTS:${detail.symbol}")
+                        is Detail.Documents -> add("${tab.name}:DOCUMENTS:${detail.symbol}")
                         is Detail.Rankings -> add("${tab.name}:RANKINGS:")
                         is Detail.Changes -> add("${tab.name}:CHANGES:")
                         is Detail.Notes -> add("${tab.name}:NOTES:")
@@ -1823,6 +1836,7 @@ internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, St
                 "RESEARCH" -> if (parts[2].isBlank()) Detail.Research else Detail.Symbol(parts[2])
                 "RANKINGS" -> Detail.Rankings
                 "ACCOUNTS" -> Detail.Accounts(parts[2])
+                "DOCUMENTS" -> Detail.Documents(parts[2])
                 "CHANGES" -> Detail.Changes
                 "NOTES" -> Detail.Notes
                 "NOTE" -> Detail.Note(parts[2])

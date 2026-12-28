@@ -18,6 +18,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -115,7 +116,7 @@ internal fun LazyListScope.scoreItems(
 }
 
 /** The company's accounts, results, strengths, concerns and what it does, from Screener. */
-internal fun LazyListScope.accountItems(report: StockReport, onAllAccounts: () -> Unit) {
+internal fun LazyListScope.accountItems(report: StockReport, onAllAccounts: () -> Unit, onDocuments: () -> Unit) {
     val f = report.fundamentals
     if (f != null) {
         item("fund-title") { SectionTitle("Fundamentals", trailing = { Pill("Screener.in", Chalk500) }) }
@@ -127,8 +128,11 @@ internal fun LazyListScope.accountItems(report: StockReport, onAllAccounts: () -
             }
             item("quarters") { QuartersCard(f) }
         }
-        if (f.statements.isNotEmpty() || f.quarterlyLines.isNotEmpty()) item("accounts-link") {
-            TextButton(onAllAccounts, Modifier.padding(horizontal = ScreenGutter)) { Text("All accounts") }
+        item("accounts-link") {
+            FlowRow(Modifier.padding(horizontal = ScreenGutter)) {
+                if (f.statements.isNotEmpty() || f.quarterlyLines.isNotEmpty()) TextButton(onAllAccounts) { Text("All accounts") }
+                TextButton(onDocuments) { Text("Documents") }
+            }
         }
         trendItems(f)
         if (f.pros.isNotEmpty() || f.cons.isNotEmpty()) {

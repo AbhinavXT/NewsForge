@@ -14,7 +14,7 @@ import java.io.File
 import java.io.IOException
 import java.util.zip.GZIPOutputStream
 
-/** The accounts screen reads the saved page and nothing else. */
+/** The accounts and documents screens read the saved page and nothing else. */
 class SavedAccountsTest {
 
     @get:Rule val folder = TemporaryFolder()
@@ -58,6 +58,17 @@ class SavedAccountsTest {
         val saved = repository().savedAccounts("tcs")
         assertNotNull(saved)
         assertEquals(5, saved!!.tables.size)
+        assertEquals(1_000_000_000_000L, saved.readAtMillis)
+        assertEquals(0, requests)
+    }
+
+    @Test
+    fun documentsNeedNoRequestEither() {
+        val research = repository()
+        assertNull(research.savedDocuments("TCS"))
+        save("TCS", javaClass.getResource("/research/screener-tcs.html")!!.readBytes())
+        val saved = research.savedDocuments("tcs")!!
+        assertEquals(15, saved.documents.annualReports!!.size)
         assertEquals(1_000_000_000_000L, saved.readAtMillis)
         assertEquals(0, requests)
     }
