@@ -40,7 +40,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import com.abhinavxt.newsforge.ui.theme.Chalk500
 import com.abhinavxt.newsforge.ui.theme.Hairline
-import androidx.annotation.DrawableRes
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -66,6 +65,22 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.LocalActivity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import com.abhinavxt.newsforge.ui.nav.panes
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.movableContentOf
+import androidx.compose.runtime.key
+import androidx.compose.ui.draw.clipToBounds
+import com.abhinavxt.newsforge.ui.nav.capsWidth
+import androidx.compose.foundation.layout.widthIn
+import com.abhinavxt.newsforge.ui.nav.widthClass
+import com.abhinavxt.newsforge.ui.nav.usesRail
+import com.abhinavxt.newsforge.ui.nav.tabIcon
+import com.abhinavxt.newsforge.ui.nav.railInsets
+import com.abhinavxt.newsforge.ui.nav.NavRail
+import com.abhinavxt.newsforge.ui.nav.NAV_MAX_FONT_SCALE
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -190,11 +205,13 @@ fun NewsForgeRoot(
     // What each screen had saved (scroll, search text), kept while it is covered by another.
     val screenStates = rememberSaveableStateHolder()
     val composedScreens = remember { mutableSetOf<String>() }
+    val panesByKey = remember { HashMap<String, @Composable (Screen, @Composable (Screen) -> Unit) -> Unit>() }
     var knownScreens by remember { mutableStateOf(nav.screenKeys()) }
     LaunchedEffect(nav) {
         val now = nav.screenKeys()
         // A screen still animating out is dropped by its own dispose, below.
         (knownScreens - now - composedScreens).forEach(screenStates::removeState)
+        panesByKey.keys.retainAll { it in now || it in composedScreens }
         knownScreens = now
     }
     val alertsEnabled by alertPreferences.enabledState.collectAsStateWithLifecycle()
@@ -282,20 +299,19 @@ fun NewsForgeRoot(
         )
     }
 
-    val pushSymbol: (String) -> Unit = { symbol -> nav = Nav.push(nav, Detail.Symbol(symbol)) }
+    val windowPx = LocalWindowInfo.current.containerSize
+    val windowDensity = LocalDensity.current
+    val widthDp = with(windowDensity) { windowPx.width.toDp() }.value.toInt()
+    val heightDp = with(windowDensity) { windowPx.height.toDp() }.value.toInt()
+    val rail = usesRail(widthClass(widthDp))
+    // The list and the detail, when the window holds both.
+    fun sideBySide() = panes(nav.tab, nav.stacks[nav.tab].orEmpty(), widthDp, heightDp)
     // Straight to Zerodha's page when a login is what is missing; else the Zerodha screen, which says why not.
-    val logInToZerodha: () -> Unit = {
-        val kite = app.kiteRepository
-        nav = Nav.push(nav, if (kite.hasKeys && !kite.checkLogin()) Detail.ZerodhaLogin else Detail.Kite)
-    }
+    fun zerodhaScreen(): Detail =
+        if (app.kiteRepository.hasKeys && !app.kiteRepository.checkLogin()) Detail.ZerodhaLogin else Detail.Kite
     // The catch-up queue, as cluster ids, fixed when it starts. Saveable so a rotation
     // mid-session keeps the reader on the same card of the same pile.
     var catchUpIds by rememberSaveable { mutableStateOf(listOf<String>()) }
-    // The reader only understands HTML articles; files go straight to the browser.
-    val openLink: (String) -> Unit = { link ->
-        if (Links.isFile(link)) Links.open(context, link)
-        else nav = Nav.push(nav, Detail.Reader(link))
-    }
     // From a screen that needs the saved company page to the stock's Company tab.
     val toCompany: (String) -> Unit = { symbol ->
         // The stock's page below is on that tab already when the link to the screen was there.
@@ -303,14 +319,10 @@ fun NewsForgeRoot(
         nav = if ((back.current as? Detail.Symbol)?.symbol == symbol) back
         else Nav.push(back, Detail.Symbol(symbol, com.abhinavxt.newsforge.ui.symbol.COMPANY_TAB))
     }
-    val openStory: (ScoredArticle) -> Unit = { scored ->
-        feedViewModel.onStoryOpened(scored.article.clusterId)
-        openLink(scored.article.link)
-    }
 
     // The Portfolio tab's root and Tools' pushed Holdings screen; one view model serves both.
     @Composable
-    fun HoldingsRoute(onBack: (() -> Unit)?) {
+    fun HoldingsRoute(onOpenSymbol: (String) -> Unit, onBack: (() -> Unit)?) {
         val holdingsViewModel: com.abhinavxt.newsforge.ui.research.HoldingsViewModel = viewModel(
             factory = com.abhinavxt.newsforge.ui.research.HoldingsViewModel.factory(
                 holdings = holdingsRepository,
@@ -327,7 +339,7 @@ fun NewsForgeRoot(
         com.abhinavxt.newsforge.ui.research.HoldingsScreen(
             state = holdingsState,
             vm = holdingsViewModel,
-            onOpenSymbol = pushSymbol,
+            onOpenSymbol = onOpenSymbol,
             onBack = onBack,
             links = if (onBack != null) null else ({
                 listOf(
@@ -389,7 +401,7 @@ fun NewsForgeRoot(
 
     LaunchedEffect(openLogin) {
         if (openLogin) {
-            logInToZerodha()
+            nav = Nav.push(nav, zerodhaScreen())
             onLoginConsumed()
         }
     }
@@ -417,6 +429,33 @@ fun NewsForgeRoot(
     // The caller provides its saved state.
     @Composable
     fun ScreenBody(screen: Screen) {
+        // Asked when something is tapped: whether this is the list with a detail beside it.
+        fun isList() = screen.tab == nav.tab && sideBySide()?.first == screen.depth - 1
+        // From that list a stock or article takes the place of the one already open. Anything
+        // else closes it first, so back from the new screen returns to the list.
+        fun open(detail: Detail) {
+            nav = when {
+                !isList() -> Nav.push(nav, detail)
+                detail is Detail.Symbol || detail is Detail.Reader -> Nav.openBeside(nav, detail)
+                else -> Nav.push(Nav.pop(nav) ?: nav, detail)
+            }
+        }
+        // A list's own back arrow leaves the list, with whatever is open beside it.
+        fun leave() {
+            val closed = if (isList()) Nav.pop(nav) ?: nav else nav
+            Nav.pop(closed)?.let { nav = it }
+        }
+        val pushSymbol: (String) -> Unit = { symbol -> open(Detail.Symbol(symbol)) }
+        // The reader only understands HTML articles; files go straight to the browser.
+        val openLink: (String) -> Unit = { link ->
+            if (Links.isFile(link)) Links.open(context, link)
+            else open(Detail.Reader(link))
+        }
+        val openStory: (ScoredArticle) -> Unit = { scored ->
+            feedViewModel.onStoryOpened(scored.article.clusterId)
+            openLink(scored.article.link)
+        }
+        val logInToZerodha: () -> Unit = { open(zerodhaScreen()) }
         Column(Modifier.fillMaxSize()) {
             when (val detail = screen.detail) {
                 is Detail.Symbol -> {
@@ -490,7 +529,7 @@ fun NewsForgeRoot(
                         chartSettings = chartPreferences,
                         studies = symbolStudies,
                         onSetRange = symbolViewModel::setRange,
-                        onOpenChart = { nav = Nav.push(nav, Detail.Chart(detail.symbol)) },
+                        onOpenChart = { open(Detail.Chart(detail.symbol)) },
                         onSetTier = symbolViewModel::setTier,
                         onSetAlertLevel = symbolViewModel::setAlertLevel,
                         onOpenStory = openStory,
@@ -541,7 +580,7 @@ fun NewsForgeRoot(
                         swipeTabs = appearancePreferences.swipeStockTabs.collectAsStateWithLifecycle().value,
                         holding = app.holdingsRepository.holdings.collectAsStateWithLifecycle().value.firstOrNull { it.symbol == detail.symbol },
                         zerodhaCost = { buy, shares, price -> app.kiteRepository.cost(detail.symbol, buy, shares, price) },
-                        noteCard = { com.abhinavxt.newsforge.ui.research.NoteCard(app, detail.symbol) { nav = Nav.push(nav, Detail.Note(detail.symbol)) } },
+                        noteCard = { com.abhinavxt.newsforge.ui.research.NoteCard(app, detail.symbol) { open(Detail.Note(detail.symbol)) } },
                         resultsCard = {
                             LaunchedEffect(detail.symbol) { symbolViewModel.lookForResults() }
                             val held by symbolViewModel.heldResults.collectAsStateWithLifecycle()
@@ -550,7 +589,7 @@ fun NewsForgeRoot(
                                 symbol = detail.symbol,
                                 fundamentals = report?.fundamentals,
                                 forecasts = app.forecastRepository,
-                                onOpenAnnouncements = { nav = Nav.push(nav, Detail.Documents(detail.symbol, announcements = true)) },
+                                onOpenAnnouncements = { open(Detail.Documents(detail.symbol, announcements = true)) },
                             )
                         },
                         scoreCard = { open -> com.abhinavxt.newsforge.ui.research.ScoreCard(report?.strength?.get(com.abhinavxt.newsforge.core.research.Horizon.SWING), open) },
@@ -558,8 +597,8 @@ fun NewsForgeRoot(
                             report?.let {
                                 scoreItems(
                                     it, horizon, { h -> horizon = h }, tuning,
-                                    onOpenLearn = { nav = Nav.push(nav, Detail.Learn) },
-                                    onOpenBacktest = { nav = Nav.push(nav, Detail.Backtest) },
+                                    onOpenLearn = { open(Detail.Learn) },
+                                    onOpenBacktest = { open(Detail.Backtest) },
                                     onRefresh = reportViewModel::refresh,
                                 )
                             }
@@ -579,23 +618,23 @@ fun NewsForgeRoot(
                             item(key = "tools") {
                                 com.abhinavxt.newsforge.ui.symbol.ToolChips(
                                     listOfNotNull(
-                                        "Paper trade" to { nav = Nav.push(nav, Detail.Paper(detail.symbol)) },
-                                        ("Options" to { nav = Nav.push(nav, Detail.Options(detail.symbol)) }).takeIf { detail.symbol in derivativesDay.futures },
-                                        "Test a strategy" to { nav = Nav.push(nav, Detail.StrategyLab(detail.symbol)) },
-                                        "Compare" to { nav = Nav.push(nav, Detail.Compare(listOf(detail.symbol))) },
+                                        "Paper trade" to { open(Detail.Paper(detail.symbol)) },
+                                        ("Options" to { open(Detail.Options(detail.symbol)) }).takeIf { detail.symbol in derivativesDay.futures },
+                                        "Test a strategy" to { open(Detail.StrategyLab(detail.symbol)) },
+                                        "Compare" to { open(Detail.Compare(listOf(detail.symbol))) },
                                     ),
                                 )
                             }
                             yourTradeItems(
                                 journal.filter { it.symbol == detail.symbol }, paperBook.second.filter { it.symbol == detail.symbol },
                                 symbolState.quote?.ltp ?: symbolChart.price?.last,
-                                onOpenJournal = { nav = Nav.push(nav, Detail.Journal) },
+                                onOpenJournal = { open(Detail.Journal) },
                             )
                             item(key = "seasonality") {
                                 com.abhinavxt.newsforge.ui.symbol.SeasonalityCard(
                                     symbol = detail.symbol,
                                     load = { s -> app.candleRepository.deepDailyBars(s) },
-                                    onPaperTrade = { nav = Nav.push(nav, Detail.Paper(detail.symbol)) },
+                                    onPaperTrade = { open(Detail.Paper(detail.symbol)) },
                                 )
                             }
                         },
@@ -618,14 +657,14 @@ fun NewsForgeRoot(
                             item(key = "links") {
                                 com.abhinavxt.newsforge.ui.symbol.ToolChips(
                                     listOf(
-                                        "Materials, deals and partners" to { nav = Nav.push(nav, Detail.Web(detail.symbol)) },
-                                        "Others in its industry" to { nav = Nav.push(nav, Detail.Peers(detail.symbol)) },
+                                        "Materials, deals and partners" to { open(Detail.Web(detail.symbol)) },
+                                        "Others in its industry" to { open(Detail.Peers(detail.symbol)) },
                                     ),
                                 )
                             }
                             item(key = "indices") { com.abhinavxt.newsforge.ui.research.IndexLine(detail.symbol, exchangeLive?.indices) }
                             report?.let {
-                                accountItems(it, { nav = Nav.push(nav, Detail.Accounts(detail.symbol)) }) { nav = Nav.push(nav, Detail.Documents(detail.symbol)) }
+                                accountItems(it, { open(Detail.Accounts(detail.symbol)) }) { open(Detail.Documents(detail.symbol)) }
                             }
                             segmentItems(segmentBook[detail.symbol].orEmpty()) { app.segmentRepository.ensure(detail.symbol) }
                             item(key = "insights") { com.abhinavxt.newsforge.ui.research.StockInsights(detail.symbol, report?.fundamentals, app) }
@@ -820,10 +859,10 @@ fun NewsForgeRoot(
                         onSetCloseDigest = scansViewModel::setCloseDigest,
                         onSetPaperTrade = scansViewModel::setPaperTrade,
                         onOpenSymbol = pushSymbol,
-                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                        onBack = ::leave,
                         onLoadRest = scansViewModel::loadRest,
                         onLoadNow = scansViewModel::tryLoadNow,
-                        onOpenFeeds = { nav = Nav.push(nav, Detail.Feeds) },
+                        onOpenFeeds = { open(Detail.Feeds) },
                     )
                 }
 
@@ -844,7 +883,7 @@ fun NewsForgeRoot(
                         state = today,
                         onRefresh = todayViewModel::refresh,
                         onOpenSymbol = pushSymbol,
-                        onOpenJournal = { nav = Nav.push(nav, Detail.Journal) },
+                        onOpenJournal = { open(Detail.Journal) },
                         onSetRisk = todayViewModel::setRisk,
                         onSetMaxCapital = todayViewModel::setMaxCapital,
                         onSetLiveScanAlerts = todayViewModel::setLiveScanAlerts,
@@ -854,7 +893,7 @@ fun NewsForgeRoot(
                         extraItems = {
                             item(key = "morning-brief") {
                                 com.abhinavxt.newsforge.ui.components.TonalButton(
-                                    "Morning brief: what to focus on", { nav = Nav.push(nav, Detail.MorningBrief) },
+                                    "Morning brief: what to focus on", { open(Detail.MorningBrief) },
                                     Modifier.fillMaxWidth().padding(horizontal = com.abhinavxt.newsforge.ui.components.ScreenGutter, vertical = 4.dp),
                                     icon = R.drawable.ic_today,
                                 )
@@ -897,21 +936,21 @@ fun NewsForgeRoot(
                         tuning = backtestRepository.tuning.collectAsStateWithLifecycle().value,
                         onQueryChange = researchViewModel::setQuery,
                         app = app,
-                        onOpen = { nav = Nav.push(nav, it) },
+                        onOpen = ::open,
                         onScoreMarket = researchViewModel::scoreMarket,
-                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                        onBack = ::leave,
                     )
                 }
 
                 is Detail.Changes -> com.abhinavxt.newsforge.ui.research.ChangesScreen(
                     app = app,
-                    onOpen = { symbol, tab -> nav = Nav.push(nav, Detail.Symbol(symbol, tab)) },
+                    onOpen = { symbol, tab -> open(Detail.Symbol(symbol, tab)) },
                     onBack = { Nav.pop(nav)?.let { nav = it } },
                 )
 
                 is Detail.Notes -> com.abhinavxt.newsforge.ui.research.NotesScreen(
                     app = app,
-                    onOpenNote = { nav = Nav.push(nav, Detail.Note(it)) },
+                    onOpenNote = { open(Detail.Note(it)) },
                     onOpenSymbol = pushSymbol,
                     onBack = { Nav.pop(nav)?.let { nav = it } },
                 )
@@ -947,8 +986,8 @@ fun NewsForgeRoot(
                         onSetByStrength = rankingViewModel::setByStrength,
                         onRerun = rankingViewModel::run,
                         onOpenResearch = pushSymbol,
-                        onOpenSearch = { nav = Nav.push(nav, Detail.Research) },
-                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                        onOpenSearch = { open(Detail.Research) },
+                        onBack = ::leave,
                     )
                 }
 
@@ -962,7 +1001,7 @@ fun NewsForgeRoot(
                         onRefresh = { ipoBoardViewModel.refresh() },
                         onSetFilter = ipoBoardViewModel::setFilter,
                         onSetTab = ipoBoardViewModel::setTab,
-                        onOpenIpo = { row -> nav = Nav.push(nav, Detail.Ipo(row.id, row.name)) },
+                        onOpenIpo = { row -> open(Detail.Ipo(row.id, row.name)) },
                         // Google News redirects and PDFs are for the browser, not the reader.
                         onOpenLink = { link ->
                             if (link.contains("news.google.com")) Links.open(context, link) else openLink(link)
@@ -1034,7 +1073,7 @@ fun NewsForgeRoot(
                                 com.abhinavxt.newsforge.ui.tools.Tool.PAPER -> Detail.Paper()
                                 com.abhinavxt.newsforge.ui.tools.Tool.AUTO_TRADER -> Detail.AutoTrader
                             }
-                            nav = Nav.push(nav, next)
+                            open(next)
                         },
                         onBack = { Nav.pop(nav)?.let { nav = it } },
                     )
@@ -1122,7 +1161,7 @@ fun NewsForgeRoot(
                 is Detail.Lists -> com.abhinavxt.newsforge.ui.lists.ListsScreen(
                     store = app.namedLists,
                     onOpenSymbol = pushSymbol,
-                    onBack = { Nav.pop(nav)?.let { nav = it } },
+                    onBack = ::leave,
                 )
 
                 is Detail.Insiders -> {
@@ -1156,8 +1195,8 @@ fun NewsForgeRoot(
                         onRefresh = scoreCheckViewModel::refresh,
                         onClear = scoreCheckViewModel::clear,
                         onSetLearning = scoreCheckViewModel::setLearning,
-                        onOpenRankings = { nav = Nav.push(nav, Detail.Rankings) },
-                        onOpenBacktest = { nav = Nav.push(nav, Detail.Backtest) },
+                        onOpenRankings = { open(Detail.Rankings) },
+                        onOpenBacktest = { open(Detail.Backtest) },
                         onBack = { Nav.pop(nav)?.let { nav = it } },
                     )
                 }
@@ -1189,7 +1228,7 @@ fun NewsForgeRoot(
 
                 is Detail.Portfolio -> com.abhinavxt.newsforge.ui.portfolio.PortfolioScreen(
                     app = app,
-                    onOpenSymbol = { nav = Nav.push(nav, Detail.Symbol(it)) },
+                    onOpenSymbol = { open(Detail.Symbol(it)) },
                     onBack = { Nav.pop(nav)?.let { nav = it } },
                 )
 
@@ -1198,8 +1237,8 @@ fun NewsForgeRoot(
                         search = { symbolDirectory.search(it, 12) },
                         alerts = app.alertPreferences.linkAlerts,
                         onSetAlerts = { app.alertPreferences.linkAlerts = it },
-                        onOpenMaterial = { nav = Nav.push(nav, Detail.MaterialUsers(it.name)) },
-                        onOpen = { nav = Nav.push(nav, Detail.Web(it)) },
+                        onOpenMaterial = { open(Detail.MaterialUsers(it.name)) },
+                        onOpen = { open(Detail.Web(it)) },
                         onBack = { Nav.pop(nav)?.let { nav = it } },
                     )
                 } else {
@@ -1212,9 +1251,9 @@ fun NewsForgeRoot(
                         symbol = detail.symbol,
                         state = webState,
                         onRefresh = webViewModel::refresh,
-                        onOpenWeb = { nav = Nav.push(nav, Detail.Web(it)) },
-                        onOpenMaterial = { nav = Nav.push(nav, Detail.MaterialUsers(it.name)) },
-                        onOpenPeers = { nav = Nav.push(nav, Detail.Peers(detail.symbol)) },
+                        onOpenWeb = { open(Detail.Web(it)) },
+                        onOpenMaterial = { open(Detail.MaterialUsers(it.name)) },
+                        onOpenPeers = { open(Detail.Peers(detail.symbol)) },
                         onOpenSymbol = pushSymbol,
                         // Google News links are redirects the reader cannot follow.
                         onOpenLink = { link ->
@@ -1229,7 +1268,7 @@ fun NewsForgeRoot(
                     if (material != null) {
                         com.abhinavxt.newsforge.ui.links.MaterialUsersScreen(
                             material, app.stockWebRepository,
-                            onOpenWeb = { nav = Nav.push(nav, Detail.Web(it)) },
+                            onOpenWeb = { open(Detail.Web(it)) },
                             onBack = { Nav.pop(nav)?.let { nav = it } },
                         )
                     }
@@ -1241,7 +1280,7 @@ fun NewsForgeRoot(
                         key = "peers-${detail.symbol}",
                         factory = com.abhinavxt.newsforge.ui.links.PeerFiguresViewModel.factory(app.researchRepository, detail.symbol),
                     ),
-                    onOpenWeb = { nav = Nav.push(nav, Detail.Web(it)) },
+                    onOpenWeb = { open(Detail.Web(it)) },
                     onOpenSymbol = pushSymbol,
                     onBack = { Nav.pop(nav)?.let { nav = it } },
                 )
@@ -1345,12 +1384,12 @@ fun NewsForgeRoot(
 
                 is Detail.Paper -> com.abhinavxt.newsforge.ui.paper.PaperScreen(
                     app = app,
-                    onOpenSymbol = { nav = Nav.push(nav, Detail.Symbol(it)) },
+                    onOpenSymbol = { open(Detail.Symbol(it)) },
                     onBack = { Nav.pop(nav)?.let { nav = it } },
                     startSymbol = detail.symbol,
                 )
 
-                is Detail.Holdings -> HoldingsRoute(onBack = { Nav.pop(nav)?.let { nav = it } })
+                is Detail.Holdings -> HoldingsRoute(pushSymbol, onBack = { Nav.pop(nav)?.let { nav = it } })
 
                 is Detail.Settings -> {
                     // The same instances the Desk tab and the Feeds screen use — view models
@@ -1446,7 +1485,7 @@ fun NewsForgeRoot(
                         recentCommands = deskState.recentCommands.size,
                         onClearRecentCommands = deskViewModel::clearRecentCommands,
                         feeds = feedsState,
-                        onManageFeeds = { nav = Nav.push(nav, Detail.Feeds) },
+                        onManageFeeds = { open(Detail.Feeds) },
                         onRemoveMute = feedsViewModel::removeMute,
                         onRefreshCompanyList = feedsViewModel::refreshCompanyList,
                         onExportTo = feedsViewModel::exportTo,
@@ -1556,16 +1595,16 @@ fun NewsForgeRoot(
 
                 null -> when (screen.tab) {
                     Tab.HOME -> com.abhinavxt.newsforge.ui.home.HomeRoute(
-                        onOpenSettings = { nav = Nav.push(nav, Detail.Settings) },
+                        onOpenSettings = { open(Detail.Settings) },
                         onOpenStock = pushSymbol,
-                        onOpenHoldings = { nav = Nav.push(nav, Detail.Holdings) },
-                        onOpenZerodha = { nav = Nav.push(nav, Detail.Kite) },
-                        onOpenPaper = { nav = Nav.push(nav, Detail.Paper()) },
-                        onOpenIpo = { id, name -> nav = Nav.push(nav, Detail.Ipo(id, name)) },
-                        onOpenIpos = { nav = Nav.push(nav, Detail.Ipos) },
+                        onOpenHoldings = { open(Detail.Holdings) },
+                        onOpenZerodha = { open(Detail.Kite) },
+                        onOpenPaper = { open(Detail.Paper()) },
+                        onOpenIpo = { id, name -> open(Detail.Ipo(id, name)) },
+                        onOpenIpos = { open(Detail.Ipos) },
                         onOpenCalendar = { nav = Nav.selectTab(nav, Tab.CALENDAR) },
-                        onOpenScans = { nav = Nav.push(nav, Detail.Scans()) },
-                        onOpenChart = { nav = Nav.push(nav, Detail.Chart(it)) },
+                        onOpenScans = { open(Detail.Scans()) },
+                        onOpenChart = { open(Detail.Chart(it)) },
                         onSignIn = logInToZerodha,
                     )
 
@@ -1573,8 +1612,8 @@ fun NewsForgeRoot(
                         state = state,
                         banner = { com.abhinavxt.newsforge.ui.kite.ZerodhaLoginCard(app.kiteRepository, alertPreferences, logInToZerodha) },
                         impacts = filingImpacts,
-                        onOpenAsk = { nav = Nav.push(nav, Detail.Ask) },
-                        onOpenPortfolio = { nav = Nav.push(nav, Detail.Portfolio) },
+                        onOpenAsk = { open(Detail.Ask) },
+                        onOpenPortfolio = { open(Detail.Portfolio) },
                         symbolMatches = symbolMatches,
                         onOpenStory = openStory,
                         onMarkRead = { scored ->
@@ -1597,14 +1636,14 @@ fun NewsForgeRoot(
                             feedViewModel.toggleSaved(scored.article.id, !scored.article.saved)
                         },
                         onSelectGroup = feedViewModel::selectGroup,
-                        onOpenSectors = { nav = Nav.push(nav, Detail.Sectors) },
-                        onOpenBoard = { nav = Nav.push(nav, Detail.Board) },
-                        onOpenScans = { nav = Nav.push(nav, Detail.Scans()) },
-                        onOpenToday = { nav = Nav.push(nav, Detail.Today) },
-                        onOpenResearch = { nav = Nav.push(nav, Detail.Research) },
-                        onOpenRankings = { nav = Nav.push(nav, Detail.Rankings) },
-                        onOpenIpos = { nav = Nav.push(nav, Detail.Ipos) },
-                        onOpenTools = { nav = Nav.push(nav, Detail.Tools) },
+                        onOpenSectors = { open(Detail.Sectors) },
+                        onOpenBoard = { open(Detail.Board) },
+                        onOpenScans = { open(Detail.Scans()) },
+                        onOpenToday = { open(Detail.Today) },
+                        onOpenResearch = { open(Detail.Research) },
+                        onOpenRankings = { open(Detail.Rankings) },
+                        onOpenIpos = { open(Detail.Ipos) },
+                        onOpenTools = { open(Detail.Tools) },
                         onToggleWatchlist = feedViewModel::toggleWatchlistOnly,
                         onToggleSymbol = feedViewModel::toggleWatchlist,
                         onSetTier = { symbol, tier ->
@@ -1619,7 +1658,7 @@ fun NewsForgeRoot(
                         onOpenSymbol = pushSymbol,
                         onCatchUp = { ids ->
                             catchUpIds = ids
-                            nav = Nav.push(nav, Detail.CatchUp)
+                            open(Detail.CatchUp)
                         },
                         onQueryChange = feedViewModel::setQuery,
                         onToggleSaved = feedViewModel::toggleSavedOnly,
@@ -1654,73 +1693,135 @@ fun NewsForgeRoot(
                             onSend = deskViewModel::send,
                             onCancel = deskViewModel::cancel,
                             onOpenSymbol = pushSymbol,
-                            onOpenChart = { nav = Nav.push(nav, Detail.Chart(it)) },
+                            onOpenChart = { open(Detail.Chart(it)) },
                         )
                     }
 
-                    Tab.PORTFOLIO -> HoldingsRoute(onBack = null)
+                    Tab.PORTFOLIO -> HoldingsRoute(pushSymbol, onBack = null)
 
                 }
             }
         }
     }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        bottomBar = {
-            Column {
-                ListenBar(
-                    state = listening,
-                    onToggle = narrator::toggle,
-                    onNext = narrator::next,
-                    onPrevious = narrator::previous,
-                    onStop = narrator::stop,
-                )
-                if (nav.current !is Detail.Chart) {
-                    NavDock(
-                        selected = nav.tab,
-                        onSelect = { tab -> nav = Nav.selectTab(nav, tab) },
+    // Each screen is movable content of its own: going from the list pane to the only pane
+    // and back keeps what it had on it, and its saved state is found again after a rotation
+    // whichever pane it lands in.
+
+    @Composable
+    fun Pane(screen: Screen) {
+        val stateKey = screenKey(screen.tab, screen.depth, screen.detail)
+        val pane = remember(stateKey) {
+            panesByKey.getOrPut(stateKey) {
+                movableContentOf<Screen, @Composable (Screen) -> Unit> { shown, body ->
+                    val key = screenKey(shown.tab, shown.depth, shown.detail)
+                    // Declared before the provider, so it is disposed after the provider has saved.
+                    DisposableEffect(key) {
+                        composedScreens += key
+                        onDispose {
+                            composedScreens -= key
+                            if (key !in nav.screenKeys()) {
+                                screenStates.removeState(key)
+                                panesByKey.remove(key)
+                            }
+                        }
+                    }
+                    screenStates.SaveableStateProvider(key) { body(shown) }
+                }
+            }
+        }
+        pane(screen) { ScreenBody(it) }
+    }
+
+    val railShown = rail && nav.current !is Detail.Chart
+    Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        if (railShown) {
+            NavRail(selected = nav.tab, onSelect = { tab -> nav = Nav.selectTab(nav, tab) })
+        }
+        Scaffold(
+            // Not on the chart: with no rail there, it has to pad for that side itself.
+            modifier = if (railShown) Modifier.consumeWindowInsets(railInsets.only(WindowInsetsSides.Start)) else Modifier,
+            containerColor = MaterialTheme.colorScheme.background,
+            bottomBar = {
+                // With no dock under it, the player has to clear the navigation bar itself.
+                Column(if (rail && listening.active) Modifier.navigationBarsPadding() else Modifier) {
+                    ListenBar(
+                        state = listening,
+                        onToggle = narrator::toggle,
+                        onNext = narrator::next,
+                        onPrevious = narrator::previous,
+                        onStop = narrator::stop,
                     )
+                    if (!rail && nav.current !is Detail.Chart) {
+                        NavDock(
+                            selected = nav.tab,
+                            onSelect = { tab -> nav = Nav.selectTab(nav, tab) },
+                        )
+                    }
                 }
+            },
+        ) { padding ->
+            val shown = sideBySide()
+            val listScreen = shown?.let { (index, _) ->
+                Screen(nav.tab, nav.stacks[nav.tab].orEmpty().getOrNull(index), index + 1)
             }
-        },
-    ) { padding ->
-        AnimatedContent(
-            targetState = screen,
-            modifier = Modifier
-                .padding(padding)
-                // Declared as consumed, not merely applied. Everything below this asks the
-                // window for insets of its own — each screen's header, the Desk tab's command
-                // bar — and without this they get the full figure back and pad a second
-                // time for a system bar the container has already cleared. That is the
-                // doubled gap above every title, and it is also what would make the
-                // keyboard padding below overshoot by the height of the navigation bar
-                // instead of landing the composer on top of the keyboard.
-                .consumeWindowInsets(padding)
-                .fillMaxSize(),
-            // Keyed on where you are, not on the whole nav state: a change to some other
-            // tab's stack must not replay an animation on the screen being looked at.
-            // A string, because saved state is found again by this key's hash, and an enum's
-            // hash differs in the process that restores it.
-            contentKey = { screenKey(it.tab, it.depth, it.detail) },
-            transitionSpec = { screenTransition(initialState, targetState) },
-            label = "screen",
-        ) { screen ->
-            val stateKey = screenKey(screen.tab, screen.depth, screen.detail)
-            // Declared before the provider, so it is disposed after the provider has saved.
-            DisposableEffect(stateKey) {
-                composedScreens += stateKey
-                onDispose {
-                    composedScreens -= stateKey
-                    if (stateKey !in nav.screenKeys()) screenStates.removeState(stateKey)
+            val listKey by rememberUpdatedState(listScreen?.let { screenKey(it.tab, it.depth, it.detail) })
+            Row(
+                Modifier
+                    .padding(padding)
+                    // Declared as consumed, not merely applied. Everything below this asks the
+                    // window for insets of its own — each screen's header, the Desk tab's command
+                    // bar — and without this they get the full figure back and pad a second
+                    // time for a system bar the container has already cleared. That is the
+                    // doubled gap above every title, and it is also what would make the
+                    // keyboard padding below overshoot by the height of the navigation bar
+                    // instead of landing the composer on top of the keyboard.
+                    .consumeWindowInsets(padding)
+                    .fillMaxSize()
+            ) {
+                if (listScreen != null) {
+                    val listWidth = maxOf(MIN_LIST_WIDTH, ((widthDp - RAIL_WIDTH_DP) * 2 / 5).dp)
+                    Box(Modifier.width(listWidth).fillMaxHeight().clipToBounds()) { Pane(listScreen) }
+                    // Back closes the detail beside a list before it unwinds anything inside
+                    // the list, so this has to be added after the list's own handlers. Those
+                    // are movable content, composed after the rest of the frame: hence a
+                    // frame's wait. A stock or article page adds none of its own.
+                    key(listKey) {
+                        var listComposed by remember { mutableStateOf(false) }
+                        LaunchedEffect(Unit) { listComposed = true }
+                        if (listComposed) BackHandler { Nav.pop(nav)?.let { nav = it } }
+                    }
+                    Box(Modifier.width(1.dp).fillMaxHeight().background(Hairline))
                 }
-            }
-            screenStates.SaveableStateProvider(stateKey) {
-                ScreenBody(screen)
+                AnimatedContent(
+                    targetState = screen,
+                    modifier = Modifier.weight(1f).fillMaxHeight().clipToBounds(),
+                    // Keyed on where you are, not on the whole nav state: a change to some other
+                    // tab's stack must not replay an animation on the screen being looked at.
+                    // A string, because saved state is found again by this key's hash, and an enum's
+                    // hash differs in the process that restores it.
+                    contentKey = { screenKey(it.tab, it.depth, it.detail) },
+                    transitionSpec = { screenTransition(initialState, targetState, listScreen != null) },
+                    label = "screen",
+                ) { screen ->
+                    // Text and lists stop at a readable width; charts and tables take the window.
+                    val capped = listKey == null && capsWidth(screen.tab, screen.detail)
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                        Box((if (capped) Modifier.widthIn(max = MAX_CONTENT_WIDTH) else Modifier).fillMaxSize()) {
+                            // A screen that has just moved to the list pane is not drawn twice.
+                            if (screenKey(screen.tab, screen.depth, screen.detail) != listKey) Pane(screen)
+                        }
+                    }
+                }
             }
         }
     }
 }
+
+private val MAX_CONTENT_WIDTH = 840.dp
+private val MIN_LIST_WIDTH = 360.dp
+/** Taken off the window before the list gets its share. */
+private const val RAIL_WIDTH_DP = 80
 
 /** Where the app is, reduced to what decides which screen is drawn. */
 private data class Screen(val tab: Tab, val detail: Detail?, val depth: Int)
@@ -1730,12 +1831,13 @@ private data class Screen(val tab: Tab, val detail: Detail?, val depth: Int)
  * trained everyone to read as "deeper" and "back". Tab switches only fade: tabs are
  * siblings, and sliding between them would claim an order they do not have.
  */
-private fun screenTransition(from: Screen, to: Screen): ContentTransform {
+private fun screenTransition(from: Screen, to: Screen, beside: Boolean): ContentTransform {
     if (from.tab != to.tab) {
         return (fadeIn(tween(220, delayMillis = 60)) + scaleIn(tween(220, delayMillis = 60), initialScale = 0.98f))
             .togetherWith(fadeOut(tween(90)))
     }
-    val forward = to.depth > from.depth
+    // Another row picked from a list beside the detail comes in the way the first one did.
+    val forward = to.depth > from.depth || (beside && to.depth == from.depth)
     val slide = tween<IntOffset>(300, easing = FastOutSlowInEasing)
     return if (forward) {
         (slideInHorizontally(slide) { it / 4 } + fadeIn(tween(220)))
@@ -1757,12 +1859,10 @@ private fun screenTransition(from: Screen, to: Screen): ContentTransform {
 private fun NavDock(selected: Tab, onSelect: (Tab) -> Unit) {
     val density = LocalDensity.current
     // Five labels share one row: past this scale "Calendar" and "Portfolio" no longer fit.
-    CompositionLocalProvider(LocalDensity provides Density(density.density, minOf(density.fontScale, DOCK_MAX_FONT_SCALE))) {
+    CompositionLocalProvider(LocalDensity provides Density(density.density, minOf(density.fontScale, NAV_MAX_FONT_SCALE))) {
         DockRow(selected, onSelect)
     }
 }
-
-private const val DOCK_MAX_FONT_SCALE = 1.25f
 
 @Composable
 private fun DockRow(selected: Tab, onSelect: (Tab) -> Unit) {
@@ -1977,19 +2077,3 @@ internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, St
         NavState(tab, stacks.mapValues { it.value.toList() })
     },
 )
-
-/**
- * Icons for the bottom bar.
- *
- * Mapped here rather than hung off [Tab] so the navigation model stays a pure enum with
- * no resource ids in it — `Nav` is covered by plain JVM tests and should not need an
- * Android `R` on the classpath to be one.
- */
-@DrawableRes
-private fun tabIcon(tab: Tab): Int = when (tab) {
-    Tab.HOME -> R.drawable.ic_home
-    Tab.NEWS -> R.drawable.ic_news
-    Tab.CALENDAR -> R.drawable.ic_calendar
-    Tab.DESK -> R.drawable.ic_desk
-    Tab.PORTFOLIO -> R.drawable.ic_briefcase
-}
