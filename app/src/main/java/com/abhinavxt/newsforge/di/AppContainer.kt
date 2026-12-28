@@ -199,7 +199,18 @@ class AppContainer(context: Context) {
 
     /** Ex-dates that change a price without trading; one instance, so that only one refresh runs. */
     val priceEventRepository: com.abhinavxt.newsforge.data.PriceEventRepository by lazy {
-        com.abhinavxt.newsforge.data.PriceEventRepository(marketExtrasRepository::corporateActions, appContext.cacheDir)
+        com.abhinavxt.newsforge.data.PriceEventRepository(
+            marketExtrasRepository::corporateActions, appContext.cacheDir,
+            seen = { rows, from, to -> dividendRepository.seen(rows, from, to) },
+        )
+    }
+
+    /** The market's dividends, fed by the ex-date answers above; it asks NSE itself once, for the year before. */
+    val dividendRepository: com.abhinavxt.newsforge.data.DividendRepository by lazy {
+        com.abhinavxt.newsforge.data.DividendRepository(
+            marketExtrasRepository::corporateActions, appContext.cacheDir, prices = { priceEventRepository.held() },
+            version = appContext.packageManager.getPackageInfo(appContext.packageName, 0).longVersionCode,
+        )
     }
 
     /** Drops what was tracked and announced under conditions a saved scan no longer has. */
