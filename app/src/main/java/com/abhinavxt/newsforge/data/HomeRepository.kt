@@ -86,6 +86,12 @@ data class HomeListState(
     val failed: Boolean = false,
 )
 
+/**
+ * A calendar tab's read. [value] is the last one that worked, null before there is one.
+ * [failed]: the newest read did not work and is being tried again.
+ */
+data class HomeRead<T>(val value: T? = null, val failed: Boolean = false)
+
 /** Everything [HomeRepository] reads, so that tests can stand in for it. None of the reads places an order. */
 interface HomeSources {
     val signedIn: Flow<Boolean>
@@ -323,22 +329,28 @@ class HomeRepository(
         )
     }
 
-    fun ipos(): Flow<IpoBoardResult?> = flow {
-        var cached: IpoBoardResult? = null
-        quietly { cached = sources.cachedIpos() }
-        emit(cached)
+    fun ipos(): Flow<HomeRead<IpoBoardResult>> = flow {
+        var good: IpoBoardResult? = null
+        quietly { good = sources.cachedIpos() }
+        emit(HomeRead(good))
         while (true) {
-            var board: IpoBoardResult? = null
             var read = false
             // The repository holds the board for a while and keeps the last good one.
-            quietly { board = sources.ipos(); read = true }
-            if (read) emit(board)
+            quietly { sources.ipos()?.let { good = it }; read = true }
+            emit(HomeRead(good, failed = !read))
             delay(if (read) IPO_LOOK_MS else tickMillis)
         }
     }.distinctUntilChanged()
 
-    fun earnings(): Flow<List<UpcomingEvent>> =
-        sources.events.retried().filterNotNull().map { all -> all.filter { it.type == EventType.RESULTS } }.flowOn(compute)
+    fun earnings(): Flow<HomeRead<List<UpcomingEvent>>> = flow {
+        var good: List<UpcomingEvent>? = null
+        emitAll(
+            sources.events.retried().map { all ->
+                if (all != null) good = all.filter { it.type == EventType.RESULTS }
+                HomeRead(good, failed = all == null)
+            },
+        )
+    }.flowOn(compute)
 
     fun economy(): Flow<List<UpcomingEvent>> = flow {
         while (true) {

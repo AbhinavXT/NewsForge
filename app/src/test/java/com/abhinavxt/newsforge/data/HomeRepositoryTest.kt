@@ -366,7 +366,7 @@ class HomeRepositoryTest {
         var reads = 0
         val board = IpoBoardResult(emptyList(), "x", now)
         fake.board = { if (reads++ < 3) failing(); board }
-        assertEquals(board, withTimeout(5_000) { repository().ipos().first { it != null } })
+        assertEquals(board, withTimeout(5_000) { repository().ipos().first { it.value != null }.value })
     }
 
     @Test fun `a pull answers any failure with a message that quotes none of it`() = runBlocking {

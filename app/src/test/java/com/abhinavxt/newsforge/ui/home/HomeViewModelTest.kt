@@ -1,6 +1,7 @@
 package com.abhinavxt.newsforge.ui.home
 
 import androidx.lifecycle.SavedStateHandle
+import com.abhinavxt.newsforge.core.calendar.EventType
 import com.abhinavxt.newsforge.core.calendar.UpcomingEvent
 import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.home.HomeLayout
@@ -19,6 +20,7 @@ import com.abhinavxt.newsforge.data.HomeSources
 import com.abhinavxt.newsforge.data.IpoBoardResult
 import com.abhinavxt.newsforge.data.KiteAccount
 import com.abhinavxt.newsforge.data.SessionBars
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -64,14 +66,21 @@ class HomeViewModelTest {
         override suspend fun savedFigures(rules: List<ScanRule>, symbols: Set<String>) = emptyMap<String, Map<Formula.Fact, Double>>()
         override fun cachedIpos(): IpoBoardResult? = null
         override suspend fun ipos(): IpoBoardResult? = null
-        var failures = 0
+        /** The first read of the events works, then breaks when told; the next waits to be mended. */
+        val breaks = CompletableDeferred<Unit>()
+        val mends = CompletableDeferred<Unit>()
+        private var reads = 0
         override val events: Flow<List<UpcomingEvent>> = flow {
-            if (failures > 0) {
-                failures--
+            if (reads++ == 0) {
+                emit(listOf(results("A")))
+                breaks.await()
                 throw java.io.IOException("no")
             }
-            emit(emptyList())
+            mends.await()
+            emit(listOf(results("A"), results("B")))
         }
+
+        private fun results(symbol: String) = UpcomingEvent(symbol, symbol, EventType.RESULTS, "Results", 0L, "test")
     }
 
     private val fake = Fake()
@@ -80,7 +89,7 @@ class HomeViewModelTest {
     private val preferences = HomePreferences({ stored }, Dispatchers.Default)
     private val saved = SavedStateHandle()
 
-    private fun model() = HomeViewModel(HomeRepository(fake, preferences.layout, compute = Dispatchers.Default), preferences, flowOf(emptyList()), saved, scope, retryMillis = 300)
+    private fun model() = HomeViewModel(HomeRepository(fake, preferences.layout, compute = Dispatchers.Default, tickMillis = 20), preferences, flowOf(emptyList()), saved, scope)
 
     @After fun stop() = scope.cancel()
 
@@ -116,13 +125,16 @@ class HomeViewModelTest {
         assertEquals(HomeLayout.DEFAULT_CHART, await(model.layout) { it?.chartSymbol != "INFY" }!!.chartSymbol)
     }
 
-    @Test fun `a part that fails says so and is tried again`() {
-        fake.failures = 1
+    @Test fun `a part that fails says so, keeps what it showed and is tried again`() {
         val model = model()
         val job = scope.launch { model.earnings.collect { } }
-        await(model.failed) { HomePart.EARNINGS in it }
-        await(model.earnings) { it != null }
-        await(model.failed) { HomePart.EARNINGS !in it }
+        fun symbols() = model.earnings.value.value?.map { it.symbol }
+        await(model.earnings) { it.value != null && !it.failed }
+        fake.breaks.complete(Unit)
+        await(model.earnings) { it.failed }
+        assertEquals(listOf("A"), symbols())
+        fake.mends.complete(Unit)
+        await(model.earnings) { !it.failed && it.value?.size == 2 }
         job.cancel()
     }
 

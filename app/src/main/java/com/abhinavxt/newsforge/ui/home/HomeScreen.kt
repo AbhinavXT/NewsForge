@@ -76,9 +76,6 @@ fun HomeScreen(model: HomeViewModel, actions: HomeActions, modifier: Modifier = 
 
     Column(modifier.fillMaxSize()) {
         HomeHeader(model, shown?.shownSections?.contains(HomeSection.INDICES) == true, { customising = true }, actions.openSettings)
-        if (shown?.shownSections?.contains(HomeSection.INDICES) == true) {
-            CouldNotUpdate(model, HomePart.INDICES, Modifier.padding(start = ScreenGutter + 2.dp, bottom = 4.dp))
-        }
         message?.let {
             Text(
                 it,

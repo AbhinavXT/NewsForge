@@ -15,6 +15,7 @@ import com.abhinavxt.newsforge.data.HomeAccount
 import com.abhinavxt.newsforge.data.HomeIndex
 import com.abhinavxt.newsforge.data.HomeListState
 import com.abhinavxt.newsforge.data.HomePreferences
+import com.abhinavxt.newsforge.data.HomeRead
 import com.abhinavxt.newsforge.data.HomeRepository
 import com.abhinavxt.newsforge.data.IpoBoardResult
 import kotlinx.coroutines.CancellationException
@@ -31,14 +32,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.onEach
-import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-
-/** A part of the page that reads on its own, and so can fail on its own. */
-enum class HomePart { INDICES, ACCOUNT, LIST, IPOS, EARNINGS, ECONOMY }
 
 /** The list tabs the layout shows, in order. */
 internal fun HomeLayout.shownLists(): List<HomeList> =
@@ -47,6 +42,9 @@ internal fun HomeLayout.shownLists(): List<HomeList> =
 /**
  * The home page's state. Every flow asks for data only while the screen collects it, so a section
  * that is switched off, or a list tab that is not the selected one, costs nothing.
+ *
+ * A read that fails is reported and retried by [HomeRepository] in what it emits; nothing is
+ * caught or retried again here.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class HomeViewModel(
@@ -55,14 +53,8 @@ class HomeViewModel(
     named: Flow<List<NamedList>>,
     private val saved: SavedStateHandle,
     scope: CoroutineScope? = null,
-    private val retryMillis: Long = RETRY_MS,
 ) : ViewModel() {
     private val work: CoroutineScope = scope ?: viewModelScope
-
-    private val failedState = MutableStateFlow<Set<HomePart>>(emptySet())
-
-    /** The parts whose last read failed: they keep what they showed and are tried again. */
-    val failed: StateFlow<Set<HomePart>> = failedState.asStateFlow()
 
     private val current = MutableStateFlow<HomeLayout?>(null)
 
@@ -80,19 +72,17 @@ class HomeViewModel(
     }.distinctUntilChanged().held(null)
 
     val named: StateFlow<List<NamedList>> = named.catch { }.held(emptyList())
-    val indices: StateFlow<List<HomeIndex>> = repository.indices().guarded(HomePart.INDICES).held(emptyList())
-    val account: StateFlow<HomeAccount?> = repository.account().guarded(HomePart.ACCOUNT).held<HomeAccount?>(null)
+    val indices: StateFlow<List<HomeIndex>> = repository.indices().held(emptyList())
+    val account: StateFlow<HomeAccount?> = repository.account().held<HomeAccount?>(null)
 
     /** May still be of the tab just left; the screen compares [HomeListState.list]. */
     val list: StateFlow<HomeListState?> = selectedList.flatMapLatest { chosen ->
-        // A failure on the tab just left says nothing about this one.
-        failedState.update { it - HomePart.LIST }
-        if (chosen == null) flowOf(null) else repository.list(chosen).guarded(HomePart.LIST)
+        if (chosen == null) flowOf(null) else repository.list(chosen)
     }.held(null)
 
-    val ipos: StateFlow<IpoBoardResult?> = repository.ipos().guarded(HomePart.IPOS).held(null)
-    val earnings: StateFlow<List<UpcomingEvent>?> = repository.earnings().guarded(HomePart.EARNINGS).held<List<UpcomingEvent>?>(null)
-    val economy: StateFlow<List<UpcomingEvent>?> = repository.economy().guarded(HomePart.ECONOMY).held<List<UpcomingEvent>?>(null)
+    val ipos: StateFlow<HomeRead<IpoBoardResult>> = repository.ipos().held(HomeRead())
+    val earnings: StateFlow<HomeRead<List<UpcomingEvent>>> = repository.earnings().held(HomeRead())
+    val economy: StateFlow<List<UpcomingEvent>?> = repository.economy().held<List<UpcomingEvent>?>(null)
 
     private val refreshingState = MutableStateFlow(false)
     val refreshing: StateFlow<Boolean> = refreshingState.asStateFlow()
@@ -135,15 +125,6 @@ class HomeViewModel(
 
     fun reset() = preferences.reset()
 
-    /** A failure is noted against [part] and the flow started again; nothing of it is logged. */
-    private fun <T> Flow<T>.guarded(part: HomePart): Flow<T> =
-        onEach { failedState.update { it - part } }.retryWhen { cause, _ ->
-            if (cause !is Exception) return@retryWhen false
-            failedState.update { it + part }
-            delay(retryMillis)
-            true
-        }
-
     /** Kept while collected and briefly after, so that nothing is asked for while the page is not on screen. */
     private fun <T> Flow<T>.held(initial: T): StateFlow<T> = stateIn(work, SharingStarted.WhileSubscribed(KEEP_MS), initial)
 
@@ -151,7 +132,6 @@ class HomeViewModel(
         private const val LIST_KEY = "home.list"
         private const val KEEP_MS = 5_000L
         private const val MESSAGE_MS = 5_000L
-        private const val RETRY_MS = 30_000L
 
         fun factory(repository: HomeRepository, preferences: HomePreferences, named: Flow<List<NamedList>>): ViewModelProvider.Factory =
             viewModelFactory { initializer { HomeViewModel(repository, preferences, named, createSavedStateHandle()) } }

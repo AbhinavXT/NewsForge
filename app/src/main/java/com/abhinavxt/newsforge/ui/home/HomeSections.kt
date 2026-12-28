@@ -85,16 +85,13 @@ private fun Quiet(text: String, modifier: Modifier = Modifier) {
 
 /** Shown where a part's last read failed; what it showed before stays. */
 @Composable
-internal fun CouldNotUpdate(model: HomeViewModel, part: HomePart, modifier: Modifier = Modifier) {
-    val failed by model.failed.collectAsStateWithLifecycle()
-    if (part in failed) {
-        Text(
-            "Could not update",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.error,
-            modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite },
-        )
-    }
+private fun CouldNotUpdate(modifier: Modifier = Modifier, text: String = "Could not update") {
+    Text(
+        text,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.error,
+        modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    )
 }
 
 /** A short text in place of content, with something to do about it. */
@@ -120,7 +117,6 @@ internal fun AccountSection(
     Column(Modifier.fillMaxWidth()) {
         HomeHeading("Account")
         val shown = account
-        CouldNotUpdate(model, HomePart.ACCOUNT, Modifier.padding(start = ScreenGutter + 2.dp, bottom = 6.dp))
         val card = Modifier.padding(horizontal = ScreenGutter)
         if (shown == null) {
             NfCard(card) { Quiet("Loading…") }
@@ -141,7 +137,7 @@ internal fun AccountSection(
                 TextButton(onClick = onOpenHoldings, modifier = Modifier.heightIn(min = 48.dp)) { Text("Or add holdings by hand") }
             }
         }
-        shown.error?.let { Quiet(it, Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 4.dp)) }
+        shown.error?.let { CouldNotUpdate(Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 4.dp), it) }
 
         val funds = shown.summary.funds
         val positions = shown.summary.positions
@@ -252,8 +248,8 @@ internal fun ListsSection(
         NfCard(Modifier.padding(start = ScreenGutter, end = ScreenGutter, top = 8.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
             Quiet(chosen.about, Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            CouldNotUpdate(model, HomePart.LIST, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             val shown = state?.takeIf { it.list == chosen }
+            if (shown?.failed == true) CouldNotUpdate(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             when {
                 shown == null -> Notice("Loading…")
                 shown.universe == 0 -> Notice(
@@ -384,16 +380,11 @@ internal fun EventsSection(
     Column(Modifier.fillMaxWidth().padding(top = 16.dp)) {
         TabStrip(tabs.map { it.label() }, tabs.indexOf(tab)) { chosen = tabs[it].id }
         NfCard(Modifier.padding(start = ScreenGutter, end = ScreenGutter, top = 8.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
-            val part = when (tab) {
-                HomeEvent.IPOS -> HomePart.IPOS
-                HomeEvent.EARNINGS -> HomePart.EARNINGS
-                HomeEvent.ECONOMY -> HomePart.ECONOMY
-            }
-            CouldNotUpdate(model, part, Modifier.padding(start = 16.dp, top = 8.dp))
             when (tab) {
                 HomeEvent.IPOS -> {
-                    val board by model.ipos.collectAsStateWithLifecycle()
-                    val listings = board?.listings
+                    val read by model.ipos.collectAsStateWithLifecycle()
+                    if (read.failed) CouldNotUpdate(Modifier.padding(start = 16.dp, top = 8.dp))
+                    val listings = read.value?.listings
                     if (listings == null) {
                         Notice("IPO details are not available yet.")
                     } else {
@@ -404,8 +395,9 @@ internal fun EventsSection(
                     More("All IPOs", onOpenIpos)
                 }
                 HomeEvent.EARNINGS -> {
-                    val events by model.earnings.collectAsStateWithLifecycle()
-                    val all = events
+                    val read by model.earnings.collectAsStateWithLifecycle()
+                    if (read.failed) CouldNotUpdate(Modifier.padding(start = 16.dp, top = 8.dp))
+                    val all = read.value
                     if (all == null) {
                         Notice("Loading…")
                     } else {
