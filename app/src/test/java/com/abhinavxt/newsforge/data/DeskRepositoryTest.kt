@@ -26,6 +26,21 @@ class DeskRepositoryTest {
     }
 
     @Test
+    fun `a notice keeps the stocks its words name, in the title too`() = runBlocking {
+        log.add(listOf(DeskNotice("set#1", "Set-up", "M&M: breakout", "Above HAL's level", listOf("M&M", "HAL", "BEL", "M"))))
+        assertEquals("M&M,HAL", dao.rows.values.single().tags)
+        assertEquals(listOf("M&M", "HAL"), log.recent().first().single().symbols)
+    }
+
+    @Test
+    fun `a row stored before notices named stocks still shows`() = runBlocking {
+        dao.rows["app:old"] = DeskMessageEntity("app:old", "Price", "BEL is above 400", "Now 401", 3, "", null, 500L)
+        val shown = log.recent().first().single()
+        assertEquals(emptyList<String>(), shown.symbols)
+        assertEquals(null, shown.chart)
+    }
+
+    @Test
     fun `rows an older version stored stay out of the log`() = runBlocking {
         dao.rows["abc123"] = DeskMessageEntity("abc123", "topic", "Old", "bridge message", 3, "", null, 2_000L)
         log.add(listOf(notice))

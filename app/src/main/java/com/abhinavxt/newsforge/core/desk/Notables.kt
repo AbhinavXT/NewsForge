@@ -59,6 +59,7 @@ object Notables {
                 key = "insider#${t.symbol}#${t.person}#${t.tradeDate}#${t.shares}#${t.transaction}",
                 tag = "Insider",
                 title = "${t.symbol} insider $side",
+                symbols = listOf(t.symbol),
                 body = listOfNotNull(
                     "${t.person} (${t.category})",
                     t.shares?.let { String.format(Locale.US, "%,d shares", it) },
@@ -81,6 +82,7 @@ object Notables {
                     key = "delivery#${it.symbol}#$on",
                     tag = "Delivery",
                     title = "${it.symbol} delivery spike",
+                    symbols = listOf(it.symbol),
                     body = String.format(Locale.US, "Delivery %.1f× its average (%.0f%%), price %+.1f%%", it.times, it.latest.percent, it.latest.changePercent),
                 )
             }

@@ -36,9 +36,13 @@ object DeskSpans {
         return spans.sortedBy { it.start }
     }
 
+    /** Those of [symbols] that one of [texts] names, so a row never claims a stock it does not show. */
+    fun named(symbols: List<String>, vararg texts: String?): List<String> =
+        symbols.distinct().filter { symbol -> texts.any { it != null && symbol in it && find(it, listOf(symbol)).isNotEmpty() } }
+
     /** "BEL,M&M;chart=BEL", for the log's unused tags column. */
-    fun encode(answer: DeskAnswer): String =
-        answer.symbols.distinct().take(MAX_SYMBOLS).joinToString(",") + answer.chart?.let { CHART + it }.orEmpty()
+    fun encode(symbols: List<String>, chart: String? = null): String =
+        symbols.distinct().take(MAX_SYMBOLS).joinToString(",") + chart?.let { CHART + it }.orEmpty()
 
     fun decode(tags: String): Pair<List<String>, String?> =
         tags.substringBefore(CHART).split(',').filter { it.isNotEmpty() } to

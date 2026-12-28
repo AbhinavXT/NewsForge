@@ -58,7 +58,7 @@ class DeskRepository(
         // At least a millisecond later, so newest first puts the answer above its question.
         val at = maxOf(clock(), key.toLong() + 1)
         val row = row(DeskNotice("", "Answer", line, answer.text), at, read = true)
-        deskDao.insertAll(listOf(row.copy(id = answerId(key), tags = DeskSpans.encode(answer))))
+        deskDao.insertAll(listOf(row.copy(id = answerId(key), tags = DeskSpans.encode(answer.symbols, answer.chart))))
     }
 
     private fun row(notice: DeskNotice, at: Long, read: Boolean) = DeskMessageEntity(
@@ -67,7 +67,7 @@ class DeskRepository(
         title = notice.title,
         body = notice.body,
         priority = 3,
-        tags = "",
+        tags = DeskSpans.encode(DeskSpans.named(notice.symbols, notice.title, notice.body)),
         clickUrl = null,
         receivedAt = at,
         read = read,

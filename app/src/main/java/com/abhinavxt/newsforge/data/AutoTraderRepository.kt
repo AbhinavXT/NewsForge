@@ -523,7 +523,8 @@ class AutoTraderRepository(
         val state = load()?.second ?: return
         // Posted again on later runs too: the Desk ignores a key it has, so a kill loses no line.
         val notices = state.log.filter { it.first > state.lastSession - LOG_DAYS }.groupBy({ it.first }, { it.second })
-            .map { (day, lines) -> DeskNotice("auto#$day", "Auto trader", "Auto trader (paper)", lines.joinToString("\n")) }
+            // Its lines are plain words; they can only name stocks it was set to trade or has traded.
+            .map { (day, lines) -> DeskNotice("auto#$day", "Auto trader", "Auto trader (paper)", lines.joinToString("\n"), state.symbols + state.trades.map { it.symbol }) }
         if (notices.isNotEmpty()) attempt { sources.note(notices) }
     }
 

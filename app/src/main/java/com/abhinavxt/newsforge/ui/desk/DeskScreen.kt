@@ -224,22 +224,23 @@ private fun MessageRow(
                 color = Chalk500,
             )
         }
+        val link = TextLinkStyles(SpanStyle(color = MaterialTheme.colorScheme.primary))
+        fun linked(text: String) = buildAnnotatedString {
+            append(text)
+            for (span in DeskSpans.find(text, message.symbols)) {
+                addLink(LinkAnnotation.Clickable(span.symbol, link) { onOpenSymbol(span.symbol) }, span.start, span.end)
+            }
+        }
         message.title?.let {
             Text(
-                text = it,
+                text = linked(it),
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.padding(top = 6.dp),
             )
         }
-        val link = TextLinkStyles(SpanStyle(color = MaterialTheme.colorScheme.primary))
-        val body = buildAnnotatedString {
-            append(message.body)
-            for (span in DeskSpans.find(message.body, message.symbols)) {
-                addLink(LinkAnnotation.Clickable(span.symbol, link) { onOpenSymbol(span.symbol) }, span.start, span.end)
-            }
-        }
+        val body = linked(message.body)
         val prose = MaterialTheme.typography.bodySmall
         val colour = MaterialTheme.colorScheme.onSurfaceVariant
         // A heatmap is words, grid, words, with blank lines between.
