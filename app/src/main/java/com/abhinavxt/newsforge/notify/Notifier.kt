@@ -330,6 +330,33 @@ class Notifier(
     /** How the day went. Silent: there is nothing to act on until tomorrow. */
     fun postEveningWrap(lines: List<String>): Boolean = postBrief(AlertType.EVENING_WRAP, "How today went", lines, EVENING_WRAP_ID, silent = true)
 
+    /** The week behind and the one ahead; tapping it opens the weekly review. */
+    fun postWeekly(lines: List<String>): Boolean = postBrief(AlertType.WEEKLY, "Your week", lines, WEEKLY_ID, silent = false, open = MainActivity.EXTRA_OPEN_REVIEW)
+
+    /** A followed or held company has filed its quarter. A revised filing replaces the earlier notice. */
+    fun postResults(symbol: String, title: String, text: String): Boolean {
+        if (!canPost()) return false
+        ensureChannels()
+        val key = "results#$symbol"
+        val notification = NotificationCompat.Builder(context, CHANNEL_HIGH)
+            .setSmallIcon(R.drawable.ic_stat_newsforge)
+            .setContentTitle(title)
+            .setContentText(text.substringBefore('\n'))
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(symbolIntent(symbol, key))
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+            .build()
+        return try {
+            NotificationManagerCompat.from(context).notify(key.hashCode(), notification)
+            log(AlertType.RESULTS, listOf(symbol), title)
+            true
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Results notice refused", e)
+            false
+        }
+    }
+
     /** News on a holding beside the reader's own reason for owning it. Silent, and private on the lock screen. */
     fun postThesis(nudge: com.abhinavxt.newsforge.core.research.ThesisNudge): Boolean {
         if (!canPost()) return false
@@ -354,14 +381,22 @@ class Notifier(
         }
     }
 
-    private fun postBrief(type: AlertType, title: String, lines: List<String>, id: Int, silent: Boolean): Boolean {
+    private fun postBrief(
+        type: AlertType,
+        title: String,
+        lines: List<String>,
+        id: Int,
+        silent: Boolean,
+        /** The extra that tells the activity which screen to open. */
+        open: String = MainActivity.EXTRA_OPEN_BRIEF,
+    ): Boolean {
         if (lines.isEmpty() || !canPost()) return false
         ensureChannels()
         val style = NotificationCompat.InboxStyle().setBigContentTitle(title)
         // The shade shows no more than this many.
         for (line in lines.take(6)) style.addLine(line)
         val intent = Intent(context, MainActivity::class.java).apply {
-            putExtra(MainActivity.EXTRA_OPEN_BRIEF, true)
+            putExtra(open, true)
             addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
         val notification = NotificationCompat.Builder(context, CHANNEL_SCANS)
@@ -371,7 +406,7 @@ class Notifier(
             .setStyle(style)
             .setContentIntent(
                 PendingIntent.getActivity(
-                    context, "morning-brief".hashCode(), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    context, open.hashCode(), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 ),
             )
             .setSilent(silent)
@@ -1051,6 +1086,7 @@ class Notifier(
         const val NOTABLES_ID = 4302
         private const val STRENGTH_ID = 4310
         private const val LOGIN_ID = 4311
+        private const val WEEKLY_ID = 4312
         private const val MAX_STRENGTH_LINES = 6
         const val CHANNEL_WORDS = "filing_words"
         const val CHANNEL_SCANS = "scan_digests"

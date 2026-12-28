@@ -122,6 +122,16 @@ class AlertPreferences(context: Context) {
         get() = prefs.getLong("loginCardDismissedDay", 0L)
         set(value) = prefs.edit().putLong("loginCardDismissedDay", value).apply()
 
+    /** One notification when a followed or held company files its quarter. */
+    var resultsNotify: Boolean
+        get() = prefs.getBoolean("resultsNotify", true)
+        set(value) = prefs.edit().putBoolean("resultsNotify", value).apply()
+
+    /** The Sunday evening review of the week. */
+    var weeklyNotify: Boolean
+        get() = prefs.getBoolean("weeklyNotify", true)
+        set(value) = prefs.edit().putBoolean("weeklyNotify", value).apply()
+
     /** Alerts when a material or a partner of a followed company makes news. */
     var linkAlerts: Boolean
         get() = prefs.getBoolean(KEY_LINKS, true)

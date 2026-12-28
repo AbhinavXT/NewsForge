@@ -116,6 +116,10 @@ fun SettingsScreen(
     /** Null for a reader with no Kite keys, who is not shown it. */
     loginReminder: Boolean?,
     onToggleLoginReminder: (Boolean) -> Unit,
+    resultsNotify: Boolean,
+    onToggleResultsNotify: (Boolean) -> Unit,
+    weeklyNotify: Boolean,
+    onToggleWeeklyNotify: (Boolean) -> Unit,
     sensitivity: AlertSensitivity,
     onSelectSensitivity: (AlertSensitivity) -> Unit,
     quietHours: QuietHours,
@@ -193,6 +197,20 @@ fun SettingsScreen(
                         SensitivityPicker(sensitivity, onSelectSensitivity)
                         GroupDivider()
                         QuietHoursSetting(quietHours, onSetQuietHours)
+                        GroupDivider()
+                        SettingToggle(
+                            title = "Results of your stocks",
+                            subtitle = "When a followed or held company files its quarter. Silent in quiet hours.",
+                            enabled = resultsNotify,
+                            onToggle = onToggleResultsNotify,
+                        )
+                        GroupDivider()
+                        SettingToggle(
+                            title = "Weekly review",
+                            subtitle = "Sunday evening: the week's moves and alerts, and what is coming. Silent in quiet hours.",
+                            enabled = weeklyNotify,
+                            onToggle = onToggleWeeklyNotify,
+                        )
                         if (loginReminder != null) {
                             GroupDivider()
                             SettingToggle(

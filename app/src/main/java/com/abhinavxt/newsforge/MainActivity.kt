@@ -260,6 +260,9 @@ class MainActivity : ComponentActivity() {
         /** Set by the morning brief's notification. */
         const val EXTRA_OPEN_BRIEF = "open_brief"
 
+        /** Set by the weekly review's notification. */
+        const val EXTRA_OPEN_REVIEW = "open_weekly_review"
+
         /** Set by the notification of words found in filings. */
         const val EXTRA_OPEN_WORDS = "open_filing_words"
 
