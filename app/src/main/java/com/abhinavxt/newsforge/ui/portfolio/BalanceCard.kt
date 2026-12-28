@@ -69,7 +69,7 @@ private fun limit(v: Double) = String.format(Locale.US, "%.0f%%", v * 100)
 private fun sectorName(name: String) = if (name == Balance.NOT_CLASSIFIED) OTHER else name
 
 /** What [BalanceCard] shows. [index] is null until the Nifty 50's weights have been read once. */
-data class BalanceView(val balance: Balance, val index: IndexWeights?, val limits: BalanceLimits)
+data class BalanceView(val balance: Balance, val index: IndexWeights?, val limits: BalanceLimits, val atCost: List<String>)
 
 /**
  * The balance of the [held] (shares, cost a share) at [prices]. Kept by the screen, not the list
@@ -88,24 +88,31 @@ fun rememberBalance(app: AppContainer, held: Map<String, Pair<Double, Double?>>,
     val (read, sectors) = loaded ?: return null
     val set = limits ?: return null
     return remember(held, prices, read, sectors, set) {
-        val values = held.mapValues { (symbol, position) -> prices[symbol]?.let { it * position.first } }
-        BalanceView(Balance.of(values, sectors::get, read?.weights.orEmpty(), set), read, set)
+        val weighed = Balance.weighed(held, prices)
+        BalanceView(Balance.of(weighed.values, sectors::get, read?.weights.orEmpty(), set), read, set, weighed.atCost)
     }
 }
 
 /** How spread out the holdings are: by stock, by sector and against the Nifty 50. */
 @Composable
 fun BalanceCard(view: BalanceView, onLimits: (BalanceLimits) -> Unit, onOpenSymbol: (String) -> Unit) {
-    val (b, index, limits) = view
+    val (b, index, limits, atCost) = view
     var editing by rememberSaveable { mutableStateOf(false) }
     NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 6.dp)) {
         if (b.stocks.isEmpty()) {
-            Note("No holding has a price yet, so there is nothing to weigh.", top = 0)
+            Note("No holding has a price or a cost, so there is nothing to weigh.", top = 0)
         } else {
             val top3Over = b.breaches.any { it.kind == BreachKind.TOP3 }
             StatStrip(
                 listOfNotNull(
-                    Stat("Holdings", b.stocks.size.toString(), caption = b.unpriced.size.takeIf { it > 0 }?.let { "$it left out" }),
+                    Stat(
+                        "Weighed",
+                        b.stocks.size.toString(),
+                        caption = listOfNotNull(
+                            atCost.size.takeIf { it > 0 }?.let { "$it at cost" },
+                            b.unpriced.size.takeIf { it > 0 }?.let { "$it left out" },
+                        ).joinToString(" · ").ifEmpty { null },
+                    ),
                     b.top3Share?.let { Stat("Top three", share(it), caption = if (top3Over) "over limit" else null, color = if (top3Over) CatPolicy else null) },
                     Portfolio.effectivePositions(b.stocks)?.let { Stat("Behaves like", String.format(Locale.US, "%.1f equal", it), caption = "positions") },
                     Stat("Nifty 50 overlap", b.overlap?.let(::share) ?: "Not known", caption = b.overlap?.let { index?.let { i -> "read ${AS_OF.format(i.asOf)}" } }),
@@ -113,7 +120,8 @@ fun BalanceCard(view: BalanceView, onLimits: (BalanceLimits) -> Unit, onOpenSymb
             )
             if (index == null) Note("Nifty 50 weights are not known yet. Pull down to try again later.")
         }
-        if (b.unpriced.isNotEmpty()) Note("${b.unpriced.size} left out, no price: ${b.unpriced.joinToString()}.")
+        if (atCost.isNotEmpty()) Note("No price yet, valued at cost: ${atCost.joinToString()}.")
+        if (b.unpriced.isNotEmpty()) Note("Left out, no price or cost: ${b.unpriced.joinToString()}.")
 
         if (b.stocks.isNotEmpty()) {
             if (b.breaches.isEmpty()) {
