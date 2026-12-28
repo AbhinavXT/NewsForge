@@ -20,6 +20,8 @@ import java.time.format.DateTimeFormatter
 data class KitePosition(val symbol: String, val quantity: Int, val averagePrice: Double, val lastPrice: Double, val product: String? = null, val pnl: Double, val exchange: String? = null,
     /** A position's P&L since the previous close, or since it was opened today; null when Zerodha did not say. */
     val m2m: Double? = null,
+    /** Units of the underlying in one of [quantity]: 1 for shares, more in currency and commodity contracts. */
+    val multiplier: Double = 1.0,
 ) {
     val value: Double get() = quantity * lastPrice
 }
@@ -73,6 +75,7 @@ object Kite {
     private fun position(o: JSONObject) = KitePosition(
         o.getString("tradingsymbol"), o.getInt("quantity"), o.optDouble("average_price", 0.0), o.optDouble("last_price", 0.0),
         o.optString("product"), o.optDouble("pnl", 0.0), o.optString("exchange"), o.optDouble("m2m").takeIf { !it.isNaN() },
+        o.optDouble("multiplier").takeIf { it > 0 } ?: 1.0,
     )
 
     fun funds(json: String): List<KiteFund> = rows(JSONObject(json).optJSONArray("data")).map { o ->

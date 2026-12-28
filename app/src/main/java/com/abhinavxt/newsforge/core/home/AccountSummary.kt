@@ -98,7 +98,7 @@ data class AccountSummary(
             // What the price has moved since the read; a short's quantity is negative.
             fun moved(p: KitePosition): Double {
                 val now = prices[p.symbol]?.last
-                return if (now != null && p.lastPrice > 0) p.quantity * (now - p.lastPrice) else 0.0
+                return if (now != null && p.lastPrice > 0) p.quantity * p.multiplier * (now - p.lastPrice) else 0.0
             }
             return AccountSummary(
                 holdings = totals(AccountSource.ZERODHA, views, stale),
