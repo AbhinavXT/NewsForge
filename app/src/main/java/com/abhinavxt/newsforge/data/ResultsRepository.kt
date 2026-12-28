@@ -31,7 +31,8 @@ enum class ResultsCheckOutcome {
 
 /**
  * The headline figures of followed companies' quarters, read from the filings at NSE and kept in [folder].
- * A filing is downloaded once; a revised one replaces what it revises.
+ * A filing is downloaded once. A revised one replaces what it revises if it is seen, but a quarter that is in is
+ * not looked at again, so later revisions are left unread. At most [MOST_A_DAY] requests go to NSE in a day.
  */
 class ResultsRepository(
     private val nse: NseFilingsClient,
@@ -42,6 +43,8 @@ class ResultsRepository(
     private val bookState = MutableStateFlow<Map<String, List<QuarterFigures>>>(emptyMap())
     private val writing = Mutex()
     private var loaded = false
+    /** The day, in India, and how many requests went out on it. */
+    private val countFile = File(folder, "results-requests.txt")
     private val asked = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     /** How often each filing has failed to come; one at [GIVE_UP] is not asked for again. A revision has a new address. */
@@ -67,6 +70,7 @@ class ResultsRepository(
     suspend fun check(symbol: String): ResultsCheckOutcome = withContext(Dispatchers.IO) {
         load()
         val key = symbol.trim().uppercase()
+        if (!spend()) return@withContext ResultsCheckOutcome.FAILED
         val rows = nse.list("integrated-filing-results?index=equities&symbol=${URLEncoder.encode(key, "UTF-8")}")
             ?: return@withContext ResultsCheckOutcome.FAILED
         val wanted = Segments.wanted(Segments.filings(rows).filter { it.symbol == key })
@@ -97,11 +101,25 @@ class ResultsRepository(
     }
 
     /** The last quarter to have ended by now. */
-    fun ended() = Segments.ended(Instant.ofEpochMilli(clock()).atZone(IST).toLocalDate())
+    fun ended() = Segments.ended(today())
+
+    private fun today() = Instant.ofEpochMilli(clock()).atZone(IST).toLocalDate()
+
+    /** Counts one request against the day's allowance; false when it is used up. */
+    private suspend fun spend(): Boolean = writing.withLock {
+        val day = today().toString()
+        val saved = if (countFile.exists()) countFile.readText().split(' ') else emptyList()
+        val count = if (saved.getOrNull(0) == day) saved.getOrNull(1)?.toIntOrNull() ?: 0 else 0
+        if (count >= MOST_A_DAY) return@withLock false
+        folder.mkdirs()
+        countFile.writeText("$day ${count + 1}")
+        true
+    }
 
     /** False when NSE did not answer and the filing is worth asking for again. */
     private suspend fun read(filing: ResultFiling): Boolean {
         if (held(filing) || (failures[filing.url] ?: 0) >= GIVE_UP) return true
+        if (!spend()) return false
         val bytes = nse.get(filing.url) ?: return failed(filing.url, 1) >= GIVE_UP
         val figures = ResultFigures.parse(bytes, filing)
         // One that cannot be read will not read any better next time.
@@ -143,6 +161,7 @@ class ResultsRepository(
     private companion object {
         const val PER_SYMBOL = 6
         const val GIVE_UP = 3
+        const val MOST_A_DAY = 150
         const val MOST_FAILURE_BYTES = 100_000L
         const val MOST = 600
         val IST: ZoneId = ZoneId.of("Asia/Kolkata")

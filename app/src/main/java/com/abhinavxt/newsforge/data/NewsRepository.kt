@@ -784,11 +784,13 @@ class NewsRepository(
             }
         }
 
-    /** Companies an exchange has carried actual results of since [since], not merely a date for them. */
-    suspend fun resultsReportedSince(since: Long): Set<String> = withContext(ioDispatcher) {
+    /** Companies an exchange has carried actual results of since [since], not merely a date for them, and when last. */
+    suspend fun resultsReportedSince(since: Long): Map<String, Long> = withContext(ioDispatcher) {
         articleDao.officialResults(since)
             .filter { ResultHeadlines.isReport(it.title, it.summary) }
-            .flatMapTo(HashSet()) { splitTokens(it.symbols) }
+            .sortedBy { it.publishedAt }
+            .flatMap { story -> splitTokens(story.symbols).map { it to story.publishedAt } }
+            .toMap()
     }
 
     suspend fun alreadyNotified(since: Long): Set<String> =

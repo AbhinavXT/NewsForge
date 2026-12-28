@@ -16,10 +16,11 @@ class ResultsScheduleTest {
     private fun due(
         meetings: Map<String, List<ResultsMeeting>>,
         followed: Set<String> = meetings.keys,
-        reported: Set<String> = emptySet(),
+        reported: Map<String, Long> = emptyMap(),
         asked: Map<String, Long> = emptyMap(),
         done: Set<String> = emptySet(),
-    ) = ResultsSchedule.due(followed, meetings, reported, { asked[it] ?: 0L }, { it in done }, now)
+        at: Long = now,
+    ) = ResultsSchedule.due(followed, meetings, reported, { asked[it] ?: 0L }, { it in done }, at)
 
     @Test
     fun `from the day before the meeting to three days after`() {
@@ -29,14 +30,39 @@ class ResultsScheduleTest {
 
     @Test
     fun `only followed companies, or ones whose results are in the news`() {
-        assertEquals(listOf("B"), due(mapOf("A" to meeting(0)), followed = setOf("B", "C"), reported = setOf("B", "Z")))
+        assertEquals(listOf("B"), due(mapOf("A" to meeting(0)), followed = setOf("B", "C"), reported = mapOf("B" to now, "Z" to now)))
     }
 
     @Test
-    fun `once an hour, not once held, six a run and the longest waiting first`() {
+    fun `not once held, six a run and the longest waiting first`() {
         val all = ('A'..'J').map { it.toString() }.toSet()
+        val reported = all.associateWith { now }
         val asked = mapOf("A" to now - 30 * 60_000, "B" to now - 2 * ResultsSchedule.ASK_GAP_MS)
-        assertEquals(listOf("D", "E", "F", "G", "H", "I"), due(emptyMap(), all, reported = all, asked = asked, done = setOf("C")))
-        assertEquals(listOf("B"), due(emptyMap(), setOf("A", "B", "C"), reported = all, asked = asked, done = setOf("C")))
+        assertEquals(listOf("D", "E", "F", "G", "H", "I"), due(emptyMap(), all, reported, asked, done = setOf("C")))
+        assertEquals(listOf("B"), due(emptyMap(), setOf("A", "B", "C"), reported, asked, done = setOf("C")))
+    }
+
+    private fun askedAgo(minutes: Long, meetings: Map<String, List<ResultsMeeting>>, at: Long, reported: Map<String, Long> = emptyMap()) =
+        due(meetings, setOf("A"), reported, mapOf("A" to at - minutes * 60_000), at = at).isNotEmpty()
+
+    @Test
+    fun `hourly for six hours after a story, else every four`() {
+        val none = emptyMap<String, List<ResultsMeeting>>()
+        val story = mapOf("A" to at(today, 12))
+        assertEquals(true, askedAgo(60, none, at(today, 17), story))
+        assertEquals(false, askedAgo(59, none, at(today, 17), story))
+        assertEquals(false, askedAgo(239, none, at(today, 18), story))
+        assertEquals(true, askedAgo(240, none, at(today, 18), story))
+    }
+
+    @Test
+    fun `hourly on the meeting's afternoon, else every four hours of the window`() {
+        val meetings = mapOf("A" to listOf(ResultsMeeting(at(today, 0), at(today.minusDays(20)))))
+        assertEquals(false, askedAgo(60, meetings, at(today, 13)))
+        assertEquals(true, askedAgo(60, meetings, at(today, 14)))
+        assertEquals(true, askedAgo(60, meetings, at(today, 19)))
+        assertEquals(false, askedAgo(60, meetings, at(today, 20)))
+        assertEquals(false, askedAgo(60, meetings, at(today.plusDays(1), 15)))
+        assertEquals(true, askedAgo(240, meetings, at(today.plusDays(1), 15)))
     }
 }

@@ -90,6 +90,20 @@ class ResultsRepositoryTest {
     }
 
     @Test
+    fun `no more than 150 requests a day, restarts included`() = runBlocking {
+        today = today.plusMonths(3)
+        val first = repository()
+        repeat(100) { first.check("TCS") }
+        val second = repository()
+        repeat(49) { second.check("TCS") }
+        assertEquals(ResultsCheckOutcome.NOT_YET, second.check("TCS"))
+        assertEquals(ResultsCheckOutcome.FAILED, second.check("TCS"))
+        assertEquals(150, read.size)
+        today = today.plusDays(1)
+        assertEquals(ResultsCheckOutcome.NOT_YET, second.check("TCS"))
+    }
+
+    @Test
     fun `a line cut short is skipped`() = runBlocking {
         repository().check("TCS")
         dir.resolve("results.jsonl").appendText("{\"s\":\"TC")

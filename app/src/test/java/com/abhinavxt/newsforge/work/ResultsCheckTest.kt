@@ -40,6 +40,13 @@ class ResultsCheckTest {
         )
     }
 
+    @Test
+    fun `stops at the first company NSE does not answer for`() = runBlocking {
+        val check = check()
+        check.fetch(setOf("ABC", "DEF"), emptyMap(), mapOf("ABC" to 0L, "DEF" to 0L))
+        assertEquals(setOf("asked:ABC"), state.all.keys)
+    }
+
     private fun ResultsCheck.run(on: Boolean = true, enabled: Boolean = true, armedAt: Long = 0, muted: Boolean = false) =
         runBlocking { notify(setOf("ABC"), on, AlertSettings(enabled = enabled), armedAt) { _, _ -> muted } }
 

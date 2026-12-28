@@ -27,19 +27,25 @@ internal class ResultsCheck(
     private val post: (symbol: String, title: String, text: String) -> Boolean,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
-    suspend fun fetch(followed: Set<String>, meetings: Map<String, List<ResultsMeeting>>, reported: Set<String>) {
+    suspend fun fetch(followed: Set<String>, meetings: Map<String, List<ResultsMeeting>>, reported: Map<String, Long>) {
+        repository.load()
         val quarter = repository.ended().toString()
         val due = ResultsSchedule.due(
             followed, meetings, reported,
             asked = { state.getLong(ASKED + it, 0L) },
             done = { state.getString(DONE + it, null) == quarter },
             nowMillis = clock(),
+            // A standalone filing still waiting for the group's.
+            pressing = { symbol -> newest(symbol)?.let { !it.consolidated && it.quarterEnd.toString() == quarter } == true },
         )
         withTimeoutOrNull(FETCH_LIMIT_MS) {
             for (symbol in due) {
                 // Noted before asking, so one that never answers waits its turn like the rest.
                 state.edit().putLong(ASKED + symbol, clock()).apply()
-                if (repository.check(symbol) != ResultsCheckOutcome.HELD) continue
+                val outcome = repository.check(symbol)
+                // NSE is not answering, or the day's requests are used up: the rest keep their turn.
+                if (outcome == ResultsCheckOutcome.FAILED) break
+                if (outcome != ResultsCheckOutcome.HELD) continue
                 // A group's results can be listed minutes after the company's own: look once more later.
                 val now = newest(symbol) ?: continue
                 if (now.consolidated || clock() - now.filedMillis() >= SETTLED_MS) state.edit().putString(DONE + symbol, quarter).apply()
