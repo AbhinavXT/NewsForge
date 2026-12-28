@@ -36,6 +36,9 @@ sealed interface Detail {
     /** A company's accounts in full. */
     data class Accounts(val symbol: String) : Detail
 
+    /** What a company has published. */
+    data class Documents(val symbol: String) : Detail
+
     /** Find a stock, or pick from the best scores. */
     data object Research : Detail
 
