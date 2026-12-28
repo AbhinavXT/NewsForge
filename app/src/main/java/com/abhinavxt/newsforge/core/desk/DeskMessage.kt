@@ -11,13 +11,14 @@ data class DeskMessage(
     /** Words in [body] that open a company. */
     val symbols: List<String> = emptyList(),
     val chart: String? = null,
+    val unread: Boolean = false,
 )
 
 /**
  * Something the app noticed, to be logged once: [key] is what makes it the same thing twice.
  * [symbols] are the stocks it was made from; those its words name open the company.
  */
-data class DeskNotice(val key: String, val tag: String, val title: String?, val body: String, val symbols: List<String> = emptyList())
+data class DeskNotice(val key: String, val tag: DeskTag, val title: String?, val body: String, val symbols: List<String> = emptyList())
 
 object DeskNotices {
     /** Marks the app's own rows. Rows without it were stored by older versions and stay hidden. */

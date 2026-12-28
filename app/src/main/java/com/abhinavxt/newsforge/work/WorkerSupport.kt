@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.work
 
+import com.abhinavxt.newsforge.core.desk.DeskTag
 import com.abhinavxt.newsforge.data.ingest.Retention
 import com.abhinavxt.newsforge.data.WordAlertRepository
 import com.abhinavxt.newsforge.core.notify.WordMatch
@@ -501,7 +502,7 @@ internal suspend fun postScanDigests(steps: DigestSteps) {
         } catch (e: NotEnoughMemory) {
             // Said once: the next sync has no more memory than this one.
             val day = com.abhinavxt.newsforge.core.scan.ScanDigest.dayOf(now)
-            steps.log(DeskNotice("scan#${kind.name}#$day", "Scan", kind.title, e.message!!))
+            steps.log(DeskNotice("scan#${kind.name}#$day", DeskTag.SCAN, kind.title, e.message!!))
             if (morning || settings.closeDigest) steps.notify(kind.title, listOf(e.message!!), morning)
             if (morning) preferences.lastMorningDay = day else preferences.lastCloseDay = day
             continue
@@ -535,7 +536,7 @@ internal suspend fun postScanDigests(steps: DigestSteps) {
             // The hits, then whoever the notes under them name.
             val named = hits.map { it.symbol } + scan.leftOut.map { it.symbol } +
                 if (older == null) emptyList() else steps.followed().filter { it in scan.ends }
-            steps.log(DeskNotice("scan#${kind.name}#$day", "Scan", kind.title, lines.joinToString("\n"), named))
+            steps.log(DeskNotice("scan#${kind.name}#$day", DeskTag.SCAN, kind.title, lines.joinToString("\n"), named))
         }
         if (
             notice.isEmpty() || (!morning && !settings.closeDigest) || steps.notify(kind.title, notice, morning) ||
@@ -651,7 +652,7 @@ internal suspend fun checkStrategies(container: AppContainer) {
     if (series.isEmpty()) return
     val flips = strategies.flips(series)
     if (flips.isNotEmpty()) container.strategyPaperRepository.applyFlips(flips, now)
-    log(container, flips.map { DeskNotice("flip#$today#${it.line}", "Strategy", null, it.line, listOf(it.symbol)) })
+    log(container, flips.map { DeskNotice("flip#$today#${it.line}", DeskTag.STRATEGY, null, it.line, listOf(it.symbol)) })
     if (flips.isNotEmpty() && container.alertPreferences.settings().enabled) container.notifier.postScanDigest(com.abhinavxt.newsforge.core.notify.AlertType.FLIPS, "${flips.size} strategy ${if (flips.size == 1) "flip" else "flips"} today", flips.map { it.line }, morning = false, id = com.abhinavxt.newsforge.notify.Notifier.FLIPS_ID)
     strategies.lastDay = today
 }
@@ -704,7 +705,7 @@ private suspend fun announceBoard(container: AppContainer, board: BoardSnapshot)
     val followed = repository.watchlistSymbols().keys
     // Every flag goes in the log, quiet or muted; only the few below ring.
     log(container, BoardAlerts.select(board, followed, emptySet(), now, quiet = false, enabled = true, max = Int.MAX_VALUE).map {
-        DeskNotice(it.key, "Board", it.title, "${it.row.side.label} · score ${it.row.score}", listOf(it.symbol))
+        DeskNotice(it.key, DeskTag.BOARD, it.title, "${it.row.side.label} · score ${it.row.score}", listOf(it.symbol))
     })
     val mutes = repository.muteRulesNow()
     val levels = repository.alertLevelsNow()
@@ -879,7 +880,7 @@ internal suspend fun checkIndicatorAlerts(container: AppContainer) {
     container.notifier.postIndicatorAlerts(hits)
     log(container, hits.map {
         DeskNotice(
-            "indicator#${it.alert.id}#${it.alert.lastFiredMillis}", "Indicator",
+            "indicator#${it.alert.id}#${it.alert.lastFiredMillis}", DeskTag.INDICATOR,
             com.abhinavxt.newsforge.core.scan.IndicatorAlerts.headline(it), com.abhinavxt.newsforge.core.scan.IndicatorAlerts.detail(it),
             listOf(it.alert.symbol),
         )
@@ -1007,7 +1008,7 @@ internal suspend fun checkPriceAlerts(container: AppContainer) {
     ) { hit ->
         if (alerts.markTriggered(hit.rule.id, hit.price)) {
             container.notifier.postPriceAlerts(listOf(hit))
-            log(container, listOf(DeskNotice("price#${hit.rule.id}#$now", "Price", PriceAlerts.headline(hit), PriceAlerts.detail(hit), listOf(hit.rule.symbol))))
+            log(container, listOf(DeskNotice("price#${hit.rule.id}#$now", DeskTag.PRICE, PriceAlerts.headline(hit), PriceAlerts.detail(hit), listOf(hit.rule.symbol))))
         }
     }
 }
@@ -1237,7 +1238,7 @@ internal suspend fun checkPreOpen(container: AppContainer) {
     val mutes = container.repository.muteRulesNow()
     val levels = container.repository.alertLevelsNow()
     val ring = lines.filter { (symbol, line) -> LiveAlertGate.hears(symbol, line, mutes, levels) }.map { it.second }
-    if (lines.isNotEmpty()) log(container, listOf(DeskNotice("preopen#$day", "Pre-open", "Pre-open gaps in your list", lines.joinToString("\n") { it.second }, lines.map { it.first })))
+    if (lines.isNotEmpty()) log(container, listOf(DeskNotice("preopen#$day", DeskTag.PRE_OPEN, "Pre-open gaps in your list", lines.joinToString("\n") { it.second }, lines.map { it.first })))
     // Held back by the switch or quiet hours, the day stays unmarked for a later run in the window.
     if (lines.isEmpty() || (open && (ring.isEmpty() || container.notifier.postScanDigest(com.abhinavxt.newsforge.core.notify.AlertType.PREOPEN, "Pre-open gaps in your list", ring, morning = true)))) {
         trading.lastPreOpenDay = day
@@ -1291,7 +1292,7 @@ internal suspend fun postLiveSetups(container: AppContainer) {
                     .atZone(MarketClock.ZONE).toLocalTime().toString(),
                 hit.price, if (hit.up) "over" else "under", if (hit.up) "high" else "low", hit.level, volume,
             )
-            log(container, listOf(DeskNotice(key, "Set-up", title, detail, listOf(symbol))))
+            log(container, listOf(DeskNotice(key, DeskTag.SET_UP, title, detail, listOf(symbol))))
             if (open && com.abhinavxt.newsforge.core.scan.Intraday.isFresh(hit, now) && LiveAlertGate.hears(symbol, title, mutes, levels) && key !in notified && container.notifier.postSetup(com.abhinavxt.newsforge.core.notify.AlertType.SETUP, key, symbol, title, detail)) {
                 container.repository.markNotified(listOf(key))
                 budget--
@@ -1322,7 +1323,7 @@ internal suspend fun postLiveSetups(container: AppContainer) {
                 val detail = "${hit.rule.description} — at ₹${String.format(java.util.Locale.US, "%,.2f", hit.close)}" +
                     (hit.changePercent?.let { String.format(java.util.Locale.US, ", %+.1f%% today", it) }.orEmpty()) +
                     if (hit.bonusUnchecked) ", ${com.abhinavxt.newsforge.core.scan.EventGaps.UNCHECKED}" else ""
-                log(container, listOf(DeskNotice(key, "Set-up", "$symbol: ${hit.rule.name}", detail, listOf(symbol))))
+                log(container, listOf(DeskNotice(key, DeskTag.SET_UP, "$symbol: ${hit.rule.name}", detail, listOf(symbol))))
                 if (!open || budget == 0 || key in notified || !LiveAlertGate.hears(symbol, "$symbol: ${hit.rule.name}", mutes, levels)) continue
                 if (container.notifier.postSetup(com.abhinavxt.newsforge.core.notify.AlertType.SETUP, key, symbol, "$symbol: ${hit.rule.name}", detail)) {
                     markAnnounced(

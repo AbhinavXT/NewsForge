@@ -548,6 +548,9 @@ interface DeskDao {
     @Query("SELECT * FROM desk_message WHERE id LIKE '" + DeskNotices.PREFIX + "%' ORDER BY receivedAt DESC LIMIT :limit")
     fun observeRecent(limit: Int): Flow<List<DeskMessageEntity>>
 
+    @Query("SELECT * FROM desk_message WHERE id LIKE '" + DeskNotices.PREFIX + "%' AND topic IN (:topics) ORDER BY receivedAt DESC LIMIT :limit")
+    fun observeRecentOf(topics: List<String>, limit: Int): Flow<List<DeskMessageEntity>>
+
     @Query("SELECT COUNT(*) FROM desk_message WHERE read = 0 AND id LIKE '" + DeskNotices.PREFIX + "%'")
     fun observeUnreadCount(): Flow<Int>
 

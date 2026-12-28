@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.work
 
+import com.abhinavxt.newsforge.core.desk.DeskTag
 import com.abhinavxt.newsforge.core.desk.DeskNotice
 import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.quote.Candle
@@ -114,7 +115,7 @@ internal class ScanAlertRunner(private val closedMillis: Long = TickBudget.CLOSE
                 trouble(alert, AlertTrouble.MEMORY)
                 if (memorySaidDay != day.toEpochDay()) {
                     memorySaidDay = day.toEpochDay()
-                    steps.log(DeskNotice("scanalert#memory#$memorySaidDay", "Scan", "Scan alerts", e.message!!))
+                    steps.log(DeskNotice("scanalert#memory#$memorySaidDay", DeskTag.SCAN, "Scan alerts", e.message!!))
                 }
             } catch (e: Exception) {
                 steps.failed(e)
@@ -259,7 +260,7 @@ internal class ScanAlertRunner(private val closedMillis: Long = TickBudget.CLOSE
                     // Before the keys: a kill between the two rings again, and the names are not said twice.
                     steps.preferences.setRang(alert, session, step.ring + earlier)
                     // The notification may be cut; this has every name.
-                    steps.log(DeskNotice("scanalert#${step.keys.first()}#${alert.list.name}", "Scan alert", title, step.ring.joinToString(", "), step.ring))
+                    steps.log(DeskNotice("scanalert#${step.keys.first()}#${alert.list.name}", DeskTag.SCAN_ALERT, title, step.ring.joinToString(", "), step.ring))
                     markAnnounced({ steps.mark(step.keys) }, { steps.preferences.isCurrent(rule) }, { steps.forget(rule.id) })
                     if (!on()) return@withContext false
                 }

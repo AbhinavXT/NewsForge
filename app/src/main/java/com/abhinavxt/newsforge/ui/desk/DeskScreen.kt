@@ -41,6 +41,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -86,6 +87,7 @@ import com.abhinavxt.newsforge.core.desk.DeskAction
 import com.abhinavxt.newsforge.core.desk.DeskActions
 import com.abhinavxt.newsforge.core.desk.DeskCommand
 import com.abhinavxt.newsforge.core.desk.DeskCommands
+import com.abhinavxt.newsforge.core.desk.DeskFilter
 import com.abhinavxt.newsforge.core.desk.DeskLine
 import com.abhinavxt.newsforge.core.desk.DeskMessage
 import com.abhinavxt.newsforge.core.desk.TestAnswers
@@ -105,10 +107,12 @@ fun DeskScreen(
     onPaperTrade: (String) -> Unit,
     onSetAlert: (String, PriceAlertKind, Double) -> Unit,
     lastPrice: (String) -> Double?,
+    onFilter: (DeskFilter) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var command by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
-    val listState = rememberLazyListState()
+    // Each chip keeps its own place in the log.
+    val listState = key(state.filter) { rememberLazyListState() }
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
 
@@ -193,30 +197,49 @@ fun DeskScreen(
             Column(Modifier.heightIn(max = if (short) 56.dp else 144.dp).verticalScroll(rememberScrollState())) {
                 for (job in state.running) RunningRow(job, onCancel)
             }
+            val chips: @Composable () -> Unit = { Filters(state.filter, onFilter) }
+            // On a short window they scroll away with the log, which needs the room.
+            if (!short) chips()
             if (state.messages.isEmpty()) {
-                EmptyState(
-                    icon = R.drawable.ic_desk,
-                    title = "Nothing noticed yet",
-                    body = "Price alerts, strategy flips, scans, Board set-ups, pre-open gaps, " +
-                        "insider trades and delivery spikes land here. Type help to see what you can ask.",
-                )
+                Column(if (short) Modifier.verticalScroll(rememberScrollState()) else Modifier) {
+                    if (short) chips()
+                    val all = state.filter == DeskFilter.ALL
+                    EmptyState(
+                        icon = R.drawable.ic_desk,
+                        title = if (all) "Nothing noticed yet" else state.filter.empty,
+                        body = if (!all) null else "Price alerts, strategy flips, scans, Board set-ups, pre-open gaps, " +
+                            "insider trades and delivery spikes land here. Type help to see what you can ask.",
+                    )
+                }
             } else {
                 LazyColumn(
                     Modifier.fillMaxSize(),
                     state = listState,
-                    contentPadding = PaddingValues(
-                        start = ScreenGutter,
-                        end = ScreenGutter,
-                        top = 4.dp,
-                        bottom = 16.dp,
-                    ),
+                    contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    if (short) item(key = "filters") { chips() }
                     items(state.messages, key = { it.id }) { message ->
-                        MessageRow(message, state.nowMillis, state.lost[message.id], onOpenSymbol, onOpenChart, ::act)
+                        Box(Modifier.padding(horizontal = ScreenGutter)) {
+                            MessageRow(message, state.nowMillis, state.lost[message.id], onOpenSymbol, onOpenChart, ::act)
+                        }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun Filters(chosen: DeskFilter, onFilter: (DeskFilter) -> Unit) {
+    ChipStrip {
+        for (filter in DeskFilter.entries) {
+            NfChip(
+                label = filter.label,
+                selected = filter == chosen,
+                onClick = { onFilter(filter) },
+                modifier = Modifier.semantics { selected = filter == chosen },
+            )
         }
     }
 }
@@ -264,6 +287,8 @@ private fun MessageRow(
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 Pill(message.tag, Chalk500)
+                // A word as well as a colour, so that it is read out.
+                if (message.unread) Pill("Unread", MaterialTheme.colorScheme.primary, dot = true)
                 Text(
                     text = RelativeTime.format(message.atMillis, nowMillis),
                     style = NumStyle.copy(fontSize = 11.sp),

@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.abhinavxt.newsforge.core.desk.DeskFilter
 import com.abhinavxt.newsforge.core.desk.DeskMessage
 import com.abhinavxt.newsforge.core.desk.DeskSuggester
 import com.abhinavxt.newsforge.core.desk.deskView
@@ -13,12 +14,15 @@ import com.abhinavxt.newsforge.data.DeskRepository
 import com.abhinavxt.newsforge.data.desk.DeskJob
 import com.abhinavxt.newsforge.data.desk.DeskTerminal
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -32,6 +36,8 @@ data class DeskUiState(
     val running: List<DeskJob> = emptyList(),
     /** What to say under a question the app closed on, by message id. */
     val lost: Map<String, String> = emptyMap(),
+    /** The chip [messages] were read for. */
+    val filter: DeskFilter = DeskFilter.ALL,
 )
 
 class DeskViewModel(
@@ -48,19 +54,20 @@ class DeskViewModel(
     /** One at a time and in order: each write of the recent lines reads the one before. */
     private val recentWrites = Dispatchers.Default.limitedParallelism(1)
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     val uiState: StateFlow<DeskUiState> = combine(
-        repository.recent(),
+        repository.filter.flatMapLatest { filter -> repository.recent(filter).map { filter to it } },
         repository.unreadCount(),
         revision,
         terminal.running,
         terminal.unstored,
-    ) { messages, unread, _, running, unstored ->
+    ) { (filter, messages), unread, _, running, unstored ->
         val view = deskView(messages, running.mapTo(HashSet()) { it.key }, unstored, terminal.startedAt)
-        DeskUiState(view.messages, unread, clock(), preferences.recentCommands, running, view.lost)
+        DeskUiState(view.messages, unread, clock(), preferences.recentCommands, running, view.lost, filter)
     }
         // Also keeps the SharedPreferences read above off the main thread.
         .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DeskUiState())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DeskUiState(filter = repository.filter.value))
 
     val suggester: StateFlow<DeskSuggester> =
         suggestions.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DeskSuggester())
@@ -72,6 +79,10 @@ class DeskViewModel(
         }
     }
 
+    fun show(filter: DeskFilter) {
+        repository.filter.value = filter
+    }
+
     fun markAllRead() {
         viewModelScope.launch { repository.markAllRead() }
     }
@@ -79,6 +90,8 @@ class DeskViewModel(
     fun send(text: String) {
         val line = text.trim()
         if (line.isEmpty()) return
+        // The answer has to be somewhere the reader is looking.
+        if (repository.filter.value != DeskFilter.MINE) show(DeskFilter.ALL)
         terminal.send(line)
         viewModelScope.launch(recentWrites) {
             preferences.rememberCommand(line)

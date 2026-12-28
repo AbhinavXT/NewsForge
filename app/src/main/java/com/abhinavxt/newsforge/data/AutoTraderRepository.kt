@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.data
 
+import com.abhinavxt.newsforge.core.desk.DeskTag
 import com.abhinavxt.newsforge.core.auto.Asked
 import com.abhinavxt.newsforge.core.auto.AutoLearner
 import com.abhinavxt.newsforge.core.auto.AutoPageState
@@ -524,7 +525,7 @@ class AutoTraderRepository(
         // Posted again on later runs too: the Desk ignores a key it has, so a kill loses no line.
         val notices = state.log.filter { it.first > state.lastSession - LOG_DAYS }.groupBy({ it.first }, { it.second })
             // Its lines are plain words; they can only name stocks it was set to trade or has traded.
-            .map { (day, lines) -> DeskNotice("auto#$day", "Auto trader", "Auto trader (paper)", lines.joinToString("\n"), state.symbols + state.trades.map { it.symbol }) }
+            .map { (day, lines) -> DeskNotice("auto#$day", DeskTag.AUTO_TRADER, "Auto trader (paper)", lines.joinToString("\n"), state.symbols + state.trades.map { it.symbol }) }
         if (notices.isNotEmpty()) attempt { sources.note(notices) }
     }
 

@@ -434,6 +434,8 @@ fun NewsForgeRoot(
     // Some notices are not about an article, so it opens the log rather than a story.
     LaunchedEffect(openDesk) {
         if (openDesk) {
+            // What was tapped must not be hidden by the chip left chosen.
+            deskRepository.filter.value = com.abhinavxt.newsforge.core.desk.DeskFilter.ALL
             nav = Nav.selectTab(nav, Tab.DESK)
             onDeskConsumed()
         }
@@ -1746,6 +1748,7 @@ fun NewsForgeRoot(
                                 }
                             },
                             lastPrice = { app.quoteRepository.quotes().value[it]?.ltp },
+                            onFilter = deskViewModel::show,
                         )
                     }
 
