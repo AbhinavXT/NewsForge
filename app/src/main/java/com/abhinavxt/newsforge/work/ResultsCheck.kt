@@ -39,10 +39,11 @@ internal class ResultsCheck(
             pressing = { symbol -> newest(symbol)?.let { !it.consolidated && it.quarterEnd.toString() == quarter } == true },
         )
         withTimeoutOrNull(FETCH_LIMIT_MS) {
-            for (symbol in due) {
+            // Busy ones come first, so running out of the other requests stops none of them.
+            for ((symbol, hourly) in due) {
                 // Noted before asking, so one that never answers waits its turn like the rest.
                 state.edit().putLong(ASKED + symbol, clock()).apply()
-                val outcome = repository.check(symbol)
+                val outcome = repository.check(symbol, hourly)
                 // NSE is not answering, or the day's requests are used up: the rest keep their turn.
                 if (outcome == ResultsCheckOutcome.FAILED) break
                 if (outcome != ResultsCheckOutcome.HELD) continue

@@ -32,7 +32,8 @@ enum class ResultsCheckOutcome {
 /**
  * The headline figures of followed companies' quarters, read from the filings at NSE and kept in [folder].
  * A filing is downloaded once. A revised one replaces what it revises if it is seen, but a quarter that is in is
- * not looked at again, so later revisions are left unread. At most [MOST_A_DAY] requests go to NSE in a day.
+ * not looked at again, so later revisions are left unread. At most [MOST_A_DAY] requests go to NSE in a day,
+ * [KEPT_FOR_HOURLY] of them only for companies in their busy hours.
  */
 class ResultsRepository(
     private val nse: NseFilingsClient,
@@ -43,7 +44,7 @@ class ResultsRepository(
     private val bookState = MutableStateFlow<Map<String, List<QuarterFigures>>>(emptyMap())
     private val writing = Mutex()
     private var loaded = false
-    /** The day, in India, and how many requests went out on it. */
+    /** The day, in India, how many requests went out on it, and how many of those outside busy hours. */
     private val countFile = File(folder, "results-requests.txt")
     private val asked = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
@@ -71,17 +72,17 @@ class ResultsRepository(
     }
 
     /** Asks NSE for the last quarter to have ended and the same quarter a year before. Older quarters are not read. */
-    suspend fun check(symbol: String): ResultsCheckOutcome = withContext(Dispatchers.IO) {
+    suspend fun check(symbol: String, hourly: Boolean = false): ResultsCheckOutcome = withContext(Dispatchers.IO) {
         load()
         val key = symbol.trim().uppercase()
-        if (!spend()) return@withContext ResultsCheckOutcome.FAILED
+        if (!spend(hourly)) return@withContext ResultsCheckOutcome.FAILED
         val rows = nse.list("integrated-filing-results?index=equities&symbol=${URLEncoder.encode(key, "UTF-8")}")
             ?: return@withContext ResultsCheckOutcome.FAILED
         val wanted = Segments.wanted(Segments.filings(rows).filter { it.symbol == key })
         val newest = wanted.firstOrNull()
         if (newest == null || newest.quarter != ended()) return@withContext ResultsCheckOutcome.NOT_YET
         // The year before first, so the new quarter is not seen without it.
-        val answered = wanted.asReversed().map { read(it, current = it == newest) }.all { it }
+        val answered = wanted.asReversed().map { read(it, current = it == newest, hourly) }.all { it }
         when {
             !answered -> ResultsCheckOutcome.FAILED
             held(newest) -> ResultsCheckOutcome.HELD
@@ -110,25 +111,27 @@ class ResultsRepository(
     private fun today() = Instant.ofEpochMilli(clock()).atZone(IST).toLocalDate()
 
     /** Counts one request against the day's allowance; false when it is used up. */
-    private suspend fun spend(): Boolean = writing.withLock {
+    private suspend fun spend(hourly: Boolean): Boolean = writing.withLock {
         val day = today().toString()
         val saved = if (countFile.exists()) countFile.readText().split(' ') else emptyList()
-        val count = if (saved.getOrNull(0) == day) saved.getOrNull(1)?.toIntOrNull() ?: 0 else 0
-        if (count >= MOST_A_DAY) return@withLock false
+        fun number(i: Int) = if (saved.getOrNull(0) == day) saved.getOrNull(i)?.toIntOrNull() ?: 0 else 0
+        val count = number(1)
+        val slow = number(2)
+        if (count >= MOST_A_DAY || !hourly && slow >= MOST_A_DAY - KEPT_FOR_HOURLY) return@withLock false
         folder.mkdirs()
-        countFile.writeText("$day ${count + 1}")
+        countFile.writeText("$day ${count + 1} ${if (hourly) slow else slow + 1}")
         true
     }
 
     /** False when NSE did not answer and the filing is worth asking for again. */
-    private suspend fun read(filing: ResultFiling, current: Boolean): Boolean {
+    private suspend fun read(filing: ResultFiling, current: Boolean, hourly: Boolean): Boolean {
         if (held(filing)) return true
         val failed = failures[filing.url]
         if (failed != null && failed.count >= GIVE_UP) {
             // The archive may be down or the file late: the new quarter is worth another try a day on.
             if (!current || clock() - failed.at in 0 until RETRY_MS) return true
         }
-        if (!spend()) return false
+        if (!spend(hourly)) return false
         val bytes = nse.get(filing.url) ?: return failed(filing.url, 1) >= GIVE_UP
         val figures = ResultFigures.parse(bytes, filing)
         // One that cannot be read will not read any better next time.
@@ -175,6 +178,7 @@ class ResultsRepository(
         const val GIVE_UP = 3
         const val RETRY_MS = 24L * 60 * 60 * 1000
         const val MOST_A_DAY = 150
+        const val KEPT_FOR_HOURLY = 60
         const val MOST_FAILURE_BYTES = 100_000L
         const val MOST = 600
         val IST: ZoneId = ZoneId.of("Asia/Kolkata")

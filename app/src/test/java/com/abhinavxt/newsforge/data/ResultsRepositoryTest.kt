@@ -105,14 +105,14 @@ class ResultsRepositoryTest {
     }
 
     @Test
-    fun `no more than 150 requests a day, restarts included`() = runBlocking {
+    fun `150 requests a day, 60 of them kept for busy hours, restarts included`() = runBlocking {
         today = today.plusMonths(3)
         val first = repository()
-        repeat(100) { first.check("TCS") }
+        repeat(90) { first.check("TCS") }
         val second = repository()
-        repeat(49) { second.check("TCS") }
-        assertEquals(ResultsCheckOutcome.NOT_YET, second.check("TCS"))
         assertEquals(ResultsCheckOutcome.FAILED, second.check("TCS"))
+        repeat(60) { second.check("TCS", hourly = true) }
+        assertEquals(ResultsCheckOutcome.FAILED, second.check("TCS", hourly = true))
         assertEquals(150, read.size)
         today = today.plusDays(1)
         assertEquals(ResultsCheckOutcome.NOT_YET, second.check("TCS"))

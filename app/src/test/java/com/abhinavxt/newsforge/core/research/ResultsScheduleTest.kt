@@ -20,7 +20,7 @@ class ResultsScheduleTest {
         asked: Map<String, Long> = emptyMap(),
         done: Set<String> = emptySet(),
         at: Long = now,
-    ) = ResultsSchedule.due(followed, meetings, reported, { asked[it] ?: 0L }, { it in done }, at)
+    ) = ResultsSchedule.due(followed, meetings, reported, { asked[it] ?: 0L }, { it in done }, at).map { it.symbol }
 
     @Test
     fun `from the day before the meeting to three days after`() {
@@ -44,6 +44,16 @@ class ResultsScheduleTest {
 
     private fun askedAgo(minutes: Long, meetings: Map<String, List<ResultsMeeting>>, at: Long, reported: Map<String, Long> = emptyMap()) =
         due(meetings, setOf("A"), reported, mapOf("A" to at - minutes * 60_000), at = at).isNotEmpty()
+
+    @Test
+    fun `overnight only busy companies are asked about, and they go first`() {
+        val meetings = mapOf("A" to meeting(-2))
+        assertEquals(emptyList<String>(), due(meetings, at = at(today, 22)))
+        assertEquals(emptyList<String>(), due(meetings, at = at(today, 7)))
+        assertEquals(listOf("A"), due(meetings, at = at(today, 8)))
+        assertEquals(listOf("B"), due(meetings, setOf("A", "B"), mapOf("B" to at(today, 20)), at = at(today, 23)))
+        assertEquals(listOf("B", "A"), due(meetings, setOf("A", "B"), mapOf("B" to now), mapOf("B" to 1L)))
+    }
 
     @Test
     fun `hourly for six hours after a story, else every four`() {

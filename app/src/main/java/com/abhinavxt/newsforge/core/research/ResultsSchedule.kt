@@ -21,6 +21,8 @@ object ResultsSchedule {
     /** Meetings are mostly listed by day alone, at midnight; results come from about this hour. */
     private val USUAL_TIME: LocalTime = LocalTime.of(14, 0)
     const val PER_RUN = 6
+    private const val NIGHT_FROM = 22
+    private const val NIGHT_UNTIL = 8
 
     private fun meetingDue(meetings: List<ResultsMeeting>, nowMillis: Long): Boolean {
         val days = ResultsDays.of(meetings, nowMillis)
@@ -39,10 +41,19 @@ object ResultsSchedule {
         }
     }
 
+    /** A company to ask about; [hourly] when it is in its busy hours. */
+    data class Due(val symbol: String, val hourly: Boolean)
+
+    /** Nothing but busy hours is worth asking about overnight. */
+    private fun overnight(nowMillis: Long): Boolean {
+        val hour = Instant.ofEpochMilli(nowMillis).atZone(MarketClock.ZONE).hour
+        return hour >= NIGHT_FROM || hour < NIGHT_UNTIL
+    }
+
     /**
-     * The companies to ask about now, those waiting longest first.
+     * The companies to ask about now: the busy ones first, then those waiting longest.
      *
-     * Asked about every hour in the six hours after its meeting or story, else every four.
+     * Asked about every hour in the six hours after its meeting or story, else every four, and not from 22:00 to 08:00.
      *
      * @param reported companies with a results filing lately in the news, whatever the calendar says, and when.
      * @param pressing companies to ask about every hour for another reason.
@@ -57,15 +68,17 @@ object ResultsSchedule {
         done: (String) -> Boolean,
         nowMillis: Long,
         pressing: (String) -> Boolean = { false },
-    ): List<String> = followed
+    ): List<Due> = followed
         .filter { it in reported || meetingDue(meetings[it].orEmpty(), nowMillis) }
         .filterNot(done)
-        // One asked in the future was asked before the clock was set back.
-        .filter {
-            val fresh = pressing(it) || reported[it]?.let { at -> nowMillis - at in 0 until FRESH_MS } == true ||
+        .map {
+            val hourly = pressing(it) || reported[it]?.let { at -> nowMillis - at in 0 until FRESH_MS } == true ||
                 justMet(meetings[it].orEmpty(), nowMillis)
-            nowMillis - asked(it) >= (if (fresh) ASK_GAP_MS else SLOW_GAP_MS) || asked(it) > nowMillis
+            Due(it, hourly)
         }
-        .sortedWith(compareBy<String> { asked(it) }.thenBy { it })
+        .filter { it.hourly || !overnight(nowMillis) }
+        // One asked in the future was asked before the clock was set back.
+        .filter { nowMillis - asked(it.symbol) >= (if (it.hourly) ASK_GAP_MS else SLOW_GAP_MS) || asked(it.symbol) > nowMillis }
+        .sortedWith(compareBy<Due> { !it.hourly }.thenBy { asked(it.symbol) }.thenBy { it.symbol })
         .take(PER_RUN)
 }
