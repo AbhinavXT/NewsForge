@@ -94,6 +94,21 @@ class BalanceTest {
     }
 
     @Test
+    fun aLimitThatIsNotANumberFallsBackToTheDefault() {
+        val bad = BalanceLimits(Double.NaN, Double.POSITIVE_INFINITY, Double.NaN)
+        assertEquals(BalanceLimits(), bad.clamped())
+        assertEquals(balance().breaches, balance(limits = bad).breaches)
+    }
+
+    @Test
+    fun threeOrFewerHoldingsNeverBreachTheTopThree() {
+        val three = balance(values = mapOf("A" to 1.0, "C" to 1.0, "E" to 1.0))
+        assertTrue(three.breaches.none { it.kind == BreachKind.TOP3 })
+        val one = balance(values = mapOf("A" to 1.0))
+        assertEquals(listOf(BreachKind.STOCK, BreachKind.SECTOR), one.breaches.map { it.kind })
+    }
+
+    @Test
     fun indexWeightsComeFromFreeFloatCap() {
         val bytes = javaClass.classLoader!!.getResourceAsStream("nse/indices-data.json")!!.readBytes()
         val w = Balance.indexWeights(NseJson.rows(bytes))

@@ -24,9 +24,10 @@ object IndustrySectors {
             "industrial gas", "explosive", "printing ink",
         ),
         rule(Sector.DEFENCE, "defen[cs]e", "ship building"),
-        rule(Sector.CEMENT, "cement"),
-        rule(Sector.PHARMA, "pharma", "biotech", "hospital", "healthcare", "medical"),
-        rule(Sector.IT, "software", "it enabled", "it -", "computers", "business process outsourcing"),
+        rule(Sector.CEMENT, "cement", "construction materials"),
+        rule(Sector.PHARMA, "pharma", "biotech"),
+        rule(Sector.HEALTHCARE, "hospital", "healthcare", "medical"),
+        rule(Sector.IT, "software", "it enabled", "it -", "information technology", "computers", "business process outsourcing"),
         rule(
             Sector.AUTO,
             "passenger car", "[23] ?wheeler", "2/3 wheeler", "commercial vehicle", "tractor", "auto component",
@@ -53,6 +54,7 @@ object IndustrySectors {
             "electrical", "compressor", "pumps", "diesel engine", "industrial product", "industrial manufacturing",
             "cables", "electrodes", "refractor", "abrasive", "bearing", "casting", "forging", "construction vehicle",
             "railway wagon", "capital goods",
+            "electronic component", "plastic products - industrial", "packaging",
         ),
         rule(Sector.REALTY, "realty", "real estate", "residential"),
         rule(
@@ -63,7 +65,7 @@ object IndustrySectors {
         rule(
             Sector.CONSUMER,
             "consumer", "retail", "restaurant", "hotel", "jewel", "apparel", "garment", "footwear",
-            "household appliance", "furniture", "leisure", "textile", "e-commerce", "tour\\b", "travel",
+            "household appliance", "furniture", "paper", "leisure", "textile", "e-commerce", "tour\\b", "travel",
         ),
     )
 

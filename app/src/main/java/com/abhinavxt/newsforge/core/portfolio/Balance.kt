@@ -4,8 +4,12 @@ import com.abhinavxt.newsforge.core.tag.Sector
 
 /** The most one stock, one sector or the three largest stocks should be, as fractions. */
 data class BalanceLimits(val stock: Double = 0.20, val sector: Double = 0.40, val top3: Double = 0.60) {
-    /** Each limit held to between 5% and 100%. */
-    fun clamped() = BalanceLimits(stock.coerceIn(MIN, MAX), sector.coerceIn(MIN, MAX), top3.coerceIn(MIN, MAX))
+    /** Each limit held to between 5% and 100%; one that is not a number goes back to its default. */
+    fun clamped(): BalanceLimits {
+        val default = BalanceLimits()
+        fun held(v: Double, or: Double) = if (v.isFinite()) v.coerceIn(MIN, MAX) else or
+        return BalanceLimits(held(stock, default.stock), held(sector, default.sector), held(top3, default.top3))
+    }
 
     private companion object {
         const val MIN = 0.05
@@ -67,6 +71,7 @@ data class Balance(
             index: Map<String, Double>,
             limits: BalanceLimits = BalanceLimits(),
         ): Balance {
+            val held = limits.clamped()
             val priced = values.entries.mapNotNull { (symbol, v) -> v?.takeIf { it > 0 && it.isFinite() }?.let { symbol to it } }.toMap()
             val stocks = Portfolio.weights(priced)
             fun label(symbol: String) = sectorOf(symbol)?.label ?: NOT_CLASSIFIED
@@ -84,10 +89,11 @@ data class Balance(
             val overlap = if (stocks.isEmpty() || index.isEmpty()) null else stocks.sumOf { minOf(it.share, index[it.name] ?: 0.0) }
 
             val breaches = buildList {
-                for (w in stocks) if (w.share > limits.stock + SLACK) add(Breach(BreachKind.STOCK, w.name, w.share, limits.stock))
+                for (w in stocks) if (w.share > held.stock + SLACK) add(Breach(BreachKind.STOCK, w.name, w.share, held.stock))
                 // Unclassified shares are not one sector, so they cannot break a sector limit.
-                for (s in sectors) if (s.name != NOT_CLASSIFIED && s.mine > limits.sector + SLACK) add(Breach(BreachKind.SECTOR, s.name, s.mine, limits.sector))
-                if (top3 != null && top3 > limits.top3 + SLACK) add(Breach(BreachKind.TOP3, top.joinToString { it.name }, top3, limits.top3))
+                for (s in sectors) if (s.name != NOT_CLASSIFIED && s.mine > held.sector + SLACK) add(Breach(BreachKind.SECTOR, s.name, s.mine, held.sector))
+                // With three or fewer the top three are everything, which says nothing.
+                if (top3 != null && stocks.size > 3 && top3 > held.top3 + SLACK) add(Breach(BreachKind.TOP3, top.joinToString { it.name }, top3, held.top3))
             }
             return Balance(stocks, sectors, top3, overlap, overlap?.let { 1 - it }, breaches, (values.keys - priced.keys).sorted())
         }

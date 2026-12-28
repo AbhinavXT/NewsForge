@@ -15,7 +15,8 @@ class IndustrySectorsTest {
         check(Sector.NBFC, "Non Banking Financial Company (NBFC)", "Housing Finance Company", "Depositories, Clearing Houses and Other Intermediaries", "Holding Company")
         check(Sector.INSURANCE, "Life Insurance", "General Insurance")
         check(Sector.IT, "Computers - Software & Consulting", "IT Enabled Services", "IT - Software", "Software Products")
-        check(Sector.PHARMA, "Pharmaceuticals", "Hospital", "Biotechnology")
+        check(Sector.PHARMA, "Pharmaceuticals", "Pharmaceuticals & Biotechnology", "Biotechnology")
+        check(Sector.HEALTHCARE, "Hospital", "Healthcare Services", "Medical Equipment & Supplies")
         check(Sector.AUTO, "Passenger Cars & Utility Vehicles", "2/3 Wheelers", "Auto Components & Equipments", "Tyres & Rubber Products")
         check(Sector.METALS, "Iron & Steel", "Aluminium", "Coal", "Diversified Metals")
         check(Sector.OIL_GAS, "Refineries & Marketing", "Oil Exploration & Production", "Gas Transmission/Marketing", "LPG/CNG/PNG/LNG Supplier")
@@ -32,8 +33,16 @@ class IndustrySectorsTest {
     }
 
     @Test
+    fun sectorLevelAndOddIndustriesHaveAHome() {
+        check(Sector.CEMENT, "Construction Materials", "Other Construction Materials")
+        check(Sector.IT, "Information Technology")
+        check(Sector.CAPITAL_GOODS, "Electronic Components", "Plastic Products - Industrial", "Packaging")
+        check(Sector.CONSUMER, "Paper & Paper Products")
+    }
+
+    @Test
     fun unknownIsNotForcedIntoASector() {
-        listOf("Media & Entertainment", "Logistics Solution Provider", "Diversified", "Other Construction Materials", "Airline", "", null)
+        listOf("Media & Entertainment", "Logistics Solution Provider", "Diversified", "Airline", "", null)
             .forEach { assertNull(it, IndustrySectors.sectorOf(it)) }
     }
 
