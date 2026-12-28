@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryScrollableTabRow
@@ -358,13 +360,14 @@ private fun StockRow(row: HomeRow, onClick: () -> Unit) {
     ).joinToString(", ") + (row.spark?.let { ". ${it.description}" } ?: "")
     val large = largeText()
     val pin = pinAction(HomePins.stock(row.symbol))
+    var menu by rememberSaveable(row.symbol) { mutableStateOf(false) }
     Box(
         Modifier
             .fillMaxWidth()
             .combinedClickable(
                 onClickLabel = "Open ${row.symbol}",
-                onLongClickLabel = pin?.label,
-                onLongClick = pin?.toggle,
+                onLongClickLabel = pin?.let { "Shortcut options" },
+                onLongClick = pin?.let { { menu = true } },
                 onClick = onClick,
             )
             .semantics { contentDescription = spoken },
@@ -385,6 +388,11 @@ private fun StockRow(row: HomeRow, onClick: () -> Unit) {
                 }
             }
             if (large) row.spark?.let { SparklineView(it, Modifier.padding(top = 6.dp).fillMaxWidth().height(40.dp)) }
+        }
+        pin?.let {
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { Text(it.label) }, onClick = { menu = false; it.toggle() })
+            }
         }
     }
 }
