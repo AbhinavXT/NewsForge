@@ -122,6 +122,7 @@ import com.abhinavxt.newsforge.ui.feed.PriceBook
 import com.abhinavxt.newsforge.ui.feed.CatchUpScreen
 import com.abhinavxt.newsforge.ui.health.FeedHealthScreen
 import com.abhinavxt.newsforge.ui.health.FeedManagerViewModel
+import com.abhinavxt.newsforge.ui.home.target
 import com.abhinavxt.newsforge.ui.nav.Detail
 import com.abhinavxt.newsforge.ui.nav.Nav
 import com.abhinavxt.newsforge.ui.nav.NavState
@@ -202,6 +203,8 @@ fun NewsForgeRoot(
     onLoginConsumed: () -> Unit = {},
     openScan: com.abhinavxt.newsforge.data.ScanAlert? = null,
     onScanConsumed: () -> Unit = {},
+    openScreen: com.abhinavxt.newsforge.core.home.PinScreen? = null,
+    onScreenConsumed: () -> Unit = {},
 ) {
     var nav by rememberSaveable(stateSaver = NavSaver) { mutableStateOf(NavState()) }
     // What each screen had saved (scroll, search text), kept while it is covered by another.
@@ -364,6 +367,18 @@ fun NewsForgeRoot(
         openSymbol?.let {
             nav = Nav.pushOn(nav, Tab.NEWS, Detail.Symbol(it))
             onSymbolConsumed()
+        }
+    }
+
+    // A launcher shortcut to a screen leads where the same shortcut on Home does.
+    LaunchedEffect(openScreen) {
+        openScreen?.let {
+            nav = when (val target = com.abhinavxt.newsforge.core.home.HomePin.Screen(it).target()) {
+                is com.abhinavxt.newsforge.ui.home.PinTarget.Open -> Nav.returnTo(nav, Tab.HOME, target.detail)
+                is com.abhinavxt.newsforge.ui.home.PinTarget.Switch -> nav.copy(tab = target.tab)
+                null -> nav
+            }
+            onScreenConsumed()
         }
     }
 

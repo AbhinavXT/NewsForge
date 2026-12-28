@@ -23,14 +23,20 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.core.content.ContextCompat
+import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import com.abhinavxt.newsforge.core.appearance.TextSize
+import com.abhinavxt.newsforge.core.home.HomePins
+import com.abhinavxt.newsforge.core.home.LauncherShortcut
+import com.abhinavxt.newsforge.core.home.LauncherShortcuts
+import com.abhinavxt.newsforge.core.home.PinScreen
 import com.abhinavxt.newsforge.ui.LockScreen
 import com.abhinavxt.newsforge.ui.NewsForgeRoot
 import com.abhinavxt.newsforge.ui.reader.ReaderDeps
 import com.abhinavxt.newsforge.ui.theme.NewsForgeTheme
 import com.abhinavxt.newsforge.ui.theme.ThemeState
+import com.abhinavxt.newsforge.widget.ShortcutPublisher
 
 class MainActivity : ComponentActivity() {
 
@@ -43,6 +49,7 @@ class MainActivity : ComponentActivity() {
     private val pendingLogin = mutableStateOf(false)
     private val pendingScan = mutableStateOf<com.abhinavxt.newsforge.data.ScanAlert?>(null)
     private val pendingStoryLink = mutableStateOf<String?>(null)
+    private val pendingScreen = mutableStateOf<PinScreen?>(null)
 
     /**
      * Registered unconditionally, because `registerForActivityResult` must be called
@@ -147,6 +154,8 @@ class MainActivity : ComponentActivity() {
                                 onLoginConsumed = { pendingLogin.value = false },
                                 openScan = pendingScan.value,
                                 onScanConsumed = { pendingScan.value = null },
+                                openScreen = pendingScreen.value,
+                                onScreenConsumed = { pendingScreen.value = null },
                             )
                         }
                     }
@@ -160,6 +169,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        ShortcutPublisher.foregrounded()
         val container = (application as NewsForgeApp).container
         container.kiteRepository.goLive()
         val lock = container.appLock
@@ -232,9 +242,21 @@ class MainActivity : ComponentActivity() {
             // This activity is exported: only an alert the reader turned on is opened. Its list is shown, not chosen.
             (application as NewsForgeApp).container.scanPreferences.current().opened(ruleId, list)?.let { pendingScan.value = it }
         }
+        // This activity is exported: a screen is opened by a known name, a stock by something shaped like a symbol.
+        intent?.getStringExtra(EXTRA_OPEN_SCREEN)?.let { id ->
+            intent.removeExtra(EXTRA_OPEN_SCREEN)
+            LauncherShortcuts.screen(id)?.let {
+                pendingScreen.value = it
+                used(LauncherShortcut.Screen(it))
+            }
+        }
         intent?.getStringExtra(EXTRA_SYMBOL)?.let { symbol ->
             intent.removeExtra(EXTRA_SYMBOL)
-            pendingSymbol.value = symbol
+            HomePins.stock(symbol)?.let {
+                pendingSymbol.value = it.symbol
+                // A shortcut's intent says "view"; a notification's, which carries a symbol too, says nothing.
+                if (intent.action == Intent.ACTION_VIEW) used(LauncherShortcut.Stock(it.symbol))
+            }
         }
         val link = intent?.getStringExtra(EXTRA_STORY_LINK) ?: return
         // Consumed so a configuration change does not reopen the story.
@@ -250,6 +272,11 @@ class MainActivity : ComponentActivity() {
             }
         }
         pendingStoryLink.value = link
+    }
+
+    /** Tells the launcher, which ranks what it suggests by use. */
+    private fun used(shortcut: LauncherShortcut) {
+        runCatching { ShortcutManagerCompat.reportShortcutUsed(this, shortcut.id) }
     }
 
     /**
@@ -294,5 +321,8 @@ class MainActivity : ComponentActivity() {
 
         /** Set by the morning's Zerodha login reminder. */
         const val EXTRA_OPEN_LOGIN = "open_zerodha_login"
+
+        /** A [PinScreen] id, set by the launcher shortcuts. */
+        const val EXTRA_OPEN_SCREEN = "open_screen"
     }
 }
