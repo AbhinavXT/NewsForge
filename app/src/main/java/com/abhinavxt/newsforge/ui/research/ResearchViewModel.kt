@@ -74,6 +74,9 @@ data class StockReport(
     val webNews: List<WebStory> = emptyList(),
     /** Swing scores kept for this stock, oldest first. */
     val scoreHistory: List<com.abhinavxt.newsforge.core.research.ScoreMark> = emptyList(),
+    /** The kept scores beside what the stock did; null until the Score tab asks. */
+    val pastCalls: com.abhinavxt.newsforge.core.research.PastCalls? = null,
+    val allPastCalls: Boolean = false,
     val updatedAtMillis: Long? = null,
 )
 
@@ -115,6 +118,9 @@ class ResearchViewModel(
     private val searching = MutableStateFlow(false)
     private val scoring = MutableStateFlow<Int?>(null)
     private var loadJob: Job? = null
+    private var pastJob: Job? = null
+    /** The stock and kept scores [pastJob] was started for. */
+    private var pastFor: Pair<String, Any>? = null
 
     private val matches = query
         .map { it.trim() }
@@ -161,6 +167,21 @@ class ResearchViewModel(
     fun refresh() {
         report.value?.let { open(it.symbol, it.name, force = true) }
     }
+
+    /** For the Score tab: reads them once, and again when another score has been kept. */
+    fun loadPastCalls() {
+        val current = report.value ?: return
+        val wanted = current.symbol to (current.scoreHistory as Any)
+        if (pastFor == wanted && (current.pastCalls != null || pastJob?.isActive == true)) return
+        pastFor = wanted
+        pastJob?.cancel()
+        pastJob = viewModelScope.launch {
+            val past = guard { strength.pastCalls(current.symbol) } ?: return@launch
+            report.update { if (it?.symbol == current.symbol) it.copy(pastCalls = past) else it }
+        }
+    }
+
+    fun toggleAllPastCalls() = report.update { it?.copy(allPastCalls = !it.allPastCalls) }
 
     /** Scores the whole Nifty 200 now instead of waiting for the after-close run. */
     fun scoreMarket() {
