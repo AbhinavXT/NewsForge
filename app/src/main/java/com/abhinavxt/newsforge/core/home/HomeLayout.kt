@@ -18,7 +18,11 @@ sealed interface HomeUniverse {
     /** An NSE index, by NSE's own name for it. */
     data class Index(val name: String) : HomeUniverse
     data object Followed : HomeUniverse
-    data class Named(val name: String) : HomeUniverse
+    /** A list of the reader's own, by [com.abhinavxt.newsforge.core.lists.NamedList.id] so a rename keeps it. */
+    data class Named(val id: String) : HomeUniverse
+
+    /** A choice this build cannot read, kept as [stored] so saving does not erase it; shown as [DEFAULT]. */
+    data class Unknown(val stored: String) : HomeUniverse
 
     companion object {
         val INDICES = listOf("NIFTY 50", "NIFTY 100", "NIFTY 200", "NIFTY 500")
@@ -41,7 +45,13 @@ data class HomeLayout(
     val indices: List<String> = DEFAULT_INDICES,
     val chartSymbol: String = DEFAULT_CHART,
     val chartButton: Boolean = true,
+    /** List tabs that appeared since the layout was saved: hidden, and to be marked "New". Not stored. */
+    val newIds: Set<String> = emptySet(),
 ) {
+    /** [universe] as this build can draw it. */
+    val shownUniverse: HomeUniverse
+        get() = if (universe is HomeUniverse.Unknown) HomeUniverse.DEFAULT else universe
+
     val shownSections: List<HomeSection>
         get() = visible(sections, SECTION_IDS).mapNotNull { id -> HomeSection.entries.firstOrNull { it.id == id } }
 
@@ -53,7 +63,8 @@ data class HomeLayout(
         val chosen = when (universe) {
             is HomeUniverse.Index -> JSONObject().put("index", universe.name)
             HomeUniverse.Followed -> JSONObject().put("followed", true)
-            is HomeUniverse.Named -> JSONObject().put("list", universe.name)
+            is HomeUniverse.Named -> JSONObject().put("list", universe.id)
+            is HomeUniverse.Unknown -> JSONObject(universe.stored)
         }
         return JSONObject().put("v", VERSION)
             .put("sections", items(sections)).put("lists", items(lists)).put("events", items(events))
@@ -77,37 +88,59 @@ data class HomeLayout(
             events = HomeEvent.entries.map { HomeItem(it.id, it.shownAtFirst) },
         )
 
-        /** The stored layout, or the default when there is none or it cannot be read. */
-        fun decode(raw: String?, listIds: List<String>): HomeLayout {
+        /**
+         * The stored layout, or the default when there is none or it cannot be read. A header index not
+         * in [knownIndices] is dropped, and the default two return when none is left.
+         */
+        fun decode(raw: String?, listIds: List<String>, knownIndices: Collection<String>): HomeLayout {
             val default = default(listIds)
             val json = raw?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return default
             val chosen = json.optJSONObject("universe")
             val universe = when {
-                chosen == null -> null
+                chosen == null -> default.universe
                 chosen.optBoolean("followed") -> HomeUniverse.Followed
-                chosen.optString("list").isNotBlank() -> HomeUniverse.Named(chosen.optString("list"))
-                chosen.optString("index") in HomeUniverse.INDICES -> HomeUniverse.Index(chosen.optString("index"))
-                else -> null
+                else -> chosen.string("list")?.let { HomeUniverse.Named(it) }
+                    ?: chosen.string("index")?.takeIf { it in HomeUniverse.INDICES }?.let { HomeUniverse.Index(it) }
+                    ?: HomeUniverse.Unknown(chosen.toString())
             }
             val header = json.optJSONArray("indices")
+            val indices = (0 until (header?.length() ?: 0))
+                .mapNotNull { header!!.string(it) }
+                .filter { it in knownIndices }
+                .distinct()
+                .take(DEFAULT_INDICES.size)
+            // A list tab the store lacks goes last and hidden, unlike a new section or calendar.
+            val lists = rows(json.optJSONArray("lists"))
+            val new = if (lists.isEmpty()) emptyList() else default.lists.filter { item -> lists.none { it.id == item.id } }
             return HomeLayout(
                 sections = items(json.optJSONArray("sections"), default.sections),
-                lists = items(json.optJSONArray("lists"), default.lists),
+                lists = if (lists.isEmpty()) default.lists else lists + new.map { it.copy(visible = false) },
                 events = items(json.optJSONArray("events"), default.events),
-                universe = universe ?: default.universe,
-                indices = DEFAULT_INDICES.mapIndexed { i, fallback -> header?.optString(i)?.takeIf { it.isNotBlank() } ?: fallback },
-                chartSymbol = json.optString("chart").trim().uppercase(Locale.US).ifEmpty { DEFAULT_CHART },
+                universe = universe,
+                indices = indices.ifEmpty { DEFAULT_INDICES },
+                chartSymbol = json.string("chart")?.uppercase(Locale.US) ?: DEFAULT_CHART,
                 chartButton = json.optBoolean("chartButton", true),
+                newIds = new.map { it.id }.toSet(),
             )
         }
 
+        // Android's optString gives the word "null" for a JSON null.
+        private fun JSONObject.string(key: String): String? =
+            if (isNull(key)) null else optString(key).trim().ifEmpty { null }
+
+        private fun JSONArray.string(at: Int): String? =
+            if (isNull(at)) null else optString(at).trim().ifEmpty { null }
+
+        private fun rows(stored: JSONArray?): List<HomeItem> =
+            (0 until (stored?.length() ?: 0)).mapNotNull { i ->
+                val row = stored!!.optJSONArray(i) ?: return@mapNotNull null
+                val id = row.string(0) ?: return@mapNotNull null
+                HomeItem(id, row.optBoolean(1, true))
+            }.distinctBy { it.id }
+
         /** Stored rows in their order, with each one the store lacks placed after its neighbour in [defaults]. */
         private fun items(stored: JSONArray?, defaults: List<HomeItem>): List<HomeItem> {
-            val read = (0 until (stored?.length() ?: 0)).mapNotNull { i ->
-                val row = stored!!.optJSONArray(i) ?: return@mapNotNull null
-                val id = row.optString(0).takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                HomeItem(id, row.optBoolean(1, true))
-            }.distinctBy { it.id }.toMutableList()
+            val read = rows(stored).toMutableList()
             defaults.forEachIndexed { at, item ->
                 if (read.any { it.id == item.id }) return@forEachIndexed
                 // The ones before it in [defaults] are all in [read] by now.

@@ -46,10 +46,10 @@ class AccountSummaryTest {
         val short = KitePosition("A", -10, 100.0, 95.0, "MIS", pnl = 50.0)
         val long = KitePosition("B", 5, 100.0, 90.0, "CNC", pnl = -50.0)
         val asRead = AccountSummary.zerodha(emptyList(), listOf(short, long), null).positions!!
-        assertEquals(0.0, asRead.pnl!!, e)
+        assertEquals(0.0, asRead.openPnl!!, e)
         assertEquals(2, asRead.count)
         val moved = AccountSummary.zerodha(emptyList(), listOf(short, long), null, mapOf("A" to HomePrice(90.0))).positions!!
-        assertEquals(50.0, moved.pnl!!, e)
+        assertEquals(50.0, moved.openPnl!!, e)
         assertNull(AccountSummary.zerodha(emptyList(), listOf(short), null).holdings)
     }
 
@@ -60,6 +60,31 @@ class AccountSummaryTest {
         assertNull(h.invested)
         assertNull(h.pnl)
         assertNull(h.percent)
+        assertTrue(h.partial)
+    }
+
+    @Test
+    fun uncostedSharesAreInCurrentAndNotInPnl() {
+        val h = AccountSummary.zerodha(listOf(held("A", 10, 100.0, 110.0), held("B", 5, 0.0, 200.0)), emptyList(), null).holdings!!
+        assertEquals(1000.0, h.invested!!, e)
+        assertEquals(2100.0, h.current!!, e)
+        assertEquals(100.0, h.pnl!!, e)
+        assertEquals(10.0, h.percent!!, e)
+        assertEquals(1, h.uncostedCount)
+        assertEquals(listOf("B"), h.uncostedSymbols)
+        assertEquals(5.0, h.uncostedShares, e)
+        assertEquals(1000.0, h.uncostedValue, e)
+        assertEquals(0, h.stalePrices)
+        assertEquals(0, h.unpriced)
+        assertTrue(h.partial)
+    }
+
+    @Test
+    fun staleIsNotUncosted() {
+        val h = AccountSummary.zerodha(listOf(held("A", 10, 100.0, 110.0)), emptyList(), null, mapOf("A" to HomePrice(90.0, live = false))).holdings!!
+        assertEquals(1, h.stalePrices)
+        assertEquals(0, h.uncostedCount)
+        assertEquals(0.0, h.uncostedValue, e)
         assertTrue(h.partial)
     }
 
@@ -108,7 +133,7 @@ class AccountSummaryTest {
         val card = AccountSummary.phone(emptyList(), trades, prices).positions!!
         assertEquals(AccountSource.PAPER, card.source)
         assertEquals(2, card.count)
-        assertEquals(-50.0, card.pnl!!, e)
+        assertEquals(-50.0, card.openPnl!!, e)
         assertTrue(AccountSummary.paper(trades, mapOf("A" to HomePrice(90.0)))!!.partial)
     }
 

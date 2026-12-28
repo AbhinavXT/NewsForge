@@ -21,12 +21,36 @@ data class HeldTotals(
     val pnl: Double?,
     /** P&L on what was invested; null when nothing was. */
     val percent: Double?,
+    /**
+     * Holdings with shares but no buy price. They count in [current] and not in [invested] or [pnl],
+     * so current less invested is [pnl] plus [uncostedValue].
+     */
+    val uncostedSymbols: List<String> = emptyList(),
+    val uncostedShares: Double = 0.0,
+    /** Their worth, as far as they are priced. */
+    val uncostedValue: Double = 0.0,
+    /** Holdings left out of [current] for want of a price or a number of shares. */
+    val unpriced: Int = 0,
+    /** Holdings counted at an old price. */
+    val stalePrices: Int = 0,
+) {
+    val uncostedCount: Int get() = uncostedSymbols.size
+
     /** True when something held is left out of a figure, or priced at an old price. */
+    val partial: Boolean get() = uncostedCount > 0 || unpriced > 0 || stalePrices > 0
+}
+
+/** The positions still open. */
+data class OpenPositions(
+    val source: AccountSource,
+    val count: Int,
+    /**
+     * Open positions P&L. Zerodha's net `pnl` counts from the average price, and closed positions are
+     * not in it. For paper, the unrealised P&L before charges.
+     */
+    val openPnl: Double?,
     val partial: Boolean,
 )
-
-/** Open positions. For Zerodha this is its own P&L on them, for paper the unrealised P&L before charges. */
-data class OpenPositions(val source: AccountSource, val count: Int, val pnl: Double?, val partial: Boolean)
 
 data class AccountSummary(
     /** Null when nothing is held. */
@@ -44,7 +68,7 @@ data class AccountSummary(
                 // Zerodha gives no average for some shares (gifts, transfers in): no P&L on those, as the desk has it.
                 view(p.symbol, p.quantity.toDouble(), p.averagePrice.takeIf { it > 0 }, last)
             }
-            val stale = held.any { prices[it.symbol]?.live == false }
+            val stale = held.count { prices[it.symbol]?.live == false }
             val open = positions.filter { it.quantity != 0 }
             return AccountSummary(
                 holdings = totals(AccountSource.ZERODHA, views, stale),
@@ -67,7 +91,7 @@ data class AccountSummary(
             val views = held.map { view(it.symbol, it.quantity, it.averagePrice, prices[it.symbol]?.last) }
             val open = paper.filter { it.open && !it.pending }
             return AccountSummary(
-                holdings = totals(AccountSource.PHONE, views, held.any { prices[it.symbol]?.live == false }),
+                holdings = totals(AccountSource.PHONE, views, held.count { prices[it.symbol]?.live == false }),
                 funds = null,
                 positions = paper(open, prices)?.let { OpenPositions(AccountSource.PAPER, open.size, it.pnl, it.partial) },
             )
@@ -86,7 +110,7 @@ data class AccountSummary(
                 book.openValue,
                 book.unrealised,
                 if (invested > 0) book.unrealised / invested * 100 else null,
-                open.any { prices[it.symbol]?.live != true },
+                stalePrices = open.count { prices[it.symbol]?.live != true },
             )
         }
 
@@ -94,12 +118,17 @@ data class AccountSummary(
             HoldingView(Holding(symbol, quantity, average), last, changePercent = null, strength = null)
 
         /** The same sums as the Portfolio tab and the desk's `portfolio`. */
-        private fun totals(source: AccountSource, views: List<HoldingView>, stale: Boolean): HeldTotals? {
+        private fun totals(source: AccountSource, views: List<HoldingView>, stale: Int): HeldTotals? {
             if (views.isEmpty()) return null
             val health = Holdings.health(views)
+            val uncosted = views.filter { it.holding.quantity != null && it.holding.averagePrice == null }
             return HeldTotals(
                 source, health.cost, health.value, health.pnl, health.pnlPercent,
-                stale || views.any { it.value == null || it.cost == null },
+                uncostedSymbols = uncosted.map { it.symbol },
+                uncostedShares = uncosted.sumOf { it.holding.quantity!! },
+                uncostedValue = uncosted.sumOf { it.value ?: 0.0 },
+                unpriced = views.count { it.value == null },
+                stalePrices = stale,
             )
         }
     }
