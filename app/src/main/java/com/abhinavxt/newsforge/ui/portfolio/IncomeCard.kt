@@ -10,6 +10,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.abhinavxt.newsforge.core.portfolio.HoldingIncome
 import com.abhinavxt.newsforge.data.PortfolioIncome
@@ -54,10 +55,10 @@ fun IncomeCard(i: PortfolioIncome, value: Double, fromTradebook: Boolean, onOpen
                 ),
                 Stat(
                     "Yield on cost",
-                    s.yieldOnCost?.let(::percent) ?: "—",
+                    s.yieldOnCost?.let(::percent) ?: "Not known",
                     caption = s.yieldOnCost?.let {
                         val left = if (s.yieldLeftOut > 0) "${s.yieldLeftOut} left out" else null
-                        listOfNotNull("at least".takeIf { s.partial.isNotEmpty() }, left).joinToString(" · ").ifEmpty { null }
+                        listOfNotNull("at least".takeIf { s.yieldFloor }, left).joinToString(" · ").ifEmpty { null }
                     },
                 ),
             ),
@@ -101,7 +102,9 @@ fun IncomeCard(i: PortfolioIncome, value: Double, fromTradebook: Boolean, onOpen
 @Composable
 private fun Holding(row: HoldingIncome, i: PortfolioIncome, onOpenSymbol: (String) -> Unit) {
     val s = i.summary
-    Column(Modifier.fillMaxWidth().clickable { onOpenSymbol(row.symbol) }.padding(top = 8.dp)) {
+    Column(Modifier.fillMaxWidth()
+            .clickable(onClickLabel = "Open ${row.symbol}", role = Role.Button) { onOpenSymbol(row.symbol) }
+            .padding(top = 8.dp)) {
         Row(Modifier.fillMaxWidth()) {
             Text(row.symbol, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
             Text(row.expected12m?.let { "${atLeast(row.floor)}${money(it)} a year" } ?: "Income not known", style = NumStyle)

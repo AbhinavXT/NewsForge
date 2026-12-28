@@ -511,7 +511,7 @@ private fun DividendRow(row: HomeDividend, onClick: () -> Unit) {
     val atLeast = if (row.atLeast) "at least " else ""
     val amount = row.perShare?.let { "$atLeast₹${String.format(Locale.US, "%.2f", it).trimEnd('0').trimEnd('.')} a share" } ?: "amount not stated"
     val total = row.perShare?.let { each ->
-        row.shares?.let { "$atLeast₹${String.format(Locale.US, "%,.0f", each * it)} on ${String.format(Locale.US, "%,.0f", it)}" }
+        row.shares?.let { "$atLeast₹${String.format(Locale.US, "%,.0f", each * it)} on ${String.format(Locale.US, "%,.0f", it)} ${if (it == 1.0) "share" else "shares"}" }
     }
     DetailRow(row.symbol, listOfNotNull("ex ${DAY.format(row.exDate)}", amount, total).joinToString(" · "), onClick)
 }
