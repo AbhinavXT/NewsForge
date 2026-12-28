@@ -98,22 +98,60 @@ class LongHistoryTest {
         assertNull(LongHistory.lateStart(young, dayOf(young.first())))
     }
 
-    /** ORIENTTECH, a 1:10 bonus ex 5 January 2026: NSE's history is as traded, and the price opened above the close before. */
+    private fun resource(name: String) = javaClass.getResourceAsStream("/nse/$name")!!.readBytes()
+
+    /** ORIENTTECH, a 1:10 bonus ex 5 January 2026: the price opened above the close before. */
+    private fun orienttech() = NseHistory.parse(NseJson.rows(resource("orienttech_history.json"))) to
+        Dividends.parse(ExtraJson.nseList(resource("orienttech_corporate_actions.json")))
+
+    private val orienttechEx = LocalDate.of(2026, 1, 5)
+
     @Test
-    fun `ORIENTTECH has no step at its bonus`() {
-        fun resource(name: String) = javaClass.getResourceAsStream("/nse/$name")!!.readBytes()
-        val bars = NseHistory.parse(NseJson.rows(resource("orienttech_history.json")))
-        val events = Dividends.parse(ExtraJson.nseList(resource("orienttech_corporate_actions.json")))
-        val ex = LocalDate.of(2026, 1, 5)
-        assertEquals(listOf(ex), events.bonuses.map { it.first })
+    fun `ORIENTTECH from NSE has no step at its bonus`() {
+        val (raw, events) = orienttech()
+        // As the app keeps NSE's history: only large gaps are divided out.
+        val bars = CorporateActions.adjust(raw)
+        assertEquals(listOf(orienttechEx), events.bonuses.map { it.first })
         assertEquals(1.1, events.bonuses.single().second, 1e-9)
-        val at = bars.indexOfFirst { dayOf(it) == ex }
-        // Unadjusted: the close before is as it was traded.
+        val at = bars.indexOfFirst { dayOf(it) == orienttechEx }
         assertEquals(447.6, bars[at - 1].close, 1e-9)
 
-        val drawn = LongHistory.chart("ORIENTTECH", bars, events, today).bars
-        assertEquals(bars, drawn)
-        assertTrue(drawn[at - 1].close / drawn[at].close < 1.05)
+        val chart = LongHistory.chart("ORIENTTECH", bars, events, today, BarSource.NSE)
+        assertEquals(447.6 / 1.1, chart.bars[at - 1].close, 1e-9)
+        assertEquals(bars.first().close / 1.1, chart.bars.first().close, 1e-9)
+        assertEquals(bars.drop(at), chart.bars.drop(at))
+        assertTrue(chart.notes.isEmpty())
+    }
+
+    @Test
+    fun `the same prices from Zerodha are left, and with no source the gap decides`() {
+        val (bars, events) = orienttech()
+        assertEquals(bars, LongHistory.chart("ORIENTTECH", bars, events, today, BarSource.ZERODHA).bars)
+        // The gap reads the rally as a history already adjusted.
+        assertEquals(bars, LongHistory.chart("ORIENTTECH", bars, events, today).bars)
+    }
+
+    @Test
+    fun `from Zerodha not even a gap of the bonus's size is taken out`() {
+        val raw = stepped(110.0)
+        val chart = LongHistory.chart("X", raw, bonus(raw, 1.10), today, BarSource.ZERODHA)
+        assertEquals(raw, chart.bars)
+        assertTrue(chart.notes.isEmpty())
+    }
+
+    @Test
+    fun `an NSE bonus the app divided is not divided again`() {
+        // Sized by the announced ratio: by 5 the prices are still on a paisa, as if sent so.
+        for (factor in listOf(2.0, 5.0)) {
+            val raw = stepped(100.0 * factor)
+            val divided = CorporateActions.scaled(raw, listOf(raw[30].openTimeMillis to factor))
+            assertEquals("$factor", divided, LongHistory.chart("X", divided, bonus(raw, factor), today, BarSource.NSE).bars)
+        }
+        // By the gap itself, for want of one.
+        val gapped = stepped(199.0)
+        val byGap = CorporateActions.adjust(gapped)
+        assertEquals(100.0, byGap.first().close, 1e-9)
+        assertEquals(byGap, LongHistory.chart("X", byGap, bonus(gapped, 2.0), today, BarSource.NSE).bars)
     }
 
     private fun refresh(held: List<Candle>, source: List<Candle>, asked: MutableList<Int?>) = runBlocking {

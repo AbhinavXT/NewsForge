@@ -770,10 +770,11 @@ class SymbolViewModel(
                     listEvents = listEvents,
                     longChart = {
                         val today = java.time.LocalDate.now(MarketClock.ZONE)
-                        val bars = app.strategyRepository.longBars(symbol)
+                        val read = app.strategyRepository.longHistory(symbol)
+                        val bars = read.bars
                         // Nothing to restate without prices, so nothing more is asked.
                         val events = if (bars.isEmpty()) null else app.marketExtrasRepository.shareEvents(symbol, today.minusYears(5))
-                        LongHistory.chart(symbol.trim().uppercase(), bars, events, today)
+                        LongHistory.chart(symbol.trim().uppercase(), bars, events, today, read.source)
                     },
                 )
             }

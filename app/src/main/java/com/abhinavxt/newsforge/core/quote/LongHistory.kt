@@ -10,6 +10,16 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 
+/** Where a long history came from, which says whether bonuses are still in its prices. */
+enum class BarSource {
+    /** As traded, less the large gaps the app divides out. */
+    NSE,
+    /** Adjusted by the broker. */
+    ZERODHA,
+    /** Stored before the source was written down, or some of each. */
+    UNKNOWN,
+}
+
 /** Years of daily bars: how a stored history is topped up, and how it is restated for the chart. */
 object LongHistory {
 
@@ -66,7 +76,10 @@ object LongHistory {
     }
 
     /**
-     * The long history takes out only gaps of [CorporateActions.MIN_GAP] or more, so a small bonus is still in it.
+     * The bonuses still in [sorted]. Where [source] is known it decides: a price can rally on an ex-date, so the gap
+     * cannot. From NSE each is taken out unless the app divided it already; from Zerodha none is.
+     *
+     * With the source unknown the gap decides. The long history takes out only gaps of [CorporateActions.MIN_GAP] or more, so a small bonus is still in it.
      * [bonuses] are those whose ex-date has come. A large fall on a small bonus's ex-date can make a gap the long
      * history did take out; the volumes before it show that, and it is left alone. Otherwise one is taken out here when the gap at its ex-date is near its
      * size, and left when the gap is near none, as in a history that arrived adjusted; in the middle third between
@@ -75,7 +88,14 @@ object LongHistory {
      * Known limits: a 1:10 bonus the source had adjusted, falling about 6 to 9 % on its ex-date, is adjusted again;
      * and one in an unadjusted history that opens about 3 % or less below the close before is left in.
      */
-    fun bonusSteps(sorted: List<Candle>, bonuses: List<Pair<LocalDate, Double>>, splits: List<Pair<LocalDate, Double>>): Steps {
+    fun bonusSteps(
+        sorted: List<Candle>,
+        bonuses: List<Pair<LocalDate, Double>>,
+        splits: List<Pair<LocalDate, Double>>,
+        source: BarSource = BarSource.UNKNOWN,
+    ): Steps {
+        if (source == BarSource.ZERODHA) return Steps(emptyList(), emptyList())
+        val asTraded = source == BarSource.NSE
         val factors = ArrayList<Pair<Long, Double>>()
         val unclear = ArrayList<Pair<LocalDate, Unclear>>()
         // The bonuses after the one in hand that the long history divided out, which the bars before it carry too.
@@ -93,7 +113,8 @@ object LongHistory {
                 factors += (sorted.last().openTimeMillis + 1) to factor
                 continue
             }
-            if (NseSeries.sessionsBetween(day(sorted[at - 1]), day(sorted[at])) > NseSeries.HOLE) {
+            // As traded is as traded, with or without the sessions around the ex-date.
+            if (!asTraded && NseSeries.sessionsBetween(day(sorted[at - 1]), day(sorted[at])) > NseSeries.HOLE) {
                 unclear += day(sorted[at]) to Unclear.MISSING_PRICES
                 continue
             }
@@ -104,14 +125,21 @@ object LongHistory {
             // once divided by its ratio times that of every later action divided out. The later ones alone must
             // not be enough: after a 1:10 split, volumes ten times those traded are whole over 1.25 as well.
             val split = divided.filter { !it.first.isBefore(ex) }.fold(1.0) { all, s -> all * s.second }
-            if (!CorporateActions.asSent(before) && CorporateActions.sizedBy(before, factor * later * split)) {
+            val open = sorted[at].open.takeIf { it > 0 } ?: sorted[at].close
+            val gap = if (open > 0) sorted[at - 1].close / open else 0.0
+            val third = (factor - 1) / 3
+            val asSent = CorporateActions.asSent(before)
+            // As traded, a price on a 5-paisa tick over 5 is still on a paisa, so there the lack of a gap tells too.
+            if (CorporateActions.sizedBy(before, factor * later * split) && (!asSent || asTraded && open > 0 && gap < 1 + third)) {
                 later *= factor
                 continue
             }
-            val open = sorted[at].open.takeIf { it > 0 } ?: sorted[at].close
+            if (asTraded) {
+                // Divided by the gap itself, for want of the announced ratio, the volumes are not whole over it.
+                if (asSent || !CorporateActions.gapScaled(sorted, at)) factors += sorted[at].openTimeMillis to factor
+                continue
+            }
             if (open <= 0) continue
-            val gap = sorted[at - 1].close / open
-            val third = (factor - 1) / 3
             if (gap > 1 + 2 * third) {
                 factors += sorted[at].openTimeMillis to factor
             } else if (gap >= 1 + third) {
@@ -132,7 +160,7 @@ object LongHistory {
      * Where that cannot be told the prices are left, and a note says so. No ratio is announced for a
      * demerger, so none is guessed. [events] is null when NSE did not give them.
      */
-    fun chart(symbol: String, bars: List<Candle>, events: ShareEvents?, today: LocalDate): Chart {
+    fun chart(symbol: String, bars: List<Candle>, events: ShareEvents?, today: LocalDate, source: BarSource = BarSource.UNKNOWN): Chart {
         val sorted = bars.sortedBy { it.openTimeMillis }
         if (sorted.isEmpty()) return Chart(sorted, emptyList(), emptyList())
         if (events == null) {
@@ -144,7 +172,7 @@ object LongHistory {
         val splits = events.bonuses.fold(events.factors) { left, bonus -> left - bonus }.filter(past)
         val done = divided(sorted, splits)
         // A split still in the prices is a step like a bonus; a consolidation is left as it is.
-        val steps = bonusSteps(sorted, bonuses + splits.filter { it.second > 1 && it !in done }, done)
+        val steps = bonusSteps(sorted, bonuses + splits.filter { it.second > 1 && it !in done }, done, source)
         val notes = steps.unclear.map { (day, why) ->
             Note(
                 day,

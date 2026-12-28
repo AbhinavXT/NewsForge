@@ -32,12 +32,14 @@ import com.abhinavxt.newsforge.core.market.DeliveryDay
 import com.abhinavxt.newsforge.core.market.DeliveryHistory
 import com.abhinavxt.newsforge.core.market.RelativeStrength
 import com.abhinavxt.newsforge.core.market.Strength
+import com.abhinavxt.newsforge.core.quote.BarSource
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.quote.CandleInterval
 import com.abhinavxt.newsforge.core.research.Fundamentals
 import com.abhinavxt.newsforge.core.research.PeRange
 import com.abhinavxt.newsforge.core.research.Valuations
 import com.abhinavxt.newsforge.core.ta.Confluence
+import com.abhinavxt.newsforge.data.LongBars
 import com.abhinavxt.newsforge.di.AppContainer
 import com.abhinavxt.newsforge.ui.components.KeyValue
 import com.abhinavxt.newsforge.ui.components.NfCard
@@ -69,9 +71,10 @@ fun StockInsights(symbol: String, f: Fundamentals?, app: AppContainer) {
         value = value.copy(delivery = quietly { app.deliveryRepository.history(symbol) }.orEmpty())
     }
     // Several years of prices, so they are asked for only when there are accounts to set beside them. Null while they are read.
-    val bars by produceState<List<Candle>?>(null, symbol, f) {
-        value = if (f == null) null else quietly { app.strategyRepository.longBars(symbol) }.orEmpty()
+    val history by produceState<LongBars?>(null, symbol, f) {
+        value = if (f == null) null else quietly { app.strategyRepository.longHistory(symbol) } ?: LongBars(emptyList(), BarSource.UNKNOWN)
     }
+    val bars = history?.bars
     val pe = remember(f, bars) { f?.let { accounts -> bars?.let { Valuations.peRange(accounts, Valuations.monthEnds(it)) } } }
     Column {
         TrendCard(trends)
@@ -80,7 +83,7 @@ fun StockInsights(symbol: String, f: Fundamentals?, app: AppContainer) {
             ForecastCard(f, pe, app.forecastRepository)
             pe?.let { PeHistoryCard(it) }
             QualityCard(f)
-            HistoryCharts(symbol, f, bars, app)
+            HistoryCharts(symbol, f, history, app)
         }
     }
 }

@@ -2,6 +2,7 @@ package com.abhinavxt.newsforge.core.research
 
 import com.abhinavxt.newsforge.core.market.DeliveryDay
 import com.abhinavxt.newsforge.core.portfolio.ShareEvents
+import com.abhinavxt.newsforge.core.quote.BarSource
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.quote.CorporateActions
 import com.abhinavxt.newsforge.core.quote.LongHistory
@@ -66,7 +67,14 @@ object ValueHistory {
      * Price to book and market cap to sales at month ends over up to five years. [events] are the
      * company's since [eventsFrom]; a year that ended before then may have had a bonus not listed, so it is not used.
      */
-    fun ratios(f: Fundamentals, bars: List<Candle>, events: ShareEvents?, eventsFrom: LocalDate, today: LocalDate): ValueRatios {
+    fun ratios(
+        f: Fundamentals,
+        bars: List<Candle>,
+        events: ShareEvents?,
+        eventsFrom: LocalDate,
+        today: LocalDate,
+        source: BarSource = BarSource.UNKNOWN,
+    ): ValueRatios {
         fun none(why: String) = RatioSeries(emptyList(), why).let { ValueRatios(it, if (f.isLender) RatioSeries(emptyList(), LENDER) else it) }
         if (bars.isEmpty()) return none("No price history held.")
         if (events == null) return none("NSE did not give the list of bonuses, so the number of shares is not known.")
@@ -94,7 +102,7 @@ object ValueHistory {
 
         // [ShareEvents.factors] holds the bonuses too, one entry each.
         val splits = bonuses.fold(events.factors) { left, bonus -> left - bonus }
-        val (adjusted, cut, note) = adjust(bars.sortedBy { it.openTimeMillis }, bonuses, splits, events.demergers)
+        val (adjusted, cut, note) = adjust(bars.sortedBy { it.openTimeMillis }, bonuses, splits, events.demergers, source)
         val ends = adjusted.associateBy { YearMonth.from(day(it)) }.values.sortedBy { it.openTimeMillis }
             .filter { bar -> cut == null || !day(bar).isBefore(cut) }.takeLast(MONTHS)
 
@@ -138,6 +146,7 @@ object ValueHistory {
         bonuses: List<Pair<LocalDate, Double>>,
         splits: List<Pair<LocalDate, Double>>,
         demergers: List<LocalDate>,
+        source: BarSource,
     ): Triple<List<Candle>, LocalDate?, String?> {
         var cut: LocalDate? = null
         var note: String? = null
@@ -147,7 +156,7 @@ object ValueHistory {
                 note = "Months before ${DAY.format(before)} are left out: $why"
             }
         }
-        val steps = LongHistory.bonusSteps(sorted, bonuses, splits)
+        val steps = LongHistory.bonusSteps(sorted, bonuses, splits, source)
         for ((day, why) in steps.unclear) {
             leaveOut(
                 day,
