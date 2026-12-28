@@ -13,9 +13,9 @@ import com.abhinavxt.newsforge.core.home.LauncherShortcuts
 import com.abhinavxt.newsforge.core.home.PinScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 
 /**
@@ -24,22 +24,31 @@ import kotlinx.coroutines.withContext
  */
 object ShortcutPublisher {
 
+    private val foregrounds = MutableStateFlow(0)
+
+    /** The app came to the front, where the system lifts its limit on how often shortcuts change. */
+    fun foregrounded() = foregrounds.update { it + 1 }
+
     /** Publishes for the pins in [layouts], again whenever they change. Never returns. */
     suspend fun keepInStep(context: Context, layouts: Flow<HomeLayout>) {
+        var published: List<LauncherShortcut>? = null
         layouts
-            .map { LauncherShortcuts.select(it.pins, ShortcutManagerCompat.getMaxShortcutCountPerActivity(context)) }
-            .distinctUntilChanged()
-            .flowOn(Dispatchers.IO)
-            .collect { wanted ->
+            .combine(foregrounds) { layout, _ -> layout }
+            .collect { layout ->
                 // A shortcut list is a convenience: a launcher that refuses it must not stop the app.
-                runCatching { withContext(Dispatchers.IO) { publish(context, wanted) } }
-                    .onFailure { android.util.Log.w("ShortcutPublisher", it.javaClass.simpleName) }
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        val max = ShortcutManagerCompat.getMaxShortcutCountPerActivity(context)
+                        val wanted = LauncherShortcuts.select(layout.pins, max)
+                        // Left as it was when refused, so the next time to the front tries again.
+                        if (wanted != published && publish(context, wanted)) published = wanted
+                    }
+                }.onFailure { android.util.Log.w("ShortcutPublisher", it.javaClass.simpleName) }
             }
     }
 
-    private fun publish(context: Context, wanted: List<LauncherShortcut>) {
+    private fun publish(context: Context, wanted: List<LauncherShortcut>): Boolean =
         ShortcutManagerCompat.setDynamicShortcuts(context, wanted.mapIndexed { rank, it -> info(context, it, rank) })
-    }
 
     private fun info(context: Context, shortcut: LauncherShortcut, rank: Int): ShortcutInfoCompat {
         // The flags of a tapped notification: the running activity is handed the intent, not replaced.

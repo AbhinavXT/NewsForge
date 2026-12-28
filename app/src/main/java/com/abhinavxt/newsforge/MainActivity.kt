@@ -34,6 +34,7 @@ import com.abhinavxt.newsforge.ui.NewsForgeRoot
 import com.abhinavxt.newsforge.ui.reader.ReaderDeps
 import com.abhinavxt.newsforge.ui.theme.NewsForgeTheme
 import com.abhinavxt.newsforge.ui.theme.ThemeState
+import com.abhinavxt.newsforge.widget.ShortcutPublisher
 
 class MainActivity : ComponentActivity() {
 
@@ -166,6 +167,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        ShortcutPublisher.foregrounded()
         val container = (application as NewsForgeApp).container
         container.kiteRepository.goLive()
         val lock = container.appLock
