@@ -393,12 +393,21 @@ class AppContainer(context: Context) {
                 }
             },
             keepRows = {
-                scanPreferences.current().activeAlerts().any { (rule, alert) ->
+                homeRepository.visible || scanPreferences.current().activeAlerts().any { (rule, alert) ->
                     alert.list.index != null &&
                         com.abhinavxt.newsforge.core.scan.ScanAlerts.timing(rule, alert.list.alertList) == com.abhinavxt.newsforge.core.scan.AlertTiming.LIVE
                 }
             },
         )
+    }
+
+    val homePreferences: com.abhinavxt.newsforge.data.HomePreferences by lazy {
+        com.abhinavxt.newsforge.data.HomePreferences(appContext)
+    }
+
+    /** What the home page shows. Cheap to build: it reads nothing until the page collects from it. */
+    val homeRepository: com.abhinavxt.newsforge.data.HomeRepository by lazy {
+        com.abhinavxt.newsforge.data.HomeRepository(com.abhinavxt.newsforge.data.LiveHomeSources(this), homePreferences.layout)
     }
 
     val deskRepository: DeskRepository by lazy { DeskRepository(database.deskDao()) }

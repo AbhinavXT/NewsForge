@@ -1,0 +1,282 @@
+package com.abhinavxt.newsforge.data
+
+import com.abhinavxt.newsforge.core.calendar.UpcomingEvent
+import com.abhinavxt.newsforge.core.desk.DeskPayload
+import com.abhinavxt.newsforge.core.home.AccountSource
+import com.abhinavxt.newsforge.core.home.HomeLayout
+import com.abhinavxt.newsforge.core.home.HomeList
+import com.abhinavxt.newsforge.core.home.SparkDirection
+import com.abhinavxt.newsforge.core.kite.KitePosition
+import com.abhinavxt.newsforge.core.kite.KiteQuote
+import com.abhinavxt.newsforge.core.lists.NamedList
+import com.abhinavxt.newsforge.core.market.HeadlineIndex
+import com.abhinavxt.newsforge.core.plan.PaperTrade
+import com.abhinavxt.newsforge.core.portfolio.PriceAction
+import com.abhinavxt.newsforge.core.portfolio.PriceEvent
+import com.abhinavxt.newsforge.core.rank.MarketClock
+import com.abhinavxt.newsforge.core.research.Holding
+import com.abhinavxt.newsforge.core.scan.Formula
+import com.abhinavxt.newsforge.core.scan.ScanRule
+import com.abhinavxt.newsforge.data.net.FeedFetcher
+import com.abhinavxt.newsforge.data.tag.SymbolDirectory
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.time.LocalDate
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.zip.GZIPOutputStream
+
+class HomeRepositoryTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    private fun at(date: LocalDate, hour: Int, minute: Int = 0) = date.atTime(hour, minute).atZone(MarketClock.ZONE).toInstant().toEpochMilli()
+
+    private val friday = LocalDate.of(2026, 3, 13)
+    @Volatile private var now = at(friday, 11)
+
+    private class Fake : HomeSources {
+        override val signedIn = MutableStateFlow(false)
+        override fun checkLogin() = signedIn.value
+        override val account = MutableStateFlow<KiteAccount?>(null)
+        val accountReads = CopyOnWriteArrayList<Long>()
+        var onRead: () -> Unit = {}
+        override suspend fun readAccount(): String? { accountReads += 1; onRead(); return null }
+        val kiteAsked = CopyOnWriteArrayList<List<String>>()
+        var kiteAnswers = emptyMap<String, KiteQuote>()
+        override suspend fun kiteQuotes(keys: List<String>, into: MutableMap<String, KiteQuote>): String? {
+            kiteAsked += keys
+            into += kiteAnswers
+            return null
+        }
+        override val headline = MutableStateFlow(Headline())
+        val indexReads = CopyOnWriteArrayList<Long>()
+        var onIndices: () -> Unit = {}
+        override suspend fun refreshIndices() { indexReads += 1; onIndices() }
+        override val rows = MutableStateFlow<Map<String, DeskPayload>>(emptyMap())
+        override val quotes = MutableStateFlow<Map<String, DeskPayload>>(emptyMap())
+        val rowReads = CopyOnWriteArrayList<Long>()
+        override suspend fun refreshRows() { rowReads += 1 }
+        val priced = CopyOnWriteArrayList<String>()
+        override suspend fun refreshQuotes(symbols: List<String>) { priced += symbols }
+        override suspend fun members(index: String) = emptyList<String>()
+        override val followed: Flow<List<String>> = flowOf(emptyList())
+        override val named: Flow<List<NamedList>> = flowOf(emptyList())
+        override val holdings = MutableStateFlow<List<Holding>>(emptyList())
+        override val paper: Flow<List<PaperTrade>> = flowOf(emptyList())
+        override val sessionVersion = MutableStateFlow(0)
+        var bars = SessionBars(emptyList(), emptyMap())
+        override suspend fun sessionBars(count: Int, symbols: Set<String>) = bars
+        override suspend fun storedBars(symbols: List<String>) = emptyMap<String, List<com.abhinavxt.newsforge.core.quote.Candle>>()
+        var events_ = emptyList<PriceEvent>()
+        override suspend fun priceEvents() = PriceEvents(LocalDate.of(2026, 1, 1), LocalDate.of(2026, 3, 13), events_)
+        override val pagesWritten = MutableStateFlow(0)
+        override suspend fun savedFigures(rules: List<ScanRule>, symbols: Set<String>) = emptyMap<String, Map<Formula.Fact, Double>>()
+        override fun cachedIpos(): IpoBoardResult? = null
+        override suspend fun ipos(): IpoBoardResult? = null
+        override val events: Flow<List<UpcomingEvent>> = flowOf(emptyList())
+    }
+
+    private val fake = Fake()
+    private var layout = HomeLayout.default(HomePreferences.LIST_IDS)
+
+    private fun repository() = HomeRepository(fake, flowOf(layout), { now }, Dispatchers.Default, tickMillis = 2)
+
+    /** Collects [flow] for long enough to tick many times. */
+    private fun <T> watch(flow: Flow<T>, during: suspend () -> Unit = { delay(60) }) = runBlocking {
+        val job = launch(Dispatchers.Default) { flow.collect { } }
+        during()
+        job.cancelAndJoin()
+    }
+
+    private fun row(symbol: String, last: Double, previous: Double = last, at: Long = now) = symbol to DeskPayload(
+        symbol, DeskPayload.KIND_EXCHANGE, at, ltp = last, previousClose = previous, dayOpen = previous,
+        dayHigh = maxOf(last, previous), dayLow = minOf(last, previous), volume = 100,
+    )
+
+    @Test fun `nothing is asked until a flow is collected, nor after`() = runBlocking {
+        val repository = repository()
+        repository.indices()
+        repository.account()
+        repository.list(HomeList.MOST_ACTIVE)
+        delay(40)
+        assertEquals(0, fake.indexReads.size + fake.rowReads.size + fake.accountReads.size)
+        assertFalse(repository.visible)
+
+        watch(repository.indices()) {
+            delay(40)
+            assertTrue(repository.visible)
+        }
+        assertFalse(repository.visible)
+        val asked = fake.indexReads.size
+        now += 10 * 60_000L
+        delay(40)
+        assertEquals(asked, fake.indexReads.size)
+    }
+
+    @Test fun `indices are asked two minutes apart while the market trades`() {
+        fake.onIndices = { fake.headline.value = Headline(layout.indices.map { HeadlineIndex(it, 1.0, null, null, null, null, null, null, null) }, now) }
+        watch(repository().indices()) {
+            delay(60)
+            assertEquals(1, fake.indexReads.size)
+            now += 119_000
+            delay(60)
+            assertEquals(1, fake.indexReads.size)
+            now += 1_000
+            delay(60)
+            assertEquals(2, fake.indexReads.size)
+        }
+    }
+
+    @Test fun `out of market hours indices are asked once`() {
+        now = at(friday.plusDays(1), 11)
+        fake.onIndices = { fake.headline.value = Headline(layout.indices.map { HeadlineIndex(it, 1.0, null, null, null, null, null, null, null) }, now) }
+        watch(repository().indices()) {
+            delay(40)
+            now += 60 * 60_000L
+            delay(60)
+        }
+        assertEquals(1, fake.indexReads.size)
+    }
+
+    @Test fun `signed in, Kite answers for the indices and NSE is not asked`() {
+        fake.signedIn.value = true
+        fake.kiteAnswers = layout.indices.associate { "NSE:$it" to KiteQuote(110.0, 100.0, null, null) }
+        val repository = repository()
+        val shown = runBlocking { withTimeout(5_000) { repository.indices().first { it.all { i -> i.last != null } } } }
+        assertEquals(10.0, shown.first().changePercent!!, 1e-9)
+        assertEquals(listOf("NSE:NIFTY 50", "NSE:NIFTY BANK"), fake.kiteAsked.first())
+        assertEquals(0, fake.indexReads.size)
+    }
+
+    @Test fun `the account is the phone's when signed out and Zerodha's when signed in`() = runBlocking {
+        fake.holdings.value = listOf(Holding("A", 2.0, 90.0))
+        fake.rows.value = mapOf(row("A", 100.0))
+        val repository = repository()
+        val out = withTimeout(5_000) { repository.account().first() }
+        assertEquals(AccountSource.PHONE, out.summary.holdings!!.source)
+        assertEquals(200.0, out.summary.holdings!!.current!!, 1e-9)
+        assertEquals(0, fake.accountReads.size)
+
+        fake.signedIn.value = true
+        fake.onRead = { fake.account.value = KiteAccount(holdings = listOf(KitePosition("B", 1, 10.0, 12.0, pnl = 2.0)), free = 5.0, atMillis = now + 1) }
+        val signedIn = withTimeout(5_000) { repository.account().first { it.atMillis != null } }
+        assertEquals(AccountSource.ZERODHA, signedIn.summary.holdings!!.source)
+        assertEquals(5.0, signedIn.summary.funds!!, 1e-9)
+    }
+
+    @Test fun `Zerodha is read at most every five minutes, and at once on a pull`() {
+        fake.signedIn.value = true
+        fake.onRead = { fake.account.value = KiteAccount(atMillis = now) }
+        val repository = repository()
+        watch(repository.account()) {
+            delay(60)
+            now += 5 * 60_000L - 1
+            delay(60)
+            assertEquals(1, fake.accountReads.size)
+            now += 1
+            delay(60)
+            assertEquals(2, fake.accountReads.size)
+        }
+        runBlocking { repository.refresh() }
+        assertEquals(3, fake.accountReads.size)
+    }
+
+    @Test fun `gaps and sparklines are read against the rows' day, not today`() = runBlocking {
+        // Saturday; the rows are Friday's.
+        now = at(friday.plusDays(1), 11)
+        val days = (9..13).map { LocalDate.of(2026, 3, it) }
+        fun bars(vararg closes: Double) = DoubleArray(closes.size * 5) { if (it % 5 == 4) 1.0 else closes[it / 5] }
+        // A trades at half from the 11th, by a listed split; B halves with nothing listed.
+        fake.bars = SessionBars(days, mapOf("A" to bars(100.0, 100.0, 50.0, 50.0, 55.0), "B" to bars(100.0, 100.0, 50.0, 50.0, 55.0)))
+        fake.events_ = listOf(PriceEvent("A", days[2], PriceAction.SPLIT, 0.5))
+        fake.rows.value = mapOf(row("A", 55.0, 50.0, at(friday, 15, 30)), row("B", 55.0, 50.0, at(friday, 15, 30)))
+        val state = withTimeout(5_000) { repository().list(HomeList.MOST_ACTIVE).first() }
+        val spark = state.rows.associate { it.symbol to it.spark }
+        // Friday's own bar is not drawn twice.
+        assertEquals(listOf(50.0, 50.0, 50.0, 50.0, 55.0), spark["A"]!!.points)
+        assertEquals(SparkDirection.UP, spark["A"]!!.direction)
+        assertNull(spark["B"])
+        // Against Thursday's high of 50 the open of 50 is no gap; against Friday's bar it would be judged otherwise.
+        val gaps = withTimeout(5_000) { repository().list(HomeList.GAP_UP).first() }
+        assertEquals(2, gaps.considered)
+        assertTrue(gaps.rows.isEmpty())
+    }
+
+    @Test fun `a company list reads saved pages and asks no server`() {
+        val asked = CopyOnWriteArrayList<String>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            asked += chain.request().url.toString()
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("x")
+                .body("".toResponseBody("text/html".toMediaType())).build()
+        }.build()
+        val unsafe = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        val directory = unsafe.javaClass.getMethod("allocateInstance", Class::class.java).invoke(unsafe, SymbolDirectory::class.java) as SymbolDirectory
+        val saved = File(folder.root, "screener/TCS.html.gz").apply { parentFile!!.mkdirs() }
+        GZIPOutputStream(saved.outputStream()).use { it.write(javaClass.getResource("/research/screener-tcs.html")!!.readBytes()) }
+        // Older than a scan takes it, within the week the home page allows.
+        saved.setLastModified(System.currentTimeMillis() - 3 * ResearchRepository.PAGE_MAX_AGE_MS)
+        val fetcher = FeedFetcher(client)
+        val facts = FactsRepository(
+            ResearchRepository(fetcher, directory, folder.root),
+            MarketDataRepository(fetcher, ScanPreferences(FakePreferences())),
+        )
+
+        val figures = runBlocking { savedFigures(facts, HomeList.MARKET_CAP.rules, setOf("TCS", "INFY")) }
+        assertNotNull(figures["TCS"]?.get(Formula.Fact.MARKET_CAP))
+        assertNull(figures["INFY"]?.get(Formula.Fact.MARKET_CAP))
+        HomeList.entries.filter { it.fromPages }.forEach { runBlocking { savedFigures(facts, it.rules, setOf("TCS", "INFY")) } }
+        assertEquals(emptyList<String>(), asked.toList())
+    }
+
+    @Test fun `indices alone cost one index call, two minutes apart`() {
+        val asked = CopyOnWriteArrayList<String>()
+        val body = javaClass.getResource("/nse/index-data.json")!!.readBytes()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            asked += chain.request().url.toString()
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("x")
+                .body(body.toResponseBody("application/json".toMediaType())).build()
+        }.build()
+        val market = MarketDataRepository(FeedFetcher(client), ScanPreferences(FakePreferences()), clock = { now })
+        fun calls() = asked.count { "functionName=getIndexData" in it }
+        runBlocking {
+            market.refreshIndices()
+            assertTrue(market.headline.value.indices.isNotEmpty())
+            now += 119_000
+            market.refreshIndices()
+            assertEquals(1, calls())
+            now += 1_000
+            market.refreshIndices()
+        }
+        assertEquals(2, calls())
+        assertTrue(asked.none { "getMarketStatistics" in it })
+    }
+
+    @Test fun `the layout is saved and read back`() = runBlocking {
+        val prefs = FakePreferences()
+        val changed = HomeLayout.default(HomePreferences.LIST_IDS).copy(chartButton = false, indices = listOf("NIFTY IT"))
+        HomePreferences({ prefs }).save(changed)
+        assertEquals(changed, HomePreferences({ prefs }).layout.first())
+    }
+}

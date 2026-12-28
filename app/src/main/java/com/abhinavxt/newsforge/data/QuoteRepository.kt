@@ -65,15 +65,18 @@ class QuoteRepository(
      * readers without a broker login. Null in tests and wherever only the index list is wanted.
      */
     private val symbolSource: (suspend (String) -> DeskPayload?)? = null,
-    /** While true, every row of the index is also held in memory for [today]. */
+    /** While true, every row of the index is also held in memory for [today] and [rows]. */
     private val keepRows: () -> Boolean = { false },
 ) {
 
-    /** Every row of the last index response, for the scan alerts alone: never recorded anywhere. */
-    @Volatile private var indexRows: Map<String, DeskPayload> = emptyMap()
+    /** Every row of the last index response, for the scan alerts and the home page: never recorded anywhere. */
+    private val indexRows = MutableStateFlow<Map<String, DeskPayload>>(emptyMap())
+
+    /** Every row of the last index response while [keepRows] held, for the home page's lists; otherwise empty. */
+    fun rows(): StateFlow<Map<String, DeskPayload>> = indexRows.asStateFlow()
 
     /** Today's bars so far, of the index rows held and the quotes; a stock not in it is not known today. */
-    fun today(): Map<String, DeskPayload> = ScanAlerts.today(indexRows + state.value, clock())
+    fun today(): Map<String, DeskPayload> = ScanAlerts.today(indexRows.value + state.value, clock())
 
     /** Quote-page quotes, overlaid on the index list's thinner ones; see [refreshLive]. */
     private val live = java.util.concurrent.ConcurrentHashMap<String, DeskPayload>()
@@ -211,7 +214,7 @@ class QuoteRepository(
      */
     suspend fun refresh(wanted: Set<String>, minGapMillis: Long = MIN_GAP_MS) {
         val keep = keepRows()
-        if (!keep) indexRows = emptyMap()
+        if (!keep) indexRows.value = emptyMap()
         if (wanted.isEmpty()) {
             state.value = emptyMap()
             if (!keep) return
@@ -250,7 +253,7 @@ class QuoteRepository(
                 }
                 // An empty set would keep every row.
                 val quotes = if (wanted.isEmpty()) emptyList() else ExchangeQuotes.fromRows(rows, wanted, clock())
-                if (keep) indexRows = ExchangeQuotes.fromRows(rows, emptySet(), clock()).associateBy { it.symbol }
+                if (keep) indexRows.value = ExchangeQuotes.fromRows(rows, emptySet(), clock()).associateBy { it.symbol }
                 // Taken from every row, before the narrowing. The four hundred and eighty
                 // constituents nobody has tagged are what makes the twenty that were
                 // tagged mean anything.

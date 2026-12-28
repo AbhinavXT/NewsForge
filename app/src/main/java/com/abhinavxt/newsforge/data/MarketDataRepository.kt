@@ -65,6 +65,14 @@ sealed interface DayFile {
     }
 }
 
+/** The exchange's index values, and when they were read. */
+data class Headline(val indices: List<com.abhinavxt.newsforge.core.market.HeadlineIndex> = emptyList(), val atMillis: Long = 0L) {
+    companion object {
+        /** The least time between two requests for the indices alone. */
+        const val GAP_MS = 2L * 60 * 1000
+    }
+}
+
 /**
  * The exchange's other public data: index membership, daily history and option chains.
  *
@@ -434,6 +442,33 @@ class MarketDataRepository(
     }
 
     private val pulseState = kotlinx.coroutines.flow.MutableStateFlow<ExchangePulse?>(null)
+
+    /** The exchange's indices as last read by [refreshIndices] or [refreshPulse]; empty before either. */
+    val headline: kotlinx.coroutines.flow.StateFlow<Headline> get() = headlineState
+
+    private val headlineState = kotlinx.coroutines.flow.MutableStateFlow(Headline())
+
+    @Volatile
+    private var headlineAskedAt = 0L
+
+    /**
+     * The index call of [refreshPulse] alone, for the home page's header: at most every
+     * [Headline.GAP_MS], whether or not the last one was answered. When to ask is the caller's choice.
+     */
+    suspend fun refreshIndices(): Unit = withContext(Dispatchers.IO) {
+        val last = maxOf(headlineAskedAt, headlineState.value.atMillis)
+        if (last != 0L && clock() - last < Headline.GAP_MS) return@withContext
+        headlineAskedAt = clock()
+        val indices = get("$NEXT_API?functionName=getIndexData&type=All")
+            ?.let { runCatching { ExchangePulseParser.indices(NseJson.rows(it)) }.getOrNull() }
+        if (indices.isNullOrEmpty()) return@withContext
+        headlineState.value = Headline(indices, clock())
+        // The pulse's own age is left alone, so that the rest of it is still read when due.
+        pulseState.value?.let {
+            pulseState.value = it.copy(indices = indices)
+            indicesAtMillis = clock()
+        }
+    }
     private val derivativesState = kotlinx.coroutines.flow.MutableStateFlow(DerivativesDay())
     private val metaCache = java.util.concurrent.ConcurrentHashMap<String, SymbolMeta>()
 
@@ -476,7 +511,10 @@ class MarketDataRepository(
             return@withContext
         }
         if (stats != null) statsAtMillis = clock()
-        if (!indices.isNullOrEmpty()) indicesAtMillis = clock()
+        if (!indices.isNullOrEmpty()) {
+            indicesAtMillis = clock()
+            headlineState.value = Headline(indices, clock())
+        }
         pulseState.value = ExchangePulse(
             stats = stats ?: held?.stats,
             indices = indices?.takeIf { it.isNotEmpty() } ?: held?.indices.orEmpty(),
