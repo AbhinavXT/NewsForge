@@ -5,15 +5,16 @@ import com.abhinavxt.newsforge.core.ipo.IpoListing
 import com.abhinavxt.newsforge.core.notify.AlertSettings
 import com.abhinavxt.newsforge.core.notify.AlertType
 import com.abhinavxt.newsforge.core.notify.NotificationPolicy
-import com.abhinavxt.newsforge.core.portfolio.Payout
 import com.abhinavxt.newsforge.core.portfolio.PriceAction
 import com.abhinavxt.newsforge.core.portfolio.PriceEvent
+import com.abhinavxt.newsforge.core.portfolio.ShareEvents
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.quote.CorporateActions
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.scan.Formula
 import com.abhinavxt.newsforge.core.scan.ResultsDays
 import com.abhinavxt.newsforge.core.scan.ResultsMeeting
+import java.math.BigDecimal
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -46,8 +47,24 @@ data class WeekAlerts(
     val since: LocalDate? = null,
 )
 
-/** A dividend ([perShare], null when the amount is not stated) or a change to the shares ([action]). */
-data class AheadExDate(val symbol: String, val date: LocalDate, val perShare: Double? = null, val action: PriceAction? = null)
+/**
+ * A dividend ([perShare], null when the amount is not stated; [atLeast] when only part of it is)
+ * or a change to the shares ([action]).
+ */
+data class AheadExDate(
+    val symbol: String,
+    val date: LocalDate,
+    val perShare: Double? = null,
+    val action: PriceAction? = null,
+    val atLeast: Boolean = false,
+) {
+    val label: String
+        get() = when {
+            action != null -> action.name.lowercase().replaceFirstChar(Char::uppercase)
+            perShare == null -> "Dividend, amount not stated"
+            else -> "Dividend ${if (atLeast) "at least " else ""}₹${BigDecimal.valueOf(perShare).stripTrailingZeros().toPlainString()} a share"
+        }
+}
 
 data class AheadResults(val symbol: String, val date: LocalDate)
 
@@ -121,7 +138,7 @@ data class WeeklyReview(
             priceEvents: List<PriceEvent>,
             alerts: List<RungAlert>,
             meetings: Map<String, List<ResultsMeeting>>,
-            payouts: List<Payout>,
+            dividends: Map<String, ShareEvents>,
             ipos: List<IpoListing>,
             alertsSince: LocalDate? = null,
         ): WeeklyReview {
@@ -156,7 +173,7 @@ data class WeeklyReview(
                 pricedTo = pricedTo,
                 holdings = holdingsMove,
                 alerts = alerts(alerts, week, end, alertsSince),
-                ahead = ahead(week.plusWeeks(1), stocks.toSet(), meetings, payouts, priceEvents, ipos),
+                ahead = ahead(week.plusWeeks(1), stocks.toSet(), meetings, dividends, priceEvents, ipos),
             )
         }
 
@@ -208,7 +225,7 @@ data class WeeklyReview(
             monday: LocalDate,
             stocks: Set<String>,
             meetings: Map<String, List<ResultsMeeting>>,
-            payouts: List<Payout>,
+            dividends: Map<String, ShareEvents>,
             priceEvents: List<PriceEvent>,
             ipos: List<IpoListing>,
         ): WeekAhead {
@@ -219,8 +236,14 @@ data class WeeklyReview(
                 val inDays = ResultsDays.of(meetings[symbol].orEmpty(), start)[Formula.Fact.RESULTS_IN]?.toLong()
                 inDays?.let { monday.plusDays(it) }?.takeIf { it in days }?.let { AheadResults(symbol, it) }
             }.sortedWith(compareBy({ it.date }, { it.symbol }))
-            val dividends = payouts.filter { it.symbol in stocks && it.exDate in days }
-                .map { AheadExDate(it.symbol, it.exDate, perShare = it.perShare) }
+            val paid = stocks.flatMap { symbol ->
+                val events = dividends[symbol] ?: return@flatMap emptyList()
+                val priced = events.payouts.filter { it.exDate in days }
+                    .map { AheadExDate(symbol, it.exDate, perShare = it.perShare, atLeast = it.partial) }
+                // A date with a priced dividend says what it lacks through that dividend's "at least".
+                priced + events.unpriced.filter { date -> date in days && priced.none { it.date == date } }
+                    .map { AheadExDate(symbol, it) }
+            }
             val actions = priceEvents.filter { it.symbol in stocks && it.exDate in days }
                 .map { AheadExDate(it.symbol, it.exDate, action = it.action) }
             val issues = ipos.flatMap { ipo ->
@@ -229,7 +252,7 @@ data class WeeklyReview(
                     ipo.listing?.takeIf { it in days }?.let { AheadIpo(ipo.name, it, false, ipo.board) },
                 )
             }.distinct().sortedWith(compareBy({ it.date }, { it.name }))
-            return WeekAhead(results, (dividends + actions).distinct().sortedWith(compareBy({ it.date }, { it.symbol })), issues)
+            return WeekAhead(results, (paid + actions).distinct().sortedWith(compareBy({ it.date }, { it.symbol })), issues)
         }
 
         /** At most [MAX_LINES] lines for the notification; none when there is no stock to speak of. */

@@ -8,6 +8,7 @@ import com.abhinavxt.newsforge.core.notify.AlertType
 import com.abhinavxt.newsforge.core.portfolio.Payout
 import com.abhinavxt.newsforge.core.portfolio.PriceAction
 import com.abhinavxt.newsforge.core.portfolio.PriceEvent
+import com.abhinavxt.newsforge.core.portfolio.ShareEvents
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.scan.ResultsMeeting
@@ -36,10 +37,16 @@ class WeeklyReviewTest {
         alerts: List<RungAlert> = emptyList(),
         meetings: Map<String, List<ResultsMeeting>> = emptyMap(),
         payouts: List<Payout> = emptyList(),
+        unpriced: Map<String, List<LocalDate>> = emptyMap(),
         ipos: List<IpoListing> = emptyList(),
         now: Long = sunday,
         since: LocalDate? = null,
-    ) = WeeklyReview.build(now, followed, holdings, bars, events, alerts, meetings, payouts, ipos, since)
+    ) = WeeklyReview.build(now, followed, holdings, bars, events, alerts, meetings, dividends(payouts, unpriced), ipos, since)
+
+    private fun dividends(payouts: List<Payout>, unpriced: Map<String, List<LocalDate>>) =
+        (payouts.map { it.symbol } + unpriced.keys).distinct().associateWith { symbol ->
+            ShareEvents(payouts.filter { it.symbol == symbol }, emptyList(), unpriced = unpriced[symbol].orEmpty())
+        }
 
     private fun weekTo(close: Double) = listOf(bar("2026-12-18", 100.0), bar("2026-12-21", 101.0), bar("2026-12-24", close))
 
@@ -216,6 +223,20 @@ class WeeklyReviewTest {
             review.ahead.exDates,
         )
         assertEquals(listOf("Opens" to true, "Lists" to false), review.ahead.ipos.map { it.name to it.opens })
+    }
+
+    @Test
+    fun `dividends with no stated or only part of an amount say so`() {
+        val date = day("2026-12-30")
+        val review = build(
+            followed = setOf("A", "B", "C"),
+            payouts = listOf(Payout("B", date, 2.5, partial = true), Payout("C", date, 10.0)),
+            unpriced = mapOf("A" to listOf(date, day("2027-01-05")), "B" to listOf(date)),
+        )
+        assertEquals(
+            listOf("A" to "Dividend, amount not stated", "B" to "Dividend at least ₹2.5 a share", "C" to "Dividend ₹10 a share"),
+            review.ahead.exDates.map { it.symbol to it.label },
+        )
     }
 
     private fun holdingsLine(holdings: Set<String>, priced: Set<String>): String? = WeeklyReview.lines(
