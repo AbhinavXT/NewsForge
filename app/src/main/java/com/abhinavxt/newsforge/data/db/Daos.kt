@@ -374,6 +374,10 @@ interface ArticleDao {
             "AND fetchedAt > :fetchedAfter AND read = 0"
     )
     suspend fun alertCandidates(publishedSince: Long, fetchedAfter: Long): List<ArticleEntity>
+
+    /** Results stories from the exchanges and regulators, read or not. */
+    @Query("SELECT * FROM article WHERE publishedAt >= :publishedSince AND category = 'RESULTS' AND tier = 'OFFICIAL'")
+    suspend fun officialResults(publishedSince: Long): List<ArticleEntity>
 }
 
 @Dao

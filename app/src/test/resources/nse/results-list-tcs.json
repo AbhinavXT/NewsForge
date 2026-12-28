@@ -1,0 +1,40 @@
+{
+ "data": [
+  {
+   "symbol": "TCS",
+   "type": "Integrated Filing- Financials",
+   "type_Sub": "Original",
+   "consolidated": "Consolidated",
+   "qe_Date": "30-SEP-2026",
+   "broadcast_Date": "08-Oct-2026 18:30:00",
+   "xbrl": "https://nsearchives.nseindia.in/corporate/xbrl/TCS_SEP_2026.xml"
+  },
+  {
+   "symbol": "TCS",
+   "type": "Integrated Filing- Governance",
+   "type_Sub": "New",
+   "consolidated": null,
+   "qe_Date": "30-SEP-2026",
+   "broadcast_Date": "08-Oct-2026 18:00:00",
+   "xbrl": "https://nsearchives.nseindia.in/corporate/xbrl/TCS_GOVERNANCE.xml"
+  },
+  {
+   "symbol": "TCS",
+   "type": "Integrated Filing- Financials",
+   "type_Sub": "Original",
+   "consolidated": "Consolidated",
+   "qe_Date": "30-JUN-2026",
+   "broadcast_Date": "09-Jul-2026 18:30:00",
+   "xbrl": "https://nsearchives.nseindia.in/corporate/xbrl/TCS_JUN_2026.xml"
+  },
+  {
+   "symbol": "TCS",
+   "type": "Integrated Filing- Financials",
+   "type_Sub": "Original",
+   "consolidated": "Consolidated",
+   "qe_Date": "30-SEP-2025",
+   "broadcast_Date": "09-Oct-2025 18:30:00",
+   "xbrl": "https://nsearchives.nseindia.in/corporate/xbrl/TCS_SEP_2025.xml"
+  }
+ ]
+}
