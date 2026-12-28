@@ -243,14 +243,21 @@ data class WeeklyReview(
             }
             fun weekday(date: LocalDate) = date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.US)
             val ahead = review.ahead
+            // Prices that stop before the week's last session are not the week's move.
+            val lastSession = (4L downTo 0L).map { review.weekOf.plusDays(it) }.firstOrNull(MarketClock::isTradingDay)
+            val short = review.pricedTo?.takeIf { lastSession != null && it < lastSession }?.let { " to ${weekday(it)}" }
             val dates = listOfNotNull(
                 ahead.results.takeIf { it.isNotEmpty() }?.let { r -> "results ${named(r.map { it.symbol })}" },
                 ahead.exDates.takeIf { it.isNotEmpty() }?.let { e -> "ex-dates ${named(e.map { it.symbol })}" },
             )
             return listOfNotNull(
-                review.holdings?.let { "Your holdings ${percent(it.percent)} on the week" },
-                review.gainers.takeIf { it.isNotEmpty() }?.let { "Up: ${moves(it)}" },
-                review.losers.takeIf { it.isNotEmpty() }?.let { "Down: ${moves(it)}" },
+                // With fewer than half priced, the figure would not stand for the holdings.
+                review.holdings?.takeIf { it.priced >= it.leftOut.size }?.let {
+                    val of = if (it.leftOut.isEmpty()) "" else " (${it.priced} of ${it.priced + it.leftOut.size} priced)"
+                    "Your holdings ${percent(it.percent)}${short ?: " on the week"}$of"
+                },
+                review.gainers.takeIf { it.isNotEmpty() }?.let { "Up${short.orEmpty()}: ${moves(it)}" },
+                review.losers.takeIf { it.isNotEmpty() }?.let { "Down${short.orEmpty()}: ${moves(it)}" },
                 review.alerts.total.takeIf { it > 0 }?.let { if (it == 1) "1 alert rang" else "$it alerts rang" },
                 dates.takeIf { it.isNotEmpty() }?.let { "Next week: ${it.joinToString("; ")}" },
                 ahead.ipos.takeIf { it.isNotEmpty() }?.let { list ->

@@ -218,6 +218,31 @@ class WeeklyReviewTest {
         assertEquals(listOf("Opens" to true, "Lists" to false), review.ahead.ipos.map { it.name to it.opens })
     }
 
+    private fun holdingsLine(holdings: Set<String>, priced: Set<String>): String? = WeeklyReview.lines(
+        build(holdings = holdings.associateWith { 1.0 }, bars = priced.associateWith { weekTo(104.0) }),
+    ).firstOrNull { it.startsWith("Your holdings") }
+
+    @Test
+    fun `the holdings line says how many are priced, and is left out under half`() {
+        val held = setOf("A", "B", "C", "D")
+        assertEquals("Your holdings +4.0% on the week (3 of 4 priced)", holdingsLine(held, setOf("A", "B", "C")))
+        assertEquals("Your holdings +4.0% on the week (2 of 4 priced)", holdingsLine(held, setOf("A", "B")))
+        assertNull(holdingsLine(held, setOf("A")))
+    }
+
+    @Test
+    fun `prices that stop early say how far they reach`() {
+        val review = build(
+            holdings = mapOf("A" to 1.0),
+            followed = setOf("E"),
+            bars = mapOf(
+                "A" to listOf(bar("2026-12-18", 100.0), bar("2026-12-22", 110.0)),
+                "E" to listOf(bar("2026-12-18", 100.0), bar("2026-12-22", 90.0)),
+            ),
+        )
+        assertEquals(listOf("Your holdings +10.0% to Tue", "Up to Tue: A +10.0%", "Down to Tue: E -10.0%"), WeeklyReview.lines(review))
+    }
+
     @Test
     fun `the notice has at most six lines, and none with nothing followed`() {
         assertEquals(emptyList<String>(), WeeklyReview.lines(build(ipos = listOf(ipo("New", "2026-12-29", null)))))
