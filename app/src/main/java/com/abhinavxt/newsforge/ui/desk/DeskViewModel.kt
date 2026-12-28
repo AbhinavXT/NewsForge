@@ -6,12 +6,14 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.abhinavxt.newsforge.core.desk.DeskMessage
+import com.abhinavxt.newsforge.core.desk.DeskSuggester
 import com.abhinavxt.newsforge.core.desk.deskView
 import com.abhinavxt.newsforge.data.DeskPreferences
 import com.abhinavxt.newsforge.data.DeskRepository
 import com.abhinavxt.newsforge.data.desk.DeskJob
 import com.abhinavxt.newsforge.data.desk.DeskTerminal
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -36,6 +38,7 @@ class DeskViewModel(
     private val repository: DeskRepository,
     private val terminal: DeskTerminal,
     private val preferences: DeskPreferences,
+    suggestions: Flow<DeskSuggester>,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
@@ -58,6 +61,9 @@ class DeskViewModel(
         // Also keeps the SharedPreferences read above off the main thread.
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DeskUiState())
+
+    val suggester: StateFlow<DeskSuggester> =
+        suggestions.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DeskSuggester())
 
     fun clearRecentCommands() {
         viewModelScope.launch(recentWrites) {
@@ -87,8 +93,9 @@ class DeskViewModel(
             repository: DeskRepository,
             terminal: DeskTerminal,
             preferences: DeskPreferences,
+            suggestions: Flow<DeskSuggester>,
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { DeskViewModel(repository, terminal, preferences) }
+            initializer { DeskViewModel(repository, terminal, preferences, suggestions) }
         }
     }
 }
