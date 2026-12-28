@@ -72,6 +72,19 @@ class DividendRowsTest {
             mapOf("symbol" to "X", "subject" to "Special Dividend - Rs 10 Per Share", "exDate" to "05-Jan-2027"),
         ))
         assertEquals(listOf(5.0, 10.0), two.payouts.map { it.perShare }.sorted())
+        // A row naming no kind is the regular dividend, never the special beside it.
+        val plain = Dividends.parse(listOf(
+            mapOf("symbol" to "X", "subject" to "Dividend - Rs 8 Per Share", "exDate" to "05-Jan-2027"),
+            mapOf("symbol" to "X", "subject" to "Special Dividend - Rs 10 Per Share", "exDate" to "05-Jan-2027"),
+        ))
+        assertEquals(listOf(8.0, 10.0), plain.payouts.map { it.perShare }.sorted())
+        assertTrue(plain.payouts.none { it.partial })
+        // But it is the final it revises.
+        val revised = Dividends.parse(listOf(
+            mapOf("symbol" to "X", "subject" to "Final Dividend - Rs 8 Per Share", "exDate" to "05-Jan-2027"),
+            mapOf("symbol" to "X", "subject" to "Dividend - Rs 8.50 Per Share", "exDate" to "05-Jan-2027"),
+        ))
+        assertEquals(listOf(8.5), revised.payouts.map { it.perShare })
         // So are equal interims a quarter apart.
         val apart = Dividends.parse(listOf(
             mapOf("symbol" to "X", "subject" to "Interim Dividend - Rs 5 Per Share", "exDate" to "05-Jan-2027"),

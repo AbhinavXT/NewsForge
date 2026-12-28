@@ -116,8 +116,14 @@ object Dividends {
         val kinds: Set<String>,
         val newness: Pair<Long, Int>,
     ) {
-        // Rows that name no kind ("Dividend - Rs 5") may be any; rows naming kinds are one dividend when they share one.
-        fun sameKind(o: Declared) = kinds.isEmpty() || o.kinds.isEmpty() || kinds.any { it in o.kinds }
+        // Rows naming kinds are one dividend when they share one. A row naming none ("Dividend - Rs 5")
+        // is the regular dividend: it may be an interim or final, never a special.
+        fun sameKind(o: Declared) = when {
+            kinds.isEmpty() && o.kinds.isEmpty() -> true
+            kinds.isEmpty() -> o.kinds.any { it != "special" }
+            o.kinds.isEmpty() -> kinds.any { it != "special" }
+            else -> kinds.any { it in o.kinds }
+        }
     }
 
     /**
@@ -125,6 +131,10 @@ object Dividends {
      * as the newer. A revision repeats a dividend: on the same ex-date (the amount corrected, the
      * newest row wins, a stated amount over none) or with the same amount on an ex-date moved by
      * up to [MOVED_DAYS] days (the newest row's dates win).
+     *
+     * Only rows passed together are settled. A store that keeps parsed payouts across fetches
+     * never sends them back through here, so it must apply the same newest-wins rule itself when a
+     * later fetch brings a revision of a payout it already holds.
      */
     fun parse(rows: List<Map<String, String?>>): ShareEvents {
         val declared = HashMap<String, MutableList<Declared>>()
