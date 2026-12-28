@@ -52,8 +52,8 @@ data class FeedMergeResult(
  *
  * A feed list is an accumulation of URLs found over months, several of which no longer
  * appear anywhere obvious on the sites that publish them. The articles regenerate on the
- * next sync and stay out; the reader's other choices, followed stocks among them (see
- * [FollowedBackup]), travel beside the feeds under [BOOKS_KEY].
+ * next sync and stay out; the reader's other choices, followed stocks and mutes among them
+ * (see [FollowedBackup] and [MuteBackup]), travel beside the feeds under [BOOKS_KEY].
  *
  * Kept pure so the merge rules — which are the part with judgement in them — are testable
  * without a device. The JSON and the file picker live in the layers above.

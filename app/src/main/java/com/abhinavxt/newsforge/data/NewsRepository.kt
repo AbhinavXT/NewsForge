@@ -574,6 +574,13 @@ class NewsRepository(
     /** See [FollowedStocks.restore]. */
     suspend fun restoreFollowed(raw: String): FollowedRestore = withContext(ioDispatcher) { followedStocks.restore(raw) }
 
+    private val savedMutes = SavedMutes(muteDao, clock)
+
+    suspend fun exportMutes(): String = withContext(ioDispatcher) { savedMutes.export() }
+
+    /** See [SavedMutes.restore]. */
+    suspend fun restoreMutes(raw: String): MuteRestore = withContext(ioDispatcher) { savedMutes.restore(raw) }
+
     fun watchlist(): Flow<List<String>> = watchlistDao.observeSymbols()
 
     fun watchlistTiers(): Flow<Map<String, WatchTier>> =

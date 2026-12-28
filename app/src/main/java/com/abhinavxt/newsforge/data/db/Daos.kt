@@ -570,6 +570,10 @@ interface MuteDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun add(rule: MuteRuleEntity)
 
+    /** Runs [block] as one transaction, with whatever it does through any DAO of this database. */
+    @Transaction
+    suspend fun inOneTransaction(block: suspend () -> Unit) = block()
+
     @Query("DELETE FROM mute_rule WHERE key = :key")
     suspend fun remove(key: String)
 }
