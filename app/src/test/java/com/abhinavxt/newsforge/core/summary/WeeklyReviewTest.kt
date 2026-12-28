@@ -149,6 +149,37 @@ class WeeklyReviewTest {
     }
 
     @Test
+    fun `an adjusted series that really fell on a bonus day is not adjusted again`() {
+        val bonus = listOf(PriceEvent("X", day("2026-12-23"), PriceAction.BONUS, 0.8))
+        val fell = arrayOf(bar("2026-12-18", 100.0), bar("2026-12-23", 88.0), bar("2026-12-24", 88.0))
+        assertEquals(-12.0, moveOf(*fell, events = bonus)!!.percent, 1e-9)
+    }
+
+    @Test
+    fun `losers are worst first, ties go by name, and holdings weigh by value not shares`() {
+        val bars = mapOf(
+            "B" to weekTo(90.0),
+            "A" to weekTo(90.0),
+            "C" to weekTo(80.0),
+            "D" to weekTo(95.0),
+            "F" to weekTo(105.0),
+            "E" to weekTo(105.0),
+        )
+        val review = build(followed = bars.keys, bars = bars)
+        assertEquals(listOf("C", "A", "B"), review.losers.map { it.symbol })
+        assertEquals(listOf("E", "F"), review.gainers.map { it.symbol })
+        // 1,000 rupees up 10% and 100 rupees down 10%, though the second is more shares.
+        val held = build(
+            holdings = mapOf("BIG" to 1.0, "SMALL" to 10.0),
+            bars = mapOf(
+                "BIG" to listOf(bar("2026-12-18", 1000.0), bar("2026-12-24", 1100.0)),
+                "SMALL" to listOf(bar("2026-12-18", 10.0), bar("2026-12-24", 9.0)),
+            ),
+        )
+        assertEquals(90.0 / 1100 * 100, held.holdings!!.percent, 1e-9)
+    }
+
+    @Test
     fun `a small demerger leaves the move not known`() {
         val events = listOf(PriceEvent("X", day("2026-12-23"), PriceAction.DEMERGER))
         assertNull(moveOf(bar("2026-12-18", 100.0), bar("2026-12-23", 85.0), bar("2026-12-24", 86.0), events = events))
@@ -180,6 +211,9 @@ class WeeklyReviewTest {
                 alert("2026-12-24T10:00", AlertType.WORDS),
                 alert("2026-12-24T11:00", AlertType.WORDS),
                 alert("2026-12-27T10:00", AlertType.PRICE),
+                alert("2026-12-22T08:30", AlertType.MORNING_BRIEF),
+                alert("2026-12-22T16:00", AlertType.EVENING_WRAP),
+                alert("2026-12-23T08:45", AlertType.LOGIN),
             ),
             since = day("2026-12-22"),
         )
@@ -273,6 +307,7 @@ class WeeklyReviewTest {
             bars = mapOf("A" to weekTo(110.0), "E" to weekTo(90.0)),
             alerts = listOf(RungAlert(at("2026-12-22T10:00"), AlertType.PRICE, listOf("A"), "A")),
             payouts = listOf(Payout("E", day("2026-12-30"), 2.0)),
+            meetings = mapOf("A" to listOf(ResultsMeeting(at("2026-12-31T00:00"), at("2026-12-01T10:00")))),
             ipos = listOf(ipo("New", "2026-12-29", null)),
         )
         assertEquals(
@@ -281,7 +316,7 @@ class WeeklyReviewTest {
                 "Up: A +10.0%",
                 "Down: E -10.0%",
                 "1 alert rang",
-                "Next week: ex-dates E",
+                "Next week: results A; ex-dates E",
                 "IPOs: New opens Tue",
             ),
             WeeklyReview.lines(review),

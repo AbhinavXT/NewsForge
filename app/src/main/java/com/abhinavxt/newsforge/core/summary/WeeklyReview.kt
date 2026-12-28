@@ -98,8 +98,11 @@ data class WeeklyReview(
         private val SEND_FROM = LocalTime.of(18, 0)
         private val SEND_UNTIL = LocalTime.of(8, 30)
 
-        /** The weekly notice's own type in the log, by name: it is not one of the week's alerts. */
-        private const val OWN_TYPE = "WEEKLY"
+        /** How far the open's jump can be from a listed ratio and still be read as that action. */
+        private const val RATIO_TOLERANCE = 0.05
+
+        /** Scheduled notices and reminders, not alerts that rang. By name, the weekly one among them. */
+        private val NOT_ALERTS = setOf("WEEKLY", "MORNING_BRIEF", "EVENING_WRAP", "LOGIN")
 
         private fun day(millis: Long): LocalDate = Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate()
 
@@ -126,6 +129,7 @@ data class WeeklyReview(
 
         /**
          * @param bars stored daily bars by symbol, as they are held; splits and bonuses are taken out here.
+         * Finished bars only: the caller must leave out the one still forming, or its price is read as a close.
          * @param priceEvents the market's ex-dates that change a price, past and ahead.
          * @param holdings shares held now, by symbol.
          * @param alertsSince the day the alert log began, if known.
@@ -189,8 +193,11 @@ data class WeeklyReview(
                 if (at <= 0) continue
                 val shares = CorporateActions.announced(onDay) ?: continue
                 val gap = gap(bars, at)
-                // Taken out only when the gap looks more like the action than like none: the source may have done it.
-                if (abs(ln(gap / shares)) < abs(ln(gap))) {
+                // The source may have taken it out already, and nothing says whether it did. So it is taken out
+                // only when the open jumped by the ratio, within [RATIO_TOLERANCE], and by more than by none:
+                // an adjusted series' real fall is left alone. An as-traded one whose open also moved further
+                // than that reads as a move.
+                if (abs(gap / shares - 1) <= RATIO_TOLERANCE && abs(ln(gap / shares)) < abs(ln(gap))) {
                     bars = CorporateActions.scaled(bars, listOf(bars[at].openTimeMillis to shares))
                 }
             }
@@ -215,7 +222,7 @@ data class WeeklyReview(
             bars[at - 1].close / (bars[at].open.takeIf { it > 0 } ?: bars[at].close)
 
         private fun alerts(log: List<RungAlert>, week: LocalDate, end: LocalDate, since: LocalDate?): WeekAlerts {
-            val rung = log.filter { it.type.name != OWN_TYPE && day(it.at) in week..end }.sortedByDescending { it.at }
+            val rung = log.filter { it.type.name !in NOT_ALERTS && day(it.at) in week..end }.sortedByDescending { it.at }
             val counts = rung.groupingBy { it.type }.eachCount().toList()
                 .sortedWith(compareByDescending<Pair<AlertType, Int>> { it.second }.thenBy { it.first.ordinal })
             return WeekAlerts(rung.size, counts, rung.take(LATEST_ALERTS), since?.takeIf { it > week })
