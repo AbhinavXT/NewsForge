@@ -2,13 +2,15 @@ package com.abhinavxt.newsforge.ui.home
 
 import android.widget.Toast
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.abhinavxt.newsforge.NewsForgeApp
 import com.abhinavxt.newsforge.core.home.HomePin
 import com.abhinavxt.newsforge.core.home.HomePins
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.firstOrNull
 
 /** "Pin to Home" or "Unpin from Home", with what it does. */
 class PinAction(val label: String, val toggle: () -> Unit)
@@ -18,8 +20,9 @@ class PinAction(val label: String, val toggle: () -> Unit)
 fun pinAction(pin: HomePin?): PinAction? {
     val context = LocalContext.current.applicationContext
     val preferences = (context as NewsForgeApp).container.homePreferences
+    val layout by preferences.current.collectAsStateWithLifecycle()
     // Collecting is what reads the layout, if Home has not been shown.
-    val layout by remember(preferences) { preferences.layout }.collectAsStateWithLifecycle(preferences.current.value)
+    LaunchedEffect(preferences) { preferences.layout.catch { }.firstOrNull() }
     val pins = layout?.pins ?: return null
     if (pin == null) return null
     val pinned = pins.any { it.key == pin.key }
