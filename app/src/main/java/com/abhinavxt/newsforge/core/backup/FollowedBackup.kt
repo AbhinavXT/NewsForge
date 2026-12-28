@@ -1,6 +1,7 @@
 package com.abhinavxt.newsforge.core.backup
 
 import com.abhinavxt.newsforge.core.notify.CompanyAlertLevel
+import com.abhinavxt.newsforge.core.notify.WatchTier
 import java.util.Locale
 
 /**
@@ -28,11 +29,17 @@ object FollowedBackup {
     /** Its name in [FeedBackup.BOOKS_KEY]; a build that does not know it passes over it. */
     const val NAME: String = "watchlist"
 
+    /** The most followed stocks one file can bring; far past any list kept by hand. */
+    const val MAX_FOLLOWS: Int = 500
+
     fun encode(records: List<FollowedRecord>): String = records.joinToString("\n") {
         listOf(it.symbol, it.tier.orEmpty(), it.addedAt.toString(), it.alert.orEmpty()).joinToString("\t")
     }
 
-    /** Lines without a symbol are dropped; fields a later build appends are ignored. */
+    /**
+     * Lines without a symbol are dropped; fields a later build appends are ignored. Lines
+     * for the same symbol are merged.
+     */
     fun decode(raw: String): List<FollowedRecord> = raw.lines().mapNotNull { line ->
         val fields = line.split('\t').map { it.trim() }
         val symbol = fields[0].uppercase(Locale.US)
@@ -40,12 +47,23 @@ object FollowedBackup {
         val alert = fields.getOrNull(3)?.takeIf { it.isNotEmpty() }
         if (symbol.isEmpty() || (tier == null && alert == null)) return@mapNotNull null
         FollowedRecord(symbol, tier, fields.getOrNull(2)?.toLongOrNull() ?: 0L, alert)
-    }.distinctBy { it.symbol }
+    }.groupBy { it.symbol }.values.map(::merge)
+
+    /** The strongest tier, with the time it was added, and the first alert level given. */
+    private fun merge(lines: List<FollowedRecord>): FollowedRecord {
+        val followed = lines.filter { it.tier != null }
+            .maxByOrNull { line -> WatchTier.entries.firstOrNull { it.name == line.tier }?.order ?: -1 }
+        return (followed ?: lines.first()).copy(alert = lines.firstNotNullOfOrNull { it.alert })
+    }
+
+    /** The symbols [restored] follows beyond [MAX_FOLLOWS]; a restore takes nothing of them. */
+    fun overCap(restored: List<FollowedRecord>): Set<String> =
+        restored.filter { it.tier != null }.drop(MAX_FOLLOWS).mapTo(HashSet()) { it.symbol }
 
     /**
-     * What of [restored] this phone lacks. A stock followed by hand here, or given its own
-     * alert level here, keeps both as they are: the default level is stored as nothing, so
-     * a followed stock with no level of its own has chosen the default.
+     * What of [restored] this phone lacks: the follow of a stock not followed by hand here,
+     * and the alert level of one with no level of its own here. The phone's own tier and
+     * level are never changed.
      *
      * An alert level this build does not know is left out, which leaves the default.
      */
@@ -54,10 +72,10 @@ object FollowedBackup {
         followedHere: Set<String>,
         levelledHere: Set<String>,
     ): List<FollowedRecord> = restored.mapNotNull { record ->
-        if (record.symbol in followedHere) return@mapNotNull null
+        val tier = record.tier?.takeIf { record.symbol !in followedHere }
         val alert = record.alert?.takeIf { name ->
             record.symbol !in levelledHere && CompanyAlertLevel.entries.any { it.name == name }
         }
-        record.copy(alert = alert).takeIf { it.tier != null || it.alert != null }
+        record.copy(tier = tier, alert = alert).takeIf { tier != null || alert != null }
     }
 }

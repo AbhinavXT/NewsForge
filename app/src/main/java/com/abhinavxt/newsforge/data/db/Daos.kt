@@ -409,6 +409,14 @@ interface WatchlistDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun addAll(entries: List<WatchlistEntity>)
 
+    /** [addAll] that leaves a row already there as it is. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun addMissing(entries: List<WatchlistEntity>)
+
+    /** Runs [block] as one transaction, with whatever it does through any DAO of this database. */
+    @Transaction
+    suspend fun inOneTransaction(block: suspend () -> Unit) = block()
+
     @Query("SELECT * FROM watchlist")
     suspend fun entries(): List<WatchlistEntity>
 
@@ -577,6 +585,10 @@ interface SymbolAlertDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun set(entry: SymbolAlertEntity)
+
+    /** [set] that leaves a level already there as it is. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun setMissing(entry: SymbolAlertEntity)
 
     @Query("DELETE FROM symbol_alert WHERE symbol = :symbol")
     suspend fun remove(symbol: String)

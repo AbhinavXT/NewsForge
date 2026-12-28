@@ -12,17 +12,34 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class FollowedStocksTest {
 
-    private class Watchlist : WatchlistDao {
+    private class Watchlist(private val levels: Levels) : WatchlistDao {
         val rows = LinkedHashMap<Pair<String, String>, WatchlistEntity>()
         override fun observeAll(): Flow<List<WatchlistEntity>> = flowOf(rows.values.toList())
         override fun observeSymbols(): Flow<List<String>> = flowOf(rows.values.map { it.symbol })
         override suspend fun symbols() = rows.values.map { it.symbol }
         override suspend fun add(entry: WatchlistEntity) { rows[entry.symbol to entry.source] = entry }
         override suspend fun addAll(entries: List<WatchlistEntity>) = entries.forEach { add(it) }
+        override suspend fun addMissing(entries: List<WatchlistEntity>) =
+            entries.forEach { rows.putIfAbsent(it.symbol to it.source, it) }
+        /** Stands in for Room's rollback, over this table and [levels]. */
+        override suspend fun inOneTransaction(block: suspend () -> Unit) {
+            val follows = LinkedHashMap(rows)
+            val levelled = LinkedHashMap(levels.rows)
+            try {
+                block()
+            } catch (e: Exception) {
+                rows.clear()
+                rows.putAll(follows)
+                levels.rows.clear()
+                levels.rows.putAll(levelled)
+                throw e
+            }
+        }
         override suspend fun entries() = rows.values.toList()
         override suspend fun entriesFrom(source: String) = rows.values.filter { it.source == source }
         override suspend fun setTier(symbol: String, tier: String, source: String) = Unit
@@ -34,13 +51,18 @@ class FollowedStocksTest {
         val rows = LinkedHashMap<String, SymbolAlertEntity>()
         override fun observeAll(): Flow<List<SymbolAlertEntity>> = flowOf(rows.values.toList())
         override suspend fun all() = rows.values.toList()
+        var failOn: String? = null
         override suspend fun set(entry: SymbolAlertEntity) { rows[entry.symbol] = entry }
+        override suspend fun setMissing(entry: SymbolAlertEntity) {
+            check(entry.symbol != failOn) { "disk full" }
+            rows.putIfAbsent(entry.symbol, entry)
+        }
         override suspend fun remove(symbol: String) { rows.remove(symbol) }
     }
 
     private class Phone {
-        val list = Watchlist()
         val levels = Levels()
+        val list = Watchlist(levels)
         val stocks = FollowedStocks(list, levels, clock = { 9L })
 
         fun follow(symbol: String, tier: String, source: String = "MANUAL") = runBlocking {
@@ -67,7 +89,7 @@ class FollowedStocksTest {
     fun `an empty phone gets every followed stock with its level`() {
         val new = Phone()
 
-        assertEquals(3, new.restore(old().export()))
+        assertEquals(FollowedRestore(stocks = 3, alerts = 2), new.restore(old().export()))
 
         assertEquals(mapOf("BEL" to "WATCHING", "INFY" to "HOLDING", "TCS" to "LEVERAGED"), new.tiers())
         assertEquals(mapOf("INFY" to "SILENT", "WIPRO" to "ALL"), new.alerts())
@@ -83,19 +105,19 @@ class FollowedStocksTest {
             level("WIPRO", "SILENT")
         }
 
-        assertEquals(2, new.restore(old().export()))
+        assertEquals(FollowedRestore(stocks = 2, alerts = 1), new.restore(old().export()))
 
         assertEquals(mapOf("INFY" to "WATCHING", "ITC" to "HOLDING", "BEL" to "WATCHING", "TCS" to "LEVERAGED"), new.tiers())
-        // INFY was at the default here, which is a choice too.
-        assertEquals(mapOf("WIPRO" to "SILENT"), new.alerts())
-        assertEquals(0, new.restore(old().export()))
+        // INFY had no level here, so the file's is added; WIPRO keeps the phone's.
+        assertEquals(mapOf("WIPRO" to "SILENT", "INFY" to "SILENT"), new.alerts())
+        assertEquals(FollowedRestore(), new.restore(old().export()))
     }
 
     @Test
     fun `a tier from a newer build is kept as written and an unknown alert level is left out`() {
         val new = Phone()
 
-        assertEquals(1, new.restore("NEWCO\tFUTURE\t5\tLOUDER\textra\n\n\t\t\t"))
+        assertEquals(FollowedRestore(stocks = 1), new.restore("NEWCO\tFUTURE\t5\tLOUDER\textra\n\n\t\t\t"))
 
         assertEquals(mapOf("NEWCO" to "FUTURE"), new.tiers())
         assertEquals(emptyMap<String, String>(), new.alerts())
@@ -114,12 +136,67 @@ class FollowedStocksTest {
         val before = BackupJson.encode(emptyList(), "2026-12-01", mapOf("journal" to ""))
         assertNull(BackupJson.books(before)[FollowedBackup.NAME])
         val new = Phone().apply { follow("ITC", "HOLDING") }
-        assertEquals(0, new.restore(BackupJson.books(before)[FollowedBackup.NAME].orEmpty()))
+        assertEquals(FollowedRestore(), new.restore(BackupJson.books(before)[FollowedBackup.NAME].orEmpty()))
         assertEquals(mapOf("ITC" to "HOLDING"), new.tiers())
     }
 
     @Test
-    fun `a restore says how many followed stocks it added`() {
-        assertEquals(". Followed stocks added: 3", TradeBooks.restoredNote(0, 0, stocks = 3))
+    fun `a restore says what it added and left out`() {
+        fun note(followed: FollowedRestore) = TradeBooks.restoredNote(0, 0, followed = followed)
+
+        assertEquals("", note(FollowedRestore()))
+        assertEquals(". Followed stocks added: 3", note(FollowedRestore(stocks = 3)))
+        assertEquals(". Alert levels added: 2", note(FollowedRestore(alerts = 2)))
+        assertEquals(
+            ". Followed stocks added: 500, alert levels added: 1. Followed stocks left out: 4 (a file brings at most 500)",
+            note(FollowedRestore(stocks = 500, alerts = 1, leftOut = 4)),
+        )
+    }
+
+    @Test
+    fun `a restore that fails part way leaves the phone as it was`() {
+        val new = Phone().apply {
+            follow("ITC", "HOLDING")
+            levels.failOn = "WIPRO"
+        }
+
+        assertThrows(IllegalStateException::class.java) { new.restore(old().export()) }
+
+        assertEquals(mapOf("ITC" to "HOLDING"), new.tiers())
+        assertEquals(emptyMap<String, String>(), new.alerts())
+    }
+
+    @Test
+    fun `a second restore adds a level missing from a followed stock`() {
+        val new = Phone()
+        new.restore(old().export())
+        runBlocking { new.levels.remove("INFY") }
+
+        assertEquals(FollowedRestore(alerts = 1), new.restore(old().export()))
+
+        assertEquals(mapOf("INFY" to "SILENT", "WIPRO" to "ALL"), new.alerts())
+    }
+
+    @Test
+    fun `lines for one symbol are merged`() {
+        val new = Phone()
+
+        new.restore("BEL\tWATCHING\t1\t\nbel\tLEVERAGED\t2\tSILENT\nBEL\tHOLDING\t3\tALL\nBEL\tFUTURE\t4\t")
+
+        assertEquals(mapOf("BEL" to "LEVERAGED"), new.tiers())
+        assertEquals(mapOf("BEL" to "SILENT"), new.alerts())
+        assertEquals(2L, new.list.rows.getValue("BEL" to "MANUAL").addedAt)
+    }
+
+    @Test
+    fun `follows past the cap are left out whole and stay out`() {
+        val file = (1..FollowedBackup.MAX_FOLLOWS + 2).joinToString("\n") { "S$it\tWATCHING\t1\tALL" }
+        val new = Phone()
+        val cap = FollowedBackup.MAX_FOLLOWS
+
+        assertEquals(FollowedRestore(stocks = cap, alerts = cap, leftOut = 2), new.restore(file))
+        assertEquals(FollowedRestore(leftOut = 2), new.restore(file))
+        assertEquals(cap, new.tiers().size)
+        assertEquals(cap, new.alerts().size)
     }
 }

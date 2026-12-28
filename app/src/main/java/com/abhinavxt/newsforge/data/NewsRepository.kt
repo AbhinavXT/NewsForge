@@ -572,7 +572,7 @@ class NewsRepository(
     suspend fun exportFollowed(): String = withContext(ioDispatcher) { followedStocks.export() }
 
     /** See [FollowedStocks.restore]. */
-    suspend fun restoreFollowed(raw: String): Int = withContext(ioDispatcher) { followedStocks.restore(raw) }
+    suspend fun restoreFollowed(raw: String): FollowedRestore = withContext(ioDispatcher) { followedStocks.restore(raw) }
 
     fun watchlist(): Flow<List<String>> = watchlistDao.observeSymbols()
 
