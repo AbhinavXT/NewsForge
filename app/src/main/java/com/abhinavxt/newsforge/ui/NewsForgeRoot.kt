@@ -65,6 +65,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.LocalActivity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import com.abhinavxt.newsforge.ui.nav.panes
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.movableContentOf
+import androidx.compose.runtime.key
+import androidx.compose.ui.draw.clipToBounds
 import com.abhinavxt.newsforge.ui.nav.capsWidth
 import androidx.compose.foundation.layout.widthIn
 import com.abhinavxt.newsforge.ui.nav.widthClass
@@ -292,7 +297,13 @@ fun NewsForgeRoot(
         )
     }
 
-    val pushSymbol: (String) -> Unit = { symbol -> nav = Nav.push(nav, Detail.Symbol(symbol)) }
+    val windowPx = LocalWindowInfo.current.containerSize
+    val windowDensity = LocalDensity.current
+    val widthDp = with(windowDensity) { windowPx.width.toDp() }.value.toInt()
+    val heightDp = with(windowDensity) { windowPx.height.toDp() }.value.toInt()
+    val rail = usesRail(widthClass(widthDp))
+    // The list and the detail, when the window holds both.
+    fun sideBySide() = panes(nav.tab, nav.stacks[nav.tab].orEmpty(), widthDp, heightDp)
     // Straight to Zerodha's page when a login is what is missing; else the Zerodha screen, which says why not.
     val logInToZerodha: () -> Unit = {
         val kite = app.kiteRepository
@@ -301,11 +312,6 @@ fun NewsForgeRoot(
     // The catch-up queue, as cluster ids, fixed when it starts. Saveable so a rotation
     // mid-session keeps the reader on the same card of the same pile.
     var catchUpIds by rememberSaveable { mutableStateOf(listOf<String>()) }
-    // The reader only understands HTML articles; files go straight to the browser.
-    val openLink: (String) -> Unit = { link ->
-        if (Links.isFile(link)) Links.open(context, link)
-        else nav = Nav.push(nav, Detail.Reader(link))
-    }
     // From a screen that needs the saved company page to the stock's Company tab.
     val toCompany: (String) -> Unit = { symbol ->
         // The stock's page below is on that tab already when the link to the screen was there.
@@ -313,14 +319,10 @@ fun NewsForgeRoot(
         nav = if ((back.current as? Detail.Symbol)?.symbol == symbol) back
         else Nav.push(back, Detail.Symbol(symbol, com.abhinavxt.newsforge.ui.symbol.COMPANY_TAB))
     }
-    val openStory: (ScoredArticle) -> Unit = { scored ->
-        feedViewModel.onStoryOpened(scored.article.clusterId)
-        openLink(scored.article.link)
-    }
 
     // The Portfolio tab's root and Tools' pushed Holdings screen; one view model serves both.
     @Composable
-    fun HoldingsRoute(onBack: (() -> Unit)?) {
+    fun HoldingsRoute(onOpenSymbol: (String) -> Unit, onBack: (() -> Unit)?) {
         val holdingsViewModel: com.abhinavxt.newsforge.ui.research.HoldingsViewModel = viewModel(
             factory = com.abhinavxt.newsforge.ui.research.HoldingsViewModel.factory(
                 holdings = holdingsRepository,
@@ -337,7 +339,7 @@ fun NewsForgeRoot(
         com.abhinavxt.newsforge.ui.research.HoldingsScreen(
             state = holdingsState,
             vm = holdingsViewModel,
-            onOpenSymbol = pushSymbol,
+            onOpenSymbol = onOpenSymbol,
             onBack = onBack,
             links = if (onBack != null) null else ({
                 listOf(
@@ -427,6 +429,27 @@ fun NewsForgeRoot(
     // The caller provides its saved state.
     @Composable
     fun ScreenBody(screen: Screen) {
+        // Asked when something is tapped: whether this is the list with a detail beside it.
+        fun isList() = screen.tab == nav.tab && sideBySide()?.first == screen.depth - 1
+        // From that list a stock or article takes the place of the one already open.
+        fun open(detail: Detail) {
+            nav = if (isList()) Nav.openBeside(nav, detail) else Nav.push(nav, detail)
+        }
+        // A list's own back arrow leaves the list, with whatever is open beside it.
+        fun leave() {
+            val closed = if (isList()) Nav.pop(nav) ?: nav else nav
+            Nav.pop(closed)?.let { nav = it }
+        }
+        val pushSymbol: (String) -> Unit = { symbol -> open(Detail.Symbol(symbol)) }
+        // The reader only understands HTML articles; files go straight to the browser.
+        val openLink: (String) -> Unit = { link ->
+            if (Links.isFile(link)) Links.open(context, link)
+            else open(Detail.Reader(link))
+        }
+        val openStory: (ScoredArticle) -> Unit = { scored ->
+            feedViewModel.onStoryOpened(scored.article.clusterId)
+            openLink(scored.article.link)
+        }
         Column(Modifier.fillMaxSize()) {
             when (val detail = screen.detail) {
                 is Detail.Symbol -> {
@@ -819,7 +842,7 @@ fun NewsForgeRoot(
                         onSetCloseDigest = scansViewModel::setCloseDigest,
                         onSetPaperTrade = scansViewModel::setPaperTrade,
                         onOpenSymbol = pushSymbol,
-                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                        onBack = ::leave,
                         onLoadRest = scansViewModel::loadRest,
                         onLoadNow = scansViewModel::tryLoadNow,
                         onOpenFeeds = { nav = Nav.push(nav, Detail.Feeds) },
@@ -894,9 +917,9 @@ fun NewsForgeRoot(
                         tuning = backtestRepository.tuning.collectAsStateWithLifecycle().value,
                         onQueryChange = researchViewModel::setQuery,
                         app = app,
-                        onOpen = { nav = Nav.push(nav, it) },
+                        onOpen = ::open,
                         onScoreMarket = researchViewModel::scoreMarket,
-                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                        onBack = ::leave,
                     )
                 }
 
@@ -945,7 +968,7 @@ fun NewsForgeRoot(
                         onRerun = rankingViewModel::run,
                         onOpenResearch = pushSymbol,
                         onOpenSearch = { nav = Nav.push(nav, Detail.Research) },
-                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                        onBack = ::leave,
                     )
                 }
 
@@ -1119,7 +1142,7 @@ fun NewsForgeRoot(
                 is Detail.Lists -> com.abhinavxt.newsforge.ui.lists.ListsScreen(
                     store = app.namedLists,
                     onOpenSymbol = pushSymbol,
-                    onBack = { Nav.pop(nav)?.let { nav = it } },
+                    onBack = ::leave,
                 )
 
                 is Detail.Insiders -> {
@@ -1347,7 +1370,7 @@ fun NewsForgeRoot(
                     startSymbol = detail.symbol,
                 )
 
-                is Detail.Holdings -> HoldingsRoute(onBack = { Nav.pop(nav)?.let { nav = it } })
+                is Detail.Holdings -> HoldingsRoute(pushSymbol, onBack = { Nav.pop(nav)?.let { nav = it } })
 
                 is Detail.Settings -> {
                     // The same instances the Desk tab and the Feeds screen use — view models
@@ -1655,17 +1678,42 @@ fun NewsForgeRoot(
                         )
                     }
 
-                    Tab.PORTFOLIO -> HoldingsRoute(onBack = null)
+                    Tab.PORTFOLIO -> HoldingsRoute(pushSymbol, onBack = null)
 
                 }
             }
         }
     }
 
-    val windowPx = LocalWindowInfo.current.containerSize
-    val windowDensity = LocalDensity.current
-    val widthDp = with(windowDensity) { windowPx.width.toDp() }.value.toInt()
-    val rail = usesRail(widthClass(widthDp))
+    // Each screen is movable content of its own: going from the list pane to the only pane
+    // and back keeps what it had on it, and its saved state is found again after a rotation
+    // whichever pane it lands in.
+    val panesByKey = remember { HashMap<String, @Composable (Screen, @Composable (Screen) -> Unit) -> Unit>() }
+
+    @Composable
+    fun Pane(screen: Screen) {
+        val stateKey = screenKey(screen.tab, screen.depth, screen.detail)
+        val pane = remember(stateKey) {
+            panesByKey.getOrPut(stateKey) {
+                movableContentOf<Screen, @Composable (Screen) -> Unit> { shown, body ->
+                    val key = screenKey(shown.tab, shown.depth, shown.detail)
+                    // Declared before the provider, so it is disposed after the provider has saved.
+                    DisposableEffect(key) {
+                        composedScreens += key
+                        onDispose {
+                            composedScreens -= key
+                            if (key !in nav.screenKeys()) {
+                                screenStates.removeState(key)
+                                panesByKey.remove(key)
+                            }
+                        }
+                    }
+                    screenStates.SaveableStateProvider(key) { body(shown) }
+                }
+            }
+        }
+        pane(screen) { ScreenBody(it) }
+    }
 
     Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         if (rail && nav.current !is Detail.Chart) {
@@ -1693,9 +1741,13 @@ fun NewsForgeRoot(
                 }
             },
         ) { padding ->
-            AnimatedContent(
-                targetState = screen,
-                modifier = Modifier
+            val shown = sideBySide()
+            val listScreen = shown?.let { (index, _) ->
+                Screen(nav.tab, nav.stacks[nav.tab].orEmpty().getOrNull(index), index + 1)
+            }
+            val listKey by rememberUpdatedState(listScreen?.let { screenKey(it.tab, it.depth, it.detail) })
+            Row(
+                Modifier
                     .padding(padding)
                     // Declared as consumed, not merely applied. Everything below this asks the
                     // window for insets of its own — each screen's header, the Desk tab's command
@@ -1705,32 +1757,39 @@ fun NewsForgeRoot(
                     // keyboard padding below overshoot by the height of the navigation bar
                     // instead of landing the composer on top of the keyboard.
                     .consumeWindowInsets(padding)
-                    .fillMaxSize(),
-                // Keyed on where you are, not on the whole nav state: a change to some other
-                // tab's stack must not replay an animation on the screen being looked at.
-                // A string, because saved state is found again by this key's hash, and an enum's
-                // hash differs in the process that restores it.
-                contentKey = { screenKey(it.tab, it.depth, it.detail) },
-                transitionSpec = { screenTransition(initialState, targetState) },
-                label = "screen",
-            ) { screen ->
-                val stateKey = screenKey(screen.tab, screen.depth, screen.detail)
-                // Declared before the provider, so it is disposed after the provider has saved.
-                DisposableEffect(stateKey) {
-                    composedScreens += stateKey
-                    onDispose {
-                        composedScreens -= stateKey
-                        if (stateKey !in nav.screenKeys()) screenStates.removeState(stateKey)
+                    .fillMaxSize()
+            ) {
+                if (listScreen != null) {
+                    val listWidth = maxOf(MIN_LIST_WIDTH, ((widthDp - RAIL_WIDTH_DP) * 2 / 5).dp)
+                    Box(Modifier.width(listWidth).fillMaxHeight().clipToBounds()) { Pane(listScreen) }
+                    // Back closes the detail beside a list before it unwinds anything inside
+                    // the list, so this has to be added after the list's own handlers. Those
+                    // are movable content, composed after the rest of the frame: hence a
+                    // frame's wait. A stock or article page adds none of its own.
+                    key(listKey) {
+                        var listComposed by remember { mutableStateOf(false) }
+                        LaunchedEffect(Unit) { listComposed = true }
+                        if (listComposed) BackHandler { Nav.pop(nav)?.let { nav = it } }
                     }
+                    Box(Modifier.width(1.dp).fillMaxHeight().background(Hairline))
                 }
-                // Text and lists stop at a readable width; charts and tables take the window.
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                    Box(
-                        (if (capsWidth(screen.tab, screen.detail)) Modifier.widthIn(max = MAX_CONTENT_WIDTH) else Modifier)
-                            .fillMaxSize()
-                    ) {
-                        screenStates.SaveableStateProvider(stateKey) {
-                            ScreenBody(screen)
+                AnimatedContent(
+                    targetState = screen,
+                    modifier = Modifier.weight(1f).fillMaxHeight().clipToBounds(),
+                    // Keyed on where you are, not on the whole nav state: a change to some other
+                    // tab's stack must not replay an animation on the screen being looked at.
+                    // A string, because saved state is found again by this key's hash, and an enum's
+                    // hash differs in the process that restores it.
+                    contentKey = { screenKey(it.tab, it.depth, it.detail) },
+                    transitionSpec = { screenTransition(initialState, targetState, listScreen != null) },
+                    label = "screen",
+                ) { screen ->
+                    // Text and lists stop at a readable width; charts and tables take the window.
+                    val capped = listKey == null && capsWidth(screen.tab, screen.detail)
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                        Box((if (capped) Modifier.widthIn(max = MAX_CONTENT_WIDTH) else Modifier).fillMaxSize()) {
+                            // A screen that has just moved to the list pane is not drawn twice.
+                            if (screenKey(screen.tab, screen.depth, screen.detail) != listKey) Pane(screen)
                         }
                     }
                 }
@@ -1740,6 +1799,9 @@ fun NewsForgeRoot(
 }
 
 private val MAX_CONTENT_WIDTH = 840.dp
+private val MIN_LIST_WIDTH = 360.dp
+/** Taken off the window before the list gets its share. */
+private const val RAIL_WIDTH_DP = 80
 
 /** Where the app is, reduced to what decides which screen is drawn. */
 private data class Screen(val tab: Tab, val detail: Detail?, val depth: Int)
@@ -1749,12 +1811,13 @@ private data class Screen(val tab: Tab, val detail: Detail?, val depth: Int)
  * trained everyone to read as "deeper" and "back". Tab switches only fade: tabs are
  * siblings, and sliding between them would claim an order they do not have.
  */
-private fun screenTransition(from: Screen, to: Screen): ContentTransform {
+private fun screenTransition(from: Screen, to: Screen, beside: Boolean): ContentTransform {
     if (from.tab != to.tab) {
         return (fadeIn(tween(220, delayMillis = 60)) + scaleIn(tween(220, delayMillis = 60), initialScale = 0.98f))
             .togetherWith(fadeOut(tween(90)))
     }
-    val forward = to.depth > from.depth
+    // Another row picked from a list beside the detail comes in the way the first one did.
+    val forward = to.depth > from.depth || (beside && to.depth == from.depth)
     val slide = tween<IntOffset>(300, easing = FastOutSlowInEasing)
     return if (forward) {
         (slideInHorizontally(slide) { it / 4 } + fadeIn(tween(220)))
