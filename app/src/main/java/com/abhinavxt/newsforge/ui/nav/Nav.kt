@@ -122,6 +122,9 @@ sealed interface Detail {
     /** What fell hard today and why, and which stocks swing enough in a day to matter. */
     data object Swings : Detail
 
+    /** The week behind and the one ahead, for the followed and held stocks. */
+    data object WeeklyReview : Detail
+
     /** What to focus on this morning, and why. */
     data object MorningBrief : Detail
 
@@ -225,6 +228,14 @@ object Nav {
     /** Pushes onto [tab], switching to it first. Used when one tab links into another. */
     fun pushOn(state: NavState, tab: Tab, detail: Detail): NavState =
         push(state.copy(tab = tab), detail)
+
+    /** Shows [detail] on [tab]: back to it when it is already in that stack, else pushed. */
+    fun returnTo(state: NavState, tab: Tab, detail: Detail): NavState {
+        val stack = state.stacks[tab].orEmpty()
+        val at = stack.lastIndexOf(detail)
+        return if (at < 0) pushOn(state, tab, detail)
+        else state.copy(tab = tab, stacks = state.stacks + (tab to stack.take(at + 1)))
+    }
 
     /**
      * @return the state after back, or null when there is nothing left to pop — the

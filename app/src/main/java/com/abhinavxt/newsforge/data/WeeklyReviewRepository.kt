@@ -15,6 +15,8 @@ import com.abhinavxt.newsforge.di.AppContainer
 import com.abhinavxt.newsforge.work.watchedStocks
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
@@ -91,8 +93,11 @@ class WeeklyReviewRepository(
     @Volatile
     private var sent: LocalDate? = null
 
+    /** The worker and the screen may both build one: the later build is the one kept. */
+    private val building = Mutex()
+
     /** The review of the latest finished week as the phone has it now, which is also kept for [saved]. */
-    suspend fun refresh(): WeeklyReview {
+    suspend fun refresh(): WeeklyReview = building.withLock {
         val (followed, holdings) = sources.stocks()
         val stocks = followed + holdings.keys
         val alerts = sources.alerts()
@@ -111,11 +116,18 @@ class WeeklyReviewRepository(
             muted = stocks.filterTo(HashSet()) { MuteRules.isMuted("", "", listOf(it), mutes) },
         )
         withContext(Dispatchers.IO) { write(reviewFile, WeeklyReviewJson.encode(review)) }
-        return review
+        review
     }
 
     /** The last review built; null when there is none that can be read. */
     suspend fun saved(): WeeklyReview? = withContext(Dispatchers.IO) { read(reviewFile)?.let(WeeklyReviewJson::decode) }
+
+    /** Whether [saved] is to be built again; reads only what the phone holds. */
+    suspend fun outdated(saved: WeeklyReview?): Boolean {
+        // The stocks are only asked for when the saved review has none.
+        val hasStocksNow = saved?.hasStocks == false && sources.stocks().let { (followed, held) -> followed.isNotEmpty() || held.isNotEmpty() }
+        return WeeklyReview.outdated(saved, clock(), hasStocksNow)
+    }
 
     /** Writes down today as the day the alert log began, once. Called at every sync, so it only looks for the file. */
     suspend fun noteLogStart() = withContext(Dispatchers.IO) {
@@ -149,7 +161,7 @@ class WeeklyReviewRepository(
     private fun write(to: File, text: String) {
         try {
             to.parentFile?.mkdirs()
-            val part = File(to.path + ".part")
+            val part = File.createTempFile(to.name, ".part", to.parentFile)
             part.writeText(text)
             if (!part.renameTo(to)) part.delete()
         } catch (_: IOException) {

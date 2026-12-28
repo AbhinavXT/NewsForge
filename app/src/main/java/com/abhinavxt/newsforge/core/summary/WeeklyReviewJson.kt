@@ -16,6 +16,7 @@ object WeeklyReviewJson {
     fun encode(r: WeeklyReview): String = JSONObject()
         .put("weekOf", r.weekOf.toString())
         .put("hasStocks", r.hasStocks)
+        .put("hasHoldings", r.hasHoldings)
         .put("moves", list(r.moves, ::move))
         .put("gainers", list(r.gainers, ::move))
         .put("losers", list(r.losers, ::move))
@@ -48,6 +49,7 @@ object WeeklyReviewJson {
         WeeklyReview(
             weekOf = o.date("weekOf"),
             hasStocks = o.getBoolean("hasStocks"),
+            hasHoldings = o.optBoolean("hasHoldings", o.has("holdings")),
             moves = o.objects("moves", ::move),
             gainers = o.objects("gainers", ::move),
             losers = o.objects("losers", ::move),

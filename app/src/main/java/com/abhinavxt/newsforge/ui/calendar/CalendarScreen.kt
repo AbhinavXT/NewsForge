@@ -56,6 +56,7 @@ fun CalendarScreen(
     state: CalendarUiState,
     onToggleFollowedOnly: () -> Unit,
     onSelectSymbol: (String) -> Unit,
+    onOpenReview: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Scaffold(
@@ -66,6 +67,7 @@ fun CalendarScreen(
                 title = "Calendar",
                 subtitle = "${state.total} events ahead",
                 actions = {
+                    com.abhinavxt.newsforge.ui.components.IconCircleButton(R.drawable.ic_today, "Weekly review", onClick = onOpenReview)
                     com.abhinavxt.newsforge.ui.components.ExcelButton("results-and-dividends", "Calendar") {
                         listOf(listOf("Date", "Symbol", "What", "Details")) + state.sections.flatMap { it.events }.map {
                             listOf(java.time.Instant.ofEpochMilli(it.dateMillis).atZone(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE).toLocalDate().toString(), it.symbol, it.type.label, it.title)
