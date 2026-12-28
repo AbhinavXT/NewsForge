@@ -310,6 +310,14 @@ class AppContainer(context: Context) {
         com.abhinavxt.newsforge.data.BalancePreferences(appContext)
     }
 
+    /** Sectors of held stocks and of the index, from the symbol list and saved pages only. */
+    val holdingSectors: com.abhinavxt.newsforge.data.HoldingSectors by lazy {
+        com.abhinavxt.newsforge.data.HoldingSectors(
+            com.abhinavxt.newsforge.core.tag.SeedSymbols.SECTORS::sectorOf,
+            { researchRepository.cachedFundamentals(it, 30L * 24 * 60 * 60 * 1000) },
+        )
+    }
+
     /** The paper-trading book. */
     val paperRepository: com.abhinavxt.newsforge.data.PaperRepository by lazy {
         com.abhinavxt.newsforge.data.PaperRepository(appContext)
