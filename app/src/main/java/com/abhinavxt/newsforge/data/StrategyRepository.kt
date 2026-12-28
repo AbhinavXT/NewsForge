@@ -2,6 +2,8 @@ package com.abhinavxt.newsforge.data
 
 import android.content.Context
 import com.abhinavxt.newsforge.core.quote.Candle
+import com.abhinavxt.newsforge.core.quote.LongHistory
+import com.abhinavxt.newsforge.core.quote.NseHistory
 import com.abhinavxt.newsforge.core.quote.askedRecently
 import com.abhinavxt.newsforge.core.quote.historyCurrent
 import com.abhinavxt.newsforge.core.quote.replacesHistory
@@ -30,7 +32,7 @@ class StrategyRepository(
     private val state = MutableStateFlow(Watched.decode(prefs.getString(KEY_WATCHED, null)))
     val watched: StateFlow<List<Watched>> = state.asStateFlow()
 
-    /** Up to five years of finished sessions. Read once a day per stock: it takes twenty requests to NSE. */
+    /** Up to five years of finished sessions. Twenty requests to NSE the first time, then one a day at most. */
     suspend fun longBars(symbol: String, upTo: Long? = null): List<Candle> = withContext(Dispatchers.IO) {
         // A stored history that already reaches the session asked for is enough, however old the file.
         if (upTo != null) stored(symbol, upTo)?.let { return@withContext it }
@@ -41,7 +43,14 @@ class StrategyRepository(
         if (held.isNotEmpty() && historyCurrent(held.last().openTimeMillis, file.lastModified(), clock())) return@withContext finished(held)
         // An answer that was not kept leaves the file old, so without this every call would ask again.
         if (held.isNotEmpty() && askedRecently(askedAt[key] ?: 0L, clock(), ASK_GAP_MS)) return@withContext finished(held)
-        val fresh = finished(broker(key, BROKER_DAYS) ?: market.history(key, LONG_BARS).orEmpty())
+        val today = java.time.Instant.ofEpochMilli(clock()).atZone(MarketClock.ZONE).toLocalDate()
+        // A stored history is only topped up: the days since its last bar, and read whole again if it was restated.
+        val fresh = finished(
+            LongHistory.refreshed(held, today) { days ->
+                broker(key, days ?: BROKER_DAYS)?.let { LongHistory.Read(it, BROKER_DAYS.toLong()) }
+                    ?: LongHistory.Read(market.history(key, if (days == null) LONG_BARS else TOP_UP_BARS).orEmpty(), NSE_SPAN_DAYS)
+            },
+        )
         askedAt[key] = clock()
         // A caller asking for a session is owed downloaded history or nothing, not the chart's bars.
         if (!replacesHistory(held, fresh)) return@withContext finished(held.ifEmpty { if (upTo == null) candles.dailyBars(key) else emptyList() })
@@ -105,6 +114,10 @@ class StrategyRepository(
         const val KEY_STATES = "states"
         /** Five years; Zerodha sends at most 2,000 days at once. */
         const val BROKER_DAYS = 1_826
+        /** Few enough bars for NSE's history to answer with one request. */
+        const val TOP_UP_BARS = 10
+        /** How far back the whole history from NSE goes. */
+        const val NSE_SPAN_DAYS = NseHistory.MAX_WINDOWS * (NseHistory.WINDOW_DAYS + 1) - 1
         const val KEY_DAY = "last_day"
     }
 }
