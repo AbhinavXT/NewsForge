@@ -85,6 +85,15 @@ class HomeLayoutTest {
     }
 
     @Test
+    fun theDividendTabArrivesHiddenAndMarkedNew() {
+        val raw = """{"v":1,"events":[["ipos",true],["earnings",true],["economy",false]]}"""
+        val d = decode(raw)
+        assertEquals(listOf(HomeEvent.IPOS, HomeEvent.EARNINGS), d.shownEvents)
+        assertEquals(setOf("dividends"), d.newEventIds)
+        assertEquals(emptySet<String>(), decode(d.encode()).newEventIds)
+    }
+
+    @Test
     fun aLayoutSavedBeforePinsLoadsUnchanged() {
         // As v1.26.0 wrote it.
         val raw = """{"v":1,"sections":[["indices",true],["events",true],["account",false],["lists",true]],""" +

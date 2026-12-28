@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.abhinavxt.newsforge.core.calendar.UpcomingEvent
+import com.abhinavxt.newsforge.core.home.HomeDividends
 import com.abhinavxt.newsforge.core.home.HomeLayout
 import com.abhinavxt.newsforge.core.home.HomeList
 import com.abhinavxt.newsforge.core.lists.NamedList
@@ -86,6 +87,8 @@ class HomeViewModel(
     val ipos: StateFlow<HomeRead<IpoBoardResult>> = repository.ipos().held(HomeRead())
     val earnings: StateFlow<HomeRead<List<UpcomingEvent>>> = repository.earnings().held(HomeRead())
     val economy: StateFlow<List<UpcomingEvent>?> = repository.economy().held<List<UpcomingEvent>?>(null)
+
+    val dividends: StateFlow<HomeRead<HomeDividends>> = repository.dividends().held(HomeRead())
 
     private val refreshingState = MutableStateFlow(false)
     val refreshing: StateFlow<Boolean> = refreshingState.asStateFlow()

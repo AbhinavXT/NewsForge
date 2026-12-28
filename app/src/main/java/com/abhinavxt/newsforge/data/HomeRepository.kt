@@ -5,6 +5,7 @@ import com.abhinavxt.newsforge.core.calendar.MarketDates
 import com.abhinavxt.newsforge.core.calendar.UpcomingEvent
 import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.home.AccountSummary
+import com.abhinavxt.newsforge.core.home.HomeDividends
 import com.abhinavxt.newsforge.core.home.HomeLayout
 import com.abhinavxt.newsforge.core.home.HomeList
 import com.abhinavxt.newsforge.core.home.HomeListResult
@@ -144,6 +145,11 @@ interface HomeSources {
     fun cachedIpos(): IpoBoardResult?
     suspend fun ipos(): IpoBoardResult?
     val events: Flow<List<UpcomingEvent>>
+
+    /** The market's dividends as saved on the phone. */
+    suspend fun heldDividends(): DividendBook? = null
+    /** As [heldDividends], after the year before has been asked for if it was never read. */
+    suspend fun dividends(): DividendBook? = heldDividends()
 }
 
 /** Company figures from the pages already on the phone, up to a week old; no page or price is fetched. */
@@ -166,7 +172,7 @@ suspend fun savedFigures(facts: FactsRepository, rules: List<ScanRule>, symbols:
  * - [indices]: the header, in the layout's order.
  * - [account]: the account card.
  * - [list]: one list tab's rows; collect the selected tab alone.
- * - [ipos], [earnings], [economy]: the calendar tabs; [economy] has expected dates and no figures.
+ * - [ipos], [earnings], [economy], [dividends]: the calendar tabs; [economy] has expected dates and no figures.
  * - [refresh]: pull to refresh.
  *
  * A list with a [HomeListState.universe] of nought is still waiting for its stocks, unless it says
@@ -375,6 +381,30 @@ class HomeRepository(
             delay(IPO_LOOK_MS)
         }
     }.distinctUntilChanged().flowOn(compute)
+
+    /** Ex-dates of held stocks; NSE is asked for nothing beyond the store's own one-time read. */
+    fun dividends(): Flow<HomeRead<HomeDividends>> {
+        class Book(val value: DividendBook?)
+        val books = flow {
+            var good: Book? = null
+            quietly { good = Book(sources.heldDividends()) }
+            good?.let { emit(HomeRead(it)) }
+            while (true) {
+                val seen = pulls.value
+                var read = false
+                quietly { good = Book(sources.dividends()); read = true }
+                emit(HomeRead(good, failed = !read))
+                withTimeoutOrNull(if (read) IPO_LOOK_MS else tickMillis) { pulls.first { it != seen } }
+            }
+        }
+        return combine(sources.holdings, books) { holdings, book ->
+            val shares = holdings.groupBy { it.symbol }.mapValues { (_, all) -> all.mapNotNull { it.quantity }.takeIf { it.isNotEmpty() }?.sum() }
+            HomeRead(
+                book.value?.let { HomeDividends.of(shares, it.value?.bySymbol.orEmpty(), it.value?.covered, dayOf(clock())) },
+                book.failed,
+            )
+        }.distinctUntilChanged().flowOn(compute)
+    }
 
     /**
      * Pull to refresh: the account now, when signed in; the indices and the quotes subject to their
@@ -662,6 +692,8 @@ class LiveHomeSources(private val app: AppContainer) : HomeSources {
     override fun cachedIpos() = app.ipoRepository.cachedBoard()
     override suspend fun ipos() = app.ipoRepository.board()
     override val events get() = app.repository.upcomingEvents()
+    override suspend fun heldDividends() = app.dividendRepository.held()
+    override suspend fun dividends() = app.dividendRepository.events()
 
     private companion object {
         /** [HomeRepository] spaces these itself; this is what others' reads of the same stock are held to. */
