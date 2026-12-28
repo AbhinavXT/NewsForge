@@ -1,12 +1,18 @@
 package com.abhinavxt.newsforge.core.home
 
 import com.abhinavxt.newsforge.core.desk.DeskPayload
+import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.quote.ExchangeQuotes
+import com.abhinavxt.newsforge.core.rank.MarketClock
+import com.abhinavxt.newsforge.core.research.ScreenerParser
+import com.abhinavxt.newsforge.core.scan.DatedFacts
 import com.abhinavxt.newsforge.core.scan.Formula.Fact
+import com.abhinavxt.newsforge.core.scan.StockData
 import com.abhinavxt.newsforge.data.net.NseJson
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDate
 
 class HomeListsTest {
 
@@ -25,8 +31,12 @@ class HomeListsTest {
         dayOpen = open, dayHigh = high, dayLow = low, yearHigh = yearHigh, yearLow = yearLow, volume = volume,
     )
 
-    private fun matches(list: HomeList, row: DeskPayload, prior: PriorDay? = null) = HomeLists
-        .fromRows(list, listOf("A"), mapOf("A" to row), prior?.let { mapOf("A" to it) }.orEmpty()).entries.isNotEmpty()
+    // A Monday, so the session before it is the Friday.
+    private val today = LocalDate.of(2026, 12, 21)
+    private val friday = today.minusDays(3)
+
+    private fun matches(list: HomeList, row: DeskPayload, prior: PriorDay? = null, day: LocalDate? = null) = HomeLists
+        .fromRows(list, listOf("A"), mapOf("A" to row), prior?.let { mapOf("A" to it) }.orEmpty(), day = day).entries.isNotEmpty()
 
     @Test
     fun `ids are stable and unique`() {
@@ -104,8 +114,85 @@ class HomeListsTest {
     fun `a gap is measured from the prior day's range when held`() {
         val open = row(open = 102.0)
         assertTrue(matches(HomeList.GAP_UP, open))
-        assertTrue(!matches(HomeList.GAP_UP, open, PriorDay(high = 101.5, low = 99.0)))
-        assertTrue(!matches(HomeList.GAP_DOWN, row(open = 98.0), PriorDay(high = 101.0, low = 98.5)))
+        assertTrue(!matches(HomeList.GAP_UP, open, PriorDay(friday, high = 101.5, low = 99.0)))
+        assertTrue(!matches(HomeList.GAP_DOWN, row(open = 98.0), PriorDay(friday, high = 101.0, low = 98.5)))
+    }
+
+    @Test
+    fun `a prior day the previous close is not inside is ignored`() {
+        // Before a 1 to 5 split, or a file several sessions old.
+        val old = PriorDay(friday, high = 520.0, low = 500.0)
+        assertTrue(!matches(HomeList.GAP_DOWN, row(open = 100.0), old))
+        assertTrue(matches(HomeList.GAP_UP, row(open = 102.0), old))
+        // The close may be a shade outside the range.
+        assertTrue(!matches(HomeList.GAP_UP, row(open = 102.0), PriorDay(friday, high = 101.5, low = 100.4)))
+    }
+
+    @Test
+    fun `a prior day that is not the session before the row's is ignored`() {
+        val open = row(open = 102.0)
+        fun prior(date: LocalDate) = PriorDay(date, high = 101.5, low = 99.0)
+        assertTrue(!matches(HomeList.GAP_UP, open, prior(friday), today))
+        assertTrue(matches(HomeList.GAP_UP, open, prior(friday.minusDays(1)), today))
+        assertTrue(matches(HomeList.GAP_UP, open, prior(today), today))
+    }
+
+    @Test
+    fun `the prior day is the latest bar before the row's day`() {
+        fun bar(date: LocalDate, high: Double) = Candle(MarketClock.closeMillis(date), high, high, high - 1, high, 1.0)
+        val bars = listOf(bar(today, 130.0), bar(friday, 120.0), bar(friday.minusDays(1), 110.0))
+        assertEquals(PriorDay(friday, 120.0, 119.0), PriorDay.before(bars, today))
+        assertEquals(null, PriorDay.before(bars, friday.minusDays(1)))
+    }
+
+    @Test
+    fun `a price far past its 52 week range is not near it`() {
+        assertTrue(matches(HomeList.NEAR_LOW, row(last = 98.0, yearLow = 100.0)))
+        assertTrue(matches(HomeList.NEAR_HIGH, row(last = 102.0, yearHigh = 100.0)))
+        for ((list, stale) in listOf(HomeList.NEAR_LOW to row(last = 20.0, yearLow = 100.0), HomeList.NEAR_HIGH to row(last = 103.0, yearHigh = 100.0))) {
+            assertEquals(HomeListResult(emptyList(), 0, 1), HomeLists.fromRows(list, listOf("A"), mapOf("A" to stale)))
+        }
+    }
+
+    @Test
+    fun `a page without the figure a list needs is not considered`() {
+        val figures = mapOf("A" to good(), "B" to good() - Fact.PE)
+        assertEquals(1, HomeLists.fromPages(HomeList.LOW_PE, figures.keys, figures, 0L).considered)
+        assertEquals(2, HomeLists.fromPages(HomeList.MARKET_CAP, figures.keys, figures, 0L).considered)
+        // No accounts, so nothing to judge ten years on.
+        assertEquals(0, HomeLists.fromPages(HomeList.QUALITY_COMPOUNDERS, figures.keys, figures, 0L).considered)
+    }
+
+    @Test
+    fun `a company with ten good years is a Coffee Can stock`() {
+        val years = (2016..2026).toList()
+        fun section(id: String, name: String, cells: List<Int>) = "<section id=\"$id\"><table class=\"data-table\"><thead><tr><th></th>" +
+            years.joinToString("") { "<th>Mar $it</th>" } + "</tr></thead><tbody><tr><td>$name</td>" +
+            cells.joinToString("") { "<td>$it</td>" } + "</tr></tbody></table></section>"
+        val html = "<ul id=\"top-ratios\"><li><span class=\"name\">Current Price</span><span class=\"number\">1,450</span></li></ul>" +
+            section("profit-loss", "Sales", listOf(4200, 4700, 5400, 6300, 6600, 6400, 7900, 9600, 10900, 12100, 13800)) +
+            section("ratios", "ROCE %", listOf(21, 23, 24, 26, 22, 17, 24, 27, 25, 23, 24))
+        val figures = DatedFacts(
+            mapOf(Fact.ROE to 19.0, Fact.MARKET_CAP to 18500.0), emptyMap(),
+            data = StockData(ScreenerParser.parse("A", html, 1L)),
+        )
+        val now = MarketClock.closeMillis(today)
+        val result = HomeLists.fromPages(HomeList.QUALITY_COMPOUNDERS, listOf("A"), mapOf("A" to figures), now)
+        assertEquals(listOf("A"), result.entries.map { it.symbol })
+        assertEquals(1, result.considered)
+    }
+
+    @Test
+    fun `too few pages is a share of a small universe`() {
+        fun few(considered: Int, universe: Int) = HomeListResult(emptyList(), considered, universe).tooFewPages
+        assertTrue(!few(19, 20))
+        assertTrue(!few(12, 20))
+        assertTrue(few(11, 20))
+        assertTrue(!few(25, 500))
+        assertTrue(few(24, 500))
+        assertTrue(!few(1, 1))
+        assertTrue(few(0, 1))
+        assertTrue(!few(0, 0))
     }
 
     @Test

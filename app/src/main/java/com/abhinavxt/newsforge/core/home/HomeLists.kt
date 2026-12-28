@@ -2,10 +2,13 @@ package com.abhinavxt.newsforge.core.home
 
 import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.quote.Candle
+import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.scan.Formula
 import com.abhinavxt.newsforge.core.scan.ScanInput
 import com.abhinavxt.newsforge.core.scan.ScanRule
 import com.abhinavxt.newsforge.core.scan.ScanSide
+import java.time.Instant
+import java.time.LocalDate
 
 /**
  * The ready-made lists of the home page, in their default order.
@@ -28,7 +31,7 @@ enum class HomeList(val id: String, val label: String, val about: String, ruleId
     QUALITY_VALUE("quality-value", "Quality at a fair price", "High returns, little debt, and a price below our fair value.", listOf("quality-price")),
     DIVIDEND_CASH("dividend-cash", "Cash-backed dividends", "Steady dividends from a company whose profit arrives as cash.", listOf("dividends", "cash")),
     QUALITY_COMPOUNDERS("quality-compounders", "Coffee Can", "Ten years of sales growth and high returns.", listOf("coffee-can")),
-    GROWTH("growth", "Profits picking up", "Latest quarter's sales up over 15% and profit up over 25% on a year ago.", listOf("picking-up")),
+    GROWTH("growth", "Profits picking up", "Latest quarter's sales up over 15% and profit up over 25% on a year ago, with last year's operating margin over 10%.", listOf("picking-up")),
     GROWTH_QUALITY(
         "growth-quality", "Growth with quality", "Sales and profit up over 15% a year, return on capital over 18% and debt under half of equity.",
         formula = "salesgrowth > 15 and profitgrowth > 15 and roce > 18 and debtequity < 0.5 sort by profitgrowth",
@@ -60,8 +63,21 @@ enum class HomeList(val id: String, val label: String, val about: String, ruleId
     }
 }
 
-/** The day before today's row, when the phone holds it. */
-data class PriorDay(val high: Double, val low: Double)
+/** The range of the session before a row's, when the phone holds it. Build it with [before]. */
+data class PriorDay(val day: LocalDate, val high: Double, val low: Double) {
+    companion object {
+        /**
+         * The latest of [bars] dated before [day], the trading day the live row is of (not the clock's
+         * today: at a weekend the row is still Friday's). Bars on or after [day] are never taken.
+         */
+        fun before(bars: List<Candle>, day: LocalDate): PriorDay? = bars
+            .filter { it.day() < day }
+            .maxByOrNull { it.openTimeMillis }
+            ?.let { PriorDay(it.day(), it.high, it.low) }
+    }
+}
+
+internal fun Candle.day(): LocalDate = Instant.ofEpochMilli(openTimeMillis).atZone(MarketClock.ZONE).toLocalDate()
 
 /**
  * A stock on a list. [figure] is what ordered it: rupees traded for [HomeList.MOST_ACTIVE], the
@@ -71,8 +87,12 @@ data class HomeEntry(val symbol: String, val figure: Double?)
 
 /** [considered] of the [universe] stocks had what the list needs to be judged: "42 of 500". */
 data class HomeListResult(val entries: List<HomeEntry>, val considered: Int, val universe: Int) {
-    /** Too few saved company pages for a company list to say much; a small universe needs only all of its own. */
-    val tooFewPages: Boolean get() = considered < minOf(HomeLists.MIN_PAGES, universe)
+    /**
+     * Too few saved company pages for a company list to say much: under 60% of the universe, rounded
+     * up, or under [HomeLists.MIN_PAGES] where that is fewer. Not all, since some symbols (an ETF)
+     * never have a page.
+     */
+    val tooFewPages: Boolean get() = considered < minOf(HomeLists.MIN_PAGES, (universe * 3 + 4) / 5)
 }
 
 object HomeLists {
@@ -81,6 +101,10 @@ object HomeLists {
     const val MIN_PAGES = 25
 
     private const val NEAR_YEAR_PERCENT = 5.0
+    /** How far past its 52-week extreme a price may be before the row's year range is taken as stale. */
+    private const val YEAR_SLACK_PERCENT = 2.0
+    /** How far outside the prior day's range the previous close may be: it is an average of late trades. */
+    private const val PRIOR_SLACK = 0.005
     private const val RANGE_EDGE = 0.2
     private const val GAP_PERCENT = 1.0
     private const val FALL_PERCENT = 3.0
@@ -91,7 +115,10 @@ object HomeLists {
     /**
      * A price list over [universe], best first, ties by symbol. A stock lacking a figure the list
      * reads, zero counting as lacking, is neither listed nor counted as considered.
-     * [priorDays] is read by the gap lists only.
+     * [priorDays] is read by the gap lists only, and one is used only if the row's previous close
+     * lies within its range, so that a missing newest file or prices from before a split are not
+     * gaps. Give [day], the trading day the rows are of, to also drop one that is not of the session
+     * before it. Without a usable one the gap is from the previous close.
      */
     fun fromRows(
         list: HomeList,
@@ -99,13 +126,16 @@ object HomeLists {
         rows: Map<String, DeskPayload>,
         priorDays: Map<String, PriorDay> = emptyMap(),
         top: Int = TOP,
+        day: LocalDate? = null,
     ): HomeListResult {
         require(!list.fromPages) { "${list.id} is judged on company figures" }
         val symbols = universe.toSet()
+        val session = day?.let { generateSequence(it.minusDays(1)) { d -> d.minusDays(1) }.first(MarketClock::isTradingDay) }
         var considered = 0
         val found = symbols.mapNotNull { symbol ->
             val row = rows[symbol] ?: return@mapNotNull null
-            val judged = judge(list, row, priorDays[symbol]) ?: return@mapNotNull null
+            val prior = priorDays[symbol]?.takeIf { (session == null || it.day == session) && fits(it, row) }
+            val judged = judge(list, row, prior) ?: return@mapNotNull null
             considered++
             judged.figure?.let { HomeEntry(symbol, it) }
         }
@@ -115,7 +145,8 @@ object HomeLists {
 
     /**
      * A company list over [universe]. [figures] is what FactsRepository gives for [HomeList.rules];
-     * a stock with no saved page has none there.
+     * a stock with no saved page has none there. Only a stock with every figure the list reads is
+     * counted as considered.
      */
     fun fromPages(
         list: HomeList,
@@ -129,12 +160,12 @@ object HomeLists {
         // The screens read no price; a formula still needs a bar to stand on.
         val bar = listOf(Candle(nowMillis, 0.0, 0.0, 0.0, 0.0, 0.0))
         val sort = list.rules.first().formula?.sort
+        val needed = list.rules.flatMap { it.formula!!.operands }
         var considered = 0
         val found = symbols.mapNotNull { symbol ->
             val own = figures[symbol] ?: return@mapNotNull null
             val input = ScanInput(bar, own, nowMillis = nowMillis)
-            // A page can hold only account lines, which are not in the map of figures.
-            if (own.isEmpty() && input.group(false) == null) return@mapNotNull null
+            if (needed.any { Formula.value(it, input, 0) == null }) return@mapNotNull null
             considered++
             if (!list.rules.all { Formula.judge(it.formula!!, input, 0) == true }) return@mapNotNull null
             HomeEntry(symbol, sort?.let { Formula.value(it, input, 0) })
@@ -149,6 +180,13 @@ object HomeLists {
 
     /** Null when the row cannot be judged; a null [Judged.figure] when it was and does not match. */
     private class Judged(val figure: Double?)
+
+    private fun fits(prior: PriorDay, row: DeskPayload): Boolean {
+        val close = row.previousClose.positive() ?: return false
+        val high = prior.high.positive() ?: return false
+        val low = prior.low.positive() ?: return false
+        return close >= low * (1 - PRIOR_SLACK) && close <= high * (1 + PRIOR_SLACK)
+    }
 
     private fun judge(list: HomeList, row: DeskPayload, prior: PriorDay?): Judged? {
         val last = row.ltp.positive() ?: return null
@@ -174,22 +212,26 @@ object HomeLists {
             }
             HomeList.GAP_UP -> {
                 val open = row.dayOpen.positive() ?: return null
-                val from = prior?.high.positive() ?: row.previousClose.positive() ?: return null
+                val from = prior?.high ?: row.previousClose.positive() ?: return null
                 Judged(percent(open, from).takeIf { it >= GAP_PERCENT - EPSILON })
             }
             HomeList.GAP_DOWN -> {
                 val open = row.dayOpen.positive() ?: return null
-                val from = prior?.low.positive() ?: row.previousClose.positive() ?: return null
+                val from = prior?.low ?: row.previousClose.positive() ?: return null
                 Judged(percent(open, from).takeIf { it <= -GAP_PERCENT + EPSILON })
             }
             HomeList.NEAR_LOW -> {
                 val year = row.yearLow.positive() ?: return null
-                Judged(percent(last, year).takeIf { it <= NEAR_YEAR_PERCENT + EPSILON })
+                val above = percent(last, year)
+                if (above < -YEAR_SLACK_PERCENT - EPSILON) return null
+                Judged(above.takeIf { it <= NEAR_YEAR_PERCENT + EPSILON })
             }
             HomeList.NEAR_HIGH -> {
                 val year = row.yearHigh.positive() ?: return null
-                // How far below; under zero when the row's year range lags the price.
-                Judged((-percent(last, year)).takeIf { it <= NEAR_YEAR_PERCENT + EPSILON })
+                // How far below; a little under zero when the row's year range lags the price.
+                val below = -percent(last, year)
+                if (below < -YEAR_SLACK_PERCENT - EPSILON) return null
+                Judged(below.takeIf { it <= NEAR_YEAR_PERCENT + EPSILON })
             }
             HomeList.RECOVERY -> {
                 val previous = row.previousClose.positive() ?: return null
