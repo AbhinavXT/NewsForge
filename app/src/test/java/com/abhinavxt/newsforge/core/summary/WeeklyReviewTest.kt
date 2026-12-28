@@ -54,6 +54,18 @@ class WeeklyReviewTest {
         build(followed = setOf("X"), bars = mapOf("X" to bars.toList()), events = events).moves.singleOrNull()
 
     @Test
+    fun `a muted stock is left out of the week ahead, and weighs in the holdings`() {
+        val review = WeeklyReview.build(
+            sunday, setOf("X"), mapOf("X" to 1.0), mapOf("X" to weekTo(110.0)),
+            listOf(PriceEvent("X", day("2026-12-29"), PriceAction.BONUS, 0.5)), emptyList(), emptyMap(), emptyMap(), emptyList(),
+            muted = setOf("X"),
+        )
+        assertTrue(review.moves.isEmpty() && review.gainers.isEmpty() && review.notPriced.isEmpty())
+        assertTrue(review.ahead.exDates.isEmpty())
+        assertEquals(10.0, review.holdings!!.percent, 1e-9)
+    }
+
+    @Test
     fun `a weekend reviews the week just gone and a weekday the one before`() {
         assertEquals(day("2026-12-21"), WeeklyReview.weekOf(day("2026-12-26")))
         assertEquals(day("2026-12-21"), WeeklyReview.weekOf(day("2026-12-27")))

@@ -92,6 +92,11 @@ class DividendRepository(
     /** What is held, after the year before has been asked for if need be; null when nothing was ever read. */
     suspend fun events(): DividendBook? {
         backfill()
+        return held()
+    }
+
+    /** As [events], from what is on the phone, asking NSE for nothing. */
+    suspend fun held(): DividendBook? {
         val priced = prices()?.all.orEmpty().groupBy { it.symbol }
         return withContext(Dispatchers.IO) {
             val store = synchronized(this@DividendRepository) { load() }

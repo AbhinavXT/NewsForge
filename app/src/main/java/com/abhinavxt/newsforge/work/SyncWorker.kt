@@ -139,6 +139,7 @@ class SyncWorker(
             }
             // After the sweep, which warms what a score reads; only from pages already on the phone.
             tolerate(TAG, "what changed") { checkResearchChanges(container) }
+            tolerate(TAG, "weekly review") { weeklyReview(container) }
             tolerate(TAG, "widget") { com.abhinavxt.newsforge.widget.MarketWidget.refreshAll(applicationContext) }
             Log.i(
                 TAG,
