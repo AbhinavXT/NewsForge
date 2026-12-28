@@ -63,6 +63,8 @@ data class KiteAccount(
     /** Money free to trade with; null when Zerodha did not say. */
     val free: Double? = null,
     val atMillis: Long,
+    /** Positions closed today, at no shares; [positions] has the open ones. */
+    val closed: List<KitePosition> = emptyList(),
 )
 
 /**
@@ -181,12 +183,13 @@ class KiteRepository(
         val positionsJson = get("portfolio/positions")
         val held = Kite.holdings(heldJson)
         val positions = Kite.positions(positionsJson)
+        val closed = Kite.closedPositions(positionsJson)
         report(heldJson, positionsJson)
         // Funds are a separate permission at Zerodha; an account without it still has shares to show.
         val funds = optional { Kite.funds(get("mf/holdings")) }
         val sips = optional { Kite.sips(get("mf/sips")) }
         val free = optional { listOfNotNull(Kite.freeCash(get("user/margins"))) }.firstOrNull()
-        accountState.value = KiteAccount(held, positions, funds, sips, free, System.currentTimeMillis())
+        accountState.value = KiteAccount(held, positions, funds, sips, free, System.currentTimeMillis(), closed)
         copyToHoldings(held)
     }
 

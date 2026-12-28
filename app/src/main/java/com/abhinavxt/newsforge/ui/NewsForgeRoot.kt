@@ -411,6 +411,1235 @@ fun NewsForgeRoot(
         app.tradeBooks,
     )
 
+    // What one screen draws, apart from the shell around it, so a second pane can show one too.
+    // The caller provides its saved state.
+    @Composable
+    fun ScreenBody(screen: Screen) {
+        Column(Modifier.fillMaxSize()) {
+            when (val detail = screen.detail) {
+                is Detail.Symbol -> {
+                    // Once for this visit: coming back to the page is not opening it.
+                    var noted by rememberSaveable { mutableStateOf(false) }
+                    LaunchedEffect(Unit) {
+                        if (!noted) appearancePreferences.stockOpened(detail.symbol)
+                        noted = true
+                    }
+                    val symbolViewModel = symbolModel(detail.symbol)
+                    val exchangeLive by symbolViewModel.snapshotState.collectAsStateWithLifecycle()
+                    val unanswered by marketDataRepository.unanswered().collectAsStateWithLifecycle()
+                    val retryScope = rememberCoroutineScope()
+                    val plannerLevels by symbolViewModel.plannerState.collectAsStateWithLifecycle()
+                    val tradingSettings by tradingPreferences.settings.collectAsStateWithLifecycle()
+                    LaunchedEffect(Unit) { runCatching { marketDataRepository.refreshFlags() } }
+                    val tradeFlagsNow by marketDataRepository.tradeFlags().collectAsStateWithLifecycle()
+                    val derivativesDay by marketDataRepository.derivatives().collectAsStateWithLifecycle()
+                    var symbolMeta by remember(detail.symbol) {
+                        mutableStateOf<com.abhinavxt.newsforge.core.market.SymbolMeta?>(null)
+                    }
+                    LaunchedEffect(detail.symbol) {
+                        symbolMeta = runCatching { marketDataRepository.symbolMeta(detail.symbol) }.getOrNull()
+                        runCatching { marketDataRepository.refreshDerivatives() }
+                    }
+                    val earnings by symbolViewModel.earnings.collectAsStateWithLifecycle()
+                    val priceAlerts by symbolViewModel.priceAlerts.collectAsStateWithLifecycle()
+                    val priceEvents by symbolViewModel.priceEvents.collectAsStateWithLifecycle()
+                    val compareMatches by
+                        symbolViewModel.compareMatches.collectAsStateWithLifecycle()
+                    val symbolState by symbolViewModel.uiState.collectAsStateWithLifecycle()
+                    val symbolChart by symbolViewModel.chartState.collectAsStateWithLifecycle()
+                    val symbolStudies by
+                        symbolViewModel.studyState.collectAsStateWithLifecycle()
+                    val symbolSignals by
+                        symbolViewModel.signalState.collectAsStateWithLifecycle()
+                    val indicatorViewModel: com.abhinavxt.newsforge.ui.symbol.IndicatorAlertsViewModel = viewModel(
+                        key = "indicators-${detail.symbol}",
+                        factory = com.abhinavxt.newsforge.ui.symbol.IndicatorAlertsViewModel.factory(
+                            app.indicatorAlertRepository, candleRepository, detail.symbol,
+                            remember(detail.symbol) { quoteRepository.quotes().map { it[detail.symbol] } },
+                            app::priceEventsNow,
+                        ),
+                    )
+                    val indicatorState by indicatorViewModel.state.collectAsStateWithLifecycle()
+                    val reportViewModel: com.abhinavxt.newsforge.ui.research.ResearchViewModel = viewModel(
+                        key = "research-${detail.symbol}",
+                        factory = com.abhinavxt.newsforge.ui.research.ResearchViewModel.factory(
+                            symbol = detail.symbol,
+                            research = researchRepository,
+                            market = marketDataRepository,
+                            candles = candleRepository,
+                            quotes = quoteRepository,
+                            strength = strengthRepository,
+                            onPage = { com.abhinavxt.newsforge.work.noteOpenedPage(app, it) },
+                        ),
+                    )
+                    val report = reportViewModel.uiState.collectAsStateWithLifecycle().value.report
+                    val tuning by backtestRepository.tuning.collectAsStateWithLifecycle()
+                    var horizon by rememberSaveable(detail.symbol) { mutableStateOf(com.abhinavxt.newsforge.core.research.Horizon.SWING) }
+                    val journal by tradingPreferences.journal.collectAsStateWithLifecycle()
+                    val paperBook by app.paperRepository.book.collectAsStateWithLifecycle()
+                    val funds by app.fundHoldingsRepository.funds.collectAsStateWithLifecycle()
+                    val segmentBook by app.segmentRepository.book.collectAsStateWithLifecycle()
+                    val holderBook by app.shareholderRepository.book.collectAsStateWithLifecycle()
+                    // Google News links are redirects the reader cannot follow.
+                    val openStoryLink: (String) -> Unit = { link -> if (link.contains("news.google.com")) Links.open(context, link) else openLink(link) }
+                    SymbolScreen(
+                        state = symbolState,
+                        chart = symbolChart,
+                        chartSettings = chartPreferences,
+                        studies = symbolStudies,
+                        onSetRange = symbolViewModel::setRange,
+                        onOpenChart = { nav = Nav.push(nav, Detail.Chart(detail.symbol)) },
+                        onSetTier = symbolViewModel::setTier,
+                        onSetAlertLevel = symbolViewModel::setAlertLevel,
+                        onOpenStory = openStory,
+                        onOpenSymbol = pushSymbol,
+                        onToggleSave = { scored ->
+                            feedViewModel.toggleSaved(scored.article.id, !scored.article.saved)
+                        },
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                        earnings = earnings,
+                        priceAlerts = priceAlerts,
+                        priceEvents = priceEvents,
+                        compareMatches = compareMatches,
+                        onSearchCompare = symbolViewModel::searchCompare,
+                        onSetCompare = symbolViewModel::setCompare,
+                        onAddPriceAlert = symbolViewModel::addPriceAlert,
+                        onRemovePriceAlert = symbolViewModel::removePriceAlert,
+                        onRearmPriceAlert = symbolViewModel::rearmPriceAlert,
+                        signals = symbolSignals,
+                        planner = plannerLevels,
+                        exchangeLive = exchangeLive,
+                        exchangeSilentAt = unanswered[detail.symbol.trim().uppercase()],
+                        onRetryExchange = { retryScope.launch { runCatching { marketDataRepository.symbolQuote(detail.symbol) } } },
+                        exchangeFacts = com.abhinavxt.newsforge.ui.symbol.SymbolExchangeFacts.of(
+                            detail.symbol, symbolMeta, derivativesDay, tradeFlagsNow,
+                        ),
+                        riskRupees = tradingSettings.riskRupees,
+                        maxCapital = tradingSettings.maxCapital,
+                        preTradeFacts = { com.abhinavxt.newsforge.data.preTradeFacts(app, detail.symbol) },
+                        onLogTrade = { plan, setup, flags ->
+                            val now = System.currentTimeMillis()
+                            tradingPreferences.addTrade(
+                                com.abhinavxt.newsforge.core.plan.JournalEntry(
+                                    id = now,
+                                    symbol = detail.symbol,
+                                    setup = setup,
+                                    long = plan.long,
+                                    entry = plan.entry,
+                                    stop = plan.stop,
+                                    quantity = plan.quantity,
+                                    openedAtMillis = now,
+                                    flags = flags,
+                                )
+                            )
+                        },
+                        companyName = symbolMeta?.companyName,
+                        startTab = detail.tab ?: symbolViewModel.openTab,
+                        onTab = { symbolViewModel.openTab = it },
+                        swipeTabs = appearancePreferences.swipeStockTabs.collectAsStateWithLifecycle().value,
+                        holding = app.holdingsRepository.holdings.collectAsStateWithLifecycle().value.firstOrNull { it.symbol == detail.symbol },
+                        zerodhaCost = { buy, shares, price -> app.kiteRepository.cost(detail.symbol, buy, shares, price) },
+                        noteCard = { com.abhinavxt.newsforge.ui.research.NoteCard(app, detail.symbol) { nav = Nav.push(nav, Detail.Note(detail.symbol)) } },
+                        scoreCard = { open -> com.abhinavxt.newsforge.ui.research.ScoreCard(report?.strength?.get(com.abhinavxt.newsforge.core.research.Horizon.SWING), open) },
+                        scoreItems = {
+                            report?.let {
+                                scoreItems(
+                                    it, horizon, { h -> horizon = h }, tuning,
+                                    onOpenLearn = { nav = Nav.push(nav, Detail.Learn) },
+                                    onOpenBacktest = { nav = Nav.push(nav, Detail.Backtest) },
+                                    onRefresh = reportViewModel::refresh,
+                                )
+                            }
+                        },
+                        ownerItems = {
+                            namedHolderItems(holderBook[detail.symbol].orEmpty()) { app.shareholderRepository.ensure(detail.symbol) }
+                            ownerItems(
+                                report,
+                                (report?.name ?: symbolMeta?.companyName)?.let { com.abhinavxt.newsforge.core.funds.FundHoldings.holding(funds.keys, it) }.orEmpty(),
+                                marketExtrasRepository, detail.symbol,
+                                // Filings are HTML and zip files on NSE's archive: the browser handles both.
+                                onOpenLink = { Links.open(context, it) },
+                            )
+                        },
+                        newsItems = { report?.let { webNewsItems(it, openStoryLink) } },
+                        tradeItems = {
+                            item(key = "tools") {
+                                com.abhinavxt.newsforge.ui.symbol.ToolChips(
+                                    listOfNotNull(
+                                        "Paper trade" to { nav = Nav.push(nav, Detail.Paper(detail.symbol)) },
+                                        ("Options" to { nav = Nav.push(nav, Detail.Options(detail.symbol)) }).takeIf { detail.symbol in derivativesDay.futures },
+                                        "Test a strategy" to { nav = Nav.push(nav, Detail.StrategyLab(detail.symbol)) },
+                                        "Compare" to { nav = Nav.push(nav, Detail.Compare(listOf(detail.symbol))) },
+                                    ),
+                                )
+                            }
+                            yourTradeItems(
+                                journal.filter { it.symbol == detail.symbol }, paperBook.second.filter { it.symbol == detail.symbol },
+                                symbolState.quote?.ltp ?: symbolChart.price?.last,
+                                onOpenJournal = { nav = Nav.push(nav, Detail.Journal) },
+                            )
+                            item(key = "seasonality") {
+                                com.abhinavxt.newsforge.ui.symbol.SeasonalityCard(
+                                    symbol = detail.symbol,
+                                    load = { s -> app.candleRepository.deepDailyBars(s) },
+                                    onPaperTrade = { nav = Nav.push(nav, Detail.Paper(detail.symbol)) },
+                                )
+                            }
+                        },
+                        alertItems = {
+                            item(key = "indicator-alerts") {
+                                com.abhinavxt.newsforge.ui.symbol.IndicatorAlertsCard(
+                                    state = indicatorState,
+                                    nowMillis = symbolState.nowMillis,
+                                    onAdd = indicatorViewModel::add,
+                                    onRemove = indicatorViewModel::remove,
+                                    onRearm = indicatorViewModel::rearm,
+                                    onSetRepeat = indicatorViewModel::setRepeat,
+                                )
+                            }
+                            item(key = "zerodha-alerts") {
+                                com.abhinavxt.newsforge.ui.kite.KiteAlertsCard(app.kiteRepository, detail.symbol, symbolState.quote?.ltp ?: symbolChart.price?.last, onLogin = logInToZerodha)
+                            }
+                        },
+                        companyItems = {
+                            item(key = "links") {
+                                com.abhinavxt.newsforge.ui.symbol.ToolChips(
+                                    listOf(
+                                        "Materials, deals and partners" to { nav = Nav.push(nav, Detail.Web(detail.symbol)) },
+                                        "Others in its industry" to { nav = Nav.push(nav, Detail.Peers(detail.symbol)) },
+                                    ),
+                                )
+                            }
+                            item(key = "indices") { com.abhinavxt.newsforge.ui.research.IndexLine(detail.symbol, exchangeLive?.indices) }
+                            report?.let {
+                                accountItems(it, { nav = Nav.push(nav, Detail.Accounts(detail.symbol)) }) { nav = Nav.push(nav, Detail.Documents(detail.symbol)) }
+                            }
+                            segmentItems(segmentBook[detail.symbol].orEmpty()) { app.segmentRepository.ensure(detail.symbol) }
+                            item(key = "insights") { com.abhinavxt.newsforge.ui.research.StockInsights(detail.symbol, report?.fundamentals, app) }
+                            item(key = "earnings-call") {
+                                val key by app.assistantRepository.apiKey.collectAsStateWithLifecycle()
+                                com.abhinavxt.newsforge.ui.symbol.EarningsCallCard(detail.symbol, app.earningsCallRepository, key.isNotBlank()) { Links.open(context, it) }
+                            }
+                        },
+                    )
+                }
+
+                is Detail.Reader -> {
+                    val readerViewModel: ReaderViewModel = viewModel(
+                        key = "reader-${detail.url}",
+                        factory = ReaderViewModel.factory(readerDeps, detail.url),
+                    )
+                    val readerState by readerViewModel.uiState.collectAsStateWithLifecycle()
+                    val readerContext by readerViewModel.context.collectAsStateWithLifecycle()
+                    val readerSettings by readerViewModel.settings.collectAsStateWithLifecycle()
+                    val offline by readerViewModel.offline.collectAsStateWithLifecycle()
+                    val ready = state as? FeedUiState.Ready
+                    ReaderScreen(
+                        url = detail.url,
+                        state = readerState,
+                        context = readerContext,
+                        settings = readerSettings,
+                        offline = offline,
+                        prices = ready?.prices ?: PriceBook(),
+                        nowMillis = ready?.nowMillis ?: System.currentTimeMillis(),
+                        onOpenInBrowser = { target -> Links.open(context, target) },
+                        onShare = { article ->
+                            val link = article?.url ?: detail.url
+                            Share.text(
+                                context,
+                                article?.let { "${it.title}\n$link" } ?: link,
+                                subject = article?.title,
+                            )
+                        },
+                        onToggleSave = readerViewModel::toggleSaved,
+                        onOpenSymbol = pushSymbol,
+                        onOpenCoverage = openLink,
+                        onSettingsChange = readerViewModel::updateSettings,
+                        onPositionChange = readerViewModel::savePosition,
+                        onRetry = readerViewModel::retry,
+                        onListen = { article -> narrator.play(listOf(article.toListenItem())) },
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                    )
+                }
+
+                is Detail.CatchUp -> {
+                    val ready = state as? FeedUiState.Ready
+                    // Looked up live, so a save made on a card shows on it, but in the
+                    // order captured at the start.
+                    val byId = ready?.stories.orEmpty().associateBy { it.article.clusterId }
+                    val queue = remember(catchUpIds, byId.isEmpty()) {
+                        catchUpIds.mapNotNull { byId[it] }
+                    }.map { byId[it.article.clusterId] ?: it }
+                    CatchUpScreen(
+                        stories = queue,
+                        watchlist = ready?.watchlist.orEmpty(),
+                        nowMillis = ready?.nowMillis ?: System.currentTimeMillis(),
+                        prices = ready?.prices ?: PriceBook(),
+                        onRead = { scored ->
+                            feedViewModel.onStoryOpened(scored.article.clusterId)
+                            openLink(scored.article.link)
+                        },
+                        onMarkRead = { scored ->
+                            feedViewModel.onStoryOpened(scored.article.clusterId)
+                        },
+                        onToggleSave = { scored ->
+                            feedViewModel.toggleSaved(scored.article.id, !scored.article.saved)
+                        },
+                        onOpenSymbol = pushSymbol,
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                        onMarkAllRead = {
+                            feedViewModel.markAllRead(catchUpIds)
+                            Nav.pop(nav)?.let { nav = it }
+                        },
+                        onListen = listenTo,
+                        listeningId = listening.current?.clusterId
+                            ?.takeIf { listening.active },
+                    )
+                }
+
+                is Detail.Sectors -> {
+                    val sectors by feedViewModel.sectorState.collectAsStateWithLifecycle()
+                    SectorsScreen(
+                        state = sectors,
+                        // Tapping a sector is a request to see it, which is the feed
+                        // narrowed rather than a third list of the same stories. Popping
+                        // first means back from the filtered feed leaves the filter
+                        // behind rather than returning to the summary with it applied.
+                        onOpenSector = { sector ->
+                            feedViewModel.setSector(sector)
+                            Nav.pop(nav)?.let { nav = it }
+                        },
+                        onOpenSymbol = pushSymbol,
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                    )
+                }
+
+                is Detail.Board -> {
+                    val boardViewModel: BoardViewModel = viewModel(
+                        factory = BoardViewModel.factory(app.boardRepository, app.kiteRepository, repository),
+                    )
+                    val board by boardViewModel.uiState.collectAsStateWithLifecycle()
+                    // Each time it comes on screen, including back from signing in.
+                    LaunchedEffect(Unit) { boardViewModel.onShown() }
+                    BoardScreen(
+                        state = board,
+                        onRefresh = boardViewModel::refresh,
+                        onOpenSymbol = pushSymbol,
+                        hasKeys = app.kiteRepository.hasKeys,
+                        onOpenZerodha = logInToZerodha,
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                    )
+                }
+
+                is Detail.Scans -> {
+                    val scansViewModel: com.abhinavxt.newsforge.ui.scan.ScansViewModel = viewModel(
+                        factory = com.abhinavxt.newsforge.ui.scan.ScansViewModel.factory(
+                            news = repository,
+                            quotes = quoteRepository,
+                            volumes = volumeHistoryRepository,
+                            candles = candleRepository,
+                            market = marketDataRepository,
+                            preferences = scanPreferences,
+                            tracked = tradingPreferences.tracked,
+                            facts = app.factsRepository,
+                            events = app::priceEventsNow,
+                            heldEvents = app.priceEventRepository::held,
+                            offline = app.offline,
+                            finishEdits = { app.appScope.launch { app.finishScanEdits() } },
+                            eventsArrived = app.priceEventRepository.written,
+                            files = app.scanFiles,
+                            zerodha = { app.kiteRepository.hasHistory },
+                            unmetered = app.unmetered,
+                            columns = app.columnChoices,
+                            lists = app.namedLists,
+                        ),
+                    )
+                    // The saved scan this entry shows, kept with it: chosen again after a kill, and replaced by whatever the reader picks next.
+                    var scan by rememberSaveable { mutableStateOf(detail.scan) }
+                    LaunchedEffect(Unit) {
+                        scan?.let { id ->
+                            scansViewModel.select(id)
+                            scansViewModel.selectedRule.collect { scan = it }
+                        }
+                    }
+                    LaunchedEffect(openScan) {
+                        if (openScan != null) {
+                            scansViewModel.select(openScan.ruleId)
+                            visiting = openScan.list
+                            onScanConsumed()
+                        }
+                    }
+                    LaunchedEffect(visiting) { scansViewModel.visit(visiting) }
+                    LaunchedEffect(Unit) { scansViewModel.warmListWhileShown() }
+                    val scans by scansViewModel.uiState.collectAsStateWithLifecycle()
+                    val preview by scansViewModel.previewCount.collectAsStateWithLifecycle()
+                    val choices by scansViewModel.choices.collectAsStateWithLifecycle()
+                    val table by scansViewModel.table.collectAsStateWithLifecycle()
+                    val grouped by scansViewModel.grouped.collectAsStateWithLifecycle()
+                    com.abhinavxt.newsforge.ui.scan.ScansScreen(
+                        state = scans,
+                        choices = choices,
+                        table = table,
+                        onSetTable = scansViewModel::setTable,
+                        grouped = grouped,
+                        onGroup = scansViewModel::setGrouped,
+                        onSort = scansViewModel::setSort,
+                        onSetColumns = scansViewModel::setColumns,
+                        onSelectRule = scansViewModel::select,
+                        onExplain = scansViewModel::explain,
+                        onSetUniverse = { visiting = null; scansViewModel.setUniverse(it) },
+                        onSetNamedList = { visiting = null; scansViewModel.setNamedList(it) },
+                        onAddPipe = scansViewModel::addPipe,
+                        onUpdatePipe = scansViewModel::updatePipe,
+                        onRenamePipe = scansViewModel::renamePipe,
+                        onDuplicatePipe = scansViewModel::duplicatePipe,
+                        onRemovePipe = scansViewModel::removePipe,
+                        onRestorePipe = scansViewModel::restorePipe,
+                        onSetAlert = scansViewModel::setAlert,
+                        onRemoveAlert = scansViewModel::removeAlert,
+                        previewCount = preview,
+                        liveScanAlerts = tradingPreferences.settings.collectAsStateWithLifecycle().value.liveScanAlerts,
+                        alertsEnabled = alertsEnabled,
+                        onPreview = scansViewModel::preview,
+                        loadGroups = scansViewModel::heldGroups,
+                        onLoadOptions = scansViewModel::loadOptions,
+                        onSetMorningDigest = scansViewModel::setMorningDigest,
+                        onSetCloseDigest = scansViewModel::setCloseDigest,
+                        onSetPaperTrade = scansViewModel::setPaperTrade,
+                        onOpenSymbol = pushSymbol,
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                        onLoadRest = scansViewModel::loadRest,
+                        onLoadNow = scansViewModel::tryLoadNow,
+                        onOpenFeeds = { nav = Nav.push(nav, Detail.Feeds) },
+                    )
+                }
+
+                is Detail.Today -> {
+                    val todayViewModel: com.abhinavxt.newsforge.ui.today.TodayViewModel = viewModel(
+                        factory = com.abhinavxt.newsforge.ui.today.TodayViewModel.factory(
+                            news = repository,
+                            quotes = quoteRepository,
+                            candles = candleRepository,
+                            market = marketDataRepository,
+                            trading = tradingPreferences,
+                        ),
+                    )
+                    val today by todayViewModel.uiState.collectAsStateWithLifecycle()
+                    val globalCues by marketExtrasRepository.globalCues().collectAsStateWithLifecycle()
+                    LaunchedEffect(Unit) { runCatching { marketExtrasRepository.refreshGlobal() } }
+                    com.abhinavxt.newsforge.ui.today.TodayScreen(
+                        state = today,
+                        onRefresh = todayViewModel::refresh,
+                        onOpenSymbol = pushSymbol,
+                        onOpenJournal = { nav = Nav.push(nav, Detail.Journal) },
+                        onSetRisk = todayViewModel::setRisk,
+                        onSetMaxCapital = todayViewModel::setMaxCapital,
+                        onSetLiveScanAlerts = todayViewModel::setLiveScanAlerts,
+                        onSetRangeBreakAlerts = todayViewModel::setRangeBreakAlerts,
+                        onSetPreOpenAlert = todayViewModel::setPreOpenAlert,
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                        extraItems = {
+                            item(key = "morning-brief") {
+                                com.abhinavxt.newsforge.ui.components.TonalButton(
+                                    "Morning brief: what to focus on", { nav = Nav.push(nav, Detail.MorningBrief) },
+                                    Modifier.fillMaxWidth().padding(horizontal = com.abhinavxt.newsforge.ui.components.ScreenGutter, vertical = 4.dp),
+                                    icon = R.drawable.ic_today,
+                                )
+                            }
+                            globalCueItems(globalCues)
+                        },
+                    )
+                }
+
+                is Detail.Documents -> com.abhinavxt.newsforge.ui.research.DocumentsScreen(
+                    research = researchRepository,
+                    extras = app.marketExtrasRepository,
+                    symbol = detail.symbol,
+                    onBack = { Nav.pop(nav)?.let { nav = it } },
+                    onCompany = { toCompany(detail.symbol) },
+                )
+
+                is Detail.Accounts -> com.abhinavxt.newsforge.ui.research.AccountsScreen(
+                    research = researchRepository,
+                    symbol = detail.symbol,
+                    onBack = { Nav.pop(nav)?.let { nav = it } },
+                    onCompany = { toCompany(detail.symbol) },
+                )
+
+                is Detail.Research -> {
+                    val researchViewModel: com.abhinavxt.newsforge.ui.research.ResearchViewModel = viewModel(
+                        factory = com.abhinavxt.newsforge.ui.research.ResearchViewModel.factory(
+                            symbol = null,
+                            research = researchRepository,
+                            market = marketDataRepository,
+                            candles = candleRepository,
+                            quotes = quoteRepository,
+                            strength = strengthRepository,
+                        ),
+                    )
+                    com.abhinavxt.newsforge.ui.research.ResearchScreen(
+                        state = researchViewModel.uiState.collectAsStateWithLifecycle().value,
+                        tuning = backtestRepository.tuning.collectAsStateWithLifecycle().value,
+                        onQueryChange = researchViewModel::setQuery,
+                        app = app,
+                        onOpen = { nav = Nav.push(nav, it) },
+                        onScoreMarket = researchViewModel::scoreMarket,
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                    )
+                }
+
+                is Detail.Changes -> com.abhinavxt.newsforge.ui.research.ChangesScreen(
+                    app = app,
+                    onOpen = { symbol, tab -> nav = Nav.push(nav, Detail.Symbol(symbol, tab)) },
+                    onBack = { Nav.pop(nav)?.let { nav = it } },
+                )
+
+                is Detail.Notes -> com.abhinavxt.newsforge.ui.research.NotesScreen(
+                    app = app,
+                    onOpenNote = { nav = Nav.push(nav, Detail.Note(it)) },
+                    onOpenSymbol = pushSymbol,
+                    onBack = { Nav.pop(nav)?.let { nav = it } },
+                )
+
+                is Detail.Words -> com.abhinavxt.newsforge.ui.alerts.WordAlertsScreen(
+                    app = app,
+                    onBack = { Nav.pop(nav)?.let { nav = it } },
+                )
+
+                is Detail.Note -> com.abhinavxt.newsforge.ui.research.NoteScreen(
+                    app = app,
+                    symbol = detail.symbol,
+                    onOpenSymbol = pushSymbol,
+                    onBack = { Nav.pop(nav)?.let { nav = it } },
+                )
+
+                is Detail.Rankings -> {
+                    val rankingViewModel: com.abhinavxt.newsforge.ui.research.RankingViewModel = viewModel(
+                        factory = com.abhinavxt.newsforge.ui.research.RankingViewModel.factory(
+                            research = researchRepository,
+                            market = marketDataRepository,
+                            candles = candleRepository,
+                            quotes = quoteRepository,
+                            news = repository,
+                            strengths = strengthRepository,
+                        ),
+                    )
+                    val ranking by rankingViewModel.uiState.collectAsStateWithLifecycle()
+                    com.abhinavxt.newsforge.ui.research.RankingScreen(
+                        state = ranking,
+                        onSetUniverse = rankingViewModel::setUniverse,
+                        onSetHorizon = rankingViewModel::setHorizon,
+                        onSetByStrength = rankingViewModel::setByStrength,
+                        onRerun = rankingViewModel::run,
+                        onOpenResearch = pushSymbol,
+                        onOpenSearch = { nav = Nav.push(nav, Detail.Research) },
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                    )
+                }
+
+                is Detail.Ipos -> {
+                    val ipoBoardViewModel: com.abhinavxt.newsforge.ui.ipo.IpoBoardViewModel = viewModel(
+                        factory = com.abhinavxt.newsforge.ui.ipo.IpoBoardViewModel.factory(ipoRepository),
+                    )
+                    val ipoBoard by ipoBoardViewModel.uiState.collectAsStateWithLifecycle()
+                    com.abhinavxt.newsforge.ui.ipo.IpoBoardScreen(
+                        state = ipoBoard,
+                        onRefresh = { ipoBoardViewModel.refresh() },
+                        onSetFilter = ipoBoardViewModel::setFilter,
+                        onSetTab = ipoBoardViewModel::setTab,
+                        onOpenIpo = { row -> nav = Nav.push(nav, Detail.Ipo(row.id, row.name)) },
+                        // Google News redirects and PDFs are for the browser, not the reader.
+                        onOpenLink = { link ->
+                            if (link.contains("news.google.com")) Links.open(context, link) else openLink(link)
+                        },
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                    )
+                }
+
+                is Detail.Ipo -> {
+                    val ipoViewModel: com.abhinavxt.newsforge.ui.ipo.IpoDetailViewModel = viewModel(
+                        key = "ipo-${detail.id}",
+                        factory = com.abhinavxt.newsforge.ui.ipo.IpoDetailViewModel.factory(
+                            detail.id, detail.name, ipoRepository,
+                        ),
+                    )
+                    val ipo by ipoViewModel.uiState.collectAsStateWithLifecycle()
+                    com.abhinavxt.newsforge.ui.ipo.IpoDetailScreen(
+                        state = ipo,
+                        onRefresh = ipoViewModel::refresh,
+                        onOpenLink = { link ->
+                            val external = link.contains("news.google.com") || link.endsWith(".pdf", ignoreCase = true) ||
+                                link.contains("sebi.gov.in") || link.contains("investorgain.com")
+                            if (external) Links.open(context, link) else openLink(link)
+                        },
+                        onOpenSymbol = pushSymbol,
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                    )
+                }
+
+                is Detail.Tools -> {
+                    val cues by marketExtrasRepository.globalCues().collectAsStateWithLifecycle()
+                    LaunchedEffect(Unit) { runCatching { marketExtrasRepository.refreshGlobal() } }
+                    com.abhinavxt.newsforge.ui.tools.ToolsScreen(
+                        cues = cues,
+                        recentNames = appearancePreferences.recentTools,
+                        onOpen = { tool ->
+                            appearancePreferences.recentTools =
+                                com.abhinavxt.newsforge.ui.tools.withRecent(appearancePreferences.recentTools, tool)
+                            val next = when (tool) {
+                                com.abhinavxt.newsforge.ui.tools.Tool.OPTIONS -> Detail.Options()
+                                com.abhinavxt.newsforge.ui.tools.Tool.HEATMAP -> Detail.Heatmap
+                                com.abhinavxt.newsforge.ui.tools.Tool.COMPARE -> Detail.Compare()
+                                com.abhinavxt.newsforge.ui.tools.Tool.EARNINGS -> Detail.Earnings
+                                com.abhinavxt.newsforge.ui.tools.Tool.INSIDERS -> Detail.Insiders
+                                com.abhinavxt.newsforge.ui.tools.Tool.INVESTORS -> Detail.Investors
+                                com.abhinavxt.newsforge.ui.tools.Tool.FUNDS -> Detail.Funds
+                                com.abhinavxt.newsforge.ui.tools.Tool.STRENGTH -> Detail.Rankings
+                                com.abhinavxt.newsforge.ui.tools.Tool.CHANGES -> Detail.Changes
+                                com.abhinavxt.newsforge.ui.tools.Tool.NOTES -> Detail.Notes
+                                com.abhinavxt.newsforge.ui.tools.Tool.WORDS -> Detail.Words
+                                com.abhinavxt.newsforge.ui.tools.Tool.LISTS -> Detail.Lists
+                                com.abhinavxt.newsforge.ui.tools.Tool.SCORE_CHECK -> Detail.ScoreCheck
+                                com.abhinavxt.newsforge.ui.tools.Tool.BACKTEST -> Detail.Backtest
+                                com.abhinavxt.newsforge.ui.tools.Tool.HOLDINGS -> Detail.Holdings
+                                com.abhinavxt.newsforge.ui.tools.Tool.LEARN -> Detail.Learn
+                                com.abhinavxt.newsforge.ui.tools.Tool.IPOS -> Detail.Ipos
+                                com.abhinavxt.newsforge.ui.tools.Tool.ASK -> Detail.Ask
+                                com.abhinavxt.newsforge.ui.tools.Tool.STRATEGY -> Detail.StrategyLab()
+                                com.abhinavxt.newsforge.ui.tools.Tool.VALUE -> Detail.Value
+                                com.abhinavxt.newsforge.ui.tools.Tool.DELIVERY -> Detail.Delivery
+                                com.abhinavxt.newsforge.ui.tools.Tool.KITE -> Detail.Kite
+                                com.abhinavxt.newsforge.ui.tools.Tool.FUND_XRAY -> Detail.FundXray
+                                com.abhinavxt.newsforge.ui.tools.Tool.SWINGS -> Detail.Swings
+                                com.abhinavxt.newsforge.ui.tools.Tool.BRIEF -> Detail.MorningBrief
+                                com.abhinavxt.newsforge.ui.tools.Tool.PORTFOLIO -> Detail.Portfolio
+                                com.abhinavxt.newsforge.ui.tools.Tool.FLOWS -> Detail.Flows
+                                com.abhinavxt.newsforge.ui.tools.Tool.WEB -> Detail.Web()
+                                com.abhinavxt.newsforge.ui.tools.Tool.REPLAY -> Detail.Replay
+                                com.abhinavxt.newsforge.ui.tools.Tool.PAPER -> Detail.Paper()
+                                com.abhinavxt.newsforge.ui.tools.Tool.AUTO_TRADER -> Detail.AutoTrader
+                            }
+                            nav = Nav.push(nav, next)
+                        },
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                    )
+                }
+
+                is Detail.Options -> {
+                    val optionsViewModel: com.abhinavxt.newsforge.ui.options.OptionsViewModel = viewModel(
+                        key = "options-${detail.symbol}",
+                        factory = com.abhinavxt.newsforge.ui.options.OptionsViewModel.factory(detail.symbol, marketDataRepository, app.ivRepository),
+                    )
+                    val options by optionsViewModel.uiState.collectAsStateWithLifecycle()
+                    com.abhinavxt.newsforge.ui.options.OptionsScreen(
+                        state = options,
+                        onSetSymbol = optionsViewModel::setSymbol,
+                        onSetExpiry = optionsViewModel::setExpiry,
+                        onSetTab = optionsViewModel::setTab,
+                        onAddLeg = optionsViewModel::addLeg,
+                        onChangeLots = optionsViewModel::changeLots,
+                        onRemoveLeg = optionsViewModel::removeLeg,
+                        onClearLegs = optionsViewModel::clearLegs,
+                        onPreset = optionsViewModel::applyPreset,
+                        onSetLot = optionsViewModel::setLot,
+                        onRefresh = optionsViewModel::refresh,
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                    )
+                }
+
+                is Detail.Heatmap -> {
+                    val heatmapViewModel: com.abhinavxt.newsforge.ui.heatmap.HeatmapViewModel = viewModel(
+                        factory = com.abhinavxt.newsforge.ui.heatmap.HeatmapViewModel.factory(marketDataRepository, repository),
+                    )
+                    val heat by heatmapViewModel.uiState.collectAsStateWithLifecycle()
+                    com.abhinavxt.newsforge.ui.heatmap.HeatmapScreen(
+                        state = heat,
+                        onSetUniverse = heatmapViewModel::setUniverse,
+                        onToggleGrouped = heatmapViewModel::toggleGrouped,
+                        onRefresh = heatmapViewModel::load,
+                        onOpenSymbol = pushSymbol,
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                    )
+                }
+
+                is Detail.Compare -> {
+                    val compareViewModel: com.abhinavxt.newsforge.ui.compare.CompareViewModel = viewModel(
+                        key = "compare-" + detail.symbols.joinToString(","),
+                        factory = com.abhinavxt.newsforge.ui.compare.CompareViewModel.factory(
+                            detail.symbols, candleRepository, marketDataRepository,
+                        ),
+                    )
+                    val compare by compareViewModel.uiState.collectAsStateWithLifecycle()
+                    com.abhinavxt.newsforge.ui.compare.CompareScreen(
+                        state = compare,
+                        onAdd = compareViewModel::add,
+                        onRemove = compareViewModel::remove,
+                        onSetRange = compareViewModel::setRange,
+                        onOpenSymbol = pushSymbol,
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                    )
+                }
+
+                is Detail.Earnings -> {
+                    val earningsViewModel: com.abhinavxt.newsforge.ui.earnings.EarningsViewModel = viewModel(
+                        factory = com.abhinavxt.newsforge.ui.earnings.EarningsViewModel.factory(
+                            repository, candleRepository, quoteRepository, researchRepository,
+                        ),
+                    )
+                    val earnings by earningsViewModel.uiState.collectAsStateWithLifecycle()
+                    com.abhinavxt.newsforge.ui.earnings.EarningsScreen(
+                        state = earnings,
+                        onRefresh = earningsViewModel::refresh,
+                        onOpenSymbol = pushSymbol,
+                        onOpenLink = openLink,
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                    )
+                }
+
+                is Detail.Investors -> com.abhinavxt.newsforge.ui.investors.BigInvestorsScreen(
+                    repository = app.shareholderRepository,
+                    followed = app.followedInvestors,
+                    nifty500 = { marketDataRepository.members("NIFTY 500") },
+                    onOpenSymbol = pushSymbol,
+                    onBack = { Nav.pop(nav)?.let { nav = it } },
+                )
+
+                is Detail.Lists -> com.abhinavxt.newsforge.ui.lists.ListsScreen(
+                    store = app.namedLists,
+                    onOpenSymbol = pushSymbol,
+                    onBack = { Nav.pop(nav)?.let { nav = it } },
+                )
+
+                is Detail.Insiders -> {
+                    val insidersViewModel: com.abhinavxt.newsforge.ui.insiders.InsidersViewModel = viewModel(
+                        factory = com.abhinavxt.newsforge.ui.insiders.InsidersViewModel.factory(marketExtrasRepository, repository),
+                    )
+                    val insiders by insidersViewModel.uiState.collectAsStateWithLifecycle()
+                    com.abhinavxt.newsforge.ui.insiders.InsidersScreen(
+                        state = insiders,
+                        onSetTab = insidersViewModel::setTab,
+                        onToggleAllMarket = insidersViewModel::toggleAllMarket,
+                        onRefresh = insidersViewModel::refresh,
+                        onOpenSymbol = pushSymbol,
+                        // Filings are HTML and zip files on NSE's archive: the browser handles both.
+                        onOpenLink = { Links.open(context, it) },
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                    )
+                }
+
+                is Detail.Learn -> {
+                    com.abhinavxt.newsforge.ui.learn.LearnScreen(onBack = { Nav.pop(nav)?.let { nav = it } })
+                }
+
+                is Detail.ScoreCheck -> {
+                    val scoreCheckViewModel: com.abhinavxt.newsforge.ui.research.ScoreCheckViewModel = viewModel(
+                        factory = com.abhinavxt.newsforge.ui.research.ScoreCheckViewModel.factory(strengthRepository, backtestRepository),
+                    )
+                    val check by scoreCheckViewModel.uiState.collectAsStateWithLifecycle()
+                    com.abhinavxt.newsforge.ui.research.ScoreCheckScreen(
+                        state = check,
+                        onRefresh = scoreCheckViewModel::refresh,
+                        onClear = scoreCheckViewModel::clear,
+                        onSetLearning = scoreCheckViewModel::setLearning,
+                        onOpenRankings = { nav = Nav.push(nav, Detail.Rankings) },
+                        onOpenBacktest = { nav = Nav.push(nav, Detail.Backtest) },
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                    )
+                }
+
+                is Detail.Backtest -> {
+                    val backtestViewModel: com.abhinavxt.newsforge.ui.research.BacktestViewModel = viewModel(
+                        factory = com.abhinavxt.newsforge.ui.research.BacktestViewModel.factory(backtestRepository),
+                    )
+                    val backtest by backtestViewModel.uiState.collectAsStateWithLifecycle()
+                    com.abhinavxt.newsforge.ui.research.BacktestScreen(
+                        state = backtest,
+                        vm = backtestViewModel,
+                        onOpenSymbol = pushSymbol,
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                    )
+                }
+
+                is Detail.Ask -> {
+                    val askViewModel: com.abhinavxt.newsforge.ui.ask.AskViewModel = viewModel(
+                        factory = com.abhinavxt.newsforge.ui.ask.AskViewModel.factory(app),
+                    )
+                    val askState by askViewModel.uiState.collectAsStateWithLifecycle()
+                    com.abhinavxt.newsforge.ui.ask.AskScreen(
+                        state = askState,
+                        vm = askViewModel,
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                    )
+                }
+
+                is Detail.Portfolio -> com.abhinavxt.newsforge.ui.portfolio.PortfolioScreen(
+                    app = app,
+                    onOpenSymbol = { nav = Nav.push(nav, Detail.Symbol(it)) },
+                    onBack = { Nav.pop(nav)?.let { nav = it } },
+                )
+
+                is Detail.Web -> if (detail.symbol.isBlank()) {
+                    com.abhinavxt.newsforge.ui.links.StockWebSearchScreen(
+                        search = { symbolDirectory.search(it, 12) },
+                        alerts = app.alertPreferences.linkAlerts,
+                        onSetAlerts = { app.alertPreferences.linkAlerts = it },
+                        onOpenMaterial = { nav = Nav.push(nav, Detail.MaterialUsers(it.name)) },
+                        onOpen = { nav = Nav.push(nav, Detail.Web(it)) },
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                    )
+                } else {
+                    val webViewModel: com.abhinavxt.newsforge.ui.links.StockWebViewModel = viewModel(
+                        key = "web-${detail.symbol}",
+                        factory = com.abhinavxt.newsforge.ui.links.StockWebViewModel.factory(app.stockWebRepository, detail.symbol),
+                    )
+                    val webState by webViewModel.state.collectAsStateWithLifecycle()
+                    com.abhinavxt.newsforge.ui.links.StockWebScreen(
+                        symbol = detail.symbol,
+                        state = webState,
+                        onRefresh = webViewModel::refresh,
+                        onOpenWeb = { nav = Nav.push(nav, Detail.Web(it)) },
+                        onOpenMaterial = { nav = Nav.push(nav, Detail.MaterialUsers(it.name)) },
+                        onOpenPeers = { nav = Nav.push(nav, Detail.Peers(detail.symbol)) },
+                        onOpenSymbol = pushSymbol,
+                        // Google News links are redirects the reader cannot follow.
+                        onOpenLink = { link ->
+                            if (link.contains("news.google.com")) Links.open(context, link) else openLink(link)
+                        },
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                    )
+                }
+
+                is Detail.MaterialUsers -> {
+                    val material = com.abhinavxt.newsforge.core.links.Material.entries.firstOrNull { it.name == detail.material }
+                    if (material != null) {
+                        com.abhinavxt.newsforge.ui.links.MaterialUsersScreen(
+                            material, app.stockWebRepository,
+                            onOpenWeb = { nav = Nav.push(nav, Detail.Web(it)) },
+                            onBack = { Nav.pop(nav)?.let { nav = it } },
+                        )
+                    }
+                }
+
+                is Detail.Peers -> com.abhinavxt.newsforge.ui.links.PeersScreen(
+                    detail.symbol, app.stockWebRepository,
+                    figures = viewModel(
+                        key = "peers-${detail.symbol}",
+                        factory = com.abhinavxt.newsforge.ui.links.PeerFiguresViewModel.factory(app.researchRepository, detail.symbol),
+                    ),
+                    onOpenWeb = { nav = Nav.push(nav, Detail.Web(it)) },
+                    onOpenSymbol = pushSymbol,
+                    onBack = { Nav.pop(nav)?.let { nav = it } },
+                )
+
+                is Detail.Chart -> com.abhinavxt.newsforge.ui.chart.FullChartScreen(
+                    detail.symbol, symbolModel(detail.symbol), chartPreferences,
+                    marks = com.abhinavxt.newsforge.core.plan.ChartMark.of(
+                        detail.symbol,
+                        tradingPreferences.journal.collectAsStateWithLifecycle().value,
+                        app.paperRepository.book.collectAsStateWithLifecycle().value.second,
+                    ),
+                    onBack = { Nav.pop(nav)?.let { nav = it } },
+                )
+
+                is Detail.MorningBrief -> com.abhinavxt.newsforge.ui.brief.MorningBriefScreen(
+                    model = viewModel(
+                        factory = com.abhinavxt.newsforge.ui.brief.MorningBriefViewModel.factory(app.morningBriefRepository, app.assistantRepository),
+                    ),
+                    onOpenResearch = pushSymbol,
+                    onOpenLink = { link -> if (link.contains("news.google.com")) Links.open(context, link) else openLink(link) },
+                    onBack = { Nav.pop(nav)?.let { nav = it } },
+                )
+
+                is Detail.Swings -> {
+                    val swingsViewModel: com.abhinavxt.newsforge.ui.scan.SwingsViewModel = viewModel(
+                        factory = com.abhinavxt.newsforge.ui.scan.SwingsViewModel.factory(app),
+                    )
+                    val swings by swingsViewModel.state.collectAsStateWithLifecycle()
+                    com.abhinavxt.newsforge.ui.scan.SwingsScreen(
+                        state = swings,
+                        onRefresh = swingsViewModel::refresh,
+                        onOpenResearch = pushSymbol,
+                        onOpenLink = { link -> if (link.contains("news.google.com")) Links.open(context, link) else openLink(link) },
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                    )
+                }
+
+                is Detail.StrategyLab -> com.abhinavxt.newsforge.ui.strategy.StrategyLabScreen(
+                    viewModel(key = "strategy-${detail.symbol}", factory = com.abhinavxt.newsforge.ui.strategy.StrategyLabViewModel.factory(app.strategyRepository, backtestRepository, app.factsRepository, com.abhinavxt.newsforge.data.desk.DeskLookup(app)::held)),
+                    app.strategyRepository, onOpenSymbol = pushSymbol, onBack = { Nav.pop(nav)?.let { nav = it } }, startSymbol = detail.symbol,
+                )
+
+                is Detail.Value -> com.abhinavxt.newsforge.ui.value.ValueScreen(app, onOpenSymbol = pushSymbol, onBack = { Nav.pop(nav)?.let { nav = it } })
+
+                is Detail.Delivery -> com.abhinavxt.newsforge.ui.value.DeliveryScreen(app, onOpenSymbol = pushSymbol, onBack = { Nav.pop(nav)?.let { nav = it } })
+
+                is Detail.ZerodhaLogin -> com.abhinavxt.newsforge.ui.kite.ZerodhaLoginScreen(
+                    kite = app.kiteRepository,
+                    onLoggedIn = {
+                        android.widget.Toast.makeText(context, "Logged in to Zerodha for today", android.widget.Toast.LENGTH_SHORT).show()
+                        app.notifier.cancelLoginReminder()
+                        if (nav.current == Detail.ZerodhaLogin) Nav.pop(nav)?.let { nav = it }
+                    },
+                    onBack = { Nav.pop(nav)?.let { nav = it } },
+                )
+
+                is Detail.Kite -> {
+                    val live by quoteRepository.quotes().collectAsStateWithLifecycle()
+                    com.abhinavxt.newsforge.ui.kite.KiteScreen(app.kiteRepository, candleRepository, app.indicatorAlertRepository, live, onOpenSymbol = pushSymbol, onLogin = logInToZerodha, onBack = { Nav.pop(nav)?.let { nav = it } })
+                }
+
+                is Detail.FundXray -> com.abhinavxt.newsforge.ui.funds.FundXrayScreen(app, onBack = { Nav.pop(nav)?.let { nav = it } })
+
+                is Detail.Replay -> com.abhinavxt.newsforge.ui.paper.ReplayScreen(app, onBack = { Nav.pop(nav)?.let { nav = it } })
+
+                is Detail.Flows -> {
+                    val flowsViewModel: com.abhinavxt.newsforge.ui.flows.FlowsViewModel = viewModel(
+                        factory = com.abhinavxt.newsforge.ui.flows.FlowsViewModel.factory(app.flowsRepository),
+                    )
+                    val flowsState by flowsViewModel.state.collectAsStateWithLifecycle()
+                    com.abhinavxt.newsforge.ui.flows.FlowsScreen(
+                        state = flowsState,
+                        onRefresh = { flowsViewModel.refresh() },
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                    )
+                }
+
+                is Detail.AutoTrader -> {
+                    val trader = app.autoTrader
+                    val page by trader.page.collectAsStateWithLifecycle()
+                    // In the app's scope, so leaving the page does not stop what was asked.
+                    val actions = remember(trader) {
+                        fun run(block: suspend () -> Unit): suspend () -> Unit = { app.appScope.launch { block() }.join() }
+                        com.abhinavxt.newsforge.ui.auto.AutoActions(
+                            start = { s -> run { trader.start(s) }() },
+                            change = { s -> run { trader.change(s) }() },
+                            setPaused = { on -> run { trader.setPaused(on) }() },
+                            learnAgain = run { trader.learnAgain() },
+                            reset = run { trader.reset() },
+                            undoReset = run { trader.undoReset() },
+                        )
+                    }
+                    LaunchedEffect(Unit) { app.appScope.launch { trader.tick() } }
+                    com.abhinavxt.newsforge.ui.auto.AutoTraderScreen(
+                        page = page,
+                        actions = actions,
+                        onOpenSymbol = pushSymbol,
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                    )
+                }
+
+                is Detail.Paper -> com.abhinavxt.newsforge.ui.paper.PaperScreen(
+                    app = app,
+                    onOpenSymbol = { nav = Nav.push(nav, Detail.Symbol(it)) },
+                    onBack = { Nav.pop(nav)?.let { nav = it } },
+                    startSymbol = detail.symbol,
+                )
+
+                is Detail.Holdings -> HoldingsRoute(onBack = { Nav.pop(nav)?.let { nav = it } })
+
+                is Detail.Settings -> {
+                    // The same instances the Desk tab and the Feeds screen use — view models
+                    // are scoped to the activity.
+                    val feedsViewModel: FeedManagerViewModel = viewModel(factory = feedsFactory)
+                    val feedsState by feedsViewModel.uiState.collectAsStateWithLifecycle()
+                    val deskViewModel: DeskViewModel = viewModel(
+                        factory = DeskViewModel.factory(deskRepository, app.deskTerminal, deskPreferences),
+                    )
+                    val deskState by deskViewModel.uiState.collectAsStateWithLifecycle()
+                    SettingsScreen(
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                        appLock = app.appLock,
+                        theme = ThemeState.current,
+                        onSelectTheme = { theme ->
+                            appearancePreferences.theme = theme
+                            ThemeState.current = theme
+                        },
+                        mode = ThemeState.mode,
+                        onSelectMode = { mode ->
+                            appearancePreferences.mode = mode
+                            ThemeState.mode = mode
+                        },
+                        textSize = appearancePreferences.textSize,
+                        onSelectTextSize = { size ->
+                            if (size != appearancePreferences.textSize) {
+                                appearancePreferences.textSize = size
+                                // MainActivity applies it as it is rebuilt.
+                                activity?.recreate()
+                            }
+                        },
+                        swipeStockTabs = appearancePreferences.swipeStockTabs.collectAsStateWithLifecycle().value,
+                        onSetSwipeStockTabs = appearancePreferences::setSwipeStockTabs,
+                        nowMillis = (state as? FeedUiState.Ready)?.nowMillis
+                            ?: System.currentTimeMillis(),
+                        alertsEnabled = alertsEnabled,
+                        onToggleAlerts = { enabled ->
+                            alertPreferences.enabled = enabled
+                        },
+                        loginReminder = loginReminder.takeIf { app.kiteRepository.hasKeys },
+                        onToggleLoginReminder = { enabled ->
+                            alertPreferences.loginReminder = enabled
+                            loginReminder = enabled
+                        },
+                        sensitivity = sensitivity,
+                        onSelectSensitivity = { level ->
+                            alertPreferences.sensitivity = level
+                            sensitivityName = level.name
+                        },
+                        quietHours = QuietHours(
+                            enabled = quietEnabled,
+                            from = LocalTime.ofSecondOfDay(quietFrom.toLong()),
+                            until = LocalTime.ofSecondOfDay(quietUntil.toLong()),
+                            digest = digestEnabled,
+                        ),
+                        onSetQuietHours = { quiet ->
+                            alertPreferences.quietEnabled = quiet.enabled
+                            alertPreferences.quietFrom = quiet.from
+                            alertPreferences.quietUntil = quiet.until
+                            alertPreferences.digestEnabled = quiet.digest
+                            quietEnabled = quiet.enabled
+                            quietFrom = quiet.from.toSecondOfDay()
+                            quietUntil = quiet.until.toSecondOfDay()
+                            digestEnabled = quiet.digest
+                        },
+                        watchEnabled = watchEnabled,
+                        onToggleWatch = { enabled ->
+                            watchPreferences.enabled = enabled
+                            // Asked at the moment it is wanted, when the reason is
+                            // obvious. Without it the watch only runs on days the
+                            // app is open when a segment begins.
+                            if (enabled && !BackgroundStart.isExempt(context)) {
+                                BackgroundStart.request(context)
+                            }
+                            // Applied immediately rather than at next launch: a
+                            // toggle that does nothing until restart reads as broken.
+                            if (enabled) {
+                                MarketWatchWorker.reschedule(context)
+                            } else {
+                                MarketWatchWorker.cancel(context)
+                            }
+                        },
+                        recentCommands = deskState.recentCommands.size,
+                        onClearRecentCommands = deskViewModel::clearRecentCommands,
+                        feeds = feedsState,
+                        onManageFeeds = { nav = Nav.push(nav, Detail.Feeds) },
+                        onRemoveMute = feedsViewModel::removeMute,
+                        onRefreshCompanyList = feedsViewModel::refreshCompanyList,
+                        onExportTo = feedsViewModel::exportTo,
+                        onImportFrom = feedsViewModel::importFrom,
+                        onClearBackupMessage = feedsViewModel::clearBackupMessage,
+                    )
+                }
+
+                is Detail.Feeds -> {
+                    val feedsViewModel: FeedManagerViewModel = viewModel(factory = feedsFactory)
+                    val feedsState by feedsViewModel.uiState.collectAsStateWithLifecycle()
+                    FeedHealthScreen(
+                        state = feedsState,
+                        nowMillis = (state as? FeedUiState.Ready)?.nowMillis
+                            ?: System.currentTimeMillis(),
+                        onToggleFeed = feedsViewModel::setEnabled,
+                        onSaveFeed = feedsViewModel::save,
+                        onDeleteFeed = feedsViewModel::delete,
+                        onResetFeed = feedsViewModel::reset,
+                        onTestFeed = feedsViewModel::test,
+                        onClearTest = feedsViewModel::clearTest,
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                    )
+                }
+
+                is Detail.Funds -> {
+                    val fundsViewModel: com.abhinavxt.newsforge.ui.funds.FundsViewModel = viewModel(
+                        factory = com.abhinavxt.newsforge.ui.funds.FundsViewModel.factory(marketExtrasRepository),
+                    )
+                    val funds by fundsViewModel.uiState.collectAsStateWithLifecycle()
+                    com.abhinavxt.newsforge.ui.funds.FundsScreen(
+                        state = funds,
+                        onSetTab = fundsViewModel::setTab,
+                        onQuery = fundsViewModel::setQuery,
+                        onOpenFund = fundsViewModel::open,
+                        onCloseFund = fundsViewModel::close,
+                        onEtfFilter = fundsViewModel::setEtfFilter,
+                        onEtfSort = fundsViewModel::setEtfSort,
+                        onRefreshEtfs = fundsViewModel::loadEtfs,
+                        onOpenCompany = { name ->
+                            val clean = com.abhinavxt.newsforge.core.funds.FundHoldings.cleanName(name)
+                            val match = symbolDirectory.search(clean, 10).firstOrNull { com.abhinavxt.newsforge.core.funds.FundHoldings.cleanName(it.name) == clean }
+                            match?.let { pushSymbol(it.symbol) }
+                            match != null
+                        },
+                        kept = app.fundHoldingsRepository.funds.collectAsStateWithLifecycle().value.keys.mapTo(HashSet()) { it.fund },
+                        onKeep = { f -> app.fundHoldingsRepository.save(f.name, f.shares.map { com.abhinavxt.newsforge.core.funds.FundStake(it.name, null, it.percent) }) },
+                        onOpenSymbol = pushSymbol,
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                    )
+                }
+
+                is Detail.Journal -> {
+                    val journal by tradingPreferences.journal.collectAsStateWithLifecycle()
+                    val exchangeQuotes by quoteRepository.quotes().collectAsStateWithLifecycle()
+                    val openLogged = remember(journal) { journal.filter { it.open }.map { it.symbol }.toSet() }
+                    LaunchedEffect(openLogged) {
+                        while (openLogged.isNotEmpty()) {
+                            runCatching { quoteRepository.refreshLive(openLogged) }
+                            kotlinx.coroutines.delay(60_000)
+                        }
+                    }
+                    val setupStats = remember(journal) { com.abhinavxt.newsforge.core.plan.Journal.stats(journal) }
+                    val tracked by tradingPreferences.tracked.collectAsStateWithLifecycle()
+                    val liveRecords by remember(tracked) {
+                        candleRepository.dailySeries(tracked.map { it.symbol }.toSet())
+                            .map { bars -> com.abhinavxt.newsforge.core.scan.SignalTracker.records(tracked, bars) }
+                    }.collectAsStateWithLifecycle(emptyList())
+                    val tradingSettings by tradingPreferences.settings.collectAsStateWithLifecycle()
+                    val pairs by androidx.compose.runtime.produceState(emptyList<Triple<String, String, Double>>(), openLogged) {
+                        value = if (openLogged.size < 2) emptyList() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                            val returns = openLogged.associateWith { s ->
+                                val bars = runCatching { candleRepository.dailyBars(s, 260) }.getOrDefault(emptyList())
+                                com.abhinavxt.newsforge.core.portfolio.Portfolio.returns(bars.map { (it.openTimeMillis + 19_800_000L) / 86_400_000L to it.close })
+                            }
+                            com.abhinavxt.newsforge.core.portfolio.Portfolio.pairs(returns, returns.values.flatMap { it.keys }.distinct())
+                        }
+                    }
+                    com.abhinavxt.newsforge.ui.today.JournalScreen(
+                        risk = remember(journal, tradingSettings, pairs) {
+                            com.abhinavxt.newsforge.core.plan.OpenRisk.of(
+                                journal, tradingSettings.totalCapital,
+                                { com.abhinavxt.newsforge.core.tag.SeedSymbols.SECTORS.sectorOf(it)?.label }, pairs,
+                            )
+                        },
+                        capital = tradingSettings.totalCapital,
+                        onSetCapital = { rupees -> tradingPreferences.update { it.copy(totalCapital = rupees) } },
+                        dayLossLimit = tradingSettings.dayLossLimit,
+                        onSetDayLossLimit = { rupees -> tradingPreferences.update { it.copy(dayLossLimit = rupees) } },
+                        entries = journal,
+                        stats = setupStats,
+                        quotes = exchangeQuotes,
+                        report = remember(journal) { com.abhinavxt.newsforge.core.plan.JournalAnalytics.report(journal) },
+                        comparisons = remember(setupStats, liveRecords) {
+                            com.abhinavxt.newsforge.core.plan.JournalAnalytics.compare(setupStats, liveRecords)
+                        },
+                        onClose = { id, price -> tradingPreferences.closeTrade(id, price, System.currentTimeMillis()) },
+                        onDelete = tradingPreferences::deleteTrade,
+                        onRestore = tradingPreferences::putBackTrade,
+                        onSetQuantity = tradingPreferences::setQuantity,
+                        onSetMistakes = tradingPreferences::setMistakes,
+                        onSetPlan = tradingPreferences::setPlan,
+                        onOpenSymbol = pushSymbol,
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                    )
+                }
+
+                null -> when (screen.tab) {
+                    Tab.HOME -> com.abhinavxt.newsforge.ui.home.HomeRoute(
+                        onOpenSettings = { nav = Nav.push(nav, Detail.Settings) },
+                        onOpenStock = pushSymbol,
+                        onOpenHoldings = { nav = Nav.push(nav, Detail.Holdings) },
+                        onOpenZerodha = { nav = Nav.push(nav, Detail.Kite) },
+                        onOpenPaper = { nav = Nav.push(nav, Detail.Paper()) },
+                        onOpenIpo = { id, name -> nav = Nav.push(nav, Detail.Ipo(id, name)) },
+                        onOpenIpos = { nav = Nav.push(nav, Detail.Ipos) },
+                        onOpenCalendar = { nav = Nav.selectTab(nav, Tab.CALENDAR) },
+                        onOpenScans = { nav = Nav.push(nav, Detail.Scans()) },
+                        onOpenChart = { nav = Nav.push(nav, Detail.Chart(it)) },
+                        onSignIn = logInToZerodha,
+                    )
+
+                    Tab.NEWS -> FeedScreen(
+                        state = state,
+                        banner = { com.abhinavxt.newsforge.ui.kite.ZerodhaLoginCard(app.kiteRepository, alertPreferences, logInToZerodha) },
+                        impacts = filingImpacts,
+                        onOpenAsk = { nav = Nav.push(nav, Detail.Ask) },
+                        onOpenPortfolio = { nav = Nav.push(nav, Detail.Portfolio) },
+                        symbolMatches = symbolMatches,
+                        onOpenStory = openStory,
+                        onMarkRead = { scored ->
+                            feedViewModel.onStoryOpened(scored.article.clusterId)
+                        },
+                        onToggleRead = { scored ->
+                            feedViewModel.setRead(
+                                scored.article.clusterId,
+                                !scored.article.read,
+                            )
+                        },
+                        onShareStory = { scored ->
+                            Share.text(
+                                context,
+                                StoryPresentation.shareText(scored.article),
+                                subject = scored.article.title,
+                            )
+                        },
+                        onToggleSave = { scored ->
+                            feedViewModel.toggleSaved(scored.article.id, !scored.article.saved)
+                        },
+                        onSelectGroup = feedViewModel::selectGroup,
+                        onOpenSectors = { nav = Nav.push(nav, Detail.Sectors) },
+                        onOpenBoard = { nav = Nav.push(nav, Detail.Board) },
+                        onOpenScans = { nav = Nav.push(nav, Detail.Scans()) },
+                        onOpenToday = { nav = Nav.push(nav, Detail.Today) },
+                        onOpenResearch = { nav = Nav.push(nav, Detail.Research) },
+                        onOpenRankings = { nav = Nav.push(nav, Detail.Rankings) },
+                        onOpenIpos = { nav = Nav.push(nav, Detail.Ipos) },
+                        onOpenTools = { nav = Nav.push(nav, Detail.Tools) },
+                        onToggleWatchlist = feedViewModel::toggleWatchlistOnly,
+                        onToggleSymbol = feedViewModel::toggleWatchlist,
+                        onSetTier = { symbol, tier ->
+                            if (tier == null) {
+                                feedViewModel.toggleWatchlist(symbol)
+                            } else {
+                                feedViewModel.setTier(symbol, tier)
+                            }
+                        },
+                        onSelectSector = feedViewModel::setSector,
+                        onMute = feedViewModel::mute,
+                        onOpenSymbol = pushSymbol,
+                        onCatchUp = { ids ->
+                            catchUpIds = ids
+                            nav = Nav.push(nav, Detail.CatchUp)
+                        },
+                        onQueryChange = feedViewModel::setQuery,
+                        onToggleSaved = feedViewModel::toggleSavedOnly,
+                        onToggleUnread = feedViewModel::toggleUnreadOnly,
+                        onClearFilters = feedViewModel::clearFilters,
+                        onToggleScreen = feedViewModel::toggleScreen,
+                        onToggleList = feedViewModel::toggleList,
+                        onSetMode = feedViewModel::setMode,
+                        onRefresh = feedViewModel::refresh,
+                    )
+
+                    Tab.CALENDAR -> {
+                        val calendarViewModel: CalendarViewModel =
+                            viewModel(factory = CalendarViewModel.factory(repository))
+                        val calendarState by calendarViewModel.uiState.collectAsStateWithLifecycle()
+                        CalendarScreen(
+                            state = calendarState,
+                            onToggleFollowedOnly = calendarViewModel::toggleFollowedOnly,
+                            onSelectSymbol = pushSymbol,
+                        )
+                    }
+
+                    Tab.DESK -> {
+                        val deskViewModel: DeskViewModel = viewModel(
+                            factory = DeskViewModel.factory(deskRepository, app.deskTerminal, deskPreferences),
+                        )
+                        val deskState by deskViewModel.uiState.collectAsStateWithLifecycle()
+
+                        DeskScreen(
+                            state = deskState,
+                            onMarkAllRead = deskViewModel::markAllRead,
+                            onSend = deskViewModel::send,
+                            onCancel = deskViewModel::cancel,
+                            onOpenSymbol = pushSymbol,
+                            onOpenChart = { nav = Nav.push(nav, Detail.Chart(it)) },
+                        )
+                    }
+
+                    Tab.PORTFOLIO -> HoldingsRoute(onBack = null)
+
+                }
+            }
+        }
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
@@ -462,1229 +1691,7 @@ fun NewsForgeRoot(
                 }
             }
             screenStates.SaveableStateProvider(stateKey) {
-            Column(Modifier.fillMaxSize()) {
-                when (val detail = screen.detail) {
-                    is Detail.Symbol -> {
-                        // Once for this visit: coming back to the page is not opening it.
-                        var noted by rememberSaveable { mutableStateOf(false) }
-                        LaunchedEffect(Unit) {
-                            if (!noted) appearancePreferences.stockOpened(detail.symbol)
-                            noted = true
-                        }
-                        val symbolViewModel = symbolModel(detail.symbol)
-                        val exchangeLive by symbolViewModel.snapshotState.collectAsStateWithLifecycle()
-                        val unanswered by marketDataRepository.unanswered().collectAsStateWithLifecycle()
-                        val retryScope = rememberCoroutineScope()
-                        val plannerLevels by symbolViewModel.plannerState.collectAsStateWithLifecycle()
-                        val tradingSettings by tradingPreferences.settings.collectAsStateWithLifecycle()
-                        LaunchedEffect(Unit) { runCatching { marketDataRepository.refreshFlags() } }
-                        val tradeFlagsNow by marketDataRepository.tradeFlags().collectAsStateWithLifecycle()
-                        val derivativesDay by marketDataRepository.derivatives().collectAsStateWithLifecycle()
-                        var symbolMeta by remember(detail.symbol) {
-                            mutableStateOf<com.abhinavxt.newsforge.core.market.SymbolMeta?>(null)
-                        }
-                        LaunchedEffect(detail.symbol) {
-                            symbolMeta = runCatching { marketDataRepository.symbolMeta(detail.symbol) }.getOrNull()
-                            runCatching { marketDataRepository.refreshDerivatives() }
-                        }
-                        val earnings by symbolViewModel.earnings.collectAsStateWithLifecycle()
-                        val priceAlerts by symbolViewModel.priceAlerts.collectAsStateWithLifecycle()
-                        val priceEvents by symbolViewModel.priceEvents.collectAsStateWithLifecycle()
-                        val compareMatches by
-                            symbolViewModel.compareMatches.collectAsStateWithLifecycle()
-                        val symbolState by symbolViewModel.uiState.collectAsStateWithLifecycle()
-                        val symbolChart by symbolViewModel.chartState.collectAsStateWithLifecycle()
-                        val symbolStudies by
-                            symbolViewModel.studyState.collectAsStateWithLifecycle()
-                        val symbolSignals by
-                            symbolViewModel.signalState.collectAsStateWithLifecycle()
-                        val indicatorViewModel: com.abhinavxt.newsforge.ui.symbol.IndicatorAlertsViewModel = viewModel(
-                            key = "indicators-${detail.symbol}",
-                            factory = com.abhinavxt.newsforge.ui.symbol.IndicatorAlertsViewModel.factory(
-                                app.indicatorAlertRepository, candleRepository, detail.symbol,
-                                remember(detail.symbol) { quoteRepository.quotes().map { it[detail.symbol] } },
-                                app::priceEventsNow,
-                            ),
-                        )
-                        val indicatorState by indicatorViewModel.state.collectAsStateWithLifecycle()
-                        val reportViewModel: com.abhinavxt.newsforge.ui.research.ResearchViewModel = viewModel(
-                            key = "research-${detail.symbol}",
-                            factory = com.abhinavxt.newsforge.ui.research.ResearchViewModel.factory(
-                                symbol = detail.symbol,
-                                research = researchRepository,
-                                market = marketDataRepository,
-                                candles = candleRepository,
-                                quotes = quoteRepository,
-                                strength = strengthRepository,
-                                onPage = { com.abhinavxt.newsforge.work.noteOpenedPage(app, it) },
-                            ),
-                        )
-                        val report = reportViewModel.uiState.collectAsStateWithLifecycle().value.report
-                        val tuning by backtestRepository.tuning.collectAsStateWithLifecycle()
-                        var horizon by rememberSaveable(detail.symbol) { mutableStateOf(com.abhinavxt.newsforge.core.research.Horizon.SWING) }
-                        val journal by tradingPreferences.journal.collectAsStateWithLifecycle()
-                        val paperBook by app.paperRepository.book.collectAsStateWithLifecycle()
-                        val funds by app.fundHoldingsRepository.funds.collectAsStateWithLifecycle()
-                        val segmentBook by app.segmentRepository.book.collectAsStateWithLifecycle()
-                        val holderBook by app.shareholderRepository.book.collectAsStateWithLifecycle()
-                        // Google News links are redirects the reader cannot follow.
-                        val openStoryLink: (String) -> Unit = { link -> if (link.contains("news.google.com")) Links.open(context, link) else openLink(link) }
-                        SymbolScreen(
-                            state = symbolState,
-                            chart = symbolChart,
-                            chartSettings = chartPreferences,
-                            studies = symbolStudies,
-                            onSetRange = symbolViewModel::setRange,
-                            onOpenChart = { nav = Nav.push(nav, Detail.Chart(detail.symbol)) },
-                            onSetTier = symbolViewModel::setTier,
-                            onSetAlertLevel = symbolViewModel::setAlertLevel,
-                            onOpenStory = openStory,
-                            onOpenSymbol = pushSymbol,
-                            onToggleSave = { scored ->
-                                feedViewModel.toggleSaved(scored.article.id, !scored.article.saved)
-                            },
-                            onBack = { Nav.pop(nav)?.let { nav = it } },
-                            earnings = earnings,
-                            priceAlerts = priceAlerts,
-                            priceEvents = priceEvents,
-                            compareMatches = compareMatches,
-                            onSearchCompare = symbolViewModel::searchCompare,
-                            onSetCompare = symbolViewModel::setCompare,
-                            onAddPriceAlert = symbolViewModel::addPriceAlert,
-                            onRemovePriceAlert = symbolViewModel::removePriceAlert,
-                            onRearmPriceAlert = symbolViewModel::rearmPriceAlert,
-                            signals = symbolSignals,
-                            planner = plannerLevels,
-                            exchangeLive = exchangeLive,
-                            exchangeSilentAt = unanswered[detail.symbol.trim().uppercase()],
-                            onRetryExchange = { retryScope.launch { runCatching { marketDataRepository.symbolQuote(detail.symbol) } } },
-                            exchangeFacts = com.abhinavxt.newsforge.ui.symbol.SymbolExchangeFacts.of(
-                                detail.symbol, symbolMeta, derivativesDay, tradeFlagsNow,
-                            ),
-                            riskRupees = tradingSettings.riskRupees,
-                            maxCapital = tradingSettings.maxCapital,
-                            preTradeFacts = { com.abhinavxt.newsforge.data.preTradeFacts(app, detail.symbol) },
-                            onLogTrade = { plan, setup, flags ->
-                                val now = System.currentTimeMillis()
-                                tradingPreferences.addTrade(
-                                    com.abhinavxt.newsforge.core.plan.JournalEntry(
-                                        id = now,
-                                        symbol = detail.symbol,
-                                        setup = setup,
-                                        long = plan.long,
-                                        entry = plan.entry,
-                                        stop = plan.stop,
-                                        quantity = plan.quantity,
-                                        openedAtMillis = now,
-                                        flags = flags,
-                                    )
-                                )
-                            },
-                            companyName = symbolMeta?.companyName,
-                            startTab = detail.tab ?: symbolViewModel.openTab,
-                            onTab = { symbolViewModel.openTab = it },
-                            swipeTabs = appearancePreferences.swipeStockTabs.collectAsStateWithLifecycle().value,
-                            holding = app.holdingsRepository.holdings.collectAsStateWithLifecycle().value.firstOrNull { it.symbol == detail.symbol },
-                            zerodhaCost = { buy, shares, price -> app.kiteRepository.cost(detail.symbol, buy, shares, price) },
-                            noteCard = { com.abhinavxt.newsforge.ui.research.NoteCard(app, detail.symbol) { nav = Nav.push(nav, Detail.Note(detail.symbol)) } },
-                            scoreCard = { open -> com.abhinavxt.newsforge.ui.research.ScoreCard(report?.strength?.get(com.abhinavxt.newsforge.core.research.Horizon.SWING), open) },
-                            scoreItems = {
-                                report?.let {
-                                    scoreItems(
-                                        it, horizon, { h -> horizon = h }, tuning,
-                                        onOpenLearn = { nav = Nav.push(nav, Detail.Learn) },
-                                        onOpenBacktest = { nav = Nav.push(nav, Detail.Backtest) },
-                                        onRefresh = reportViewModel::refresh,
-                                    )
-                                }
-                            },
-                            ownerItems = {
-                                namedHolderItems(holderBook[detail.symbol].orEmpty()) { app.shareholderRepository.ensure(detail.symbol) }
-                                ownerItems(
-                                    report,
-                                    (report?.name ?: symbolMeta?.companyName)?.let { com.abhinavxt.newsforge.core.funds.FundHoldings.holding(funds.keys, it) }.orEmpty(),
-                                    marketExtrasRepository, detail.symbol,
-                                    // Filings are HTML and zip files on NSE's archive: the browser handles both.
-                                    onOpenLink = { Links.open(context, it) },
-                                )
-                            },
-                            newsItems = { report?.let { webNewsItems(it, openStoryLink) } },
-                            tradeItems = {
-                                item(key = "tools") {
-                                    com.abhinavxt.newsforge.ui.symbol.ToolChips(
-                                        listOfNotNull(
-                                            "Paper trade" to { nav = Nav.push(nav, Detail.Paper(detail.symbol)) },
-                                            ("Options" to { nav = Nav.push(nav, Detail.Options(detail.symbol)) }).takeIf { detail.symbol in derivativesDay.futures },
-                                            "Test a strategy" to { nav = Nav.push(nav, Detail.StrategyLab(detail.symbol)) },
-                                            "Compare" to { nav = Nav.push(nav, Detail.Compare(listOf(detail.symbol))) },
-                                        ),
-                                    )
-                                }
-                                yourTradeItems(
-                                    journal.filter { it.symbol == detail.symbol }, paperBook.second.filter { it.symbol == detail.symbol },
-                                    symbolState.quote?.ltp ?: symbolChart.price?.last,
-                                    onOpenJournal = { nav = Nav.push(nav, Detail.Journal) },
-                                )
-                                item(key = "seasonality") {
-                                    com.abhinavxt.newsforge.ui.symbol.SeasonalityCard(
-                                        symbol = detail.symbol,
-                                        load = { s -> app.candleRepository.deepDailyBars(s) },
-                                        onPaperTrade = { nav = Nav.push(nav, Detail.Paper(detail.symbol)) },
-                                    )
-                                }
-                            },
-                            alertItems = {
-                                item(key = "indicator-alerts") {
-                                    com.abhinavxt.newsforge.ui.symbol.IndicatorAlertsCard(
-                                        state = indicatorState,
-                                        nowMillis = symbolState.nowMillis,
-                                        onAdd = indicatorViewModel::add,
-                                        onRemove = indicatorViewModel::remove,
-                                        onRearm = indicatorViewModel::rearm,
-                                        onSetRepeat = indicatorViewModel::setRepeat,
-                                    )
-                                }
-                                item(key = "zerodha-alerts") {
-                                    com.abhinavxt.newsforge.ui.kite.KiteAlertsCard(app.kiteRepository, detail.symbol, symbolState.quote?.ltp ?: symbolChart.price?.last, onLogin = logInToZerodha)
-                                }
-                            },
-                            companyItems = {
-                                item(key = "links") {
-                                    com.abhinavxt.newsforge.ui.symbol.ToolChips(
-                                        listOf(
-                                            "Materials, deals and partners" to { nav = Nav.push(nav, Detail.Web(detail.symbol)) },
-                                            "Others in its industry" to { nav = Nav.push(nav, Detail.Peers(detail.symbol)) },
-                                        ),
-                                    )
-                                }
-                                item(key = "indices") { com.abhinavxt.newsforge.ui.research.IndexLine(detail.symbol, exchangeLive?.indices) }
-                                report?.let {
-                                    accountItems(it, { nav = Nav.push(nav, Detail.Accounts(detail.symbol)) }) { nav = Nav.push(nav, Detail.Documents(detail.symbol)) }
-                                }
-                                segmentItems(segmentBook[detail.symbol].orEmpty()) { app.segmentRepository.ensure(detail.symbol) }
-                                item(key = "insights") { com.abhinavxt.newsforge.ui.research.StockInsights(detail.symbol, report?.fundamentals, app) }
-                                item(key = "earnings-call") {
-                                    val key by app.assistantRepository.apiKey.collectAsStateWithLifecycle()
-                                    com.abhinavxt.newsforge.ui.symbol.EarningsCallCard(detail.symbol, app.earningsCallRepository, key.isNotBlank()) { Links.open(context, it) }
-                                }
-                            },
-                        )
-                    }
-
-                    is Detail.Reader -> {
-                        val readerViewModel: ReaderViewModel = viewModel(
-                            key = "reader-${detail.url}",
-                            factory = ReaderViewModel.factory(readerDeps, detail.url),
-                        )
-                        val readerState by readerViewModel.uiState.collectAsStateWithLifecycle()
-                        val readerContext by readerViewModel.context.collectAsStateWithLifecycle()
-                        val readerSettings by readerViewModel.settings.collectAsStateWithLifecycle()
-                        val offline by readerViewModel.offline.collectAsStateWithLifecycle()
-                        val ready = state as? FeedUiState.Ready
-                        ReaderScreen(
-                            url = detail.url,
-                            state = readerState,
-                            context = readerContext,
-                            settings = readerSettings,
-                            offline = offline,
-                            prices = ready?.prices ?: PriceBook(),
-                            nowMillis = ready?.nowMillis ?: System.currentTimeMillis(),
-                            onOpenInBrowser = { target -> Links.open(context, target) },
-                            onShare = { article ->
-                                val link = article?.url ?: detail.url
-                                Share.text(
-                                    context,
-                                    article?.let { "${it.title}\n$link" } ?: link,
-                                    subject = article?.title,
-                                )
-                            },
-                            onToggleSave = readerViewModel::toggleSaved,
-                            onOpenSymbol = pushSymbol,
-                            onOpenCoverage = openLink,
-                            onSettingsChange = readerViewModel::updateSettings,
-                            onPositionChange = readerViewModel::savePosition,
-                            onRetry = readerViewModel::retry,
-                            onListen = { article -> narrator.play(listOf(article.toListenItem())) },
-                            onBack = { Nav.pop(nav)?.let { nav = it } },
-                        )
-                    }
-
-                    is Detail.CatchUp -> {
-                        val ready = state as? FeedUiState.Ready
-                        // Looked up live, so a save made on a card shows on it, but in the
-                        // order captured at the start.
-                        val byId = ready?.stories.orEmpty().associateBy { it.article.clusterId }
-                        val queue = remember(catchUpIds, byId.isEmpty()) {
-                            catchUpIds.mapNotNull { byId[it] }
-                        }.map { byId[it.article.clusterId] ?: it }
-                        CatchUpScreen(
-                            stories = queue,
-                            watchlist = ready?.watchlist.orEmpty(),
-                            nowMillis = ready?.nowMillis ?: System.currentTimeMillis(),
-                            prices = ready?.prices ?: PriceBook(),
-                            onRead = { scored ->
-                                feedViewModel.onStoryOpened(scored.article.clusterId)
-                                openLink(scored.article.link)
-                            },
-                            onMarkRead = { scored ->
-                                feedViewModel.onStoryOpened(scored.article.clusterId)
-                            },
-                            onToggleSave = { scored ->
-                                feedViewModel.toggleSaved(scored.article.id, !scored.article.saved)
-                            },
-                            onOpenSymbol = pushSymbol,
-                            onBack = { Nav.pop(nav)?.let { nav = it } },
-                            onMarkAllRead = {
-                                feedViewModel.markAllRead(catchUpIds)
-                                Nav.pop(nav)?.let { nav = it }
-                            },
-                            onListen = listenTo,
-                            listeningId = listening.current?.clusterId
-                                ?.takeIf { listening.active },
-                        )
-                    }
-
-                    is Detail.Sectors -> {
-                        val sectors by feedViewModel.sectorState.collectAsStateWithLifecycle()
-                        SectorsScreen(
-                            state = sectors,
-                            // Tapping a sector is a request to see it, which is the feed
-                            // narrowed rather than a third list of the same stories. Popping
-                            // first means back from the filtered feed leaves the filter
-                            // behind rather than returning to the summary with it applied.
-                            onOpenSector = { sector ->
-                                feedViewModel.setSector(sector)
-                                Nav.pop(nav)?.let { nav = it }
-                            },
-                            onOpenSymbol = pushSymbol,
-                            onBack = { Nav.pop(nav)?.let { nav = it } },
-                        )
-                    }
-
-                    is Detail.Board -> {
-                        val boardViewModel: BoardViewModel = viewModel(
-                            factory = BoardViewModel.factory(app.boardRepository, app.kiteRepository, repository),
-                        )
-                        val board by boardViewModel.uiState.collectAsStateWithLifecycle()
-                        // Each time it comes on screen, including back from signing in.
-                        LaunchedEffect(Unit) { boardViewModel.onShown() }
-                        BoardScreen(
-                            state = board,
-                            onRefresh = boardViewModel::refresh,
-                            onOpenSymbol = pushSymbol,
-                            hasKeys = app.kiteRepository.hasKeys,
-                            onOpenZerodha = logInToZerodha,
-                            onBack = { Nav.pop(nav)?.let { nav = it } },
-                        )
-                    }
-
-                    is Detail.Scans -> {
-                        val scansViewModel: com.abhinavxt.newsforge.ui.scan.ScansViewModel = viewModel(
-                            factory = com.abhinavxt.newsforge.ui.scan.ScansViewModel.factory(
-                                news = repository,
-                                quotes = quoteRepository,
-                                volumes = volumeHistoryRepository,
-                                candles = candleRepository,
-                                market = marketDataRepository,
-                                preferences = scanPreferences,
-                                tracked = tradingPreferences.tracked,
-                                facts = app.factsRepository,
-                                events = app::priceEventsNow,
-                                heldEvents = app.priceEventRepository::held,
-                                offline = app.offline,
-                                finishEdits = { app.appScope.launch { app.finishScanEdits() } },
-                                eventsArrived = app.priceEventRepository.written,
-                                files = app.scanFiles,
-                                zerodha = { app.kiteRepository.hasHistory },
-                                unmetered = app.unmetered,
-                                columns = app.columnChoices,
-                                lists = app.namedLists,
-                            ),
-                        )
-                        // The saved scan this entry shows, kept with it: chosen again after a kill, and replaced by whatever the reader picks next.
-                        var scan by rememberSaveable { mutableStateOf(detail.scan) }
-                        LaunchedEffect(Unit) {
-                            scan?.let { id ->
-                                scansViewModel.select(id)
-                                scansViewModel.selectedRule.collect { scan = it }
-                            }
-                        }
-                        LaunchedEffect(openScan) {
-                            if (openScan != null) {
-                                scansViewModel.select(openScan.ruleId)
-                                visiting = openScan.list
-                                onScanConsumed()
-                            }
-                        }
-                        LaunchedEffect(visiting) { scansViewModel.visit(visiting) }
-                        LaunchedEffect(Unit) { scansViewModel.warmListWhileShown() }
-                        val scans by scansViewModel.uiState.collectAsStateWithLifecycle()
-                        val preview by scansViewModel.previewCount.collectAsStateWithLifecycle()
-                        val choices by scansViewModel.choices.collectAsStateWithLifecycle()
-                        val table by scansViewModel.table.collectAsStateWithLifecycle()
-                        val grouped by scansViewModel.grouped.collectAsStateWithLifecycle()
-                        com.abhinavxt.newsforge.ui.scan.ScansScreen(
-                            state = scans,
-                            choices = choices,
-                            table = table,
-                            onSetTable = scansViewModel::setTable,
-                            grouped = grouped,
-                            onGroup = scansViewModel::setGrouped,
-                            onSort = scansViewModel::setSort,
-                            onSetColumns = scansViewModel::setColumns,
-                            onSelectRule = scansViewModel::select,
-                            onExplain = scansViewModel::explain,
-                            onSetUniverse = { visiting = null; scansViewModel.setUniverse(it) },
-                            onSetNamedList = { visiting = null; scansViewModel.setNamedList(it) },
-                            onAddPipe = scansViewModel::addPipe,
-                            onUpdatePipe = scansViewModel::updatePipe,
-                            onRenamePipe = scansViewModel::renamePipe,
-                            onDuplicatePipe = scansViewModel::duplicatePipe,
-                            onRemovePipe = scansViewModel::removePipe,
-                            onRestorePipe = scansViewModel::restorePipe,
-                            onSetAlert = scansViewModel::setAlert,
-                            onRemoveAlert = scansViewModel::removeAlert,
-                            previewCount = preview,
-                            liveScanAlerts = tradingPreferences.settings.collectAsStateWithLifecycle().value.liveScanAlerts,
-                            alertsEnabled = alertsEnabled,
-                            onPreview = scansViewModel::preview,
-                            loadGroups = scansViewModel::heldGroups,
-                            onLoadOptions = scansViewModel::loadOptions,
-                            onSetMorningDigest = scansViewModel::setMorningDigest,
-                            onSetCloseDigest = scansViewModel::setCloseDigest,
-                            onSetPaperTrade = scansViewModel::setPaperTrade,
-                            onOpenSymbol = pushSymbol,
-                            onBack = { Nav.pop(nav)?.let { nav = it } },
-                            onLoadRest = scansViewModel::loadRest,
-                            onLoadNow = scansViewModel::tryLoadNow,
-                            onOpenFeeds = { nav = Nav.push(nav, Detail.Feeds) },
-                        )
-                    }
-
-                    is Detail.Today -> {
-                        val todayViewModel: com.abhinavxt.newsforge.ui.today.TodayViewModel = viewModel(
-                            factory = com.abhinavxt.newsforge.ui.today.TodayViewModel.factory(
-                                news = repository,
-                                quotes = quoteRepository,
-                                candles = candleRepository,
-                                market = marketDataRepository,
-                                trading = tradingPreferences,
-                            ),
-                        )
-                        val today by todayViewModel.uiState.collectAsStateWithLifecycle()
-                        val globalCues by marketExtrasRepository.globalCues().collectAsStateWithLifecycle()
-                        LaunchedEffect(Unit) { runCatching { marketExtrasRepository.refreshGlobal() } }
-                        com.abhinavxt.newsforge.ui.today.TodayScreen(
-                            state = today,
-                            onRefresh = todayViewModel::refresh,
-                            onOpenSymbol = pushSymbol,
-                            onOpenJournal = { nav = Nav.push(nav, Detail.Journal) },
-                            onSetRisk = todayViewModel::setRisk,
-                            onSetMaxCapital = todayViewModel::setMaxCapital,
-                            onSetLiveScanAlerts = todayViewModel::setLiveScanAlerts,
-                            onSetRangeBreakAlerts = todayViewModel::setRangeBreakAlerts,
-                            onSetPreOpenAlert = todayViewModel::setPreOpenAlert,
-                            onBack = { Nav.pop(nav)?.let { nav = it } },
-                            extraItems = {
-                                item(key = "morning-brief") {
-                                    com.abhinavxt.newsforge.ui.components.TonalButton(
-                                        "Morning brief: what to focus on", { nav = Nav.push(nav, Detail.MorningBrief) },
-                                        Modifier.fillMaxWidth().padding(horizontal = com.abhinavxt.newsforge.ui.components.ScreenGutter, vertical = 4.dp),
-                                        icon = R.drawable.ic_today,
-                                    )
-                                }
-                                globalCueItems(globalCues)
-                            },
-                        )
-                    }
-
-                    is Detail.Documents -> com.abhinavxt.newsforge.ui.research.DocumentsScreen(
-                        research = researchRepository,
-                        extras = app.marketExtrasRepository,
-                        symbol = detail.symbol,
-                        onBack = { Nav.pop(nav)?.let { nav = it } },
-                        onCompany = { toCompany(detail.symbol) },
-                    )
-
-                    is Detail.Accounts -> com.abhinavxt.newsforge.ui.research.AccountsScreen(
-                        research = researchRepository,
-                        symbol = detail.symbol,
-                        onBack = { Nav.pop(nav)?.let { nav = it } },
-                        onCompany = { toCompany(detail.symbol) },
-                    )
-
-                    is Detail.Research -> {
-                        val researchViewModel: com.abhinavxt.newsforge.ui.research.ResearchViewModel = viewModel(
-                            factory = com.abhinavxt.newsforge.ui.research.ResearchViewModel.factory(
-                                symbol = null,
-                                research = researchRepository,
-                                market = marketDataRepository,
-                                candles = candleRepository,
-                                quotes = quoteRepository,
-                                strength = strengthRepository,
-                            ),
-                        )
-                        com.abhinavxt.newsforge.ui.research.ResearchScreen(
-                            state = researchViewModel.uiState.collectAsStateWithLifecycle().value,
-                            tuning = backtestRepository.tuning.collectAsStateWithLifecycle().value,
-                            onQueryChange = researchViewModel::setQuery,
-                            app = app,
-                            onOpen = { nav = Nav.push(nav, it) },
-                            onScoreMarket = researchViewModel::scoreMarket,
-                            onBack = { Nav.pop(nav)?.let { nav = it } },
-                        )
-                    }
-
-                    is Detail.Changes -> com.abhinavxt.newsforge.ui.research.ChangesScreen(
-                        app = app,
-                        onOpen = { symbol, tab -> nav = Nav.push(nav, Detail.Symbol(symbol, tab)) },
-                        onBack = { Nav.pop(nav)?.let { nav = it } },
-                    )
-
-                    is Detail.Notes -> com.abhinavxt.newsforge.ui.research.NotesScreen(
-                        app = app,
-                        onOpenNote = { nav = Nav.push(nav, Detail.Note(it)) },
-                        onOpenSymbol = pushSymbol,
-                        onBack = { Nav.pop(nav)?.let { nav = it } },
-                    )
-
-                    is Detail.Words -> com.abhinavxt.newsforge.ui.alerts.WordAlertsScreen(
-                        app = app,
-                        onBack = { Nav.pop(nav)?.let { nav = it } },
-                    )
-
-                    is Detail.Note -> com.abhinavxt.newsforge.ui.research.NoteScreen(
-                        app = app,
-                        symbol = detail.symbol,
-                        onOpenSymbol = pushSymbol,
-                        onBack = { Nav.pop(nav)?.let { nav = it } },
-                    )
-
-                    is Detail.Rankings -> {
-                        val rankingViewModel: com.abhinavxt.newsforge.ui.research.RankingViewModel = viewModel(
-                            factory = com.abhinavxt.newsforge.ui.research.RankingViewModel.factory(
-                                research = researchRepository,
-                                market = marketDataRepository,
-                                candles = candleRepository,
-                                quotes = quoteRepository,
-                                news = repository,
-                                strengths = strengthRepository,
-                            ),
-                        )
-                        val ranking by rankingViewModel.uiState.collectAsStateWithLifecycle()
-                        com.abhinavxt.newsforge.ui.research.RankingScreen(
-                            state = ranking,
-                            onSetUniverse = rankingViewModel::setUniverse,
-                            onSetHorizon = rankingViewModel::setHorizon,
-                            onSetByStrength = rankingViewModel::setByStrength,
-                            onRerun = rankingViewModel::run,
-                            onOpenResearch = pushSymbol,
-                            onOpenSearch = { nav = Nav.push(nav, Detail.Research) },
-                            onBack = { Nav.pop(nav)?.let { nav = it } },
-                        )
-                    }
-
-                    is Detail.Ipos -> {
-                        val ipoBoardViewModel: com.abhinavxt.newsforge.ui.ipo.IpoBoardViewModel = viewModel(
-                            factory = com.abhinavxt.newsforge.ui.ipo.IpoBoardViewModel.factory(ipoRepository),
-                        )
-                        val ipoBoard by ipoBoardViewModel.uiState.collectAsStateWithLifecycle()
-                        com.abhinavxt.newsforge.ui.ipo.IpoBoardScreen(
-                            state = ipoBoard,
-                            onRefresh = { ipoBoardViewModel.refresh() },
-                            onSetFilter = ipoBoardViewModel::setFilter,
-                            onSetTab = ipoBoardViewModel::setTab,
-                            onOpenIpo = { row -> nav = Nav.push(nav, Detail.Ipo(row.id, row.name)) },
-                            // Google News redirects and PDFs are for the browser, not the reader.
-                            onOpenLink = { link ->
-                                if (link.contains("news.google.com")) Links.open(context, link) else openLink(link)
-                            },
-                            onBack = { Nav.pop(nav)?.let { nav = it } },
-                        )
-                    }
-
-                    is Detail.Ipo -> {
-                        val ipoViewModel: com.abhinavxt.newsforge.ui.ipo.IpoDetailViewModel = viewModel(
-                            key = "ipo-${detail.id}",
-                            factory = com.abhinavxt.newsforge.ui.ipo.IpoDetailViewModel.factory(
-                                detail.id, detail.name, ipoRepository,
-                            ),
-                        )
-                        val ipo by ipoViewModel.uiState.collectAsStateWithLifecycle()
-                        com.abhinavxt.newsforge.ui.ipo.IpoDetailScreen(
-                            state = ipo,
-                            onRefresh = ipoViewModel::refresh,
-                            onOpenLink = { link ->
-                                val external = link.contains("news.google.com") || link.endsWith(".pdf", ignoreCase = true) ||
-                                    link.contains("sebi.gov.in") || link.contains("investorgain.com")
-                                if (external) Links.open(context, link) else openLink(link)
-                            },
-                            onOpenSymbol = pushSymbol,
-                            onBack = { Nav.pop(nav)?.let { nav = it } },
-                        )
-                    }
-
-                    is Detail.Tools -> {
-                        val cues by marketExtrasRepository.globalCues().collectAsStateWithLifecycle()
-                        LaunchedEffect(Unit) { runCatching { marketExtrasRepository.refreshGlobal() } }
-                        com.abhinavxt.newsforge.ui.tools.ToolsScreen(
-                            cues = cues,
-                            recentNames = appearancePreferences.recentTools,
-                            onOpen = { tool ->
-                                appearancePreferences.recentTools =
-                                    com.abhinavxt.newsforge.ui.tools.withRecent(appearancePreferences.recentTools, tool)
-                                val next = when (tool) {
-                                    com.abhinavxt.newsforge.ui.tools.Tool.OPTIONS -> Detail.Options()
-                                    com.abhinavxt.newsforge.ui.tools.Tool.HEATMAP -> Detail.Heatmap
-                                    com.abhinavxt.newsforge.ui.tools.Tool.COMPARE -> Detail.Compare()
-                                    com.abhinavxt.newsforge.ui.tools.Tool.EARNINGS -> Detail.Earnings
-                                    com.abhinavxt.newsforge.ui.tools.Tool.INSIDERS -> Detail.Insiders
-                                    com.abhinavxt.newsforge.ui.tools.Tool.INVESTORS -> Detail.Investors
-                                    com.abhinavxt.newsforge.ui.tools.Tool.FUNDS -> Detail.Funds
-                                    com.abhinavxt.newsforge.ui.tools.Tool.STRENGTH -> Detail.Rankings
-                                    com.abhinavxt.newsforge.ui.tools.Tool.CHANGES -> Detail.Changes
-                                    com.abhinavxt.newsforge.ui.tools.Tool.NOTES -> Detail.Notes
-                                    com.abhinavxt.newsforge.ui.tools.Tool.WORDS -> Detail.Words
-                                    com.abhinavxt.newsforge.ui.tools.Tool.LISTS -> Detail.Lists
-                                    com.abhinavxt.newsforge.ui.tools.Tool.SCORE_CHECK -> Detail.ScoreCheck
-                                    com.abhinavxt.newsforge.ui.tools.Tool.BACKTEST -> Detail.Backtest
-                                    com.abhinavxt.newsforge.ui.tools.Tool.HOLDINGS -> Detail.Holdings
-                                    com.abhinavxt.newsforge.ui.tools.Tool.LEARN -> Detail.Learn
-                                    com.abhinavxt.newsforge.ui.tools.Tool.IPOS -> Detail.Ipos
-                                    com.abhinavxt.newsforge.ui.tools.Tool.ASK -> Detail.Ask
-                                    com.abhinavxt.newsforge.ui.tools.Tool.STRATEGY -> Detail.StrategyLab()
-                                    com.abhinavxt.newsforge.ui.tools.Tool.VALUE -> Detail.Value
-                                    com.abhinavxt.newsforge.ui.tools.Tool.DELIVERY -> Detail.Delivery
-                                    com.abhinavxt.newsforge.ui.tools.Tool.KITE -> Detail.Kite
-                                    com.abhinavxt.newsforge.ui.tools.Tool.FUND_XRAY -> Detail.FundXray
-                                    com.abhinavxt.newsforge.ui.tools.Tool.SWINGS -> Detail.Swings
-                                    com.abhinavxt.newsforge.ui.tools.Tool.BRIEF -> Detail.MorningBrief
-                                    com.abhinavxt.newsforge.ui.tools.Tool.PORTFOLIO -> Detail.Portfolio
-                                    com.abhinavxt.newsforge.ui.tools.Tool.FLOWS -> Detail.Flows
-                                    com.abhinavxt.newsforge.ui.tools.Tool.WEB -> Detail.Web()
-                                    com.abhinavxt.newsforge.ui.tools.Tool.REPLAY -> Detail.Replay
-                                    com.abhinavxt.newsforge.ui.tools.Tool.PAPER -> Detail.Paper()
-                                    com.abhinavxt.newsforge.ui.tools.Tool.AUTO_TRADER -> Detail.AutoTrader
-                                }
-                                nav = Nav.push(nav, next)
-                            },
-                            onBack = { Nav.pop(nav)?.let { nav = it } },
-                        )
-                    }
-
-                    is Detail.Options -> {
-                        val optionsViewModel: com.abhinavxt.newsforge.ui.options.OptionsViewModel = viewModel(
-                            key = "options-${detail.symbol}",
-                            factory = com.abhinavxt.newsforge.ui.options.OptionsViewModel.factory(detail.symbol, marketDataRepository, app.ivRepository),
-                        )
-                        val options by optionsViewModel.uiState.collectAsStateWithLifecycle()
-                        com.abhinavxt.newsforge.ui.options.OptionsScreen(
-                            state = options,
-                            onSetSymbol = optionsViewModel::setSymbol,
-                            onSetExpiry = optionsViewModel::setExpiry,
-                            onSetTab = optionsViewModel::setTab,
-                            onAddLeg = optionsViewModel::addLeg,
-                            onChangeLots = optionsViewModel::changeLots,
-                            onRemoveLeg = optionsViewModel::removeLeg,
-                            onClearLegs = optionsViewModel::clearLegs,
-                            onPreset = optionsViewModel::applyPreset,
-                            onSetLot = optionsViewModel::setLot,
-                            onRefresh = optionsViewModel::refresh,
-                            onBack = { Nav.pop(nav)?.let { nav = it } },
-                        )
-                    }
-
-                    is Detail.Heatmap -> {
-                        val heatmapViewModel: com.abhinavxt.newsforge.ui.heatmap.HeatmapViewModel = viewModel(
-                            factory = com.abhinavxt.newsforge.ui.heatmap.HeatmapViewModel.factory(marketDataRepository, repository),
-                        )
-                        val heat by heatmapViewModel.uiState.collectAsStateWithLifecycle()
-                        com.abhinavxt.newsforge.ui.heatmap.HeatmapScreen(
-                            state = heat,
-                            onSetUniverse = heatmapViewModel::setUniverse,
-                            onToggleGrouped = heatmapViewModel::toggleGrouped,
-                            onRefresh = heatmapViewModel::load,
-                            onOpenSymbol = pushSymbol,
-                            onBack = { Nav.pop(nav)?.let { nav = it } },
-                        )
-                    }
-
-                    is Detail.Compare -> {
-                        val compareViewModel: com.abhinavxt.newsforge.ui.compare.CompareViewModel = viewModel(
-                            key = "compare-" + detail.symbols.joinToString(","),
-                            factory = com.abhinavxt.newsforge.ui.compare.CompareViewModel.factory(
-                                detail.symbols, candleRepository, marketDataRepository,
-                            ),
-                        )
-                        val compare by compareViewModel.uiState.collectAsStateWithLifecycle()
-                        com.abhinavxt.newsforge.ui.compare.CompareScreen(
-                            state = compare,
-                            onAdd = compareViewModel::add,
-                            onRemove = compareViewModel::remove,
-                            onSetRange = compareViewModel::setRange,
-                            onOpenSymbol = pushSymbol,
-                            onBack = { Nav.pop(nav)?.let { nav = it } },
-                        )
-                    }
-
-                    is Detail.Earnings -> {
-                        val earningsViewModel: com.abhinavxt.newsforge.ui.earnings.EarningsViewModel = viewModel(
-                            factory = com.abhinavxt.newsforge.ui.earnings.EarningsViewModel.factory(
-                                repository, candleRepository, quoteRepository, researchRepository,
-                            ),
-                        )
-                        val earnings by earningsViewModel.uiState.collectAsStateWithLifecycle()
-                        com.abhinavxt.newsforge.ui.earnings.EarningsScreen(
-                            state = earnings,
-                            onRefresh = earningsViewModel::refresh,
-                            onOpenSymbol = pushSymbol,
-                            onOpenLink = openLink,
-                            onBack = { Nav.pop(nav)?.let { nav = it } },
-                        )
-                    }
-
-                    is Detail.Investors -> com.abhinavxt.newsforge.ui.investors.BigInvestorsScreen(
-                        repository = app.shareholderRepository,
-                        followed = app.followedInvestors,
-                        nifty500 = { marketDataRepository.members("NIFTY 500") },
-                        onOpenSymbol = pushSymbol,
-                        onBack = { Nav.pop(nav)?.let { nav = it } },
-                    )
-
-                    is Detail.Lists -> com.abhinavxt.newsforge.ui.lists.ListsScreen(
-                        store = app.namedLists,
-                        onOpenSymbol = pushSymbol,
-                        onBack = { Nav.pop(nav)?.let { nav = it } },
-                    )
-
-                    is Detail.Insiders -> {
-                        val insidersViewModel: com.abhinavxt.newsforge.ui.insiders.InsidersViewModel = viewModel(
-                            factory = com.abhinavxt.newsforge.ui.insiders.InsidersViewModel.factory(marketExtrasRepository, repository),
-                        )
-                        val insiders by insidersViewModel.uiState.collectAsStateWithLifecycle()
-                        com.abhinavxt.newsforge.ui.insiders.InsidersScreen(
-                            state = insiders,
-                            onSetTab = insidersViewModel::setTab,
-                            onToggleAllMarket = insidersViewModel::toggleAllMarket,
-                            onRefresh = insidersViewModel::refresh,
-                            onOpenSymbol = pushSymbol,
-                            // Filings are HTML and zip files on NSE's archive: the browser handles both.
-                            onOpenLink = { Links.open(context, it) },
-                            onBack = { Nav.pop(nav)?.let { nav = it } },
-                        )
-                    }
-
-                    is Detail.Learn -> {
-                        com.abhinavxt.newsforge.ui.learn.LearnScreen(onBack = { Nav.pop(nav)?.let { nav = it } })
-                    }
-
-                    is Detail.ScoreCheck -> {
-                        val scoreCheckViewModel: com.abhinavxt.newsforge.ui.research.ScoreCheckViewModel = viewModel(
-                            factory = com.abhinavxt.newsforge.ui.research.ScoreCheckViewModel.factory(strengthRepository, backtestRepository),
-                        )
-                        val check by scoreCheckViewModel.uiState.collectAsStateWithLifecycle()
-                        com.abhinavxt.newsforge.ui.research.ScoreCheckScreen(
-                            state = check,
-                            onRefresh = scoreCheckViewModel::refresh,
-                            onClear = scoreCheckViewModel::clear,
-                            onSetLearning = scoreCheckViewModel::setLearning,
-                            onOpenRankings = { nav = Nav.push(nav, Detail.Rankings) },
-                            onOpenBacktest = { nav = Nav.push(nav, Detail.Backtest) },
-                            onBack = { Nav.pop(nav)?.let { nav = it } },
-                        )
-                    }
-
-                    is Detail.Backtest -> {
-                        val backtestViewModel: com.abhinavxt.newsforge.ui.research.BacktestViewModel = viewModel(
-                            factory = com.abhinavxt.newsforge.ui.research.BacktestViewModel.factory(backtestRepository),
-                        )
-                        val backtest by backtestViewModel.uiState.collectAsStateWithLifecycle()
-                        com.abhinavxt.newsforge.ui.research.BacktestScreen(
-                            state = backtest,
-                            vm = backtestViewModel,
-                            onOpenSymbol = pushSymbol,
-                            onBack = { Nav.pop(nav)?.let { nav = it } },
-                        )
-                    }
-
-                    is Detail.Ask -> {
-                        val askViewModel: com.abhinavxt.newsforge.ui.ask.AskViewModel = viewModel(
-                            factory = com.abhinavxt.newsforge.ui.ask.AskViewModel.factory(app),
-                        )
-                        val askState by askViewModel.uiState.collectAsStateWithLifecycle()
-                        com.abhinavxt.newsforge.ui.ask.AskScreen(
-                            state = askState,
-                            vm = askViewModel,
-                            onBack = { Nav.pop(nav)?.let { nav = it } },
-                        )
-                    }
-
-                    is Detail.Portfolio -> com.abhinavxt.newsforge.ui.portfolio.PortfolioScreen(
-                        app = app,
-                        onOpenSymbol = { nav = Nav.push(nav, Detail.Symbol(it)) },
-                        onBack = { Nav.pop(nav)?.let { nav = it } },
-                    )
-
-                    is Detail.Web -> if (detail.symbol.isBlank()) {
-                        com.abhinavxt.newsforge.ui.links.StockWebSearchScreen(
-                            search = { symbolDirectory.search(it, 12) },
-                            alerts = app.alertPreferences.linkAlerts,
-                            onSetAlerts = { app.alertPreferences.linkAlerts = it },
-                            onOpenMaterial = { nav = Nav.push(nav, Detail.MaterialUsers(it.name)) },
-                            onOpen = { nav = Nav.push(nav, Detail.Web(it)) },
-                            onBack = { Nav.pop(nav)?.let { nav = it } },
-                        )
-                    } else {
-                        val webViewModel: com.abhinavxt.newsforge.ui.links.StockWebViewModel = viewModel(
-                            key = "web-${detail.symbol}",
-                            factory = com.abhinavxt.newsforge.ui.links.StockWebViewModel.factory(app.stockWebRepository, detail.symbol),
-                        )
-                        val webState by webViewModel.state.collectAsStateWithLifecycle()
-                        com.abhinavxt.newsforge.ui.links.StockWebScreen(
-                            symbol = detail.symbol,
-                            state = webState,
-                            onRefresh = webViewModel::refresh,
-                            onOpenWeb = { nav = Nav.push(nav, Detail.Web(it)) },
-                            onOpenMaterial = { nav = Nav.push(nav, Detail.MaterialUsers(it.name)) },
-                            onOpenPeers = { nav = Nav.push(nav, Detail.Peers(detail.symbol)) },
-                            onOpenSymbol = pushSymbol,
-                            // Google News links are redirects the reader cannot follow.
-                            onOpenLink = { link ->
-                                if (link.contains("news.google.com")) Links.open(context, link) else openLink(link)
-                            },
-                            onBack = { Nav.pop(nav)?.let { nav = it } },
-                        )
-                    }
-
-                    is Detail.MaterialUsers -> {
-                        val material = com.abhinavxt.newsforge.core.links.Material.entries.firstOrNull { it.name == detail.material }
-                        if (material != null) {
-                            com.abhinavxt.newsforge.ui.links.MaterialUsersScreen(
-                                material, app.stockWebRepository,
-                                onOpenWeb = { nav = Nav.push(nav, Detail.Web(it)) },
-                                onBack = { Nav.pop(nav)?.let { nav = it } },
-                            )
-                        }
-                    }
-
-                    is Detail.Peers -> com.abhinavxt.newsforge.ui.links.PeersScreen(
-                        detail.symbol, app.stockWebRepository,
-                        figures = viewModel(
-                            key = "peers-${detail.symbol}",
-                            factory = com.abhinavxt.newsforge.ui.links.PeerFiguresViewModel.factory(app.researchRepository, detail.symbol),
-                        ),
-                        onOpenWeb = { nav = Nav.push(nav, Detail.Web(it)) },
-                        onOpenSymbol = pushSymbol,
-                        onBack = { Nav.pop(nav)?.let { nav = it } },
-                    )
-
-                    is Detail.Chart -> com.abhinavxt.newsforge.ui.chart.FullChartScreen(
-                        detail.symbol, symbolModel(detail.symbol), chartPreferences,
-                        marks = com.abhinavxt.newsforge.core.plan.ChartMark.of(
-                            detail.symbol,
-                            tradingPreferences.journal.collectAsStateWithLifecycle().value,
-                            app.paperRepository.book.collectAsStateWithLifecycle().value.second,
-                        ),
-                        onBack = { Nav.pop(nav)?.let { nav = it } },
-                    )
-
-                    is Detail.MorningBrief -> com.abhinavxt.newsforge.ui.brief.MorningBriefScreen(
-                        model = viewModel(
-                            factory = com.abhinavxt.newsforge.ui.brief.MorningBriefViewModel.factory(app.morningBriefRepository, app.assistantRepository),
-                        ),
-                        onOpenResearch = pushSymbol,
-                        onOpenLink = { link -> if (link.contains("news.google.com")) Links.open(context, link) else openLink(link) },
-                        onBack = { Nav.pop(nav)?.let { nav = it } },
-                    )
-
-                    is Detail.Swings -> {
-                        val swingsViewModel: com.abhinavxt.newsforge.ui.scan.SwingsViewModel = viewModel(
-                            factory = com.abhinavxt.newsforge.ui.scan.SwingsViewModel.factory(app),
-                        )
-                        val swings by swingsViewModel.state.collectAsStateWithLifecycle()
-                        com.abhinavxt.newsforge.ui.scan.SwingsScreen(
-                            state = swings,
-                            onRefresh = swingsViewModel::refresh,
-                            onOpenResearch = pushSymbol,
-                            onOpenLink = { link -> if (link.contains("news.google.com")) Links.open(context, link) else openLink(link) },
-                            onBack = { Nav.pop(nav)?.let { nav = it } },
-                        )
-                    }
-
-                    is Detail.StrategyLab -> com.abhinavxt.newsforge.ui.strategy.StrategyLabScreen(
-                        viewModel(key = "strategy-${detail.symbol}", factory = com.abhinavxt.newsforge.ui.strategy.StrategyLabViewModel.factory(app.strategyRepository, backtestRepository, app.factsRepository, com.abhinavxt.newsforge.data.desk.DeskLookup(app)::held)),
-                        app.strategyRepository, onOpenSymbol = pushSymbol, onBack = { Nav.pop(nav)?.let { nav = it } }, startSymbol = detail.symbol,
-                    )
-
-                    is Detail.Value -> com.abhinavxt.newsforge.ui.value.ValueScreen(app, onOpenSymbol = pushSymbol, onBack = { Nav.pop(nav)?.let { nav = it } })
-
-                    is Detail.Delivery -> com.abhinavxt.newsforge.ui.value.DeliveryScreen(app, onOpenSymbol = pushSymbol, onBack = { Nav.pop(nav)?.let { nav = it } })
-
-                    is Detail.ZerodhaLogin -> com.abhinavxt.newsforge.ui.kite.ZerodhaLoginScreen(
-                        kite = app.kiteRepository,
-                        onLoggedIn = {
-                            android.widget.Toast.makeText(context, "Logged in to Zerodha for today", android.widget.Toast.LENGTH_SHORT).show()
-                            app.notifier.cancelLoginReminder()
-                            if (nav.current == Detail.ZerodhaLogin) Nav.pop(nav)?.let { nav = it }
-                        },
-                        onBack = { Nav.pop(nav)?.let { nav = it } },
-                    )
-
-                    is Detail.Kite -> {
-                        val live by quoteRepository.quotes().collectAsStateWithLifecycle()
-                        com.abhinavxt.newsforge.ui.kite.KiteScreen(app.kiteRepository, candleRepository, app.indicatorAlertRepository, live, onOpenSymbol = pushSymbol, onLogin = logInToZerodha, onBack = { Nav.pop(nav)?.let { nav = it } })
-                    }
-
-                    is Detail.FundXray -> com.abhinavxt.newsforge.ui.funds.FundXrayScreen(app, onBack = { Nav.pop(nav)?.let { nav = it } })
-
-                    is Detail.Replay -> com.abhinavxt.newsforge.ui.paper.ReplayScreen(app, onBack = { Nav.pop(nav)?.let { nav = it } })
-
-                    is Detail.Flows -> {
-                        val flowsViewModel: com.abhinavxt.newsforge.ui.flows.FlowsViewModel = viewModel(
-                            factory = com.abhinavxt.newsforge.ui.flows.FlowsViewModel.factory(app.flowsRepository),
-                        )
-                        val flowsState by flowsViewModel.state.collectAsStateWithLifecycle()
-                        com.abhinavxt.newsforge.ui.flows.FlowsScreen(
-                            state = flowsState,
-                            onRefresh = { flowsViewModel.refresh() },
-                            onBack = { Nav.pop(nav)?.let { nav = it } },
-                        )
-                    }
-
-                    is Detail.AutoTrader -> {
-                        val trader = app.autoTrader
-                        val page by trader.page.collectAsStateWithLifecycle()
-                        // In the app's scope, so leaving the page does not stop what was asked.
-                        val actions = remember(trader) {
-                            fun run(block: suspend () -> Unit): suspend () -> Unit = { app.appScope.launch { block() }.join() }
-                            com.abhinavxt.newsforge.ui.auto.AutoActions(
-                                start = { s -> run { trader.start(s) }() },
-                                change = { s -> run { trader.change(s) }() },
-                                setPaused = { on -> run { trader.setPaused(on) }() },
-                                learnAgain = run { trader.learnAgain() },
-                                reset = run { trader.reset() },
-                                undoReset = run { trader.undoReset() },
-                            )
-                        }
-                        LaunchedEffect(Unit) { app.appScope.launch { trader.tick() } }
-                        com.abhinavxt.newsforge.ui.auto.AutoTraderScreen(
-                            page = page,
-                            actions = actions,
-                            onOpenSymbol = pushSymbol,
-                            onBack = { Nav.pop(nav)?.let { nav = it } },
-                        )
-                    }
-
-                    is Detail.Paper -> com.abhinavxt.newsforge.ui.paper.PaperScreen(
-                        app = app,
-                        onOpenSymbol = { nav = Nav.push(nav, Detail.Symbol(it)) },
-                        onBack = { Nav.pop(nav)?.let { nav = it } },
-                        startSymbol = detail.symbol,
-                    )
-
-                    is Detail.Holdings -> HoldingsRoute(onBack = { Nav.pop(nav)?.let { nav = it } })
-
-                    is Detail.Settings -> {
-                        // The same instances the Desk tab and the Feeds screen use — view models
-                        // are scoped to the activity.
-                        val feedsViewModel: FeedManagerViewModel = viewModel(factory = feedsFactory)
-                        val feedsState by feedsViewModel.uiState.collectAsStateWithLifecycle()
-                        val deskViewModel: DeskViewModel = viewModel(
-                            factory = DeskViewModel.factory(deskRepository, app.deskTerminal, deskPreferences),
-                        )
-                        val deskState by deskViewModel.uiState.collectAsStateWithLifecycle()
-                        SettingsScreen(
-                            onBack = { Nav.pop(nav)?.let { nav = it } },
-                            appLock = app.appLock,
-                            theme = ThemeState.current,
-                            onSelectTheme = { theme ->
-                                appearancePreferences.theme = theme
-                                ThemeState.current = theme
-                            },
-                            mode = ThemeState.mode,
-                            onSelectMode = { mode ->
-                                appearancePreferences.mode = mode
-                                ThemeState.mode = mode
-                            },
-                            textSize = appearancePreferences.textSize,
-                            onSelectTextSize = { size ->
-                                if (size != appearancePreferences.textSize) {
-                                    appearancePreferences.textSize = size
-                                    // MainActivity applies it as it is rebuilt.
-                                    activity?.recreate()
-                                }
-                            },
-                            swipeStockTabs = appearancePreferences.swipeStockTabs.collectAsStateWithLifecycle().value,
-                            onSetSwipeStockTabs = appearancePreferences::setSwipeStockTabs,
-                            nowMillis = (state as? FeedUiState.Ready)?.nowMillis
-                                ?: System.currentTimeMillis(),
-                            alertsEnabled = alertsEnabled,
-                            onToggleAlerts = { enabled ->
-                                alertPreferences.enabled = enabled
-                            },
-                            loginReminder = loginReminder.takeIf { app.kiteRepository.hasKeys },
-                            onToggleLoginReminder = { enabled ->
-                                alertPreferences.loginReminder = enabled
-                                loginReminder = enabled
-                            },
-                            sensitivity = sensitivity,
-                            onSelectSensitivity = { level ->
-                                alertPreferences.sensitivity = level
-                                sensitivityName = level.name
-                            },
-                            quietHours = QuietHours(
-                                enabled = quietEnabled,
-                                from = LocalTime.ofSecondOfDay(quietFrom.toLong()),
-                                until = LocalTime.ofSecondOfDay(quietUntil.toLong()),
-                                digest = digestEnabled,
-                            ),
-                            onSetQuietHours = { quiet ->
-                                alertPreferences.quietEnabled = quiet.enabled
-                                alertPreferences.quietFrom = quiet.from
-                                alertPreferences.quietUntil = quiet.until
-                                alertPreferences.digestEnabled = quiet.digest
-                                quietEnabled = quiet.enabled
-                                quietFrom = quiet.from.toSecondOfDay()
-                                quietUntil = quiet.until.toSecondOfDay()
-                                digestEnabled = quiet.digest
-                            },
-                            watchEnabled = watchEnabled,
-                            onToggleWatch = { enabled ->
-                                watchPreferences.enabled = enabled
-                                // Asked at the moment it is wanted, when the reason is
-                                // obvious. Without it the watch only runs on days the
-                                // app is open when a segment begins.
-                                if (enabled && !BackgroundStart.isExempt(context)) {
-                                    BackgroundStart.request(context)
-                                }
-                                // Applied immediately rather than at next launch: a
-                                // toggle that does nothing until restart reads as broken.
-                                if (enabled) {
-                                    MarketWatchWorker.reschedule(context)
-                                } else {
-                                    MarketWatchWorker.cancel(context)
-                                }
-                            },
-                            recentCommands = deskState.recentCommands.size,
-                            onClearRecentCommands = deskViewModel::clearRecentCommands,
-                            feeds = feedsState,
-                            onManageFeeds = { nav = Nav.push(nav, Detail.Feeds) },
-                            onRemoveMute = feedsViewModel::removeMute,
-                            onRefreshCompanyList = feedsViewModel::refreshCompanyList,
-                            onExportTo = feedsViewModel::exportTo,
-                            onImportFrom = feedsViewModel::importFrom,
-                            onClearBackupMessage = feedsViewModel::clearBackupMessage,
-                        )
-                    }
-
-                    is Detail.Feeds -> {
-                        val feedsViewModel: FeedManagerViewModel = viewModel(factory = feedsFactory)
-                        val feedsState by feedsViewModel.uiState.collectAsStateWithLifecycle()
-                        FeedHealthScreen(
-                            state = feedsState,
-                            nowMillis = (state as? FeedUiState.Ready)?.nowMillis
-                                ?: System.currentTimeMillis(),
-                            onToggleFeed = feedsViewModel::setEnabled,
-                            onSaveFeed = feedsViewModel::save,
-                            onDeleteFeed = feedsViewModel::delete,
-                            onResetFeed = feedsViewModel::reset,
-                            onTestFeed = feedsViewModel::test,
-                            onClearTest = feedsViewModel::clearTest,
-                            onBack = { Nav.pop(nav)?.let { nav = it } },
-                        )
-                    }
-
-                    is Detail.Funds -> {
-                        val fundsViewModel: com.abhinavxt.newsforge.ui.funds.FundsViewModel = viewModel(
-                            factory = com.abhinavxt.newsforge.ui.funds.FundsViewModel.factory(marketExtrasRepository),
-                        )
-                        val funds by fundsViewModel.uiState.collectAsStateWithLifecycle()
-                        com.abhinavxt.newsforge.ui.funds.FundsScreen(
-                            state = funds,
-                            onSetTab = fundsViewModel::setTab,
-                            onQuery = fundsViewModel::setQuery,
-                            onOpenFund = fundsViewModel::open,
-                            onCloseFund = fundsViewModel::close,
-                            onEtfFilter = fundsViewModel::setEtfFilter,
-                            onEtfSort = fundsViewModel::setEtfSort,
-                            onRefreshEtfs = fundsViewModel::loadEtfs,
-                            onOpenCompany = { name ->
-                                val clean = com.abhinavxt.newsforge.core.funds.FundHoldings.cleanName(name)
-                                val match = symbolDirectory.search(clean, 10).firstOrNull { com.abhinavxt.newsforge.core.funds.FundHoldings.cleanName(it.name) == clean }
-                                match?.let { pushSymbol(it.symbol) }
-                                match != null
-                            },
-                            kept = app.fundHoldingsRepository.funds.collectAsStateWithLifecycle().value.keys.mapTo(HashSet()) { it.fund },
-                            onKeep = { f -> app.fundHoldingsRepository.save(f.name, f.shares.map { com.abhinavxt.newsforge.core.funds.FundStake(it.name, null, it.percent) }) },
-                            onOpenSymbol = pushSymbol,
-                            onBack = { Nav.pop(nav)?.let { nav = it } },
-                        )
-                    }
-
-                    is Detail.Journal -> {
-                        val journal by tradingPreferences.journal.collectAsStateWithLifecycle()
-                        val exchangeQuotes by quoteRepository.quotes().collectAsStateWithLifecycle()
-                        val openLogged = remember(journal) { journal.filter { it.open }.map { it.symbol }.toSet() }
-                        LaunchedEffect(openLogged) {
-                            while (openLogged.isNotEmpty()) {
-                                runCatching { quoteRepository.refreshLive(openLogged) }
-                                kotlinx.coroutines.delay(60_000)
-                            }
-                        }
-                        val setupStats = remember(journal) { com.abhinavxt.newsforge.core.plan.Journal.stats(journal) }
-                        val tracked by tradingPreferences.tracked.collectAsStateWithLifecycle()
-                        val liveRecords by remember(tracked) {
-                            candleRepository.dailySeries(tracked.map { it.symbol }.toSet())
-                                .map { bars -> com.abhinavxt.newsforge.core.scan.SignalTracker.records(tracked, bars) }
-                        }.collectAsStateWithLifecycle(emptyList())
-                        val tradingSettings by tradingPreferences.settings.collectAsStateWithLifecycle()
-                        val pairs by androidx.compose.runtime.produceState(emptyList<Triple<String, String, Double>>(), openLogged) {
-                            value = if (openLogged.size < 2) emptyList() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                                val returns = openLogged.associateWith { s ->
-                                    val bars = runCatching { candleRepository.dailyBars(s, 260) }.getOrDefault(emptyList())
-                                    com.abhinavxt.newsforge.core.portfolio.Portfolio.returns(bars.map { (it.openTimeMillis + 19_800_000L) / 86_400_000L to it.close })
-                                }
-                                com.abhinavxt.newsforge.core.portfolio.Portfolio.pairs(returns, returns.values.flatMap { it.keys }.distinct())
-                            }
-                        }
-                        com.abhinavxt.newsforge.ui.today.JournalScreen(
-                            risk = remember(journal, tradingSettings, pairs) {
-                                com.abhinavxt.newsforge.core.plan.OpenRisk.of(
-                                    journal, tradingSettings.totalCapital,
-                                    { com.abhinavxt.newsforge.core.tag.SeedSymbols.SECTORS.sectorOf(it)?.label }, pairs,
-                                )
-                            },
-                            capital = tradingSettings.totalCapital,
-                            onSetCapital = { rupees -> tradingPreferences.update { it.copy(totalCapital = rupees) } },
-                            dayLossLimit = tradingSettings.dayLossLimit,
-                            onSetDayLossLimit = { rupees -> tradingPreferences.update { it.copy(dayLossLimit = rupees) } },
-                            entries = journal,
-                            stats = setupStats,
-                            quotes = exchangeQuotes,
-                            report = remember(journal) { com.abhinavxt.newsforge.core.plan.JournalAnalytics.report(journal) },
-                            comparisons = remember(setupStats, liveRecords) {
-                                com.abhinavxt.newsforge.core.plan.JournalAnalytics.compare(setupStats, liveRecords)
-                            },
-                            onClose = { id, price -> tradingPreferences.closeTrade(id, price, System.currentTimeMillis()) },
-                            onDelete = tradingPreferences::deleteTrade,
-                            onRestore = tradingPreferences::putBackTrade,
-                            onSetQuantity = tradingPreferences::setQuantity,
-                            onSetMistakes = tradingPreferences::setMistakes,
-                            onSetPlan = tradingPreferences::setPlan,
-                            onOpenSymbol = pushSymbol,
-                            onBack = { Nav.pop(nav)?.let { nav = it } },
-                        )
-                    }
-
-                    null -> when (screen.tab) {
-                        Tab.HOME -> com.abhinavxt.newsforge.ui.home.HomeRoute(
-                            onOpenSettings = { nav = Nav.push(nav, Detail.Settings) },
-                            onOpenStock = pushSymbol,
-                            onOpenHoldings = { nav = Nav.push(nav, Detail.Holdings) },
-                            onOpenZerodha = { nav = Nav.push(nav, Detail.Kite) },
-                            onOpenPaper = { nav = Nav.push(nav, Detail.Paper()) },
-                            onOpenIpo = { id, name -> nav = Nav.push(nav, Detail.Ipo(id, name)) },
-                            onOpenIpos = { nav = Nav.push(nav, Detail.Ipos) },
-                            onOpenCalendar = { nav = Nav.selectTab(nav, Tab.CALENDAR) },
-                            onOpenScans = { nav = Nav.push(nav, Detail.Scans()) },
-                            onOpenChart = { nav = Nav.push(nav, Detail.Chart(it)) },
-                            onSignIn = logInToZerodha,
-                        )
-
-                        Tab.NEWS -> FeedScreen(
-                            state = state,
-                            banner = { com.abhinavxt.newsforge.ui.kite.ZerodhaLoginCard(app.kiteRepository, alertPreferences, logInToZerodha) },
-                            impacts = filingImpacts,
-                            onOpenAsk = { nav = Nav.push(nav, Detail.Ask) },
-                            onOpenPortfolio = { nav = Nav.push(nav, Detail.Portfolio) },
-                            symbolMatches = symbolMatches,
-                            onOpenStory = openStory,
-                            onMarkRead = { scored ->
-                                feedViewModel.onStoryOpened(scored.article.clusterId)
-                            },
-                            onToggleRead = { scored ->
-                                feedViewModel.setRead(
-                                    scored.article.clusterId,
-                                    !scored.article.read,
-                                )
-                            },
-                            onShareStory = { scored ->
-                                Share.text(
-                                    context,
-                                    StoryPresentation.shareText(scored.article),
-                                    subject = scored.article.title,
-                                )
-                            },
-                            onToggleSave = { scored ->
-                                feedViewModel.toggleSaved(scored.article.id, !scored.article.saved)
-                            },
-                            onSelectGroup = feedViewModel::selectGroup,
-                            onOpenSectors = { nav = Nav.push(nav, Detail.Sectors) },
-                            onOpenBoard = { nav = Nav.push(nav, Detail.Board) },
-                            onOpenScans = { nav = Nav.push(nav, Detail.Scans()) },
-                            onOpenToday = { nav = Nav.push(nav, Detail.Today) },
-                            onOpenResearch = { nav = Nav.push(nav, Detail.Research) },
-                            onOpenRankings = { nav = Nav.push(nav, Detail.Rankings) },
-                            onOpenIpos = { nav = Nav.push(nav, Detail.Ipos) },
-                            onOpenTools = { nav = Nav.push(nav, Detail.Tools) },
-                            onToggleWatchlist = feedViewModel::toggleWatchlistOnly,
-                            onToggleSymbol = feedViewModel::toggleWatchlist,
-                            onSetTier = { symbol, tier ->
-                                if (tier == null) {
-                                    feedViewModel.toggleWatchlist(symbol)
-                                } else {
-                                    feedViewModel.setTier(symbol, tier)
-                                }
-                            },
-                            onSelectSector = feedViewModel::setSector,
-                            onMute = feedViewModel::mute,
-                            onOpenSymbol = pushSymbol,
-                            onCatchUp = { ids ->
-                                catchUpIds = ids
-                                nav = Nav.push(nav, Detail.CatchUp)
-                            },
-                            onQueryChange = feedViewModel::setQuery,
-                            onToggleSaved = feedViewModel::toggleSavedOnly,
-                            onToggleUnread = feedViewModel::toggleUnreadOnly,
-                            onClearFilters = feedViewModel::clearFilters,
-                            onToggleScreen = feedViewModel::toggleScreen,
-                            onToggleList = feedViewModel::toggleList,
-                            onSetMode = feedViewModel::setMode,
-                            onRefresh = feedViewModel::refresh,
-                        )
-
-                        Tab.CALENDAR -> {
-                            val calendarViewModel: CalendarViewModel =
-                                viewModel(factory = CalendarViewModel.factory(repository))
-                            val calendarState by calendarViewModel.uiState.collectAsStateWithLifecycle()
-                            CalendarScreen(
-                                state = calendarState,
-                                onToggleFollowedOnly = calendarViewModel::toggleFollowedOnly,
-                                onSelectSymbol = pushSymbol,
-                            )
-                        }
-
-                        Tab.DESK -> {
-                            val deskViewModel: DeskViewModel = viewModel(
-                                factory = DeskViewModel.factory(deskRepository, app.deskTerminal, deskPreferences),
-                            )
-                            val deskState by deskViewModel.uiState.collectAsStateWithLifecycle()
-
-                            DeskScreen(
-                                state = deskState,
-                                onMarkAllRead = deskViewModel::markAllRead,
-                                onSend = deskViewModel::send,
-                                onCancel = deskViewModel::cancel,
-                                onOpenSymbol = pushSymbol,
-                                onOpenChart = { nav = Nav.push(nav, Detail.Chart(it)) },
-                            )
-                        }
-
-                        Tab.PORTFOLIO -> HoldingsRoute(onBack = null)
-
-                    }
-                }
-            }
+                ScreenBody(screen)
             }
         }
     }

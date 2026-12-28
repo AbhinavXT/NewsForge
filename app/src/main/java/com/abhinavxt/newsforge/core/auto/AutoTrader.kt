@@ -189,6 +189,11 @@ object AutoTrader {
         }
     }
 
+    /**
+     * Stops, targets and strategy sales. A trade-to-trade stock ([Market.tradeToTrade]) is not sold in the
+     * session it was bought in: its stop and target are checked from the next session, so that day's fall or
+     * rise is not acted on. A stock whose series is not known is treated as any other.
+     */
     private fun exit(run: Run, market: Market) {
         val quotes = run.trades.filter { it.open && it.symbol !in run.unsure }.map { it.symbol }.distinct().mapNotNull { symbol ->
             val bar = market.bar(symbol, run.day)?.takeIf { it.high > it.low } ?: return@mapNotNull null
@@ -201,7 +206,7 @@ object AutoTrader {
         // Splits are already dealt with by rescale. Saying "read, none" for every stock stops the book
         // from holding orders, and trades across a fall, while it waits to hear of one.
         // Orders are cancelled in [fill]: the book's own one-day rule needs a calendar of past holidays.
-        run.trades = PaperBook.advance(run.trades, quotes, run.stamp, wholeDay = true, shares = quotes.mapValues { emptyList() }, dayOrders = false)
+        run.trades = PaperBook.advance(run.trades, quotes, run.stamp, wholeDay = true, shares = quotes.mapValues { emptyList() }, dayOrders = false, tradeToTrade = market.tradeToTrade)
         for (t in run.trades) {
             val was = before.getValue(t.id)
             if (was.pending && !t.pending) run.say("Bought ${t.quantity} ${t.symbol} at ${money(t.entry)}${mark(isTrial(t))}")
