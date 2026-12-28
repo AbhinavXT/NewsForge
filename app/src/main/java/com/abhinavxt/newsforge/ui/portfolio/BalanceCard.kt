@@ -162,6 +162,7 @@ fun BalanceCard(view: BalanceView, onLimits: (BalanceLimits) -> Unit, onOpenSymb
             if (b.stocks.size > STOCKS_SHOWN) Note("${b.stocks.size - STOCKS_SHOWN} smaller holdings not shown.", top = 2)
 
             Heading("Sectors")
+            if (index != null) Note("Thin bars are the Nifty 50.", top = 2)
             val (mine, notHeld) = b.sectors.partition { it.mine > 0 }
             for (s in mine) {
                 val name = s.name
@@ -176,7 +177,7 @@ fun BalanceCard(view: BalanceView, onLimits: (BalanceLimits) -> Unit, onOpenSymb
             val missing = notHeld.filter { (it.nifty ?: 0.0) >= 0.0005 }
             if (missing.isNotEmpty()) Note("In the Nifty 50 but not held: ${missing.joinToString { "${it.name} ${share(it.nifty!!)}" }}.")
             Note(
-                (if (index != null) "Thin bars are the Nifty 50. Overlap is the weight held in common with it, stock by stock. " else "") +
+                (if (index != null) "Overlap is the weight held in common with it, stock by stock. " else "") +
                     "The upright mark is your limit.",
             )
         }
