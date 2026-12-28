@@ -97,7 +97,7 @@ internal fun goneLabel(pin: HomePin): String =
 /** What a screen reader says for a shortcut. */
 internal fun spokenPin(pin: HomePin, name: String?, quote: HomePinQuote?): String = when {
     name == null -> goneLabel(pin)
-    pin is HomePin.Scan -> "Saved scan $name"
+    pin is HomePin.Scan -> "Scan $name"
     pin is HomePin.NamedList -> "List $name"
     pin is HomePin.Stock -> listOfNotNull(
         "Stock $name",
