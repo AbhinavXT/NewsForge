@@ -16,6 +16,7 @@ import com.abhinavxt.newsforge.core.research.Fundamentals
 import com.abhinavxt.newsforge.core.research.PredictionReport
 import com.abhinavxt.newsforge.core.research.PredictionReview
 import com.abhinavxt.newsforge.core.research.LedgerReport
+import com.abhinavxt.newsforge.core.research.NiftyRead
 import com.abhinavxt.newsforge.core.research.PastCalls
 import com.abhinavxt.newsforge.core.research.ScoreLedger
 import com.abhinavxt.newsforge.core.research.ScoreMark
@@ -397,24 +398,17 @@ class StrengthRepository(
     private suspend fun storyFacts(symbol: String): List<StoryFact> = guard { news.storiesForSymbol(symbol).first() }.orEmpty()
         .map { StoryFact(it.article.publishedAt, it.article.title, ResultHeadlines.category(it.article.category, it.article.title, it.article.summary), it.article.outletCount) }
 
-    private class NiftyRead(val session: LocalDate, val closes: List<Pair<Long, Double>>, val atMillis: Long) {
-        val complete = closes.any { ScoreLedger.dayOf(it.first) == session.toString() }
-    }
-
     /** The Nifty's year of closes for [pastCalls]. */
     @Volatile private var niftyRead: NiftyRead? = null
 
-    /**
-     * Read once per finished session, however many stocks are opened. An answer without that
-     * session's close is asked for again, but not before [NIFTY_RETRY_MS].
-     */
+    /** Read once per finished session, however many stocks are opened; [NiftyRead] says when again. */
     private suspend fun niftyCloses(): List<Pair<Long, Double>> {
         val now = clock()
         val session = MarketClock.lastFinal(now).first
-        niftyRead?.takeIf { it.session == session && (it.complete || now - it.atMillis < NIFTY_RETRY_MS) }?.let { return it.closes }
-        val closes = guard { market.indexYear("NIFTY 50") }.orEmpty()
-        niftyRead = NiftyRead(session, closes, now)
-        return closes
+        val held = niftyRead
+        if (held != null && !held.due(session, now)) return held.closes
+        niftyRead = NiftyRead.after(held, guard { market.indexYear("NIFTY 50") }.orEmpty(), session, now)
+        return niftyRead?.closes.orEmpty()
     }
 
     /**
@@ -474,6 +468,5 @@ class StrengthRepository(
         private const val PARALLEL = 4
         private const val DAY_MS = 24L * 60 * 60 * 1000
         private const val RETRY_MS = 30L * 60 * 1000
-        private const val NIFTY_RETRY_MS = 15L * 60 * 1000
     }
 }

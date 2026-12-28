@@ -150,7 +150,7 @@ private const val DAY_MISSING = "A day's price is missing in between"
 
 private fun restLine(rest: RestOfDay): String = when (rest) {
     is RestOfDay.FromScore -> "Rest of that day %+.1f%%, from ₹%,.2f when scored".format(Locale.US, rest.movePercent, rest.price)
-    is RestOfDay.WholeDay -> "That day %+.1f%%, close to close: the price when scored is not on the chart's scale".format(Locale.US, rest.movePercent)
+    is RestOfDay.WholeDay -> "The whole of that day %+.1f%%, which may include moves before the score: the price when scored cannot be compared with that day's prices".format(Locale.US, rest.movePercent)
     RestOfDay.Pending -> "Rest of that day not over yet"
     RestOfDay.NotInYet -> "Rest of that day: latest prices not in yet"
     RestOfDay.Missing -> "Rest of that day: its price is missing"

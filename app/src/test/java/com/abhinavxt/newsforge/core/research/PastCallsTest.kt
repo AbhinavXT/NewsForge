@@ -177,7 +177,22 @@ class PastCallsTest {
     fun aSplitShowsTheDaysOwnMove() {
         val call = one(tuesday, fall, price = 4120.0)
         assertEquals(-6.0, (call.rest as RestOfDay.WholeDay).movePercent, 1e-9)
-        assertTrue(call.restAgainst)
+        assertEquals(false, call.restAgainst)
+    }
+
+    @Test
+    fun aFallBeforeTheScoreIsNotHeldAgainstItAfterASplit() {
+        // Kept at 94 after the close, the bars since restated to a tenth.
+        val split = listOf(bar(monday, 10.0), bar(tuesday, 9.4))
+        val call = one(tuesday, split, price = 94.0)
+        assertEquals(-6.0, (call.rest as RestOfDay.WholeDay).movePercent, 1e-9)
+        assertEquals(false, call.restAgainst)
+    }
+
+    @Test
+    fun aPriceARoundingAboveTheHighIsStillThatDays() {
+        val bars = listOf(bar(monday, 100.0), Candle(millis(tuesday), 104.0, 108.0499, 101.0, 103.0, 1.0))
+        assertEquals(-4.7, fromScore(one(tuesday, bars, price = 108.05)).movePercent, 0.05)
     }
 
     @Test
@@ -200,6 +215,21 @@ class PastCallsTest {
         assertEquals(NextSession.Missing, own.next)
         assertEquals(RestOfDay.Missing, own.rest)
         assertEquals(false, (one(monday).five as FiveSessions.Judged).dayMissing)
+    }
+
+    @Test
+    fun aHolidayTheListMissesIsKnownFromTheNifty() {
+        val holiday = weekdays[2]
+        val bars = bars(weekdays - holiday)
+        val nifty = flat.filterIndexed { i, _ -> i != 2 }
+        val before = one(tuesday, bars, nifty)
+        assertEquals((102.0 / 101 - 1) * 100, moved(before), 1e-9)
+        assertEquals(false, (before.five as FiveSessions.Judged).dayMissing)
+        val on = one(holiday, bars, nifty)
+        assertNull(on.rest)
+        assertTrue(on.next is NextSession.Moved)
+        // With the Nifty holding that day, it is the stock's price that is missing.
+        assertEquals(NextSession.Missing, one(tuesday, bars).next)
     }
 
     @Test
