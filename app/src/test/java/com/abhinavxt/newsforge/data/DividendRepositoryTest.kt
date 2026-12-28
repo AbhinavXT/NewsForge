@@ -15,6 +15,7 @@ import java.io.File
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 class DividendRepositoryTest {
@@ -26,6 +27,8 @@ class DividendRepositoryTest {
     private var hour = 10
     private val asked = ArrayList<Pair<LocalDate, LocalDate>>()
     private var held: PriceEvents? = null
+    private var version = 1L
+    private var maxRows = 100
     private var market = daily()
     private var answer: () -> List<Map<String, String?>>? = { market }
 
@@ -40,8 +43,10 @@ class DividendRepositoryTest {
         { from, to -> asked += from to to; answer() },
         folder.root,
         { held },
+        version,
         { today.atTime(hour, 0).atZone(ZoneId.of("Asia/Kolkata")).toInstant().toEpochMilli() },
         minYearRows = 1,
+        maxRows = maxRows,
     )
 
     private fun prices(vararg events: PriceEvent) = PriceEvents(today.minusYears(2), today, events.toList())
@@ -70,32 +75,63 @@ class DividendRepositoryTest {
     @Test fun `a store that starts late asks for the year before, once`() = runBlocking {
         held = prices()
         hear(row("NEW", day(3, 2)))
-        market = daily() + row("OLD", LocalDate.of(2025, 6, 3))
+        market = daily() + row("OLD", LocalDate.of(2025, 6, 3)) + row("NEW", day(3, 2))
         val book = repository().events()!!
-        assertEquals(listOf(today.minusDays(400) to today.plusDays(30)), asked)
+        assertEquals(
+            listOf(today.minusDays(400) to today.minusDays(200), today.minusDays(199) to today.plusDays(30)),
+            asked,
+        )
+        assertTrue(asked.all { (from, to) -> ChronoUnit.DAYS.between(from, to) <= 365 })
         assertEquals(today.minusDays(400)..today, book.covered)
         assertEquals(setOf("NEW", "OLD"), book.bySymbol.keys)
         hour = 20
         repository().events()
         today = today.plusDays(1)
         repository().events()
-        assertEquals(1, asked.size)
+        assertEquals(2, asked.size)
     }
 
-    @Test fun `a refused or short answer is tried twice a day and claims nothing`() = runBlocking {
+    @Test fun `after three days without a whole answer nothing more is asked until an update`() = runBlocking {
         held = prices()
+        hear(row("NEW", day(3, 2)))
         answer = { null }
-        for (h in 0..23) {
-            hour = h
-            assertNull(repository().events())
+        repeat(10) {
+            for (h in 0..23) {
+                hour = h
+                repository().events()
+            }
+            today = today.plusDays(1)
         }
-        assertEquals(2, asked.size)
-        today = today.plusDays(1)
-        hour = 0
-        // A month with nothing in it.
-        answer = { market.filterNot { it["exDate"]!!.contains("Aug-2025") } }
-        assertNull(repository().events())
         assertEquals(3, asked.size)
+        // The span stays short, so a company not listed is not known to pay nothing.
+        assertTrue(repository().events()!!.covered!!.start > today.minusYears(1))
+        version = 2
+        answer = { market }
+        market = daily() + row("NEW", day(3, 2))
+        repository().events()
+        assertEquals(5, asked.size)
+    }
+
+    @Test fun `half an answer claims nothing`() = runBlocking {
+        held = prices()
+        // A month with nothing in it, in the second half.
+        answer = { market.filterNot { it["exDate"]!!.contains("Jan-2026") } }
+        assertNull(repository().events())
+        assertEquals(2, asked.size)
+    }
+
+    @Test fun `a revision of both amount and date counts once`() = runBlocking {
+        hear(row("ITC", day(3, 12), "Dividend - Rs 5 Per Share"), row("FILL", day(3, 20), "Annual General Meeting"))
+        hear(row("ITC", day(3, 16), "Dividend - Rs 6 Per Share"), row("FILL", day(3, 20), "Annual General Meeting"))
+        assertEquals(listOf(day(3, 16) to 6.0), amounts("ITC"))
+    }
+
+    @Test fun `over the row cap the earliest days go and are no longer claimed`() = runBlocking {
+        maxRows = 2
+        hear(row("A", day(3, 2)), row("B", day(3, 3)), row("C", day(3, 4)), from = today.minusYears(2))
+        val book = repository().events()!!
+        assertEquals(setOf("B", "C"), book.bySymbol.keys)
+        assertEquals(day(3, 3), book.covered!!.start)
     }
 
     @Test fun `a later fetch corrects the amount`() = runBlocking {
@@ -120,8 +156,9 @@ class DividendRepositoryTest {
     }
 
     @Test fun `the broadcast date outranks the order of arrival`() = runBlocking {
-        hear(row("ITC", day(3, 2), "Dividend - Rs 6 Per Share", "20-Feb-2026"))
-        hear(row("ITC", day(3, 2), "Dividend - Rs 5 Per Share", "10-Feb-2026"))
+        val newer = row("ITC", day(3, 2), "Dividend - Rs 6 Per Share", "20-Feb-2026")
+        hear(newer)
+        hear(newer, row("ITC", day(3, 2), "Dividend - Rs 5 Per Share", "10-Feb-2026"))
         assertEquals(listOf(day(3, 2) to 6.0), amounts("ITC"))
     }
 
@@ -200,7 +237,7 @@ class DividendRepositoryTest {
         assertNull(repository().events())
         // Asked for again, the good line stays and the lost one returns.
         held = prices()
-        market = daily() + row("B", day(3, 3))
+        market = daily() + row("A", day(3, 2)) + row("B", day(3, 3))
         assertEquals(setOf("A", "B"), repository().events()!!.bySymbol.keys)
     }
 }

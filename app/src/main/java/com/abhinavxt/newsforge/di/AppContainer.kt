@@ -202,6 +202,7 @@ class AppContainer(context: Context) {
     val dividendRepository: com.abhinavxt.newsforge.data.DividendRepository by lazy {
         com.abhinavxt.newsforge.data.DividendRepository(
             marketExtrasRepository::corporateActions, appContext.cacheDir, prices = { priceEventRepository.held() },
+            version = appContext.packageManager.getPackageInfo(appContext.packageName, 0).longVersionCode,
         )
     }
 
