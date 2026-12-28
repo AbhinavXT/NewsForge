@@ -7,8 +7,8 @@ import java.util.Locale
 /** A part of the home page; [id] is what is stored. */
 enum class HomeSection(val id: String) { INDICES("indices"), PINS("pins"), ACCOUNT("account"), LISTS("lists"), EVENTS("events") }
 
-/** A tab of the calendars section. The economy one shows expected dates only, so it starts hidden. */
-enum class HomeEvent(val id: String, val shownAtFirst: Boolean) { IPOS("ipos", true), EARNINGS("earnings", true), ECONOMY("economy", false) }
+/** A tab of the calendars section. The economy one shows expected dates only and the dividend one is opt-in, so they start hidden. */
+enum class HomeEvent(val id: String, val shownAtFirst: Boolean) { IPOS("ipos", true), EARNINGS("earnings", true), ECONOMY("economy", false), DIVIDENDS("dividends", false) }
 
 /** One row of something the reader can order and switch off. */
 data class HomeItem(val id: String, val visible: Boolean = true)
@@ -49,6 +49,8 @@ data class HomeLayout(
     val pins: List<HomePin> = emptyList(),
     /** List tabs that appeared since the layout was saved: hidden, and to be marked "New". Not stored. */
     val newIds: Set<String> = emptySet(),
+    /** As [newIds], for calendar tabs that start hidden. */
+    val newEventIds: Set<String> = emptySet(),
 ) {
     /** [universe] as this build can draw it. */
     val shownUniverse: HomeUniverse
@@ -116,6 +118,8 @@ data class HomeLayout(
             // A list tab the store lacks goes last and hidden, unlike a new section or calendar.
             val lists = rows(json.optJSONArray("lists"))
             val new = if (lists.isEmpty()) emptyList() else default.lists.filter { item -> lists.none { it.id == item.id } }
+            val events = rows(json.optJSONArray("events"))
+            val newEvents = if (events.isEmpty()) emptyList() else default.events.filter { item -> !item.visible && events.none { it.id == item.id } }
             return HomeLayout(
                 sections = items(json.optJSONArray("sections"), default.sections),
                 lists = if (lists.isEmpty()) default.lists else lists + new.map { it.copy(visible = false) },
@@ -126,6 +130,7 @@ data class HomeLayout(
                 chartButton = json.optBoolean("chartButton", default.chartButton),
                 pins = HomePins.decode(json.optJSONArray("pins")),
                 newIds = new.map { it.id }.toSet(),
+                newEventIds = newEvents.map { it.id }.toSet(),
             )
         }
 

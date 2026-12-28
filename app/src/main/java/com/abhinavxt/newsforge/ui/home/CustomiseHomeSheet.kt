@@ -71,6 +71,7 @@ private fun sectionLabel(id: String) = when (id) {
 private fun eventLabel(id: String) = when (id) {
     HomeEvent.IPOS.id -> "IPOs"
     HomeEvent.EARNINGS.id -> "Earnings"
+    HomeEvent.DIVIDENDS.id -> "Dividends on your holdings"
     else -> "Economic (expected dates)"
 }
 
@@ -133,7 +134,7 @@ fun CustomiseHomeSheet(
             }
 
             item(key = "h-events") { Heading("Calendar tabs") }
-            ordered("e", layout.events, HomeLayout.EVENT_IDS, ::eventLabel) { change -> onChange { it.copy(events = change(it.events)) } }
+            ordered("e", layout.events, HomeLayout.EVENT_IDS, ::eventLabel, layout.newEventIds) { change -> onChange { it.copy(events = change(it.events)) } }
 
             item(key = "h-chart") { Heading("Chart button") }
             item(key = "chart") { ChartChoice(layout, onChange) }

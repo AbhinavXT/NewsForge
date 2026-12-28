@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.core.portfolio
 
+import com.abhinavxt.newsforge.core.research.Holding
 import java.time.LocalDate
 
 /**
@@ -24,8 +25,8 @@ data class HoldingIncome(
     /** A demerger in the last twelve months: last year's payouts may not repeat. */
     val demergedLastYear: Boolean = false,
     /**
-     * [trailingPerShare] is a floor: some of the last year's dividends have no stated amount,
-     * or the dates read so far do not reach a year back.
+     * [expected12m] and the yields are a floor: some of the last year's dividends have no stated
+     * amount, or the dates read so far do not reach a year back.
      */
     val floor: Boolean = false,
     /** Shares a split or bonus before [next]'s ex-date turns one of today's into; null when none does. */
@@ -45,6 +46,8 @@ data class IncomeSummary(
     val receivedThisFy: Double?,
     /** Over the costed holdings with known income only. */
     val yieldOnCost: Double?,
+    /** Some holding counted in [yieldOnCost] is a floor, so it is one too. */
+    val yieldFloor: Boolean,
     /** Holdings left out of [yieldOnCost]: no buy price, or income not known. */
     val yieldLeftOut: Int,
     /** Held symbols with no dividend data: shown as not known, never as ₹0. */
@@ -95,6 +98,13 @@ object DividendIncome {
             val read = lastYear.sumOf { Dividends.perShareNow(it, e.factors, today) }
             // A short read that shows nothing paid says nothing about the year.
             val trailing = read.takeUnless { shortRead && it <= 0 }
+            val floor = shortRead || unpricedLastYear > 0 || lastYear.any { it.partial }
+            // What is already announced for the year ahead is a floor too, and can exceed the past's.
+            val coming = announced.filter { it.payout.symbol == symbol && !it.payout.exDate.isAfter(today.plusYears(1)) }
+                .sumOf { it.rupees }
+            val past = trailing?.let { it * shares }
+            val expected = if (floor && coming > (past ?: 0.0)) coming else past
+            val perShare = expected?.let { it / shares }
             HoldingIncome(
                 symbol = symbol,
                 shares = shares,
@@ -102,17 +112,17 @@ object DividendIncome {
                 next = next,
                 nextUnpriced = futureUnpriced.firstOrNull()?.takeIf { next == null || it.isBefore(next.exDate) },
                 trailingPerShare = trailing,
-                expected12m = trailing?.let { it * shares },
-                yieldOnCost = trailing?.let { t -> cost?.takeIf { it > 0 }?.let { t / it } },
-                yieldOnPrice = trailing?.let { t -> prices[symbol]?.takeIf { it > 0 }?.let { t / it } },
+                expected12m = expected,
+                yieldOnCost = perShare?.let { p -> cost?.takeIf { it > 0 }?.let { p / it } },
+                yieldOnPrice = perShare?.let { p -> prices[symbol]?.takeIf { it > 0 }?.let { p / it } },
                 unpricedLastYear = unpricedLastYear,
-                floor = trailing != null && (shortRead || unpricedLastYear > 0 || lastYear.any { it.partial }),
+                floor = expected != null && floor,
                 demergedLastYear = e.demergers.any { it.isAfter(yearAgo) && !it.isAfter(today) },
                 nextFactor = nextFactor,
                 nextAfterBonus = nextBonus,
             )
         }
-        val known = rows.filter { it.trailingPerShare != null }
+        val known = rows.filter { it.expected12m != null }
         val costed = known.filter { (it.costPerShare ?: 0.0) > 0 }
         val costSum = costed.sumOf { it.costPerShare!! * it.shares }
         val fy = Portfolio.fyOf(today)
@@ -123,11 +133,25 @@ object DividendIncome {
             expected12m = known.takeIf { it.isNotEmpty() }?.sumOf { it.expected12m!! },
             receivedThisFy = received?.filter { Portfolio.fyOf(it.payout.exDate) == fy }?.sumOf { it.rupees },
             yieldOnCost = costed.takeIf { it.isNotEmpty() && costSum > 0 }?.let { c -> c.sumOf { it.expected12m!! } / costSum },
+            yieldFloor = costed.any { it.floor },
             yieldLeftOut = rows.size - costed.size,
-            notKnown = rows.filter { it.trailingPerShare == null }.map { it.symbol },
+            notKnown = rows.filter { it.expected12m == null }.map { it.symbol },
             partial = rows.filter { it.floor }.map { it.symbol },
         )
     }
+
+    /**
+     * Typed and Zerodha holdings as (shares, cost a share) by symbol: rows of one symbol are summed,
+     * and the cost is the share-weighted average of the rows that have one.
+     */
+    fun positions(holdings: List<Holding>): Map<String, Pair<Double, Double?>> = holdings
+        .filter { (it.quantity ?: 0.0) > 0 }
+        .groupBy { it.symbol }
+        .mapValues { (_, rows) ->
+            val costed = rows.filter { it.averagePrice != null }
+            val cost = if (costed.isEmpty()) null else costed.sumOf { it.quantity!! * it.averagePrice!! } / costed.sumOf { it.quantity!! }
+            rows.sumOf { it.quantity!! } to cost
+        }
 
     /**
      * Shares one of today's becomes through splits and bonuses after [today] and before [exDate]

@@ -49,6 +49,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.abhinavxt.newsforge.core.calendar.UpcomingEvent
 import com.abhinavxt.newsforge.core.home.AccountSource
 import com.abhinavxt.newsforge.core.home.HeldTotals
+import com.abhinavxt.newsforge.core.home.HomeDividend
+import com.abhinavxt.newsforge.core.home.HomeDividends
 import com.abhinavxt.newsforge.core.home.HomeEvent
 import com.abhinavxt.newsforge.core.home.HomeLayout
 import com.abhinavxt.newsforge.core.home.HomeUniverse
@@ -409,6 +411,7 @@ private fun HomeEvent.label() = when (this) {
     HomeEvent.IPOS -> "IPOs"
     HomeEvent.EARNINGS -> "Earnings"
     HomeEvent.ECONOMY -> "Economic"
+    HomeEvent.DIVIDENDS -> "Dividends"
 }
 
 @Composable
@@ -478,9 +481,39 @@ internal fun EventsSection(
                     Quiet("Expected dates only, without figures.", Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
                     More("Open calendar", onOpenCalendar)
                 }
+                HomeEvent.DIVIDENDS -> {
+                    val read by model.dividends.collectAsStateWithLifecycle()
+                    if (read.failed) CouldNotUpdate(Modifier.padding(start = 16.dp, top = 8.dp))
+                    val due = read.value
+                    filled = due != null
+                    when {
+                        due == null -> Notice("Loading…")
+                        due.noHoldings -> Notice("Add your holdings to see when they go ex-dividend.")
+                        else -> {
+                            // An unfinished history cannot say nothing is due.
+                            if (due.rows.isNotEmpty() || !due.incomplete) {
+                                Group("Next ${HomeDividends.DAYS} days", due.rows) { row -> DividendRow(row) { onOpenStock(row.symbol) } }
+                            }
+                            if (due.incomplete) {
+                                Quiet("Dividend history is still being collected, so this list may be missing some.", Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+                            }
+                        }
+                    }
+                    More("Open calendar", onOpenCalendar)
+                }
             }
         }
     }
+}
+
+@Composable
+private fun DividendRow(row: HomeDividend, onClick: () -> Unit) {
+    val atLeast = if (row.atLeast) "at least " else ""
+    val amount = row.perShare?.let { "$atLeast₹${String.format(Locale.US, "%.2f", it).trimEnd('0').trimEnd('.')} a share" } ?: "amount not stated"
+    val total = row.perShare?.let { each ->
+        row.shares?.let { "$atLeast₹${String.format(Locale.US, "%,.0f", each * it)} on ${String.format(Locale.US, "%,.0f", it)} ${if (it == 1.0) "share" else "shares"}" }
+    }
+    DetailRow(row.symbol, listOfNotNull("ex ${DAY.format(row.exDate)}", amount, total).joinToString(" · "), onClick)
 }
 
 @Composable

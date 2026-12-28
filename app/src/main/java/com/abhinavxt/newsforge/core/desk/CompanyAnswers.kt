@@ -4,6 +4,7 @@ import com.abhinavxt.newsforge.core.assist.AskContext
 import com.abhinavxt.newsforge.core.calendar.EventType
 import com.abhinavxt.newsforge.core.calendar.UpcomingEvent
 import com.abhinavxt.newsforge.core.portfolio.Dividends
+import com.abhinavxt.newsforge.core.portfolio.Payout
 import com.abhinavxt.newsforge.core.portfolio.ShareEvents
 import com.abhinavxt.newsforge.core.quote.PriceAlerts.rupees
 import com.abhinavxt.newsforge.core.quote.TargetConsensus
@@ -131,16 +132,30 @@ object CompanyAnswers {
     /** [price] is the newest one, with where it came from. */
     fun dividends(symbol: String, events: ShareEvents?, today: LocalDate, price: Pair<Double, String>?): String {
         if (events == null) return "NSE did not answer."
-        val (due, past) = events.payouts.filter { it.exDate.isAfter(today.minusYears(1)) }.partition { it.exDate.isAfter(today) }
-        val ahead = due.map { "Due: ${rupees(it.perShare)} a share, ex-date ${day(it.exDate)}." }
-        if (past.isEmpty()) return (ahead + "No dividend in the last year.").joinToString("\n")
+        val yearAgo = today.minusYears(1)
+        val (due, past) = events.payouts.filter { it.exDate.isAfter(yearAgo) }.partition { it.exDate.isAfter(today) }
+        // A date with a priced dividend says what it lacks through that one's "at least".
+        val (dueUnpriced, pastUnpriced) = events.unpriced
+            .filter { date -> date.isAfter(yearAgo) && events.payouts.none { it.exDate == date } }
+            .partition { it.isAfter(today) }
+        fun amount(p: Payout) = (if (p.partial) "at least " else "") + rupees(p.perShare)
+        val ahead = (
+            due.map { it.exDate to "Due: ${amount(it)} a share, ex-date ${day(it.exDate)}." } +
+                dueUnpriced.map { it to "Due: a dividend, amount not stated, ex-date ${day(it)}." }
+            ).sortedBy { it.first }.map { it.second }
+        if (past.isEmpty()) {
+            val none = if (pastUnpriced.isEmpty()) "No dividend in the last year." else "$symbol paid a dividend in the last year; its amount is not stated."
+            return (ahead + none).joinToString("\n")
+        }
         // Adjusted for splits and bonuses, so it can be set beside today's price.
         val year = Dividends.yearly(mapOf(symbol to 1.0), mapOf(symbol to events), today)
         val adjusted = if (kotlin.math.abs(year - past.sumOf { it.perShare }) > 0.005) ", adjusted for a split or bonus" else ""
+        val atLeast = if (pastUnpriced.isNotEmpty() || past.any { it.partial }) "at least " else ""
+        val dated = past.map { it.exDate to "${day(it.exDate)}: ${amount(it)}" } + pastUnpriced.map { it to "${day(it)}: amount not stated" }
         return (
-            listOf("$symbol paid ${rupees(year)} a share in the last year$adjusted.") +
-                listOfNotNull(price?.let { (last, from) -> "Yield ${num(year / last * 100)}% on ${rupees(last)} ($from)." }) +
-                more(past.reversed().map { "${day(it.exDate)}: ${rupees(it.perShare)}" }, 6) +
+            listOf("$symbol paid $atLeast${rupees(year)} a share in the last year$adjusted.") +
+                listOfNotNull(price?.let { (last, from) -> "Yield $atLeast${num(year / last * 100)}% on ${rupees(last)} ($from)." }) +
+                more(dated.sortedByDescending { it.first }.map { it.second }, 6) +
                 ahead.ifEmpty { listOf("No ex-date announced ahead.") }
             ).joinToString("\n")
     }
