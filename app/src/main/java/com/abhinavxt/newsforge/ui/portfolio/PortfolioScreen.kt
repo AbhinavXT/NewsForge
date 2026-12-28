@@ -34,6 +34,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.abhinavxt.newsforge.R
+import com.abhinavxt.newsforge.core.portfolio.DividendIncome
 import com.abhinavxt.newsforge.core.portfolio.Harvest
 import com.abhinavxt.newsforge.core.portfolio.Portfolio
 import com.abhinavxt.newsforge.core.portfolio.Risk
@@ -243,7 +244,7 @@ private suspend fun compute(app: AppContainer, trades: List<com.abhinavxt.newsfo
         val positions: Map<String, Pair<Double, Double>> = if (fromTradebook) {
             lots.groupBy { it.symbol }.mapValues { (_, ls) -> ls.sumOf { it.quantity } to ls.sumOf { it.quantity * it.price } }
         } else {
-            holdings.filter { (it.quantity ?: 0.0) > 0 }.associate { it.symbol to (it.quantity!! to it.quantity * (it.averagePrice ?: 0.0)) }
+            DividendIncome.positions(holdings).mapValues { (_, p) -> p.first to p.first * (p.second ?: 0.0) }
         }.filterValues { it.first > 1e-9 }
         val symbols = positions.keys
         val bars = coroutineScope {

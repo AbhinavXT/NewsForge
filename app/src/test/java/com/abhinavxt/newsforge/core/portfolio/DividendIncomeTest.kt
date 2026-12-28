@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.core.portfolio
 
+import com.abhinavxt.newsforge.core.research.Holding
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -37,20 +38,52 @@ class DividendIncomeTest {
         assertNull(DividendIncome.summary(mapOf("B" to (5.0 to 50.0)), emptyMap(), null, emptyMap(), null, today).expected12m)
     }
 
-    @Test fun `before the backfill a stock seen in the short read with nothing paid is not known, not 0`() {
-        val itc = ShareEvents(listOf(pay("ITC", "2027-01-06", 6.5)), emptyList())
-        val s = DividendIncome.summary(mapOf("ITC" to (200.0 to 400.0)), mapOf("ITC" to itc), day("2026-11-28")..day("2027-01-27"), mapOf("ITC" to 420.0), null, today)
-        val r = s.rows.single()
-        assertEquals(listOf("ITC"), s.notKnown)
-        assertNull(r.trailingPerShare)
-        assertNull(r.expected12m)
-        assertNull(r.yieldOnCost)
-        assertNull(r.yieldOnPrice)
-        assertNull(s.expected12m)
-        assertNull(s.yieldOnCost)
-        // What is announced is still shown.
-        assertEquals(day("2027-01-06"), r.next!!.exDate)
-        assertEquals(listOf(1300.0), s.announced.map { it.rupees })
+    @Test fun `before the backfill only an announced amount counts, as a floor, and the rest is not known`() {
+        val events = mapOf(
+            "ITC" to ShareEvents(listOf(pay("ITC", "2027-01-06", 6.5)), emptyList()),
+            "BEL" to ShareEvents(emptyList(), emptyList(), unpriced = listOf(day("2027-01-02"))),
+        )
+        val s = DividendIncome.summary(
+            mapOf("ITC" to (200.0 to 400.0), "BEL" to (10.0 to 100.0)), events,
+            day("2026-11-28")..day("2027-01-27"), mapOf("ITC" to 420.0), null, today,
+        )
+        val bel = s.rows.single { it.symbol == "BEL" }
+        assertEquals(listOf("BEL"), s.notKnown)
+        assertNull(bel.expected12m)
+        assertNull(bel.yieldOnCost)
+        val itc = s.rows.single { it.symbol == "ITC" }
+        assertNull(itc.trailingPerShare)
+        assertEquals(1300.0, itc.expected12m!!, 1e-9)
+        assertTrue(itc.floor)
+        assertEquals(6.5 / 400, itc.yieldOnCost!!, 1e-12)
+        assertEquals(6.5 / 420, itc.yieldOnPrice!!, 1e-12)
+        assertEquals(1300.0, s.expected12m!!, 1e-9)
+        assertTrue(s.yieldFloor)
+        assertEquals(listOf("ITC"), s.partial)
+    }
+
+    @Test fun `a short read takes the larger of what was paid and what is announced, a full one only what was paid`() {
+        val events = mapOf("ITC" to ShareEvents(listOf(pay("ITC", "2026-11-30", 5.0), pay("ITC", "2027-01-06", 6.5)), emptyList()))
+        val holdings = mapOf("ITC" to (200.0 to 400.0))
+        val short = DividendIncome.summary(holdings, events, day("2026-11-28")..today, emptyMap(), null, today)
+        assertEquals(1300.0, short.expected12m!!, 1e-9)
+        assertEquals(listOf("ITC"), short.partial)
+        val full = DividendIncome.summary(holdings, events, fullYear, emptyMap(), null, today)
+        assertEquals(1000.0, full.expected12m!!, 1e-9)
+        assertTrue(full.partial.isEmpty())
+        assertFalse(full.yieldFloor)
+    }
+
+    @Test fun `a floor left out of the yield does not make the yield one`() {
+        val events = mapOf("B" to ShareEvents(listOf(Payout("B", day("2026-06-01"), 1.0, partial = true)), emptyList()))
+        val s = DividendIncome.summary(mapOf("A" to (1.0 to 100.0), "B" to (1.0 to null)), events, fullYear, emptyMap(), null, today)
+        assertEquals(listOf("B"), s.partial)
+        assertFalse(s.yieldFloor)
+    }
+
+    @Test fun `rows of one symbol are summed, their cost weighted by shares`() {
+        val held = DividendIncome.positions(listOf(Holding("A", 10.0, 100.0), Holding("A", 30.0, 200.0), Holding("A", 5.0, null), Holding("B", 2.0, null), Holding("C", null, 5.0)))
+        assertEquals(mapOf("A" to (45.0 to 175.0), "B" to (2.0 to null)), held)
     }
 
     @Test fun `a partial payout makes the figure a floor`() {
