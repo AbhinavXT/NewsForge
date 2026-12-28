@@ -86,8 +86,9 @@ class PriceEventRepository(
     )
 
     /** The last good answer, refreshed first when it is from an earlier day; null when there has never been one. */
-    suspend fun events(): PriceEvents? = lock.withLock {
-        withContext(Dispatchers.IO) {
+    suspend fun events(): PriceEvents? = withContext(Dispatchers.IO) {
+        var heard: Answer? = null
+        val events = lock.withLock {
             if (!read) {
                 held = load()
                 tries = loadTries()
@@ -100,17 +101,21 @@ class PriceEventRepository(
             if ((held == null || tries.answeredOn != today) && tries.asked < MAX_TRIES && !waiting) {
                 // Failed until answered, so that a process killed mid-request still waits.
                 tries = tries.copy(failedAt = now)
-                refresh(held, today)?.let { (it, rows, start) ->
+                refresh(held, today)?.let { answer ->
+                    val it = answer.events
+                    heard = answer
                     held = it
                     save(it)
                     tries = Tries(answeredOn = today)
                     saveTries()
-                    runCatching { seen(rows, start, it.to) }
                     written.update { n -> n + 1 }
                 }
             }
             usable()
         }
+        // Outside the lock: whoever waits for the price events does not wait for the listener.
+        heard?.let { runCatching { seen(it.rows, it.start, it.events.to) } }
+        events
     }
 
     /** The list as last saved, without asking NSE. */
