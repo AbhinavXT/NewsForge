@@ -45,8 +45,8 @@ sealed interface HomePin {
         override val key get() = "list:$listId"
     }
 
-    /** Make one with [HomePins.stock], which checks the symbol. */
-    data class Stock(val symbol: String) : HomePin {
+    /** Make one with [HomePins.stock], which checks the symbol. [kept] is a newer build's row for it, written back whole. */
+    data class Stock(val symbol: String, val kept: String? = null) : HomePin {
         override val key get() = "stock:$symbol"
     }
 
@@ -67,12 +67,21 @@ object HomePins {
     fun stock(raw: String): HomePin.Stock? =
         raw.trim().uppercase(Locale.US).takeIf(SYMBOL::matches)?.let { HomePin.Stock(it) }
 
+    /** What [pin] is called; null for a scan or list that is gone, or a pin this build cannot read. */
+    fun name(pin: HomePin, scanName: (String) -> String?, listName: (String) -> String?): String? = when (pin) {
+        is HomePin.Screen -> pin.screen.label
+        is HomePin.Scan -> scanName(pin.ruleId)
+        is HomePin.NamedList -> listName(pin.listId)
+        is HomePin.Stock -> pin.symbol
+        is HomePin.Unknown -> null
+    }
+
     /** The pins this build can draw, in order. */
     fun shown(pins: List<HomePin>): List<HomePin> = pins.filter { it !is HomePin.Unknown }
 
     /** Why [pin] cannot be added to [pins]; null when it can. Unknown pins take up no room. */
     fun refusal(pins: List<HomePin>, pin: HomePin): String? = when {
-        pin is HomePin.Stock && stock(pin.symbol) != pin -> "That is not a stock symbol."
+        pin is HomePin.Stock && stock(pin.symbol)?.symbol != pin.symbol -> "That is not a stock symbol."
         pins.any { it.key == pin.key } -> "Already pinned."
         shown(pins).size >= MAX_PINS -> "Home holds at most $MAX_PINS shortcuts. Remove one to add another."
         pin is HomePin.Stock && pins.count { it is HomePin.Stock } >= MAX_STOCK_PINS ->
@@ -100,7 +109,7 @@ object HomePins {
                 is HomePin.Screen -> JSONObject().put("screen", pin.screen.id)
                 is HomePin.Scan -> JSONObject().put("scan", pin.ruleId)
                 is HomePin.NamedList -> JSONObject().put("list", pin.listId)
-                is HomePin.Stock -> JSONObject().put("stock", pin.symbol)
+                is HomePin.Stock -> pin.kept?.let(::JSONObject) ?: JSONObject().put("stock", pin.symbol)
                 is HomePin.Unknown -> JSONObject(pin.stored)
             }
         },
@@ -116,6 +125,7 @@ object HomePins {
             .distinctBy { it.key }
 
     // A kind is read only when it is all the row says, so that a newer build's extra fields are kept.
+    // A stock is the exception: unread, it could be pinned a second time and would miss the stock cap.
     private fun read(row: JSONObject): HomePin {
         val kind = if (row.length() == 1) row.keys().next() else null
         val value = kind?.let { row.opt(it) as? String }?.takeIf { it.isNotBlank() }
@@ -126,6 +136,8 @@ object HomePins {
             "stock" -> stock(value)
             else -> null
         }
-        return pin ?: HomePin.Unknown(row.toString())
+        return pin
+            ?: (row.opt("stock") as? String)?.let(::stock)?.copy(kept = row.toString())
+            ?: HomePin.Unknown(row.toString())
     }
 }

@@ -49,13 +49,15 @@ import kotlinx.coroutines.launch
 
 private fun stocks(n: Int) = if (n == 1) "1 stock" else "$n stocks"
 
-/** The reader's own lists: all of them, or one opened. */
+/** The reader's own lists: all of them, or one opened. [openOn] is a list to start in; back from it leaves. */
 @Composable
-fun ListsScreen(store: NamedLists, onOpenSymbol: (String) -> Unit, onBack: () -> Unit, modifier: Modifier = Modifier) {
+fun ListsScreen(store: NamedLists, onOpenSymbol: (String) -> Unit, onBack: () -> Unit, modifier: Modifier = Modifier, openOn: String? = null) {
     val lists by store.lists.collectAsStateWithLifecycle()
-    var openId by rememberSaveable { mutableStateOf<String?>(null) }
+    var openId by rememberSaveable { mutableStateOf(openOn) }
     val open = lists.firstOrNull { it.id == openId }
-    BackHandler(enabled = open != null) { openId = null }
+    // The list it was opened on was asked for by name, so there is nothing of this screen behind it.
+    val inner = open != null && open.id != openOn
+    BackHandler(enabled = inner) { openId = null }
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
@@ -64,7 +66,7 @@ fun ListsScreen(store: NamedLists, onOpenSymbol: (String) -> Unit, onBack: () ->
                 title = open?.name ?: "My lists",
                 subtitle = open?.let { stocks(it.symbols.size) } ?: "For scans and the news filter. Alerts follow only the stocks you follow",
                 subtitleLines = 3,
-                onBack = { if (open != null) openId = null else onBack() },
+                onBack = { if (inner) openId = null else onBack() },
             )
         },
     ) { padding ->

@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.abhinavxt.newsforge.R
+import com.abhinavxt.newsforge.core.home.HomePins
 import com.abhinavxt.newsforge.core.home.HomeSection
 import com.abhinavxt.newsforge.data.HomeIndex
 import com.abhinavxt.newsforge.data.HomePreferences
@@ -53,6 +54,8 @@ import com.abhinavxt.newsforge.ui.components.NfPullToRefresh
 import com.abhinavxt.newsforge.ui.components.ScreenGutter
 import com.abhinavxt.newsforge.ui.components.formatMove
 import com.abhinavxt.newsforge.ui.components.moveColor
+import com.abhinavxt.newsforge.ui.nav.Detail
+import com.abhinavxt.newsforge.ui.nav.Tab
 import com.abhinavxt.newsforge.ui.theme.Chalk500
 import com.abhinavxt.newsforge.ui.theme.NumStyle
 import java.util.Locale
@@ -69,23 +72,27 @@ class HomeActions(
     val openCalendar: () -> Unit,
     val openScans: () -> Unit,
     val openChart: (String) -> Unit,
+    val openPin: (Detail) -> Unit,
+    val openTab: (Tab) -> Unit,
     val signIn: () -> Unit,
 )
 
-/** The sections drawn as rows of the page. Shortcuts are not drawn yet. */
-private val IN_PAGE = HomeSection.entries - HomeSection.INDICES - HomeSection.PINS
+/** The sections drawn as rows of the page. */
+private val IN_PAGE = HomeSection.entries - HomeSection.INDICES
 
 @Composable
-fun HomeScreen(model: HomeViewModel, actions: HomeActions, modifier: Modifier = Modifier) {
+fun HomeScreen(model: HomeViewModel, names: PinNames, actions: HomeActions, modifier: Modifier = Modifier) {
     val layout by model.layout.collectAsStateWithLifecycle()
     val refreshing by model.refreshing.collectAsStateWithLifecycle()
     val message by model.message.collectAsStateWithLifecycle()
     var customising by rememberSaveable { mutableStateOf(false) }
     val list = rememberLazyListState()
     val shown = layout
+    // With nothing pinned there is no row for shortcuts, not even an empty one.
+    val rows = shown?.shownSections?.filter { it in IN_PAGE && (it != HomeSection.PINS || HomePins.shown(shown.pins).isNotEmpty()) }.orEmpty()
     // The list holds its place by what is at the top, so a section switched back on above that
     // would be out of sight: a change of sections starts the page from the top.
-    val order = shown?.shownSections?.joinToString { it.id }
+    val order = shown?.let { (listOf(HomeSection.INDICES).filter { it in shown.shownSections } + rows).joinToString { it.id } }
     var seenOrder by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(order) {
         if (order == null) return@LaunchedEffect
@@ -120,15 +127,21 @@ fun HomeScreen(model: HomeViewModel, actions: HomeActions, modifier: Modifier = 
                     contentPadding = PaddingValues(bottom = if (chart) 88.dp else 24.dp),
                 ) {
                     if (indicesInPage) item(key = HomeSection.INDICES.id) { LargeIndices(model) }
-                    items(shown.shownSections.filter { it in IN_PAGE }, key = { it.id }) { section ->
+                    items(rows, key = { it.id }) { section ->
                         when (section) {
                             HomeSection.ACCOUNT -> AccountSection(model, actions.openHoldings, actions.openZerodha, actions.openPaper, actions.signIn)
                             HomeSection.LISTS -> ListsSection(model, shown, actions.openStock, actions.openScans) { customising = true }
                             HomeSection.EVENTS -> EventsSection(model, shown, actions.openStock, actions.openIpo, actions.openIpos, actions.openCalendar) {
-                                val before = shown.shownSections.filter { it in IN_PAGE }.indexOf(HomeSection.EVENTS)
+                                val before = rows.indexOf(HomeSection.EVENTS)
                                 list.animateScrollToItem(before + if (indicesInPage) 1 else 0)
                             }
-                            HomeSection.INDICES, HomeSection.PINS -> Unit
+                            HomeSection.PINS -> PinnedSection(model, shown, names) { target ->
+                                when (target) {
+                                    is PinTarget.Open -> actions.openPin(target.detail)
+                                    is PinTarget.Switch -> actions.openTab(target.tab)
+                                }
+                            }
+                            HomeSection.INDICES -> Unit
                         }
                     }
                     item(key = "customise") {
@@ -152,8 +165,7 @@ fun HomeScreen(model: HomeViewModel, actions: HomeActions, modifier: Modifier = 
     }
 
     if (customising && shown != null) {
-        val named by model.named.collectAsStateWithLifecycle()
-        CustomiseHomeSheet(shown, named, model::update, model::reset) { customising = false }
+        CustomiseHomeSheet(shown, names, model::update, model::reset) { customising = false }
     }
 }
 

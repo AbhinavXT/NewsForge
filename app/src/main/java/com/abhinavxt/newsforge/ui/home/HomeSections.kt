@@ -2,7 +2,9 @@
 
 package com.abhinavxt.newsforge.ui.home
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +16,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryScrollableTabRow
@@ -53,6 +57,7 @@ import com.abhinavxt.newsforge.core.home.HomeDividend
 import com.abhinavxt.newsforge.core.home.HomeDividends
 import com.abhinavxt.newsforge.core.home.HomeEvent
 import com.abhinavxt.newsforge.core.home.HomeLayout
+import com.abhinavxt.newsforge.core.home.HomePins
 import com.abhinavxt.newsforge.core.home.HomeUniverse
 import com.abhinavxt.newsforge.core.home.OpenPositions
 import com.abhinavxt.newsforge.core.ipo.IpoListing
@@ -343,6 +348,7 @@ internal fun TabStrip(labels: List<String>, selected: Int, onSelect: (Int) -> Un
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun StockRow(row: HomeRow, onClick: () -> Unit) {
     val percent = row.changePercent
@@ -353,10 +359,17 @@ private fun StockRow(row: HomeRow, onClick: () -> Unit) {
         percent?.let { spokenMove(it) },
     ).joinToString(", ") + (row.spark?.let { ". ${it.description}" } ?: "")
     val large = largeText()
+    val pin = pinAction(HomePins.stock(row.symbol))
+    var menu by rememberSaveable(row.symbol) { mutableStateOf(false) }
     Box(
         Modifier
             .fillMaxWidth()
-            .clickable(onClickLabel = "Open ${row.symbol}", onClick = onClick)
+            .combinedClickable(
+                onClickLabel = "Open ${row.symbol}",
+                onLongClickLabel = pin?.let { "Shortcut options" },
+                onLongClick = pin?.let { { menu = true } },
+                onClick = onClick,
+            )
             .semantics { contentDescription = spoken },
     ) {
         Column(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 10.dp).clearAndSetSemantics { }) {
@@ -375,6 +388,11 @@ private fun StockRow(row: HomeRow, onClick: () -> Unit) {
                 }
             }
             if (large) row.spark?.let { SparklineView(it, Modifier.padding(top = 6.dp).fillMaxWidth().height(40.dp)) }
+        }
+        pin?.let {
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { Text(it.label) }, onClick = { menu = false; it.toggle() })
+            }
         }
     }
 }

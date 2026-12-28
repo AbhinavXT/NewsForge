@@ -73,8 +73,8 @@ sealed interface Detail {
     /** Words the reader wants to hear of in filings, and the filings that held them. */
     data object Words : Detail
 
-    /** The reader's own named lists of stocks. */
-    data object Lists : Detail
+    /** The reader's own named lists of stocks. [id] is the list to open on; null for all of them. */
+    data class Lists(val id: String? = null) : Detail
 
     /** The list of market tools: options, heatmap, compare, results, insiders, funds. */
     data object Tools : Detail

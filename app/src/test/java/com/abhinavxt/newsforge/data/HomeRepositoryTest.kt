@@ -4,6 +4,7 @@ import com.abhinavxt.newsforge.core.calendar.UpcomingEvent
 import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.home.AccountSource
 import com.abhinavxt.newsforge.core.home.HomeLayout
+import com.abhinavxt.newsforge.core.home.HomePin
 import com.abhinavxt.newsforge.core.home.HomeList
 import com.abhinavxt.newsforge.core.home.HomeUniverse
 import com.abhinavxt.newsforge.core.home.SparkDirection
@@ -149,6 +150,35 @@ class HomeRepositoryTest {
         now += 10 * 60_000L
         delay(40)
         assertEquals(asked, fake.indexReads.size)
+    }
+
+    @Test fun `a pinned stock outside the index rows is priced by itself, and only while watched`() {
+        layout = layout.copy(pins = listOf(HomePin.Stock("INFY"), HomePin.Stock("SMALL")))
+        fake.rows.value = mapOf(row("INFY", 1500.0, 1000.0))
+        val pinned = repository().pinned()
+        assertEquals(0, fake.priced.size)
+        watch(pinned)
+        assertEquals(listOf("SMALL"), fake.priced.toList())
+        val prices = runBlocking { pinned.first() }
+        assertEquals(HomePinQuote(1500.0, 50.0), prices["INFY"])
+        assertEquals(HomePinQuote(null, null), prices["SMALL"])
+    }
+
+    @Test fun `pinned and held stocks take turns from one queue, one quote at a time`() {
+        layout = layout.copy(pins = listOf(HomePin.Stock("SMALL")))
+        fake.holdings.value = (1..30).map { Holding("H$it", 1.0, 10.0) }
+        fake.rows.value = mapOf(row("INFY", 1500.0))
+        val repository = repository()
+        runBlocking {
+            val jobs = listOf(repository.account(), repository.pinned()).map { launch(Dispatchers.Default) { it.collect { } } }
+            repeat(3) {
+                delay(60)
+                assertEquals(it + 1, fake.priced.size)
+                now += 25_000
+            }
+            jobs.forEach { it.cancelAndJoin() }
+        }
+        assertTrue("SMALL" in fake.priced)
     }
 
     @Test fun `indices are asked two minutes apart while the market trades`() {
