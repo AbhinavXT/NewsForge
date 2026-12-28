@@ -40,6 +40,8 @@ import com.abhinavxt.newsforge.ui.components.ScreenGutter
 import com.abhinavxt.newsforge.ui.theme.Chalk500
 import com.abhinavxt.newsforge.ui.theme.Mono
 
+private val TOO_LONG = "Too long to pin: ${DeskPins.MAX_LENGTH} characters is the most."
+
 /** Pins, unpins and orders the commands that stay first in the Desk's strip. */
 @Composable
 internal fun DeskShortcutsSheet(
@@ -56,7 +58,8 @@ internal fun DeskShortcutsSheet(
     var typed by rememberSaveable { mutableStateOf("") }
     val full = pins.size >= DeskPins.MAX
     val line = typed.trim()
-    val canPin = line.isNotEmpty() && !full && line !in pins
+    val long = DeskPins.tooLong(line)
+    val canPin = line.isNotEmpty() && !long && !full && line !in pins
     // Emptied only once the pin is there, so that a save that failed leaves the line to try again.
     LaunchedEffect(pins) { if (typed.trim() in pins) typed = "" }
     fun pinTyped() {
@@ -103,7 +106,9 @@ internal fun DeskShortcutsSheet(
                 ) {
                     OutlinedTextField(
                         value = typed,
-                        onValueChange = { typed = it.take(DeskPins.MAX_LENGTH) },
+                        onValueChange = { typed = it },
+                        isError = long,
+                        supportingText = if (long) ({ Text(TOO_LONG) }) else null,
                         modifier = Modifier.weight(1f),
                         label = { Text("Command to pin") },
                         singleLine = true,
@@ -120,9 +125,13 @@ internal fun DeskShortcutsSheet(
                     Text("Recent", style = MaterialTheme.typography.labelLarge, color = Chalk500, modifier = Modifier.padding(top = 6.dp).semantics { heading() })
                 }
                 items(others, key = { "recent:$it" }) { past ->
+                    val tooLong = DeskPins.tooLong(past)
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(past, style = MaterialTheme.typography.bodyMedium, fontFamily = Mono, modifier = Modifier.weight(1f))
-                        TextButton({ onPin(past) }, enabled = !full, modifier = Modifier.semantics { contentDescription = "Pin $past" }) { Text("Pin") }
+                        Column(Modifier.weight(1f)) {
+                            Text(past, style = MaterialTheme.typography.bodyMedium, fontFamily = Mono)
+                            if (tooLong) Text(TOO_LONG, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        }
+                        TextButton({ onPin(past) }, enabled = !full && !tooLong, modifier = Modifier.semantics { contentDescription = "Pin $past" }) { Text("Pin") }
                     }
                 }
             }

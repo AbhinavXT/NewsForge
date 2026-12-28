@@ -404,7 +404,7 @@ class AppContainer(context: Context) {
     }
 
     val tradeBooks: com.abhinavxt.newsforge.data.TradeBooks by lazy {
-        com.abhinavxt.newsforge.data.TradeBooks(paperRepository, scanPaperRepository, strategyPaperRepository, tradingPreferences, portfolioRepository, holdingsRepository, chartPreferences, autoTrader, researchNoteRepository, columnChoices, forecastRepository, wordAlertRepository, followedInvestors, namedLists, deskShortcuts)
+        com.abhinavxt.newsforge.data.TradeBooks(paperRepository, scanPaperRepository, strategyPaperRepository, tradingPreferences, portfolioRepository, holdingsRepository, chartPreferences, autoTrader, researchNoteRepository, columnChoices, forecastRepository, wordAlertRepository, followedInvestors, namedLists) { deskShortcuts }
     }
 
     val deskShortcuts: com.abhinavxt.newsforge.data.DeskShortcuts by lazy {

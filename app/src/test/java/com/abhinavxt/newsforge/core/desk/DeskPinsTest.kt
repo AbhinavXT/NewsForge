@@ -1,6 +1,8 @@
 package com.abhinavxt.newsforge.core.desk
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DeskPinsTest {
@@ -20,6 +22,11 @@ class DeskPinsTest {
             assertEquals(line, emptyList<String>(), DeskPins.add(emptyList(), line))
         }
         assertEquals(1, DeskPins.add(emptyList(), "x".repeat(DeskPins.MAX_LENGTH)).size)
+    }
+
+    @Test fun `too long is counted after trimming`() {
+        assertFalse(DeskPins.tooLong("  " + "x".repeat(DeskPins.MAX_LENGTH) + "  "))
+        assertTrue(DeskPins.tooLong("x".repeat(DeskPins.MAX_LENGTH + 1)))
     }
 
     @Test fun `twelve is the most`() {

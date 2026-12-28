@@ -18,8 +18,11 @@ class TradeBooks(
     private val words: WordAlertRepository,
     private val investors: FollowedInvestors,
     private val lists: NamedLists,
-    private val shortcuts: DeskShortcuts,
+    shortcutStore: () -> DeskShortcuts,
 ) {
+    /** Read only on an export or a restore: this is built at launch, on the main thread. */
+    private val shortcuts by lazy(shortcutStore)
+
     /** Whether restoring [books] would leave this phone's auto trader as it is although they carry one. */
     fun keepsOwnTrader(books: Map<String, String>): Boolean = "autoTrader" in books && autoTrader.started
 

@@ -19,7 +19,20 @@ class DeskShortcuts(private val prefs: SharedPreferences) {
 
     constructor(context: Context) : this(context.applicationContext.getSharedPreferences("desk_shortcuts", Context.MODE_PRIVATE))
 
-    private val current = MutableStateFlow(decode(prefs.getString(KEY, null)))
+    /** What the stored text holds: what was read, and what was not and is to be written back as it was. */
+    private class Read(
+        val list: DeskShortcutList = DeskShortcutList(),
+        val fields: JSONObject = JSONObject(),
+        val oddPins: List<Any> = emptyList(),
+        val oddSchedules: List<Any> = emptyList(),
+        /** Each read schedule as it was stored, for the fields this version does not know. */
+        val schedules: Map<String, JSONObject> = emptyMap(),
+        /** Some of the text cannot be written back from here, so a copy is kept first. */
+        val damaged: Boolean = false,
+    )
+
+    private val stored = decode(prefs.getString(KEY, null))
+    private val current = MutableStateFlow(stored.list)
     val state: StateFlow<DeskShortcutList> = current.asStateFlow()
 
     /** False when it could not be written. Writes to disk, so not for the main thread. */
@@ -28,7 +41,9 @@ class DeskShortcuts(private val prefs: SharedPreferences) {
         val next = change(current.value)
         if (next == current.value) return true
         val before = prefs.getString(KEY, null)
-        if (!prefs.edit().putString(KEY, encode(next)).commit()) {
+        val editor = prefs.edit()
+        if (before != null && decode(before).damaged) editor.putString(KEY_UNREAD, before)
+        if (!editor.putString(KEY, encode(next)).commit()) {
             // The memory copy changes even when the disk does not.
             prefs.edit().putString(KEY, before).apply()
             return false
@@ -41,38 +56,81 @@ class DeskShortcuts(private val prefs: SharedPreferences) {
 
     /**
      * Adds the pins of a backup after the ones here, never removing any; returns how many were new.
+     * Never throws: a backup can be edited by hand, and the books after this one must still be read.
      * Schedules are left out: nothing can yet say whether one is safe to run.
      */
     @Synchronized
-    fun restore(raw: String): Int {
-        val saved = decode(raw).pins
+    fun restore(raw: String): Int = runCatching {
+        val saved = decode(raw).list.pins
         val before = current.value.pins.size
-        if (!update { list -> list.copy(pins = saved.fold(list.pins, DeskPins::add)) }) return 0
-        return current.value.pins.size - before
-    }
+        if (update { list -> list.copy(pins = saved.fold(list.pins, DeskPins::add)) }) current.value.pins.size - before else 0
+    }.getOrDefault(0)
 
-    private fun encode(list: DeskShortcutList): String = JSONObject()
-        .put(PINS, JSONArray(list.pins))
-        .put(
-            SCHEDULES,
-            JSONArray(list.schedules.map { JSONObject().put("id", it.id).put("line", it.line).put("minute", it.minuteOfDay).put("on", it.on) }),
-        )
-        .toString()
-
-    /** Anything that does not read is left out, an entry at a time. */
-    private fun decode(raw: String?): DeskShortcutList {
-        val json = runCatching { JSONObject(raw.orEmpty()) }.getOrNull() ?: return DeskShortcutList()
-        val pins = json.optJSONArray(PINS).entries().filterIsInstance<String>().fold(emptyList<String>(), DeskPins::add)
-        val schedules = json.optJSONArray(SCHEDULES).entries().filterIsInstance<JSONObject>().mapNotNull {
-            runCatching { DeskSchedule(it.getString("id"), it.getString("line"), it.getInt("minute"), it.getBoolean("on")) }.getOrNull()
+    private fun encode(list: DeskShortcutList): String {
+        val json = JSONObject()
+        for (name in stored.fields.keys()) json.put(name, stored.fields.get(name))
+        val schedules = list.schedules.map { schedule ->
+            val entry = JSONObject()
+            stored.schedules[schedule.id]?.let { old -> for (name in old.keys()) entry.put(name, old.get(name)) }
+            entry.put("id", schedule.id).put("line", schedule.line).put("minute", schedule.minuteOfDay).put("on", schedule.on)
         }
-        return DeskShortcutList(pins, schedules)
+        return json
+            .put(PINS, JSONArray(list.pins + stored.oddPins))
+            .put(SCHEDULES, JSONArray(schedules + stored.oddSchedules))
+            .toString()
     }
 
-    private fun JSONArray?.entries(): List<Any> = if (this == null) emptyList() else List(length()) { get(it) }
+    /** Never throws. An entry that does not read is set aside, not lost. */
+    private fun decode(raw: String?): Read {
+        if (raw == null) return Read()
+        return runCatching {
+            val json = JSONObject(raw)
+            var damaged = false
+            fun entries(name: String): List<Any> {
+                val value = json.opt(name) ?: return emptyList()
+                json.remove(name)
+                if (value !is JSONArray) {
+                    damaged = true
+                    return emptyList()
+                }
+                // `opt`, as a hole left by ",," is an entry that Android's `get` throws at.
+                return List(value.length()) { value.opt(it) }.filterNotNull().filter { it != JSONObject.NULL }
+            }
+
+            var pins = emptyList<String>()
+            val oddPins = mutableListOf<Any>()
+            for (entry in entries(PINS)) {
+                val next = if (entry is String) DeskPins.add(pins, entry) else pins
+                val repeated = entry is String && (entry.isBlank() || entry.trim() in pins)
+                if (next === pins && !repeated) oddPins += entry
+                pins = next
+            }
+
+            val schedules = mutableListOf<DeskSchedule>()
+            val originals = mutableMapOf<String, JSONObject>()
+            val oddSchedules = mutableListOf<Any>()
+            for (entry in entries(SCHEDULES)) {
+                val schedule = (entry as? JSONObject)?.let(::schedule)
+                if (schedule == null) {
+                    oddSchedules += entry
+                } else {
+                    schedules += schedule
+                    originals[schedule.id] = entry as JSONObject
+                }
+            }
+            Read(DeskShortcutList(pins, schedules), json, oddPins, oddSchedules, originals, damaged)
+        }.getOrElse { Read(damaged = true) }
+    }
+
+    private fun schedule(entry: JSONObject): DeskSchedule? = runCatching {
+        DeskSchedule(entry.getString("id"), entry.getString("line"), entry.getInt("minute"), !entry.has("on") || entry.getBoolean("on"))
+    }.getOrNull()
 
     private companion object {
         const val KEY = "shortcuts"
+
+        /** The last text that could not be read, as it was before being written over. */
+        const val KEY_UNREAD = "shortcuts_unread"
         const val PINS = "pins"
         const val SCHEDULES = "schedules"
     }

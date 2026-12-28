@@ -48,8 +48,9 @@ class TradeBooksColumnsTest {
             PaperRepository(phone), PaperRepository(phone, "scan"), PaperRepository(phone, "strategy"), TradingPreferences(phone),
             PortfolioRepository(phone), holdings, ChartPreferences(phone), AutoTraderRepository(noTrader, noSources, folder.root),
             ResearchNoteRepository(phone, holdings), columns, forecasts,
-            words, investors, lists, shortcuts,
-        )
+            words, investors, lists,
+        ) { shortcutReads++; shortcuts }
+        var shortcutReads = 0
     }
 
     @Test fun `words for filings travel in the backup`() {
@@ -103,6 +104,13 @@ class TradeBooksColumnsTest {
         val phone = App().apply { shortcuts.update { it.copy(pins = listOf("help")) } }
         assertEquals(1, phone.books.restore(old))
         assertEquals(listOf("help"), phone.shortcuts.state.value.pins)
+    }
+
+    @Test fun `building the books does not read the pins`() {
+        val phone = App()
+        assertEquals(0, phone.shortcutReads)
+        phone.books.export()
+        assertEquals(1, phone.shortcutReads)
     }
 
     private fun used() = App().apply {
