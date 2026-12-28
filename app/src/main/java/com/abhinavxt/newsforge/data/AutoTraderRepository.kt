@@ -445,6 +445,8 @@ class AutoTraderRepository(
             withheld.keys,
             listed?.all.orEmpty().filter { it.action != PriceAction.CONSOLIDATION }.groupBy({ it.symbol }, { it.exDate.toEpochDay() })
                 .mapValues { (symbol, dates) -> dates.filter { AutoRun.skewed(bars[symbol].orEmpty(), it, factors[symbol].orEmpty()) } },
+            // The list too: an order placed and filled within this catch-up can also be sold in it.
+            sources.tradeToTrade((kept.symbols + kept.trades.filter { it.open }.map { it.symbol }).toSet()),
         )
         val next = AutoTrader.catchUp(kept, market, ready)
         // Under a day only now worked through: the Desk ignores a day it already has.

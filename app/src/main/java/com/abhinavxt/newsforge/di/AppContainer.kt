@@ -305,6 +305,20 @@ class AppContainer(context: Context) {
         CoroutineScope(SupervisorJob() + Dispatchers.Default + failed)
     }
 
+    /**
+     * Which of [symbols] are trade-to-trade, from what the phone holds, asking nothing: see
+     * [com.abhinavxt.newsforge.core.plan.TradeToTrade.inBe]. A stock nothing is known of is left out.
+     */
+    suspend fun tradeToTrade(symbols: Collection<String>): Set<String> {
+        if (symbols.isEmpty()) return emptySet()
+        val filed = sessionFileRepository.latestSeries()
+        return symbols.filterTo(HashSet()) { symbol ->
+            com.abhinavxt.newsforge.core.plan.TradeToTrade.inBe(
+                marketDataRepository.quotedSeriesToday(symbol), filed[symbol], marketDataRepository.beNotedOn(symbol),
+            )
+        }
+    }
+
     /** The paper-only automatic trader. */
     val autoTrader: com.abhinavxt.newsforge.data.AutoTraderRepository by lazy {
         com.abhinavxt.newsforge.data.AutoTraderRepository(
@@ -313,6 +327,7 @@ class AppContainer(context: Context) {
                 repository, holdingsRepository, marketDataRepository, candleRepository, strategyRepository,
                 factsRepository, marketExtrasRepository, priceEventRepository, deskRepository,
                 hasKiteHistory = { kiteRepository.hasHistory },
+                inBe = ::tradeToTrade,
                 startLearning = { com.abhinavxt.newsforge.work.LearnScheduler.enqueue(appContext) },
             ),
             java.io.File(appContext.cacheDir, "auto_learning"),

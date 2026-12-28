@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import android.content.Context
 import android.content.SharedPreferences
+import com.abhinavxt.newsforge.core.appearance.TextSize
 import com.abhinavxt.newsforge.core.research.ResearchHome
 import com.abhinavxt.newsforge.ui.theme.AppTheme
 import com.abhinavxt.newsforge.ui.theme.ThemeMode
@@ -26,6 +27,10 @@ class AppearancePreferences(private val prefs: SharedPreferences) {
     var mode: ThemeMode
         get() = ThemeMode.parse(prefs.getString(KEY_MODE, null))
         set(value) = prefs.edit().putString(KEY_MODE, value.name).apply()
+
+    var textSize: TextSize
+        get() = TextSize.parse(prefs.getString(KEY_TEXT_SIZE, null))
+        set(value) = prefs.edit().putString(KEY_TEXT_SIZE, value.name).apply()
 
     /** Names of the tools last opened from the Tools screen, newest first. */
     var recentTools: List<String>
@@ -61,6 +66,7 @@ class AppearancePreferences(private val prefs: SharedPreferences) {
         const val KEY_SWIPE = "swipe_stock_tabs"
         const val KEY_THEME = "theme"
         const val KEY_MODE = "mode"
+        const val KEY_TEXT_SIZE = "text_size"
         const val KEY_RECENT_TOOLS = "recent_tools"
         const val KEY_RECENT_STOCKS = "recent_stocks"
     }

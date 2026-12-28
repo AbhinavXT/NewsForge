@@ -1,0 +1,8 @@
+{"status":"success","data":{"net":[
+  {"tradingsymbol":"LONGCO","exchange":"NSE","product":"CNC","quantity":10,"overnight_quantity":10,"multiplier":1,"average_price":100,"last_price":112,"pnl":120,"m2m":20.5},
+  {"tradingsymbol":"SHORTCO","exchange":"NSE","product":"MIS","quantity":-5,"overnight_quantity":0,"multiplier":1,"average_price":200,"last_price":190,"pnl":50,"m2m":50},
+  {"tradingsymbol":"DONECO","exchange":"NSE","product":"CNC","quantity":0,"overnight_quantity":8,"multiplier":1,"average_price":0,"last_price":310,"pnl":800,"m2m":-240.25}
+],"day":[
+  {"tradingsymbol":"SHORTCO","exchange":"NSE","product":"MIS","quantity":-5,"overnight_quantity":0,"multiplier":1,"average_price":200,"last_price":190,"pnl":50,"m2m":50},
+  {"tradingsymbol":"DONECO","exchange":"NSE","product":"CNC","quantity":-8,"overnight_quantity":0,"multiplier":1,"average_price":300,"last_price":310,"pnl":-80,"m2m":-80}
+]}}

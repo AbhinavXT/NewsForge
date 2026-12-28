@@ -73,7 +73,7 @@ class AutoTraderRepositoryTest {
     }
 
     private inner class Sources(stocks: Int, val length: Int = 700) : AutoSources {
-        val all = (1..stocks).associate { "S$it" to walk(it, days.take(length)) }
+        var all = (1..stocks).associate { "S$it" to walk(it, days.take(length)) }
         var now = evening(days[length - 1])
         var listed: List<String>? = all.keys.toList()
         var onNifty: () -> Unit = {}
@@ -83,6 +83,8 @@ class AutoTraderRepositoryTest {
         val notes = LinkedHashMap<String, DeskNotice>()
         override var hasHistory = false
         var online = true
+        val inBe = HashSet<String>()
+        override suspend fun tradeToTrade(symbols: Collection<String>) = symbols.filterTo(HashSet()) { it in inBe }
         var topUps = 0
         /** Stocks whose history never comes, and what a top-up does to the login. */
         val failing = HashSet<String>()
@@ -170,6 +172,20 @@ class AutoTraderRepositoryTest {
         val late = daily(sources, store, 630, 630)
         assertTrue("nothing traded, so this proves nothing", oneByOne.trades.isNotEmpty())
         assertEquals(oneByOne.outcome(), late.outcome())
+    }
+
+    @Test
+    fun aTradeToTradeStockBoughtDuringACatchUpIsNotSoldThatDay() {
+        val sources = Sources(8)
+        // Every session dips far past the stop.
+        sources.all = sources.all.mapValues { (_, bars) -> bars.map { it.copy(low = it.open * 0.85) } }
+        val start = trading(sources, 600)
+        fun sameDay(s: AutoState) = s.trades.count { it.exit != null && !it.pending && ScanDigest.dayOf(it.openedAtMillis) == ScanDigest.dayOf(it.closedAtMillis!!) }
+        assertTrue("nothing was sold the day it was bought, so this proves nothing", sameDay(daily(sources, Store(start), 630, 630)) > 0)
+        sources.inBe += sources.all.keys
+        val held = daily(sources, Store(start), 630, 630)
+        assertTrue(held.trades.any { it.exit != null })
+        assertEquals(0, sameDay(held))
     }
 
     @Test
