@@ -68,8 +68,14 @@ private fun share(v: Double) = String.format(Locale.US, "%.1f%%", v * 100)
 private fun limit(v: Double) = String.format(Locale.US, "%.0f%%", v * 100)
 private fun sectorName(name: String) = if (name == Balance.NOT_CLASSIFIED) OTHER else name
 
-/** What [BalanceCard] shows. [index] is null until the Nifty 50's weights have been read once. */
-data class BalanceView(val balance: Balance, val index: IndexWeights?, val limits: BalanceLimits, val atCost: List<String>)
+/** What [BalanceCard] shows. [index] is null while [indexLoading], or when there are no weights to show. */
+data class BalanceView(
+    val balance: Balance,
+    val index: IndexWeights?,
+    val limits: BalanceLimits,
+    val atCost: List<String>,
+    val indexLoading: Boolean,
+)
 
 /**
  * The balance of the [held] (shares, cost a share) at [prices]. Kept by the screen, not the list
@@ -80,23 +86,30 @@ fun rememberBalance(app: AppContainer, held: Map<String, Pair<Double, Double?>>,
     val limits by app.balancePreferences.limits.collectAsStateWithLifecycle(initialValue = null)
     var index by remember { mutableStateOf<IndexWeights?>(null) }
     var loaded by remember { mutableStateOf<Pair<IndexWeights?, Map<String, Sector>>?>(null) }
-    LaunchedEffect(reload) { index = app.indexWeightsRepository.nifty50() }
+    var asked by remember { mutableStateOf(false) }
+    LaunchedEffect(reload) {
+        asked = false
+        index = app.indexWeightsRepository.nifty50()
+        asked = true
+    }
     LaunchedEffect(held.keys, index) {
         val read = index
         loaded = read to app.holdingSectors.of(held.keys + read?.weights?.keys.orEmpty())
     }
     val (read, sectors) = loaded ?: return null
     val set = limits ?: return null
-    return remember(held, prices, read, sectors, set) {
+    // Weights just read are still loading until the sectors of their stocks are in.
+    val loading = read == null && (!asked || index != null)
+    return remember(held, prices, read, sectors, set, loading) {
         val weighed = Balance.weighed(held, prices)
-        BalanceView(Balance.of(weighed.values, sectors::get, read?.weights.orEmpty(), set), read, set, weighed.atCost)
+        BalanceView(Balance.of(weighed.values, sectors::get, read?.weights.orEmpty(), set), read, set, weighed.atCost, loading)
     }
 }
 
 /** How spread out the holdings are: by stock, by sector and against the Nifty 50. */
 @Composable
 fun BalanceCard(view: BalanceView, onLimits: (BalanceLimits) -> Unit, onOpenSymbol: (String) -> Unit) {
-    val (b, index, limits, atCost) = view
+    val (b, index, limits, atCost, indexLoading) = view
     var editing by rememberSaveable { mutableStateOf(false) }
     NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 6.dp)) {
         if (b.stocks.isEmpty()) {
@@ -115,10 +128,16 @@ fun BalanceCard(view: BalanceView, onLimits: (BalanceLimits) -> Unit, onOpenSymb
                     ),
                     b.top3Share?.let { Stat("Top three", share(it), caption = if (top3Over) "over limit" else null, color = if (top3Over) CatPolicy else null) },
                     Portfolio.effectivePositions(b.stocks)?.let { Stat("Behaves like", String.format(Locale.US, "%.1f equal", it), caption = "positions") },
-                    Stat("Nifty 50 overlap", b.overlap?.let(::share) ?: "Not known", caption = b.overlap?.let { index?.let { i -> "read ${AS_OF.format(i.asOf)}" } }),
+                    Stat(
+                        "Nifty 50 overlap",
+                        b.overlap?.let(::share) ?: if (indexLoading) "Loading…" else "Not known",
+                        caption = b.overlap?.let { index?.let { i -> "read ${AS_OF.format(i.asOf)}" } },
+                    ),
                 ),
             )
-            if (index == null) Note("Nifty 50 weights are not known yet. Pull down to try again later.")
+            if (index == null) {
+                Note(if (indexLoading) "Reading the Nifty 50's weights…" else "Nifty 50 weights are not known yet. Pull down to try again later.")
+            }
         }
         if (atCost.isNotEmpty()) Note("No price yet, valued at cost: ${atCost.joinToString()}.")
         if (b.unpriced.isNotEmpty()) Note("Left out, no price or cost: ${b.unpriced.joinToString()}.")
