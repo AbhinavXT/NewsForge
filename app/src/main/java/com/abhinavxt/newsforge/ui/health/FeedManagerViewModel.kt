@@ -214,11 +214,12 @@ class FeedManagerViewModel(
                 val wordsBefore = books.wordCount
                 val namesBefore = books.followedCount
                 val listsBefore = books.listCount
+                val pinsBefore = books.pinCount
                 val rows = books.restore(saved)
                 val choices = books.restoreChoices(saved)
                 val followed = repository.restoreFollowed(saved[FollowedBackup.NAME].orEmpty())
                 val mutes = repository.restoreMutes(saved[MuteBackup.NAME].orEmpty())
-                "Feeds: ${summarise(feeds)}" + com.abhinavxt.newsforge.data.TradeBooks.restoredNote(rows, choices, books.wordCount - wordsBefore, books.followedCount - namesBefore, followed, books.listCount - listsBefore, mutes) +
+                "Feeds: ${summarise(feeds)}" + com.abhinavxt.newsforge.data.TradeBooks.restoredNote(rows, choices, books.wordCount - wordsBefore, books.followedCount - namesBefore, followed, books.listCount - listsBefore, mutes, books.pinCount - pinsBefore) +
                     (if (kept) ". The auto trader already started here was left as it is" else "") +
                     ResearchNotes.notTaken(notTaken).let { if (it.isEmpty()) "" else ". $it" }
             } catch (e: CancellationException) {

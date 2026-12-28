@@ -1435,7 +1435,7 @@ fun NewsForgeRoot(
                     val feedsViewModel: FeedManagerViewModel = viewModel(factory = feedsFactory)
                     val feedsState by feedsViewModel.uiState.collectAsStateWithLifecycle()
                     val deskViewModel: DeskViewModel = viewModel(
-                        factory = DeskViewModel.factory(deskRepository, app.deskTerminal, deskPreferences, app.deskSuggestions),
+                        factory = DeskViewModel.factory(deskRepository, app.deskTerminal, deskPreferences, app.deskSuggestions) { app.deskShortcuts },
                     )
                     val deskState by deskViewModel.uiState.collectAsStateWithLifecycle()
                     SettingsScreen(
@@ -1724,7 +1724,7 @@ fun NewsForgeRoot(
 
                     Tab.DESK -> {
                         val deskViewModel: DeskViewModel = viewModel(
-                            factory = DeskViewModel.factory(deskRepository, app.deskTerminal, deskPreferences, app.deskSuggestions),
+                            factory = DeskViewModel.factory(deskRepository, app.deskTerminal, deskPreferences, app.deskSuggestions) { app.deskShortcuts },
                         )
                         val deskState by deskViewModel.uiState.collectAsStateWithLifecycle()
 
@@ -1749,6 +1749,10 @@ fun NewsForgeRoot(
                             },
                             lastPrice = { app.quoteRepository.quotes().value[it]?.ltp },
                             onFilter = deskViewModel::show,
+                            onPin = deskViewModel::pin,
+                            onUnpin = deskViewModel::unpin,
+                            onMovePin = deskViewModel::movePin,
+                            onPinsOpened = deskViewModel::forgetPinFailure,
                         )
                     }
 

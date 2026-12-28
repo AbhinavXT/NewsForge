@@ -18,6 +18,7 @@ class TradeBooks(
     private val words: WordAlertRepository,
     private val investors: FollowedInvestors,
     private val lists: NamedLists,
+    private val shortcuts: DeskShortcuts,
 ) {
     /** Whether restoring [books] would leave this phone's auto trader as it is although they carry one. */
     fun keepsOwnTrader(books: Map<String, String>): Boolean = "autoTrader" in books && autoTrader.started
@@ -43,6 +44,7 @@ class TradeBooks(
         "wordAlerts" to words.export(),
         "investors" to investors.export(),
         "lists" to lists.export(),
+        "deskShortcuts" to shortcuts.export(),
     ) + listOfNotNull(autoTrader.export()?.let { "autoTrader" to it })
 
     /** How many words for filings are saved; [restore] adds to them, and they are not in its count. */
@@ -53,6 +55,9 @@ class TradeBooks(
 
     /** How many named lists there are; like the words, not in [restore]'s count. */
     val listCount: Int get() = lists.lists.value.size
+
+    /** How many commands are pinned; like the words, not in [restore]'s count. */
+    val pinCount: Int get() = shortcuts.state.value.pins.size
 
     /** How many of the reader's table and figure choices were taken; they are not rows, so [restore] leaves them. */
     fun restoreChoices(books: Map<String, String>): Int = books["columns"]?.let(columns::restore) ?: 0
@@ -74,18 +79,20 @@ class TradeBooks(
             "wordAlerts" -> 0.also { words.restore(raw) }
             "investors" -> 0.also { investors.restore(raw) }
             "lists" -> 0.also { lists.restore(raw) }
+            "deskShortcuts" -> 0.also { shortcuts.restore(raw) }
             else -> 0
         }
     }
 
     companion object {
         /** What a restore says of what it added. */
-        fun restoredNote(rows: Int, choices: Int, words: Int = 0, names: Int = 0, followed: FollowedRestore = FollowedRestore(), lists: Int = 0, mutes: MuteRestore = MuteRestore()): String =
+        fun restoredNote(rows: Int, choices: Int, words: Int = 0, names: Int = 0, followed: FollowedRestore = FollowedRestore(), lists: Int = 0, mutes: MuteRestore = MuteRestore(), pins: Int = 0): String =
             (if (rows > 0) ". $rows trades, holdings, notes, forecasts and chart lines added" else "") +
                 (if (choices > 0) ". Table columns and figures restored" else "") +
                 (if (words > 0) ". Words for filings restored: $words" else "") +
                 (if (names > 0) ". Followed investors restored: $names" else "") +
                 (if (lists > 0) ". Lists restored: $lists" else "") +
+                (if (pins > 0) ". Pinned commands restored: $pins" else "") +
                 listOfNotNull(
                     "followed stocks added: ${followed.stocks}".takeIf { followed.stocks > 0 },
                     "alert levels added: ${followed.alerts}".takeIf { followed.alerts > 0 },

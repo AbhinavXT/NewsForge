@@ -7,10 +7,12 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.abhinavxt.newsforge.core.desk.DeskFilter
 import com.abhinavxt.newsforge.core.desk.DeskMessage
+import com.abhinavxt.newsforge.core.desk.DeskPins
 import com.abhinavxt.newsforge.core.desk.DeskSuggester
 import com.abhinavxt.newsforge.core.desk.deskView
 import com.abhinavxt.newsforge.data.DeskPreferences
 import com.abhinavxt.newsforge.data.DeskRepository
+import com.abhinavxt.newsforge.data.DeskShortcuts
 import com.abhinavxt.newsforge.data.desk.DeskJob
 import com.abhinavxt.newsforge.data.desk.DeskTerminal
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +22,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -38,6 +42,10 @@ data class DeskUiState(
     val lost: Map<String, String> = emptyMap(),
     /** The chip [messages] were read for. */
     val filter: DeskFilter = DeskFilter.ALL,
+    /** Lines the reader pinned, in their order. */
+    val pins: List<String> = emptyList(),
+    /** The last change to [pins] did not reach the disk. */
+    val pinFailed: Boolean = false,
 )
 
 class DeskViewModel(
@@ -45,8 +53,17 @@ class DeskViewModel(
     private val terminal: DeskTerminal,
     private val preferences: DeskPreferences,
     suggestions: Flow<DeskSuggester>,
+    /** Asked for off the main thread: the first call reads a file. */
+    shortcutStore: () -> DeskShortcuts,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
+
+    private val shortcuts by lazy(shortcutStore)
+
+    private val pinFailed = MutableStateFlow(false)
+
+    /** One write at a time, in the order they were asked for. */
+    private val pinWrites = Dispatchers.IO.limitedParallelism(1)
 
     /** Bumped on a change so the flow re-reads SharedPreferences, which do not emit. */
     private val revision = MutableStateFlow(0)
@@ -55,7 +72,7 @@ class DeskViewModel(
     private val recentWrites = Dispatchers.Default.limitedParallelism(1)
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    val uiState: StateFlow<DeskUiState> = combine(
+    private val log: Flow<DeskUiState> = combine(
         repository.filter.flatMapLatest { filter -> repository.recent(filter).map { filter to it } },
         repository.unreadCount(),
         revision,
@@ -64,6 +81,10 @@ class DeskViewModel(
     ) { (filter, messages), unread, _, running, unstored ->
         val view = deskView(messages, running.mapTo(HashSet()) { it.key }, unstored, terminal.startedAt)
         DeskUiState(view.messages, unread, clock(), preferences.recentCommands, running, view.lost, filter)
+    }
+
+    val uiState: StateFlow<DeskUiState> = combine(log, flow { emitAll(shortcuts.state) }, pinFailed) { state, saved, failed ->
+        state.copy(pins = saved.pins, pinFailed = failed)
     }
         // Also keeps the SharedPreferences read above off the main thread.
         .flowOn(Dispatchers.Default)
@@ -101,14 +122,32 @@ class DeskViewModel(
 
     fun cancel(key: String) = terminal.cancel(key)
 
+    fun pin(line: String) = changePins { DeskPins.add(it, line) }
+
+    fun unpin(line: String) = changePins { it - line }
+
+    /** By the line, not its place: a second tap can arrive before the first has moved it. */
+    fun movePin(line: String, by: Int) = changePins { DeskPins.move(it, it.indexOf(line), by) }
+
+    fun forgetPinFailure() {
+        pinFailed.value = false
+    }
+
+    private fun changePins(change: (List<String>) -> List<String>) {
+        viewModelScope.launch(pinWrites) {
+            pinFailed.value = !shortcuts.update { it.copy(pins = change(it.pins)) }
+        }
+    }
+
     companion object {
         fun factory(
             repository: DeskRepository,
             terminal: DeskTerminal,
             preferences: DeskPreferences,
             suggestions: Flow<DeskSuggester>,
+            shortcuts: () -> DeskShortcuts,
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { DeskViewModel(repository, terminal, preferences, suggestions) }
+            initializer { DeskViewModel(repository, terminal, preferences, suggestions, shortcuts) }
         }
     }
 }
