@@ -34,14 +34,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.abhinavxt.newsforge.R
-import com.abhinavxt.newsforge.core.portfolio.DividendLine
-import com.abhinavxt.newsforge.core.portfolio.Dividends
 import com.abhinavxt.newsforge.core.portfolio.Harvest
 import com.abhinavxt.newsforge.core.portfolio.Portfolio
 import com.abhinavxt.newsforge.core.portfolio.Risk
 import com.abhinavxt.newsforge.core.portfolio.TaxYear
 import com.abhinavxt.newsforge.core.portfolio.Weight
 import com.abhinavxt.newsforge.core.tag.SeedSymbols
+import com.abhinavxt.newsforge.data.PortfolioIncome
+import com.abhinavxt.newsforge.data.portfolioIncome
 import com.abhinavxt.newsforge.di.AppContainer
 import com.abhinavxt.newsforge.ui.components.IconCircleButton
 import com.abhinavxt.newsforge.ui.components.NfCard
@@ -62,8 +62,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
@@ -88,8 +86,9 @@ private data class Xray(
     val fromTradebook: Boolean,
     val missingPrices: List<String>,
     val adjustments: List<String> = emptyList(),
-    /** Shares held now, and the cash flows behind [xirr]. */
-    val shares: Map<String, Double> = emptyMap(),
+    /** (shares, cost a share or null) held now, their prices, and the cash flows behind [xirr]. */
+    val held: Map<String, Pair<Double, Double?>> = emptyMap(),
+    val prices: Map<String, Double> = emptyMap(),
     val flows: List<Pair<LocalDate, Double>> = emptyList(),
 )
 
@@ -108,7 +107,7 @@ fun PortfolioScreen(app: AppContainer, onOpenSymbol: (String) -> Unit, onBack: (
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var xray by remember { mutableStateOf<Xray?>(null) }
-    var income by remember { mutableStateOf<Income?>(null) }
+    var income by remember { mutableStateOf<PortfolioIncome?>(null) }
     var busy by remember { mutableStateOf(true) }
     var note by remember { mutableStateOf<String?>(null) }
     var reload by remember { mutableStateOf(0) }
@@ -134,7 +133,13 @@ fun PortfolioScreen(app: AppContainer, onOpenSymbol: (String) -> Unit, onBack: (
         busy = false
         val x = xray ?: return@LaunchedEffect
         income = try {
-            incomeOf(app, trades, x)
+            withContext(Dispatchers.Default) {
+                portfolioIncome(
+                    trades, x.held, x.prices, x.flows, LocalDate.now(IST),
+                    store = { app.dividendRepository.events() },
+                    company = { s, from -> app.marketExtrasRepository.shareEvents(s, from) },
+                )
+            }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -193,7 +198,7 @@ fun PortfolioScreen(app: AppContainer, onOpenSymbol: (String) -> Unit, onBack: (
                 x.risk?.let { r -> item(key = "risk-title") { SectionTitle("Risk, last year") }; item(key = "risk") { RiskCard(r, x.value) } }
                 income?.let { i ->
                     item(key = "income-title") { SectionTitle("Dividends") }
-                    item(key = "income") { IncomeCard(i, x) }
+                    item(key = "income") { IncomeCard(i, x.value, x.fromTradebook, onOpenSymbol) }
                 }
                 if (x.fromTradebook) {
                     item(key = "tax-title") { SectionTitle("Capital gains (estimate)") }
@@ -272,65 +277,9 @@ private suspend fun compute(app: AppContainer, trades: List<com.abhinavxt.newsfo
         val harvest = Portfolio.harvest(lots, prices.filterValues { it != null }.mapValues { it.value!! }, years.firstOrNull { it.label == thisFy }, today)
         val notes = actions.flatMap { (s, xs) -> xs.map { (d, f) -> "$s ×${if (f % 1.0 == 0.0) f.toInt().toString() else String.format(Locale.US, "%.2f", f)} on $d" } }
         Xray(invested, value, value - invested, xirr, niftyXirr, niftyValue, stockWeights, sectorWeights, Portfolio.effectivePositions(stockWeights), risk, years, harvest, fromTradebook, missing, notes,
-            positions.mapValues { it.value.first }, if (fromTradebook) Portfolio.flows(adjusted, value, today) else emptyList())
+            positions.mapValues { (_, p) -> p.first to (p.second / p.first).takeIf { it > 0 } },
+            prices.mapNotNull { (s, p) -> p?.let { s to it } }.toMap(), if (fromTradebook) Portfolio.flows(adjusted, value, today) else emptyList())
     }
-
-private data class Income(
-    val received: List<DividendLine>,
-    val due: List<DividendLine>,
-    val yearly: Double,
-    /** XIRR once the dividends received are counted; null without a tradebook. */
-    val xirr: Double?,
-    /** Companies NSE would not answer for, so missing from every figure here. */
-    val unread: List<String>,
-)
-
-private suspend fun incomeOf(app: AppContainer, trades: List<com.abhinavxt.newsforge.core.portfolio.Trade>, x: Xray): Income = withContext(Dispatchers.Default) {
-    val today = LocalDate.now(IST)
-    val gate = Semaphore(4)
-    val firstBuy = trades.groupBy { it.symbol }.mapValues { (_, ts) -> ts.minOf { it.date } }
-    val found = coroutineScope {
-        (firstBuy.keys + x.shares.keys).map { s ->
-            // A year back at least, for the expected income.
-            val from = minOf(firstBuy[s] ?: today, today.minusYears(1))
-            async { s to gate.withPermit { app.marketExtrasRepository.shareEvents(s, from) } }
-        }.awaitAll()
-    }
-    val events = found.mapNotNull { (s, e) -> e?.let { s to it } }.toMap()
-    val received = Dividends.received(trades, events, today)
-    Income(
-        received, Dividends.due(x.shares, events, today), Dividends.yearly(x.shares, events, today),
-        if (received.isEmpty()) null else Portfolio.xirr(x.flows + received.map { it.payout.exDate to it.rupees }),
-        found.filter { it.second == null }.map { it.first }.sorted(),
-    )
-}
-
-@Composable
-private fun IncomeCard(i: Income, x: Xray) {
-    NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 6.dp)) {
-        StatStrip(
-            listOfNotNull(
-                if (x.fromTradebook) Stat("Received", rupees(i.received.sumOf { it.rupees }), caption = "so far") else null,
-                Stat("Next year", rupees(i.yearly), caption = if (x.value > 0) String.format(Locale.US, "%.1f%% of value", i.yearly / x.value * 100) else null),
-                i.xirr?.let { Stat("With XIRR", pct(it * 100), color = if (it >= 0) QuoteUp else QuoteDown) },
-            ),
-        )
-        for ((title, lines) in listOf("Coming up" to i.due, "Latest received" to i.received.take(5))) {
-            if (lines.isEmpty()) continue
-            Text(title, style = MaterialTheme.typography.labelMedium, color = Chalk500, modifier = Modifier.padding(top = 8.dp))
-            for (d in lines) Row(Modifier.fillMaxWidth().padding(vertical = 1.dp)) {
-                Text("${d.payout.symbol} · ₹${d.payout.perShare} a share · ${d.payout.exDate}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                Text(rupees(d.rupees), style = NumStyle)
-            }
-        }
-        Text(
-            "Before tax, dated by ex-date. The next 12 months assume each company repeats last year's payouts." +
-                (if (i.xirr != null) " The Nifty figure above has no dividends in it, so compare it with the plain XIRR." else "") +
-                (if (i.unread.isNotEmpty()) " Could not be read, so not counted: ${i.unread.joinToString()}." else ""),
-            style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(top = 6.dp),
-        )
-    }
-}
 
 @Composable
 private fun ReturnsCard(x: Xray) {
