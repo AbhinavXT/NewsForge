@@ -213,6 +213,11 @@ class AppContainer(context: Context) {
         )
     }
 
+    /** The week behind and the one ahead, from what the phone holds. */
+    val weeklyReviewRepository: com.abhinavxt.newsforge.data.WeeklyReviewRepository by lazy {
+        com.abhinavxt.newsforge.data.WeeklyReviewRepository(appContext.noBackupFilesDir, com.abhinavxt.newsforge.data.LiveWeeklySources(this))
+    }
+
     /** Drops what was tracked and announced under conditions a saved scan no longer has. */
     suspend fun finishScanEdits() = scanPreferences.finishForgetting {
         tradingPreferences.forgetTracked(it)
