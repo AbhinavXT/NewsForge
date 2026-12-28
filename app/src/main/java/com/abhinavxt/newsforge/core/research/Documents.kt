@@ -56,7 +56,7 @@ data class SavedDocuments(val documents: PageDocuments, val readAtMillis: Long)
 object Documents {
 
     private val TRUSTED = listOf(
-        "bseindia.com", "nseindia.com", "icra.in", "careratings.com", "crisil.com",
+        "bseindia.com", "nseindia.com", "nseindia.in", "icra.in", "careratings.com", "crisil.com",
         "indiaratings.co.in", "acuite.in", "brickworkratings.com", "infomerics.com",
     )
     private val AGENCIES = mapOf("icra" to "ICRA", "care" to "CARE", "crisil" to "CRISIL", "fitch" to "Fitch", "bse" to "BSE", "nse" to "NSE")

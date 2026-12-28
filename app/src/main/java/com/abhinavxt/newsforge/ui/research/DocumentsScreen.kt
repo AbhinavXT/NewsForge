@@ -74,8 +74,11 @@ fun DocumentsScreen(
     }
     var attempt by remember { mutableIntStateOf(0) }
     // Null while asking; a failure when NSE would not answer.
-    val announced by produceState<Result<List<Document>>?>(null, symbol, attempt) {
+    // Asked only once the saved page is there to show them under.
+    val hasPage = loaded?.getOrNull() != null
+    val announced by produceState<Result<List<Document>>?>(null, symbol, attempt, hasPage) {
         value = null
+        if (!hasPage) return@produceState
         value = extras.filings(symbol)?.let { Result.success(withContext(Dispatchers.Default) { Documents.announcements(it) }) }
             ?: Result.failure(java.io.IOException())
     }

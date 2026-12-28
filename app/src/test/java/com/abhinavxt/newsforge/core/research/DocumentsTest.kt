@@ -110,6 +110,8 @@ class DocumentsTest {
     fun onlyExchangesAndAgenciesGoUnnamed() {
         assertNull(Documents.otherHost("https://www.bseindia.com/a.pdf"))
         assertNull(Documents.otherHost("https://archives.nseindia.com/a.zip"))
+        // NSE's announcement attachments are served from nseindia.in.
+        assertNull(Documents.otherHost("https://nsearchives.nseindia.in/corporate/a.pdf"))
         assertNull(Documents.otherHost("https://crisil.com/a.html"))
         assertEquals("notbseindia.com", Documents.otherHost("https://notbseindia.com/a"))
         assertEquals("bseindia.com.evil.in", Documents.otherHost("https://bseindia.com.evil.in/a"))
