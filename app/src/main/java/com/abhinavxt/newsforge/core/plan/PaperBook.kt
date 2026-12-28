@@ -108,6 +108,10 @@ data class PaperStats(
  * a stock's events are read, a gap of [UNREAD_GAP] is left alone for up to [MAX_BLIND_SESSIONS]
  * sessions from the first that went unread, and no order fills on a new day.
  *
+ * Shares of a trade-to-trade stock are not sold in the session they were bought in, by stop, target,
+ * trail or square-off: see [TradeToTrade]. Those are checked from the next session, against that
+ * session's prices. An intraday buy of one is carried into it, never booked at the buying day's close.
+ *
  * A market order lives for one session: the one it was placed in, or the next to open. A limit
  * waits until its price is met, since it cannot fill at a worse one.
  */
@@ -185,6 +189,8 @@ object PaperBook {
         dayOrders: Boolean = true,
         /** Stocks with a waiting order whose events have not been asked for yet: not cancelled as unread. */
         unasked: Set<String> = emptySet(),
+        /** Stocks known to be in BE. */
+        tradeToTrade: Set<String> = emptySet(),
     ): List<PaperTrade> {
         val book = trades.toMutableList()
         for (i in book.indices) {
@@ -192,7 +198,7 @@ object PaperBook {
             val events = shares[t.symbol]
             val free = { stats(cash, book, emptyMap()).cash + t.cost }
             if (!dayOrders || !t.open || !t.pending || t.limit != null) {
-                book[i] = step(t, quotes[t.symbol], nowMillis, wholeDay, events, free)
+                book[i] = step(t, quotes[t.symbol], nowMillis, wholeDay, events, free, tradeToTrade)
                 continue
             }
             val session = firstSession(t)
@@ -200,7 +206,7 @@ object PaperBook {
             val next = tradingDayFrom(session + 1)
             val nextBegun = istDay(nowMillis).let { it > next || (it == next && minuteOfDay(nowMillis) >= OPEN_MINUTE) }
             val late = nextBegun || quotes[t.symbol]?.timestampMillis?.let { istDay(it) > session } == true
-            val after = if (late) t else step(t, quotes[t.symbol], nowMillis, wholeDay, events, free)
+            val after = if (late) t else step(t, quotes[t.symbol], nowMillis, wholeDay, events, free, tradeToTrade)
             val over = late || istDay(MarketClock.lastCloseMillis(nowMillis)) >= session
             val wait = !late && unread && t.symbol in unasked
             book[i] = if (over && !wait && after.open && after.pending) cancelled(after, if (unread) NOT_FILLED_UNREAD else NOT_FILLED, nowMillis) else after
@@ -210,7 +216,7 @@ object PaperBook {
 
     private fun step(
         t: PaperTrade, q: DeskPayload?, nowMillis: Long, wholeDay: Boolean,
-        events: List<Pair<LocalDate, Double>>?, free: () -> Double,
+        events: List<Pair<LocalDate, Double>>?, free: () -> Double, tradeToTrade: Set<String>,
     ): PaperTrade {
         val ltp = q?.ltp?.takeIf { it > 0 }
         val stamp = q?.timestampMillis ?: nowMillis
@@ -231,13 +237,13 @@ object PaperBook {
                 filled = filled.copy(quantity = fits)
             }
             // A limit may have filled after the day's low: only a market order is known to be in from the open.
-            return if (wholeDay && now.limit == null) carry(filled, q, ltp, stamp, nowMillis, fromOpen = true) else filled
+            return if (wholeDay && now.limit == null) carry(filled, q, ltp, stamp, nowMillis, tradeToTrade, fromOpen = true) else filled
         }
         // A missed square-off closes at the previous close, which the source may or may not have restated.
         val factor = t.entry / now.entry
         val reference = q.dayOpen?.takeIf { it > 0 } ?: ltp
         val close = q.previousClose?.let { c -> listOf(c, c / factor).minBy { abs(ln(it / reference)) } }
-        return carry(now, q.copy(previousClose = close), ltp, stamp, nowMillis)
+        return carry(now, q.copy(previousClose = close), ltp, stamp, nowMillis, tradeToTrade)
     }
 
     /** An order that will not fill: kept, still [PaperTrade.pending], so the reader sees why. */
@@ -349,9 +355,12 @@ object PaperBook {
         return t.copy(pending = false, entry = price, openedAtMillis = stamp, best = price, worst = price, sharesAsOf = istDay(stamp))
     }
 
-    private fun carry(t: PaperTrade, q: DeskPayload, ltp: Double, stamp: Long, nowMillis: Long, fromOpen: Boolean = false): PaperTrade {
+    private fun carry(
+        t: PaperTrade, q: DeskPayload, ltp: Double, stamp: Long, nowMillis: Long, tradeToTrade: Set<String>, fromOpen: Boolean = false,
+    ): PaperTrade {
+        val locked = TradeToTrade.locked(t, tradeToTrade, stamp)
         val sameDay = istDay(stamp) == istDay(t.openedAtMillis)
-        if (t.intraday && !sameDay) {
+        if (t.intraday && !sameDay && !(t.long && t.symbol in tradeToTrade)) {
             // The app slept through the square-off. The previous close is that day's only in the very next session;
             // later, the price now is booked, dated now.
             val missed = q.previousClose?.takeIf { it > 0 && istDay(stamp) == tradingDayFrom(istDay(t.openedAtMillis) + 1) }
@@ -372,8 +381,8 @@ object PaperBook {
             t.long -> q.dayLow?.takeIf { t.raisedPast != null && it < t.raisedPast }?.let { minOf(ltp, it) } ?: ltp
             else -> q.dayHigh?.takeIf { t.raisedPast != null && it > t.raisedPast }?.let { maxOf(ltp, it) } ?: ltp
         }
-        val stopHit = t.stop?.let { if (t.long) against <= it else against >= it } == true
-        val targetHit = t.target?.let { if (t.long) high >= it else low <= it } == true
+        val stopHit = !locked && t.stop?.let { if (t.long) against <= it else against >= it } == true
+        val targetHit = !locked && t.target?.let { if (t.long) high >= it else low <= it } == true
         val best = if (t.long) maxOf(t.best ?: t.entry, high) else minOf(t.best ?: t.entry, low)
         val worst = if (t.long) minOf(t.worst ?: t.entry, low) else maxOf(t.worst ?: t.entry, high)
         val seen = t.copy(best = best, worst = worst)
@@ -388,7 +397,7 @@ object PaperBook {
                 seen.copy(exit = price, closedAtMillis = nowMillis, exitReason = if (t.trail != null) "Trailing stop" else "Stop", best = t.best ?: t.entry, worst = price)
             }
             targetHit -> seen.copy(exit = if (ranged) t.target else ltp, closedAtMillis = nowMillis, exitReason = "Target")
-            t.intraday && minuteOfDay(stamp) >= SQUARE_OFF_MINUTE -> seen.copy(exit = slipped(ltp, buying = !t.long), closedAtMillis = nowMillis, exitReason = "Square-off")
+            !locked && t.intraday && minuteOfDay(stamp) >= SQUARE_OFF_MINUTE -> seen.copy(exit = slipped(ltp, buying = !t.long), closedAtMillis = nowMillis, exitReason = "Square-off")
             t.trail != null -> {
                 val trailed = if (t.long) best - t.trail else best + t.trail
                 val stop = t.stop?.let { if (t.long) maxOf(it, trailed) else minOf(it, trailed) } ?: trailed
@@ -396,7 +405,7 @@ object PaperBook {
                 when {
                     stop == t.stop || minuteOfDay(stamp) < OPEN_MINUTE -> seen.copy(stop = stop)
                     // Raised to where the price already is, or past it: out now.
-                    if (t.long) ltp <= stop else ltp >= stop -> slipped(ltp, buying = !t.long).let {
+                    !locked && (if (t.long) ltp <= stop else ltp >= stop) -> slipped(ltp, buying = !t.long).let {
                         seen.copy(stop = stop, exit = it, closedAtMillis = nowMillis, exitReason = "Trailing stop", worst = it)
                     }
                     else -> seen.copy(stop = stop, raisedOn = istDay(stamp), raisedPast = if (t.long) q.dayLow else q.dayHigh)
@@ -433,9 +442,12 @@ object PaperBook {
     /** A market order's price: a little worse than the last trade, always. */
     fun slipped(price: Double, buying: Boolean): Double = price * (if (buying) 1 + SLIPPAGE else 1 - SLIPPAGE)
 
-    /** Closes [shares] of an open trade at the market; the rest stays open as it was. */
-    fun close(trades: List<PaperTrade>, id: Long, shares: Int, price: Double, nowMillis: Long): List<PaperTrade> {
+    /** Closes [shares] of an open trade at the market; the rest stays open as it was. Does nothing to a [TradeToTrade.locked] one. */
+    fun close(
+        trades: List<PaperTrade>, id: Long, shares: Int, price: Double, nowMillis: Long, tradeToTrade: Set<String> = emptySet(),
+    ): List<PaperTrade> {
         val t = trades.firstOrNull { it.id == id && it.open && !it.pending } ?: return trades
+        if (TradeToTrade.locked(t, tradeToTrade, nowMillis)) return trades
         val exit = slipped(price, buying = !t.long)
         val done = t.copy(exit = exit, closedAtMillis = nowMillis, exitReason = "Closed")
         if (shares >= t.quantity || shares < 1) return trades.map { if (it.id == id) done else it }

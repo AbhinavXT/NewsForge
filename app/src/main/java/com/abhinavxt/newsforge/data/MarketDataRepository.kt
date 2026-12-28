@@ -298,7 +298,14 @@ class MarketDataRepository(
             fields = quoteFields(key, series) ?: return@withContext null
             if (fields.isNotEmpty() && fields["symbol"] == null) noneAt[key] = clock()
         }
-        if (fields["symbol"] != null) quotedSeries[key] = today() to series
+        if (fields["symbol"] != null) {
+            quotedSeries[key] = today() to series
+            // Kept past the process: a trade-to-trade stock must still be known as one later.
+            if (seriesNotes.inBe(key) != (series == NseSeries.BE)) {
+                seriesNotes.newest(key, series)
+                seriesNotes.save()
+            }
+        }
         val snapshot = com.abhinavxt.newsforge.core.quote.NseSymbolQuotes.parse(fields)
             ?.copy(fetchedAtMillis = clock()) ?: return@withContext null
         noQuote.remove(key)
@@ -312,6 +319,12 @@ class MarketDataRepository(
         silent.update { com.abhinavxt.newsforge.core.quote.Silences.note(it, key, fields != null || hasNoQuote(key), clock()) }
         return fields
     }
+
+    /** The series of today's quote of a stock; null when there was none. */
+    fun quotedSeriesToday(symbol: String): String? = quotedSeries[symbol.trim().uppercase()]?.takeIf { it.first == today() }?.second
+
+    /** Whether NSE lately gave a stock as in BE. */
+    fun notedInBe(symbol: String): Boolean = seriesNotes.inBe(symbol.trim().uppercase())
 
     /** The series a stock trades in as far as the phone knows, without a request. */
     private fun seriesNow(symbol: String): String {

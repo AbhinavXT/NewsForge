@@ -45,6 +45,7 @@ import com.abhinavxt.newsforge.core.plan.PaperAsk
 import com.abhinavxt.newsforge.core.plan.PaperOrder
 import com.abhinavxt.newsforge.core.plan.PaperOrders
 import com.abhinavxt.newsforge.core.plan.PaperBook
+import com.abhinavxt.newsforge.core.plan.TradeToTrade
 import com.abhinavxt.newsforge.core.plan.PaperStats
 import com.abhinavxt.newsforge.core.plan.PaperTrade
 import com.abhinavxt.newsforge.core.rank.MarketClock
@@ -246,9 +247,12 @@ fun PaperScreen(app: AppContainer, onOpenSymbol: (String) -> Unit, onBack: () ->
     }
 
     trades.firstOrNull { it.id == closing && it.open }?.let { t ->
+        // Null until the series is looked up, so a sale cannot slip through before it is.
+        val inBe by produceState<Set<String>?>(null, t.symbol) { value = app.tradeToTrade(setOf(t.symbol)) }
         prices[t.symbol]?.let { last ->
-            CloseDialog(t, last, onDismiss = { closing = null }, onClose = { shares ->
-                repo.close(t.id, shares, last, System.currentTimeMillis())
+            val why = inBe?.let { TradeToTrade.SAME_DAY.takeIf { _ -> TradeToTrade.locked(t, it, System.currentTimeMillis()) } }
+            CloseDialog(t, last, why, ready = inBe != null && why == null, onDismiss = { closing = null }, onClose = { shares ->
+                repo.close(t.id, shares, last, System.currentTimeMillis(), inBe.orEmpty())
                 closing = null
             })
         }
@@ -419,7 +423,7 @@ private fun NumberField(value: String, onChange: (String) -> Unit, label: String
 private fun okOrBlank(text: String) = text.isBlank() || (text.toDoubleOrNull() ?: 0.0) > 0
 
 @Composable
-private fun CloseDialog(t: PaperTrade, last: Double, onDismiss: () -> Unit, onClose: (Int) -> Unit) {
+private fun CloseDialog(t: PaperTrade, last: Double, why: String?, ready: Boolean, onDismiss: () -> Unit, onClose: (Int) -> Unit) {
     var shares by rememberSaveable(t.id) { mutableStateOf("${t.quantity}") }
     val n = shares.toIntOrNull()?.takeIf { it in 1..t.quantity }
     AlertDialog(
@@ -433,9 +437,10 @@ private fun CloseDialog(t: PaperTrade, last: Double, onDismiss: () -> Unit, onCl
                     if (t.quantity > 1) NfChip("Half", selected = n == t.quantity / 2, onClick = { shares = "${t.quantity / 2}" })
                 }
                 Text("Fills at the market: ${price(PaperBook.slipped(last, buying = !t.long))} after slippage.", style = MaterialTheme.typography.labelSmall, color = Chalk500)
+                why?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
             }
         },
-        confirmButton = { TextButton(enabled = n != null, onClick = { n?.let(onClose) }) { Text("Close trade") } },
+        confirmButton = { TextButton(enabled = n != null && ready, onClick = { n?.let(onClose) }) { Text("Close trade") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

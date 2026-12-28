@@ -14,6 +14,7 @@ import com.abhinavxt.newsforge.core.plan.PaperBook
 import com.abhinavxt.newsforge.core.plan.PaperOrder
 import com.abhinavxt.newsforge.core.plan.PaperOrders
 import com.abhinavxt.newsforge.core.plan.PaperTrade
+import com.abhinavxt.newsforge.core.plan.TradeToTrade
 import com.abhinavxt.newsforge.core.plan.PlanInputs
 import com.abhinavxt.newsforge.core.plan.PreTrade
 import com.abhinavxt.newsforge.core.plan.StopBasis
@@ -455,12 +456,15 @@ object TradeAnswers {
     }
 
     /** The trade `paper close` acts on and how many of its shares; a waiting order is cancelled whole. */
-    fun paperExit(trades: List<PaperTrade>, id: Long, quantity: Int?, mark: Mark?, now: Long): Pair<PaperTrade, Int> {
+    fun paperExit(
+        trades: List<PaperTrade>, id: Long, quantity: Int?, mark: Mark?, now: Long, tradeToTrade: Set<String> = emptySet(),
+    ): Pair<PaperTrade, Int> {
         val t = trades.firstOrNull { it.id == id && it.open } ?: throw DeskProblem("That paper trade is already closed.")
         if (t.pending) {
             if (quantity != null) throw DeskProblem("A waiting order is cancelled whole; leave out qty=.")
             return t to t.quantity
         }
+        if (TradeToTrade.locked(t, tradeToTrade, now)) throw DeskProblem("${TradeToTrade.SAME_DAY}.")
         // A part closed by hand is filed as its own trade, with the same opening.
         trades.firstOrNull {
             quantity != null && it.quantity == quantity && it.symbol == t.symbol && it.long == t.long &&

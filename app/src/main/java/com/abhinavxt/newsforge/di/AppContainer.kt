@@ -306,6 +306,19 @@ class AppContainer(context: Context) {
     }
 
     /** The paper-only automatic trader. */
+    /**
+     * Which of [symbols] are trade-to-trade, from what the phone holds: today's quote, else NSE's newest price
+     * file, else what its history lately showed. A stock none of them knows is left out.
+     */
+    suspend fun tradeToTrade(symbols: Collection<String>): Set<String> {
+        if (symbols.isEmpty()) return emptySet()
+        val filed = sessionFileRepository.latestSeries()
+        return symbols.filterTo(HashSet()) { symbol ->
+            val series = marketDataRepository.quotedSeriesToday(symbol) ?: filed[symbol]
+            if (series != null) series == com.abhinavxt.newsforge.core.quote.NseSeries.BE else marketDataRepository.notedInBe(symbol)
+        }
+    }
+
     val autoTrader: com.abhinavxt.newsforge.data.AutoTraderRepository by lazy {
         com.abhinavxt.newsforge.data.AutoTraderRepository(
             com.abhinavxt.newsforge.data.PrefsAutoStore(appContext),
@@ -313,6 +326,7 @@ class AppContainer(context: Context) {
                 repository, holdingsRepository, marketDataRepository, candleRepository, strategyRepository,
                 factsRepository, marketExtrasRepository, priceEventRepository, deskRepository,
                 hasKiteHistory = { kiteRepository.hasHistory },
+                inBe = ::tradeToTrade,
                 startLearning = { com.abhinavxt.newsforge.work.LearnScheduler.enqueue(appContext) },
             ),
             java.io.File(appContext.cacheDir, "auto_learning"),

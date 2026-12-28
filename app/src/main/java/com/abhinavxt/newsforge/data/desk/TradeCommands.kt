@@ -186,16 +186,17 @@ class TradeCommands(private val app: AppContainer) {
         val known = TradeAnswers.looksLikeId(word, 't') || trades.any { it.symbol.equals(word, ignoreCase = true) }
         val target = TradeAnswers.paperTarget(trades, if (known) word else lookup.symbol(word, usage).symbol)
         val mark = if (target.pending) null else markOrNull(target.symbol)
+        val inBe = app.tradeToTrade(setOf(target.symbol))
         return DeskReply.Change {
             ending(TradeAnswers.NOT_CHANGED) {
                 val now = System.currentTimeMillis()
-                val (t, shares) = TradeAnswers.paperExit(paperBook.book.value.second, target.id, quantity, mark, now)
+                val (t, shares) = TradeAnswers.paperExit(paperBook.book.value.second, target.id, quantity, mark, now, inBe)
                 if (t.pending) {
                     paperBook.delete(t.id)
                     TradeAnswers.cancelled(t)
                 } else {
                     // paperExit has refused a filled trade without a price.
-                    paperBook.close(t.id, shares, mark!!.last, now)
+                    paperBook.close(t.id, shares, mark!!.last, now, inBe)
                     TradeAnswers.paperClosed(t, shares, mark, now)
                 }
             }
