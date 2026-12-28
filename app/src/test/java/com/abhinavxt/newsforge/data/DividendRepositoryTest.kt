@@ -126,6 +126,19 @@ class DividendRepositoryTest {
         assertEquals(listOf(day(3, 16) to 6.0), amounts("ITC"))
     }
 
+    @Test fun `a missing row is dropped only where the next top-up asks again`() = runBlocking {
+        val edge = today.minusDays(30)
+        hear(row("OLD", edge.minusDays(1)), row("EDGE", edge), from = today.minusYears(2))
+        hear(from = today.minusYears(2))
+        assertEquals(setOf("OLD"), repository().events()!!.bySymbol.keys)
+    }
+
+    @Test fun `an older row an answer missed still gives way to its revision`() = runBlocking {
+        hear(row("ITC", day(1, 5), "Dividend - Rs 5 Per Share"), from = today.minusYears(2))
+        hear(row("ITC", day(1, 5), "Dividend - Rs 6 Per Share"), from = today.minusYears(2))
+        assertEquals(listOf(day(1, 5) to 6.0), amounts("ITC"))
+    }
+
     @Test fun `over the row cap the earliest days go and are no longer claimed`() = runBlocking {
         maxRows = 2
         hear(row("A", day(3, 2)), row("B", day(3, 3)), row("C", day(3, 4)), from = today.minusYears(2))

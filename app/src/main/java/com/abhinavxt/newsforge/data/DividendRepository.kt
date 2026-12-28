@@ -60,10 +60,13 @@ class DividendRepository(
         val listed = LinkedHashSet(rows.mapNotNull(::kept))
         val held = old.rows.toSet()
         // A held row the answer should have had and does not was withdrawn or revised. The answer
-        // reaches as far as its last ex-date of any kind, days ahead included.
+        // reaches as far as its last ex-date of any kind, days ahead included. It is dropped only
+        // where the next top-up asks again, so a row an answer merely missed comes back; an older
+        // one stays, counted as the oldest.
         val reach = maxOf(to, rows.mapNotNull { Dividends.rowDate(it) }.maxOrNull() ?: to)
-        val standing = old.rows.filterNot { it !in listed && date(it)!! in from..reach }
-        var all = (standing + listed.filter { it !in held }).filter { date(it)!! >= oldest }
+        val (missing, standing) = old.rows.partition { it !in listed && date(it)!! in from..reach }
+        val older = missing.filter { date(it)!! < to.minusDays(ASKED_AGAIN_DAYS) }
+        var all = (older + standing + listed.filter { it !in held }).filter { date(it)!! >= oldest }
         // Over the cap the earliest ex-dates go, whole days at a time, and are no longer claimed.
         var cut: LocalDate? = null
         if (all.size > maxRows) {
@@ -241,6 +244,8 @@ class DividendRepository(
         const val END = "."
         const val BACK_DAYS = 400L
         const val AHEAD_DAYS = 30L
+        // PriceEventRepository's overlap: how far back each top-up asks.
+        const val ASKED_AGAIN_DAYS = 30L
         const val KEPT_YEARS = 2L
         // Two years are some 5,000 dividend rows.
         const val MAX_ROWS = 20_000
