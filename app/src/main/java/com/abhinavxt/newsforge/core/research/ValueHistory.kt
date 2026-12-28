@@ -94,7 +94,9 @@ object ValueHistory {
             return none("The equity capital of ${years.getValue(latest)} does not give the number of shares that market cap and price do.")
         }
 
-        val (adjusted, cut, note) = adjust(bars.sortedBy { it.openTimeMillis }, bonuses, events.demergers)
+        // [ShareEvents.factors] holds the bonuses too, one entry each.
+        val splits = bonuses.fold(events.factors) { left, bonus -> left - bonus }
+        val (adjusted, cut, note) = adjust(bars.sortedBy { it.openTimeMillis }, bonuses, splits, events.demergers)
         val ends = adjusted.associateBy { YearMonth.from(day(it)) }.values.sortedBy { it.openTimeMillis }
             .filter { bar -> cut == null || !day(bar).isBefore(cut) }.takeLast(MONTHS)
 
@@ -134,11 +136,15 @@ object ValueHistory {
      * the two it cannot be told. The second value is the first day whose prices can be used.
      *
      * Known limits: a 1:10 bonus the source had adjusted, falling about 6 to 9 % on its ex-date, is adjusted again;
-     * a 1:10 bonus late in March with a buyback or issue in the same year can leave earlier years about 10 % off,
-     * as the [TOLERANCE] check guards only the latest year; and a later split in other than whole numbers hides
-     * that the long history had divided out an earlier bonus.
+     * and a 1:10 bonus late in March with a buyback or issue in the same year can leave earlier years about 10 % off,
+     * as the [TOLERANCE] check guards only the latest year.
      */
-    private fun adjust(sorted: List<Candle>, bonuses: List<Pair<LocalDate, Double>>, demergers: List<LocalDate>): Triple<List<Candle>, LocalDate?, String?> {
+    private fun adjust(
+        sorted: List<Candle>,
+        bonuses: List<Pair<LocalDate, Double>>,
+        splits: List<Pair<LocalDate, Double>>,
+        demergers: List<LocalDate>,
+    ): Triple<List<Candle>, LocalDate?, String?> {
         val factors = ArrayList<Pair<Long, Double>>()
         var cut: LocalDate? = null
         var note: String? = null
@@ -148,8 +154,15 @@ object ValueHistory {
                 note = "Months before ${DAY.format(before)} are left out: $why"
             }
         }
-        // The ratios the long history divided out after the bonus in hand, which the bars before it carry too.
+        // The bonuses after the one in hand that the long history divided out, which the bars before it carry too.
         var later = 1.0
+        // So do they the splits it divided out: those the bars reach and whose gap is no longer there. A
+        // consolidation raises the price, which it never divides out.
+        val divided = splits.filter { (ex, factor) ->
+            val at = sorted.indexOfFirst { !day(it).isBefore(ex) }
+            val open = if (at > 0) sorted[at].open.takeIf { it > 0 } ?: sorted[at].close else 0.0
+            factor > 1 && open > 0 && sorted[at - 1].close / open < 1 + (factor - 1) / 2
+        }
         val newestFirst = bonuses.sortedByDescending { it.first }
         for ((i, bonus) in newestFirst.withIndex()) {
             val (ex, factor) = bonus
@@ -168,8 +181,11 @@ object ValueHistory {
             val previous = newestFirst.getOrNull(i + 1)?.first
             val since = if (previous == null) 0 else sorted.indexOfFirst { !day(it).isBefore(previous) }
             val before = sorted.subList(maxOf(since, at - SIZED_BARS), at)
-            // Divided by the announced ratio here: volumes no longer as traded, and whole once it is taken back.
-            if (!CorporateActions.asSent(before) && CorporateActions.sizedBy(before, factor * later)) {
+            // The long history divided this one out if the volumes before it are no longer as traded, and are whole
+            // once divided by its ratio times that of every later action divided out. The later ones alone must
+            // not be enough: after a 1:10 split, volumes ten times those traded are whole over 1.25 as well.
+            val split = divided.filter { !it.first.isBefore(ex) }.fold(1.0) { all, s -> all * s.second }
+            if (!CorporateActions.asSent(before) && CorporateActions.sizedBy(before, factor * later * split)) {
                 later *= factor
                 continue
             }

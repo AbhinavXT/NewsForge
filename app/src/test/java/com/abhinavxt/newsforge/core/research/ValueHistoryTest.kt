@@ -159,6 +159,31 @@ class ValueHistoryTest {
         assertBook(10.13, 3, rescaled(1.2, 0.18))
     }
 
+    /** A 1:4 bonus left in by the long history, then a split of [split] that it divides out. */
+    private fun bonusThenSplit(split: Double): ValueRatios {
+        val after = 250.0
+        // A paisa over, so that what the split leaves is not on a paisa.
+        val before = after * split * 1.25 + 0.01
+        val between = after * split
+        val raw = listOf(
+            bar("2026-06-30", before), bar("2026-07-31", before), bar("2026-08-03", between),
+            bar("2026-08-31", between), bar("2026-09-01", after),
+        ).mapIndexed { i, b -> b.copy(volume = 1_001.0 + 6 * i) }
+        val bars = CorporateActions.adjust(raw, listed = { from, to ->
+            listOf(PriceEvent("X", LocalDate.of(2026, 9, 1), PriceAction.SPLIT, 1 / split)).filter { it.exDate in from..to }
+        })
+        val bonusDay = LocalDate.of(2026, 8, 3) to 1.25
+        val events = ShareEvents(emptyList(), listOf(bonusDay, LocalDate.of(2026, 9, 1) to split), bonuses = listOf(bonusDay))
+        return ratios(issued, bars, events)
+    }
+
+    @Test
+    fun `a small bonus left in is still seen behind a later split divided out`() {
+        // 250 x 362 x 1.25 / 107,240 = 1.055 on all four month ends.
+        assertBook(1.055, 4, bonusThenSplit(10.0))
+        assertBook(1.055, 4, bonusThenSplit(5.0))
+    }
+
     @Test
     fun `an older small bonus is still recognised behind a newer one divided out`() {
         // Both gaps were divided out, so the oldest volumes carry both factors.
