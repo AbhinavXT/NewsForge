@@ -77,6 +77,9 @@ internal fun LazyListScope.scoreItems(
     onOpenLearn: () -> Unit,
     onOpenBacktest: () -> Unit,
     onRefresh: () -> Unit,
+    onLoadPastCalls: () -> Unit,
+    onToggleAllPastCalls: () -> Unit,
+    onOpenScoreCheck: () -> Unit,
 ) {
     item("score-status") {
         Row(
@@ -95,6 +98,7 @@ internal fun LazyListScope.scoreItems(
     }
     buyStrengthItems(report.strength, report.strengthComplete, horizon, onHorizon, onOpenLearn, tuning, report.updatedAtMillis)
     strengthRecordItems(report.strength[horizon], report.scoreHistory, tuning, onOpenBacktest)
+    pastCallItems(report, onLoadPastCalls, onToggleAllPastCalls, onOpenScoreCheck)
     if (report.scores.isNotEmpty()) {
         item("scores-title") { SectionTitle("Rule scores by horizon") }
         item("scores") { ScoresOverview(report.scores, onHorizon) }

@@ -16,6 +16,7 @@ import com.abhinavxt.newsforge.core.research.Fundamentals
 import com.abhinavxt.newsforge.core.research.PredictionReport
 import com.abhinavxt.newsforge.core.research.PredictionReview
 import com.abhinavxt.newsforge.core.research.LedgerReport
+import com.abhinavxt.newsforge.core.research.PastCalls
 import com.abhinavxt.newsforge.core.research.ScoreLedger
 import com.abhinavxt.newsforge.core.research.ScoreMark
 import com.abhinavxt.newsforge.core.research.StoryFact
@@ -389,11 +390,30 @@ class StrengthRepository(
         if (nifty.isEmpty()) return null
         // Every scored stock, however recent: old news about it can teach before its scores can.
         val bars = barsFor(marks)
-        val stories = bars.keys.associateWith { s ->
-            guard { news.storiesForSymbol(s).first() }.orEmpty()
-                .map { StoryFact(it.article.publishedAt, it.article.title, ResultHeadlines.category(it.article.category, it.article.title, it.article.summary), it.article.outletCount) }
-        }
+        val stories = bars.keys.associateWith { storyFacts(it) }
         return withContext(Dispatchers.Default) { PredictionReview.report(marks, bars, nifty, stories, clock()) }
+    }
+
+    private suspend fun storyFacts(symbol: String): List<StoryFact> = guard { news.storiesForSymbol(symbol).first() }.orEmpty()
+        .map { StoryFact(it.article.publishedAt, it.article.title, ResultHeadlines.category(it.article.category, it.article.title, it.article.summary), it.article.outletCount) }
+
+    /** The Nifty's year of closes for [pastCalls], and the last finished session when it was read. */
+    @Volatile private var niftyYear: Pair<LocalDate, List<Pair<Long, Double>>>? = null
+
+    /**
+     * One stock's kept scores beside what it did next, from the same bars, closes and stories
+     * [review] reads. Nothing is asked for when no score is kept.
+     */
+    suspend fun pastCalls(symbol: String): PastCalls = withContext(Dispatchers.IO) {
+        val own = history(symbol)
+        if (own.isEmpty()) return@withContext PastCalls(emptyList())
+        val bars = guard { candles.dailyBars(symbol) }.orEmpty()
+        // Read again only once another session has finished, however many stocks are opened.
+        val session = MarketClock.lastFinal(clock()).first
+        val nifty = niftyYear?.takeIf { it.first == session }?.second
+            ?: guard { market.indexYear("NIFTY 50") }.orEmpty().also { if (it.isNotEmpty()) niftyYear = session to it }
+        val stories = storyFacts(symbol.uppercase())
+        withContext(Dispatchers.Default) { PastCalls.of(own, bars, nifty, stories, clock()) }
     }
 
     /** [review], at most once a day. */
