@@ -114,6 +114,8 @@ fun BalanceCard(view: BalanceView, onLimits: (BalanceLimits) -> Unit, onOpenSymb
             Note("No holding has a price or a cost, so there is nothing to weigh.", top = 0)
         } else {
             val top3Over = b.breaches.any { it.kind == BreachKind.TOP3 }
+            // Three or fewer are the top three, so there is nothing to check.
+            val top3Checked = b.stocks.size > 3
             StatStrip(
                 listOfNotNull(
                     Stat(
@@ -124,7 +126,14 @@ fun BalanceCard(view: BalanceView, onLimits: (BalanceLimits) -> Unit, onOpenSymb
                             b.unpriced.size.takeIf { it > 0 }?.let { "$it left out" },
                         ).joinToString(" · ").ifEmpty { null },
                     ),
-                    b.top3Share?.let { Stat("Top three", share(it), caption = if (top3Over) "over limit" else null, color = if (top3Over) CatPolicy else null) },
+                    b.top3Share?.let {
+                        val caption = when {
+                            !top3Checked -> "not checked"
+                            top3Over -> "over limit"
+                            else -> null
+                        }
+                        Stat("Top three", share(it), caption = caption, color = if (top3Over) CatPolicy else null)
+                    },
                     Portfolio.effectivePositions(b.stocks)?.let { Stat("Behaves like", String.format(Locale.US, "%.1f equal", it), caption = "positions") },
                     Stat(
                         "Nifty 50 overlap",
@@ -142,12 +151,15 @@ fun BalanceCard(view: BalanceView, onLimits: (BalanceLimits) -> Unit, onOpenSymb
 
         if (b.stocks.isNotEmpty()) {
             if (b.breaches.isEmpty()) {
-                Note("Nothing is over your limits: ${limit(limits.stock)} a stock, ${limit(limits.sector)} a sector, ${limit(limits.top3)} top three.")
+                val top3 = if (b.stocks.size > 3) ", ${limit(limits.top3)} top three" else ""
+                Note("Nothing is over your limits: ${limit(limits.stock)} a stock, ${limit(limits.sector)} a sector$top3.")
             } else {
                 for (breach in b.breaches) {
                     Text(flag(breach), style = MaterialTheme.typography.bodySmall, color = CatPolicy, modifier = Modifier.padding(top = 6.dp))
                 }
             }
+
+            if (b.stocks.size <= 3) Note("The top-three check needs more than three holdings.")
 
             Heading("Stocks")
             for (w in b.stocks.take(STOCKS_SHOWN)) {
