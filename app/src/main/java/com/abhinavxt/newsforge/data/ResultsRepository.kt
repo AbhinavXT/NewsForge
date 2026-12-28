@@ -47,8 +47,11 @@ class ResultsRepository(
     private val countFile = File(folder, "results-requests.txt")
     private val asked = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
-    /** How often each filing has failed to come; one at [GIVE_UP] is not asked for again. A revision has a new address. */
-    private val failures = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    /**
+     * How often each filing has failed to come, and when last. At [GIVE_UP] the year before is not asked for again,
+     * and the new quarter only once a day. A revision has a new address.
+     */
+    private val failures = java.util.concurrent.ConcurrentHashMap<String, Failures>()
     private val failuresFile = File(folder, "results-failed.txt")
 
     val book: StateFlow<Map<String, List<QuarterFigures>>> = bookState.asStateFlow()
@@ -59,8 +62,9 @@ class ResultsRepository(
             val lines = if (file.exists()) file.readLines().mapNotNull(ResultFigures::decode) else emptyList()
             bookState.value = bounded(lines)
             if (failuresFile.exists()) for (line in failuresFile.readLines()) {
-                val count = line.substringBefore(' ').toIntOrNull() ?: continue
-                failures[line.substringAfter(' ')] = count
+                val parts = line.split(' ', limit = 3)
+                if (parts.size < 3) continue
+                failures[parts[2]] = Failures(parts[0].toIntOrNull() ?: continue, parts[1].toLongOrNull() ?: continue)
             }
             loaded = true
         }
@@ -77,7 +81,7 @@ class ResultsRepository(
         val newest = wanted.firstOrNull()
         if (newest == null || newest.quarter != ended()) return@withContext ResultsCheckOutcome.NOT_YET
         // The year before first, so the new quarter is not seen without it.
-        val answered = wanted.asReversed().map { read(it) }.all { it }
+        val answered = wanted.asReversed().map { read(it, current = it == newest) }.all { it }
         when {
             !answered -> ResultsCheckOutcome.FAILED
             held(newest) -> ResultsCheckOutcome.HELD
@@ -117,8 +121,13 @@ class ResultsRepository(
     }
 
     /** False when NSE did not answer and the filing is worth asking for again. */
-    private suspend fun read(filing: ResultFiling): Boolean {
-        if (held(filing) || (failures[filing.url] ?: 0) >= GIVE_UP) return true
+    private suspend fun read(filing: ResultFiling, current: Boolean): Boolean {
+        if (held(filing)) return true
+        val failed = failures[filing.url]
+        if (failed != null && failed.count >= GIVE_UP) {
+            // The archive may be down or the file late: the new quarter is worth another try a day on.
+            if (!current || clock() - failed.at in 0 until RETRY_MS) return true
+        }
         if (!spend()) return false
         val bytes = nse.get(filing.url) ?: return failed(filing.url, 1) >= GIVE_UP
         val figures = ResultFigures.parse(bytes, filing)
@@ -128,12 +137,13 @@ class ResultsRepository(
     }
 
     private suspend fun failed(url: String, times: Int): Int = writing.withLock {
-        val count = (failures[url] ?: 0) + times
-        failures[url] = count
+        val count = (failures[url]?.count ?: 0) + times
+        val at = clock()
+        failures[url] = Failures(count, at)
         folder.mkdirs()
         // Appended, the later line standing; started afresh if it ever grows long.
         if (failuresFile.length() > MOST_FAILURE_BYTES) failuresFile.delete()
-        failuresFile.appendText("\n$count $url")
+        failuresFile.appendText("\n$count $at $url")
         count
     }
 
@@ -158,9 +168,12 @@ class ResultsRepository(
         .sortedByDescending { it.filedAt }.take(MOST)
         .groupBy { it.symbol }
 
+    private class Failures(val count: Int, val at: Long)
+
     private companion object {
         const val PER_SYMBOL = 6
         const val GIVE_UP = 3
+        const val RETRY_MS = 24L * 60 * 60 * 1000
         const val MOST_A_DAY = 150
         const val MOST_FAILURE_BYTES = 100_000L
         const val MOST = 600

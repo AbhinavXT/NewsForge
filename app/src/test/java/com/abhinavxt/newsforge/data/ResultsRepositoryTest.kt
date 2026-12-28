@@ -22,6 +22,7 @@ class ResultsRepositoryTest {
 
     private val read = mutableListOf<String>()
     private var yearBeforeFails = false
+    private var quarterFails = false
     private var today = ZonedDateTime.parse("2026-10-08T20:00:00+05:30[Asia/Kolkata]")
     private val dir by lazy { folder.newFolder() }
 
@@ -31,7 +32,7 @@ class ResultsRepositoryTest {
             var code = 200
             val body = when {
                 "integrated-filing-results" in url -> file("results-list-tcs.json")
-                url.endsWith("SEP_2026.xml") -> file("results-tcs-full.xml")
+                url.endsWith("SEP_2026.xml") -> file("results-tcs-full.xml").also { if (quarterFails) code = 404 }
                 url.endsWith("SEP_2025.xml") -> file("results-tcs-full-year-before.xml").also { if (yearBeforeFails) code = 404 }
                 else -> ByteArray(0)
             }
@@ -87,6 +88,20 @@ class ResultsRepositoryTest {
         assertEquals(ResultsCheckOutcome.HELD, repository.check("TCS"))
         assertEquals("only the list", 1, read.size)
         assertEquals(listOf(73188.0), repository.book.value.getValue("TCS").map { it.sales })
+    }
+
+    @Test
+    fun `this quarter's filing is tried again a day after three failures`() = runBlocking {
+        quarterFails = true
+        repeat(3) { repository().check("TCS") }
+        quarterFails = false
+        read.clear()
+        today = today.plusHours(23)
+        assertEquals(ResultsCheckOutcome.NOT_YET, repository().check("TCS"))
+        assertEquals("only the list", 1, read.size)
+        today = today.plusHours(1)
+        assertEquals(ResultsCheckOutcome.HELD, repository().check("TCS"))
+        assertEquals(2, repository().apply { load() }.book.value.getValue("TCS").size)
     }
 
     @Test
