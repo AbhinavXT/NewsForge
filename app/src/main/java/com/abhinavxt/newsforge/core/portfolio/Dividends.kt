@@ -4,9 +4,18 @@ import com.abhinavxt.newsforge.core.feed.FeedDates
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.temporal.ChronoUnit
+import kotlin.math.abs
 
 /** One dividend: rupees a share, to whoever held the day before [exDate]; [recordDate] when NSE gives one. */
-data class Payout(val symbol: String, val exDate: LocalDate, val perShare: Double, val recordDate: LocalDate? = null)
+data class Payout(
+    val symbol: String,
+    val exDate: LocalDate,
+    val perShare: Double,
+    val recordDate: LocalDate? = null,
+    /** Part of what this ex-date pays has no stated amount: [perShare] is a floor. */
+    val partial: Boolean = false,
+)
 
 /** A company's dividends, and the splits and bonuses that changed its share count. */
 data class ShareEvents(
@@ -41,6 +50,9 @@ object Dividends {
     private val DIVIDEND = Regex("\\bdividends?\\b", RegexOption.IGNORE_CASE)
     // Rows of these series are shares; the rest are bonds, REIT and InvIT units and the like.
     private val SHARE_SERIES = setOf("EQ", "BE")
+    private val KIND = Regex("\\b(?:interim|final|special)\\b", RegexOption.IGNORE_CASE)
+    /** How far a revision can move a dividend's ex-date and still be the same dividend. */
+    const val MOVED_DAYS = 7L
     private val BONUS = Regex("bonus\\D*(\\d+)\\s*:\\s*(\\d+)", RegexOption.IGNORE_CASE)
     // One row can name several actions; "/-" after a price does not separate them.
     private val ACTIONS = Regex("/(?!-)|&|\\+|\\band\\b", RegexOption.IGNORE_CASE)
@@ -95,59 +107,106 @@ object Dividends {
     private fun exDate(row: Map<String, String?>): LocalDate? = (row["exDate"] ?: row["exdate"])?.let { FeedDates.parse(it) }
         ?.let { Instant.ofEpochMilli(it).atZone(IST).toLocalDate() }
 
+    /** One dividend row as read, before revisions are settled; [perShare] null when no amount is stated. */
+    private class Declared(
+        val exDate: LocalDate,
+        val recordDate: LocalDate?,
+        val perShare: Double?,
+        val partial: Boolean,
+        val kinds: Set<String>,
+        val newness: Pair<Long, Int>,
+    ) {
+        // Rows that name no kind ("Dividend - Rs 5") may be any; rows naming kinds are one dividend when they share one.
+        fun sameKind(o: Declared) = kinds.isEmpty() || o.kinds.isEmpty() || kinds.any { it in o.kinds }
+    }
+
+    /**
+     * [rows] are best given oldest first: when NSE gives no broadcast date, a later row is taken
+     * as the newer. A revision repeats a dividend: on the same ex-date (the amount corrected, the
+     * newest row wins, a stated amount over none) or with the same amount on an ex-date moved by
+     * up to [MOVED_DAYS] days (the newest row's dates win).
+     */
     fun parse(rows: List<Map<String, String?>>): ShareEvents {
-        val payouts = ArrayList<Payout>()
+        val declared = HashMap<String, MutableList<Declared>>()
         // Kept by kind, so a bonus and a split of the same size on one day both count.
         val factors = ArrayList<Triple<LocalDate, Regex, Double>>()
         val demergers = ArrayList<LocalDate>()
-        val unpriced = ArrayList<LocalDate>()
-        for (row in rows) {
-            val symbol = row["symbol"]?.trim()?.uppercase()?.takeIf { it.isNotEmpty() } ?: continue
-            val subject = row["subject"] ?: row["purpose"] ?: continue
-            val date = exDate(row) ?: continue
-            when (val amount = dividend(subject, row["faceVal"])) {
-                null -> Unit
-                else -> if (amount > 0) payouts += Payout(symbol, date, amount, recordDate(row)) else unpriced += date
+        rows.forEachIndexed { index, row ->
+            val symbol = row["symbol"]?.trim()?.uppercase()?.takeIf { it.isNotEmpty() } ?: return@forEachIndexed
+            val subject = row["subject"] ?: row["purpose"] ?: return@forEachIndexed
+            val date = exDate(row) ?: return@forEachIndexed
+            dividend(subject, row["faceVal"])?.let { d ->
+                val broadcast = row["caBroadcastDate"]?.let { FeedDates.parse(it) } ?: Long.MIN_VALUE
+                declared.getOrPut(symbol) { ArrayList() } +=
+                    Declared(date, recordDate(row), d.perShare, d.partial, d.kinds, broadcast to index)
             }
             bonusShares(subject)?.let { factors += Triple(date, BONUS, it) }
             splitShares(subject)?.let { factors += Triple(date, SPLIT, it) }
             if (PRICE_ACTIONS.getValue(PriceAction.DEMERGER).containsMatchIn(subject)) demergers += date
         }
+        val payouts = ArrayList<Payout>()
+        val unpriced = ArrayList<LocalDate>()
+        for ((symbol, list) in declared) {
+            val newest = compareByDescending<Declared> { it.newness.first }.thenByDescending { it.newness.second }
+            val kept = ArrayList<Declared>()
+            for (d in list.filter { it.perShare != null }.sortedWith(newest)) {
+                val revised = kept.any { k ->
+                    k.sameKind(d) && (k.exDate == d.exDate ||
+                        (k.perShare == d.perShare && abs(ChronoUnit.DAYS.between(k.exDate, d.exDate)) <= MOVED_DAYS))
+                }
+                if (!revised) kept += d
+            }
+            // An unstated dividend near a priced or newer unstated one of its kind is that dividend, revised.
+            // One on a priced dividend's ex-date but of another kind means the date pays more than stated.
+            val partialDates = HashSet<LocalDate>()
+            val unstated = ArrayList<Declared>()
+            for (d in list.filter { it.perShare == null }.sortedWith(newest)) {
+                val near = { k: Declared -> k.sameKind(d) && abs(ChronoUnit.DAYS.between(k.exDate, d.exDate)) <= MOVED_DAYS }
+                if (kept.any(near) || unstated.any(near)) continue
+                if (kept.any { it.exDate == d.exDate }) partialDates += d.exDate
+                unstated += d
+            }
+            kept.mapTo(payouts) { Payout(symbol, it.exDate, it.perShare!!, it.recordDate, it.partial || it.exDate in partialDates) }
+            unstated.mapTo(unpriced) { it.exDate }
+        }
         val kept = factors.distinct().sortedBy { it.first }
-        // A revised row repeats the payout; a row that later gained its amount leaves the unpriced one stale.
-        val paid = payouts.distinctBy { Triple(it.symbol, it.exDate, it.perShare) }.sortedBy { it.exDate }
-        val priced = paid.map { it.exDate }.toSet()
         return ShareEvents(
-            paid,
+            payouts.sortedWith(compareBy({ it.exDate }, { it.symbol })),
             kept.map { it.first to it.third },
             bonuses = kept.filter { it.second == BONUS }.map { it.first to it.third },
             demergers = demergers.distinct().sorted(),
-            unpriced = unpriced.filterNot { it in priced }.distinct().sorted(),
+            unpriced = unpriced.distinct().sorted(),
         )
     }
 
+    /** What one row declares: rupees a share (null when no part's amount can be read), whether some part's cannot, and the kinds named. */
+    internal data class Declaration(val perShare: Double?, val partial: Boolean, val kinds: Set<String>)
+
     /**
-     * Rupees a share that [subject] declares: stated amounts summed (an interim and a special in one
-     * row), else a percentage of [faceVal]. 0 when it names a dividend whose amount cannot be read;
-     * null when it names none. Dividends on preference shares are not the ordinary holder's.
+     * The dividend [subject] declares: readable parts' amounts summed (an interim and a special in
+     * one row), each stated in rupees or else a percentage of [faceVal]. When some parts cannot be
+     * read the sum is a floor and [Declaration.partial] says so; when none can, the amount is null.
+     * Null when it names no dividend. Dividends on preference shares are not the ordinary holder's.
      */
-    internal fun dividend(subject: String, faceVal: String?): Double? {
+    internal fun dividend(subject: String, faceVal: String?): Declaration? {
         var named = false
         var unreadable = false
         var total = 0.0
+        val kinds = HashSet<String>()
         for (part in subject.split(ACTIONS)) {
             if (!DIVIDEND.containsMatchIn(part) || NOT_SHARES.containsMatchIn(part)) continue
             named = true
+            KIND.findAll(part).forEach { kinds += it.value.lowercase() }
             val stated = AMOUNT.findAll(part).mapNotNull { it.groupValues[1].replace(",", "").toDoubleOrNull() }.sum()
             val amount = if (stated > 0) stated else {
                 val face = faceVal?.trim()?.toDoubleOrNull()?.takeIf { it > 0 }
                 val pct = PERCENT.findAll(part).mapNotNull { it.groupValues[1].toDoubleOrNull() }.sum()
                 if (face != null) face * pct / 100 else 0.0
             }
-            // One unreadable part leaves the row's total unknown, not short.
             if (amount > 0) total += amount else unreadable = true
         }
-        return if (!named) null else if (unreadable) 0.0 else total
+        if (!named) return null
+        return if (total > 0) Declaration(total, unreadable, kinds) else Declaration(null, false, kinds)
     }
 
     private fun recordDate(row: Map<String, String?>): LocalDate? = (row["recDate"] ?: row["recordDate"])?.let { FeedDates.parse(it) }

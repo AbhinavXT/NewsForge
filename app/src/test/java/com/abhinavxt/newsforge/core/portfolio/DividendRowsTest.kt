@@ -29,18 +29,61 @@ class DividendRowsTest {
     }
 
     @Test fun `a dividend with no readable amount is unpriced, never 0`() {
-        for (s in listOf("PFC", "SJVN", "ABB", "HINDZINC")) {
+        for (s in listOf("PFC", "SJVN", "ABB")) {
             assertTrue(s, book.getValue(s).payouts.isEmpty())
             assertEquals(s, 1, book.getValue(s).unpriced.size)
         }
         assertEquals(listOf(day("2027-02-19")), book.getValue("PFC").unpriced)
         // A percentage with no face value to take it of cannot be priced either.
-        assertEquals(0.0, Dividends.dividend("Interim Dividend - 105%", "-")!!, 0.0)
+        assertNull(Dividends.dividend("Interim Dividend - 105%", "-")!!.perShare)
         assertNull(Dividends.dividend("Bonus 1:1", "10"))
+    }
+
+    @Test fun `a row with one unreadable part counts what it can read, as a floor`() {
+        val p = book.getValue("HINDZINC").payouts.single()
+        assertEquals(10.0, p.perShare, 0.0)
+        assertTrue(p.partial)
+        assertTrue(book.getValue("HINDZINC").unpriced.isEmpty())
+        assertTrue(book.values.flatMap { it.payouts }.filter { it.symbol != "HINDZINC" && it.symbol != "HCLTECH" }.none { it.partial })
+        // What received, due and yearly see is never less than the stated part.
+        val events = mapOf("HINDZINC" to book.getValue("HINDZINC"))
+        assertEquals(1000.0, Dividends.due(mapOf("HINDZINC" to 100.0), events, day("2026-12-28")).single().rupees, 1e-9)
+    }
+
+    @Test fun `an unstated dividend of another kind on a priced one's ex-date is kept and flags it`() {
+        val e = book.getValue("HCLTECH")
+        assertEquals(listOf(12.0), e.payouts.map { it.perShare })
+        assertTrue(e.payouts.single().partial)
+        assertEquals(listOf(day("2026-10-16")), e.unpriced)
+    }
+
+    @Test fun `and joins two dividends in one row`() {
+        assertEquals(listOf(15.5), amounts("SUNPHARMA"))
+    }
+
+    @Test fun `a corrected amount and a moved ex-date count once, the newest row winning`() {
+        assertEquals(listOf(15.95), amounts("SBIN"))
+        val wipro = book.getValue("WIPRO").payouts.single()
+        assertEquals(day("2027-01-27"), wipro.exDate)
+        assertEquals(day("2027-01-27"), wipro.recordDate)
+        // Different kinds on one day are two dividends.
+        val two = Dividends.parse(listOf(
+            mapOf("symbol" to "X", "subject" to "Interim Dividend - Rs 5 Per Share", "exDate" to "05-Jan-2027"),
+            mapOf("symbol" to "X", "subject" to "Special Dividend - Rs 10 Per Share", "exDate" to "05-Jan-2027"),
+        ))
+        assertEquals(listOf(5.0, 10.0), two.payouts.map { it.perShare }.sorted())
+        // So are equal interims a quarter apart.
+        val apart = Dividends.parse(listOf(
+            mapOf("symbol" to "X", "subject" to "Interim Dividend - Rs 5 Per Share", "exDate" to "05-Jan-2027"),
+            mapOf("symbol" to "X", "subject" to "Interim Dividend - Rs 5 Per Share", "exDate" to "05-Apr-2027"),
+        ))
+        assertEquals(2, apart.payouts.size)
     }
 
     @Test fun `a revised row counts once, and a priced row replaces an unpriced one`() {
         assertEquals(listOf(3.6), amounts("TATASTEEL"))
+        // The two rows differ only in record date: the later one stands.
+        assertEquals(day("2026-06-06"), book.getValue("TATASTEEL").payouts.single().recordDate)
         assertEquals(listOf(4.6), amounts("RECLTD"))
         assertTrue(book.getValue("RECLTD").unpriced.isEmpty())
     }
