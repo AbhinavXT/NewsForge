@@ -5,6 +5,8 @@ import android.content.ContextWrapper
 import android.content.SharedPreferences
 import com.abhinavxt.newsforge.core.research.ForecastDraft
 import com.abhinavxt.newsforge.core.research.Holding
+import com.abhinavxt.newsforge.core.backup.FeedBackup
+import com.abhinavxt.newsforge.data.net.BackupJson
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -39,11 +41,12 @@ class TradeBooksColumnsTest {
         private val noSources = Proxy.newProxyInstance(AutoSources::class.java.classLoader, arrayOf(AutoSources::class.java)) { _, _, _ -> null } as AutoSources
         val forecasts = ForecastRepository(phone)
         val words = WordAlertRepository(FakePreferences(), folder.newFolder().resolve("word_matches"), { emptySet() })
+        val investors = FollowedInvestors(FakePreferences())
         val books = TradeBooks(
             PaperRepository(phone), PaperRepository(phone, "scan"), PaperRepository(phone, "strategy"), TradingPreferences(phone),
             PortfolioRepository(phone), holdings, ChartPreferences(phone), AutoTraderRepository(noTrader, noSources, folder.root),
             ResearchNoteRepository(phone, holdings), columns, forecasts,
-            words,
+            words, investors,
         )
     }
 
@@ -53,6 +56,18 @@ class TradeBooksColumnsTest {
         val new = App()
         assertEquals(0, new.books.restore(old.books.export()))
         assertEquals(listOf("buyback"), new.words.alerts.value.map { it.phrase })
+    }
+
+    @Test fun `followed investors travel in the backup, which stays at version 2`() {
+        val old = App()
+        old.investors.follow("Mr Ramesh Damani")
+        val file = BackupJson.encode(emptyList(), "2026-12-28T00:00:00Z", old.books.export())
+        assertEquals(2, org.json.JSONObject(file).getInt(FeedBackup.VERSION_KEY))
+        val new = App()
+        assertEquals(0, new.books.restore(BackupJson.books(file)))
+        assertEquals(listOf("Mr Ramesh Damani"), new.investors.names.value)
+        assertEquals(1, new.books.followedCount)
+        assertEquals(". Followed investors restored: 1", TradeBooks.restoredNote(0, 0, 0, 1))
     }
 
     private fun used() = App().apply {

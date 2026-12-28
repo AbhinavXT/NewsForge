@@ -206,9 +206,10 @@ class FeedManagerViewModel(
                 val kept = books.keepsOwnTrader(saved)
                 val notTaken = books.wordsNotTaken(saved)
                 val wordsBefore = books.wordCount
+                val namesBefore = books.followedCount
                 val rows = books.restore(saved)
                 val choices = books.restoreChoices(saved)
-                "Feeds: ${summarise(feeds)}" + com.abhinavxt.newsforge.data.TradeBooks.restoredNote(rows, choices, books.wordCount - wordsBefore) +
+                "Feeds: ${summarise(feeds)}" + com.abhinavxt.newsforge.data.TradeBooks.restoredNote(rows, choices, books.wordCount - wordsBefore, books.followedCount - namesBefore) +
                     (if (kept) ". The auto trader already started here was left as it is" else "") +
                     ResearchNotes.notTaken(notTaken).let { if (it.isEmpty()) "" else ". $it" }
             } catch (e: CancellationException) {

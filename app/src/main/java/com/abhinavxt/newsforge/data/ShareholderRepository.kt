@@ -2,6 +2,7 @@ package com.abhinavxt.newsforge.data
 
 import android.util.Log
 import com.abhinavxt.newsforge.core.research.HoldingFiling
+import com.abhinavxt.newsforge.core.research.Investor
 import com.abhinavxt.newsforge.core.research.QuarterHolders
 import com.abhinavxt.newsforge.core.research.Shareholders
 import com.abhinavxt.newsforge.data.net.NseFilingsClient
@@ -37,6 +38,8 @@ class ShareholderRepository(
     private val nse: NseFilingsClient,
     private val folder: File,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Names the reader follows: their quarter before is read along with the known investors'. */
+    private val followed: () -> List<Investor> = { emptyList() },
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val file = File(folder, "holders.jsonl")
@@ -164,7 +167,7 @@ class ShareholderRepository(
     private fun wantsPrevious(filing: HoldingFiling): Boolean {
         val quarters = bookState.value[filing.symbol].orEmpty()
         val latest = quarters.firstOrNull { it.quarter == filing.quarter } ?: return false
-        return Shareholders.previous(quarters, latest) == null && latest.holders.any { h -> Shareholders.KNOWN.any { it.owns(h.name) } }
+        return Shareholders.previous(quarters, latest) == null && latest.holders.any { h -> (Shareholders.KNOWN + followed()).any { it.owns(h.name) } }
     }
 
     private fun held(filing: HoldingFiling) = bookState.value[filing.symbol].orEmpty().any { it.quarter == filing.quarter }

@@ -19,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -29,9 +30,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.abhinavxt.newsforge.core.research.HolderChange
+import com.abhinavxt.newsforge.core.research.HolderIndex
+import com.abhinavxt.newsforge.core.research.Investor
 import com.abhinavxt.newsforge.core.research.Position
 import com.abhinavxt.newsforge.core.research.QuarterHolders
 import com.abhinavxt.newsforge.core.research.Shareholders
+import com.abhinavxt.newsforge.data.FollowedInvestors
 import com.abhinavxt.newsforge.data.HolderScan
 import com.abhinavxt.newsforge.data.ShareholderRepository
 import com.abhinavxt.newsforge.ui.components.ChipStrip
@@ -48,22 +52,43 @@ import com.abhinavxt.newsforge.ui.theme.QuoteDown
 import com.abhinavxt.newsforge.ui.theme.QuoteUp
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.transform
+import kotlinx.coroutines.withContext
 
 /** What well-known investors own, from the filings that name every holder of 1% or more, and what each changed in the quarter. */
 @Composable
 fun BigInvestorsScreen(
     repository: ShareholderRepository,
+    followed: FollowedInvestors,
     nifty500: suspend () -> Collection<String>,
     onOpenSymbol: (String) -> Unit,
     onBack: () -> Unit,
 ) {
     val book by repository.book.collectAsStateWithLifecycle()
     val scan by repository.scan.collectAsStateWithLifecycle()
+    val names by followed.names.collectAsStateWithLifecycle()
+    var query by rememberSaveable { mutableStateOf("") }
+    var unsaved by remember { mutableStateOf(false) }
     var all by rememberSaveable { mutableStateOf(false) }
     var changedOnly by rememberSaveable { mutableStateOf(false) }
     var open by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { repository.load() }
-    val held = remember(book) { Shareholders.KNOWN.map { it to Shareholders.positions(it, book) }.sortedByDescending { it.second.size } }
+    // A scan adds a filing a second or so, and what follows goes through every holder of every company.
+    val settled by remember(repository) { repository.book.paced(REBUILD_MS) { repository.scan.value.running } }
+        .collectAsStateWithLifecycle(remember(repository) { repository.book.value })
+    // Off the main thread.
+    val index by produceState<HolderIndex?>(null, settled) {
+        value = withContext(Dispatchers.Default) { HolderIndex.of(settled) { ensureActive() } }
+    }
+    val held by produceState(emptyList<Pair<Investor, List<Position>>>(), settled, names) {
+        value = withContext(Dispatchers.Default) { investorsHeld(names, settled) { ensureActive() } }
+    }
+    val follow = { name: String, on: Boolean -> unsaved = !(if (on) followed.follow(name) else followed.unfollow(name)) }
 
     val lacking = remember(book, scan.running) { repository.lackingPrevious(book).size }
 
@@ -72,9 +97,14 @@ fun BigInvestorsScreen(
         topBar = { ScreenHeader(title = "Big investors", subtitle = "What they own, and what changed in the quarter", onBack = onBack) },
     ) { padding ->
         LazyColumn(Modifier.padding(padding).fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-            item(key = "scan") { ScanCard(scan, book.size, all, { all = it }, { repository.start(if (all) null else nifty500) }, repository::stop) }
+            item(key = "scan") { ScanCard(scan, book.size, names.isNotEmpty(), all, { all = it }, { repository.start(if (all) null else nifty500) }, repository::stop) }
             if (lacking > 0 && !scan.running) item(key = "previous") { PreviousCard(lacking, repository::startPrevious) }
-            if (book.isEmpty()) return@LazyColumn
+            if (unsaved) item(key = "unsaved") {
+                Text("That could not be saved on this phone.", style = MaterialTheme.typography.bodySmall, color = QuoteDown, modifier = Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 6.dp))
+            }
+            if (book.isNotEmpty()) holderSearch(index, query, { query = it }, names, follow)
+            if (book.isEmpty() && names.isEmpty()) return@LazyColumn
+            if (held.isEmpty()) return@LazyColumn
             item(key = "filter") {
                 ChipStrip {
                     NfChip("All holdings", selected = !changedOnly, onClick = { changedOnly = false })
@@ -85,9 +115,10 @@ fun BigInvestorsScreen(
             if (listed.isEmpty()) item(key = "none") {
                 Text("No changes found in the companies read so far.", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 10.dp))
             }
-            items(listed, key = { it.first.name }) { (investor, positions) ->
+            items(listed, key = { "${it.first.exact}:${it.first.name}" }) { (investor, positions) ->
                 val shown = if (changedOnly) positions.filter { it.change.direction != 0 } else positions
-                InvestorCard(investor.name, positions, shown, open == investor.name, { open = if (open == investor.name) null else investor.name }, onOpenSymbol)
+                val key = "${investor.exact}:${investor.name}"
+                InvestorCard(investor.name, positions, shown, open == key, { open = if (open == key) null else key }, onOpenSymbol, if (investor.exact) ({ follow(investor.name, false) }) else null)
             }
             item(key = "note") {
                 Text(
@@ -100,7 +131,7 @@ fun BigInvestorsScreen(
 }
 
 @Composable
-private fun ScanCard(scan: HolderScan, read: Int, all: Boolean, onAll: (Boolean) -> Unit, onStart: () -> Unit, onStop: () -> Unit) {
+private fun ScanCard(scan: HolderScan, read: Int, following: Boolean, all: Boolean, onAll: (Boolean) -> Unit, onStart: () -> Unit, onStop: () -> Unit) {
     NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 6.dp)) {
         when {
             scan.running && scan.total == 0 -> Text("Asking NSE for the list of filings…", style = MaterialTheme.typography.bodyMedium)
@@ -112,7 +143,7 @@ private fun ScanCard(scan: HolderScan, read: Int, all: Boolean, onAll: (Boolean)
             else -> {
                 Text(if (read == 0) "Read the shareholding filings" else "$read companies read", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    if (all) "Every listed company: about 120 MB and an hour or more the first time." else "The Nifty 500: about 25 MB and a quarter of an hour the first time.",
+                    scanEstimate(all, following),
                     style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(top = 2.dp),
                 )
                 Text("Each filing is read once and kept; after that only new quarters are fetched.", style = MaterialTheme.typography.bodySmall, color = Chalk500)
@@ -134,9 +165,9 @@ private fun ScanCard(scan: HolderScan, read: Int, all: Boolean, onAll: (Boolean)
 @Composable
 private fun PreviousCard(companies: Int, onRead: () -> Unit) {
     NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 6.dp)) {
-        Text("Sold-out holdings may be missing", style = MaterialTheme.typography.titleSmall)
+        Text("Some holdings that ended may be missing", style = MaterialTheme.typography.titleSmall)
         Text(
-            "Anyone who sold out in the latest quarter shows only if the quarter before is read. " +
+            "Anyone no longer among holders of 1% in the latest quarter shows only if the quarter before is read. " +
                 "For $companies ${if (companies == 1) "company" else "companies"} it has not been: about " +
                 "${maxOf(1, companies / FILINGS_PER_MB)} MB and ${maxOf(1, (companies * SECONDS_PER_COMPANY + 59) / 60)} min.",
             style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(top = 2.dp),
@@ -146,21 +177,20 @@ private fun PreviousCard(companies: Int, onRead: () -> Unit) {
 }
 
 @Composable
-private fun InvestorCard(name: String, all: List<Position>, shown: List<Position>, open: Boolean, onToggle: () -> Unit, onOpenSymbol: (String) -> Unit) {
-    NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp), onClick = onToggle.takeIf { all.isNotEmpty() }) {
-        val holding = all.count { it.change.now != null }
+private fun InvestorCard(name: String, all: List<Position>, shown: List<Position>, open: Boolean, onToggle: () -> Unit, onOpenSymbol: (String) -> Unit, onUnfollow: (() -> Unit)?) {
+    // A followed name opens even when it is found nowhere, to be able to stop following it.
+    NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp), onClick = onToggle.takeIf { all.isNotEmpty() || onUnfollow != null }) {
         val newest = all.maxOfOrNull { it.quarter }
         Text(name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        if (onUnfollow != null) Text("Followed by you", style = MaterialTheme.typography.labelSmall, color = Chalk500)
         Text(
-            if (all.isEmpty()) "Not named in the companies read so far" else listOfNotNull(
-                if (holding == 1) "1 company" else "$holding companies",
-                all.count { it.change.direction > 0 }.takeIf { it > 0 }?.let { "$it bought" },
-                all.count { it.change.direction < 0 }.takeIf { it > 0 }?.let { "$it sold" },
-            ).joinToString(" · ") + if (open) " · quarter to ${QUARTER.format(newest)}" else " · tap to see",
+            if (all.isEmpty()) "Not named in the companies read so far" else Shareholders.summary(all).joinToString(" · ") +
+                if (open) " · quarter to ${QUARTER.format(newest)}" else " · tap to see",
             style = MaterialTheme.typography.bodySmall, color = Chalk500,
         )
         if (!open) return@NfCard
         shown.forEach { p -> HolderRow(p.symbol, if (p.quarter == newest) null else "Quarter to ${QUARTER.format(p.quarter)}", p.change) { onOpenSymbol(p.symbol) } }
+        onUnfollow?.let { TonalButton("Stop following", it, Modifier.fillMaxWidth().padding(top = 8.dp)) }
     }
 }
 
@@ -203,9 +233,27 @@ internal fun LazyListScope.namedHolderItems(quarters: List<QuarterHolders>, onNe
     }
 }
 
+/** Followed names first, then the known investors, who are left out until something is read. */
+internal fun investorsHeld(names: List<String>, book: Map<String, List<QuarterHolders>>, onEach: () -> Unit = {}): List<Pair<Investor, List<Position>>> {
+    fun of(investors: List<Investor>) = investors.map { onEach(); it to Shareholders.positions(it, book) }.sortedByDescending { it.second.size }
+    return of(names.map(FollowedInvestors::investor)) + of(if (book.isEmpty()) emptyList() else Shareholders.KNOWN)
+}
+
+internal fun scanEstimate(all: Boolean, following: Boolean): String {
+    val usual = if (all) "Every listed company: about 120 MB and an hour or more the first time." else "The Nifty 500: about 25 MB and a quarter of an hour the first time."
+    return if (following) "$usual A little longer for followed names." else usual
+}
+
+/** At most one value each [millis] while [busy], always ending on the latest. An empty one does not hold up what follows. */
+internal fun <K, V> Flow<Map<K, V>>.paced(millis: Long, busy: () -> Boolean): Flow<Map<K, V>> = conflate().transform {
+    emit(it)
+    if (it.isNotEmpty() && busy()) delay(millis)
+}
+
+private const val REBUILD_MS = 5_000L
 private const val FIRST = 8
 /** A filing is about 50 KB, so this many to a megabyte. */
 private const val FILINGS_PER_MB = 20
 /** A list and a filing each, one request a second. */
 private const val SECONDS_PER_COMPANY = 2
-private val QUARTER: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM yyyy", Locale.US)
+internal val QUARTER: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM yyyy", Locale.US)

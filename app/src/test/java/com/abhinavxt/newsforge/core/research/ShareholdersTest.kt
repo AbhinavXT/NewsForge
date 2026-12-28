@@ -61,7 +61,7 @@ class ShareholdersTest {
     fun saysWhatChangedInTheQuarter() {
         val now = quarter(sep, "Rekha Jhunjhunwala" to 5.3, "New Fund" to 1.2, "Same Fund" to 2.0)
         val before = quarter(jun, "REKHA  JHUNJHUNWALA" to 5.0, "Same Fund" to 2.0, "Gone Fund" to 1.5)
-        assertEquals(listOf("Bought 0.30 points", "New above 1%", null, "Sold, or now below 1%"), Shareholders.changes(now, before).map { it.word })
+        assertEquals(listOf("Bought 0.30 points", "New above 1%", null, "No longer among holders of 1%"), Shareholders.changes(now, before).map { it.word })
         // With no earlier quarter read, nothing may be called new.
         assertTrue(Shareholders.changes(now, null).all { it.word == null && it.direction == 0 })
     }
@@ -88,7 +88,7 @@ class ShareholdersTest {
         assertEquals(listOf("ABC", "OLD", "LEFT"), held.map { it.symbol })
         assertEquals("Bought 1.00 points", held[0].change.word)
         assertNull(held[1].change.word)
-        assertEquals("Sold, or now below 1%", held[2].change.word)
+        assertEquals("No longer among holders of 1%", held[2].change.word)
     }
 
     @Test

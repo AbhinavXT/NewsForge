@@ -33,7 +33,7 @@ data class HolderChange(
         get() = when {
             !beforeKnown -> null
             before == null -> "New above 1%"
-            now == null -> "Sold, or now below 1%"
+            now == null -> "No longer among holders of 1%"
             change!! >= MOVED -> "Bought %.2f points".format(Locale.US, change)
             change!! <= -MOVED -> "Sold %.2f points".format(Locale.US, -change!!)
             else -> null
@@ -44,9 +44,13 @@ data class HolderChange(
     private companion object { const val MOVED = 0.01 }
 }
 
-/** A well-known investor and the names they file under. */
-data class Investor(val name: String, val aliases: List<String>) {
+/**
+ * A well-known investor, or a name the reader follows, and the names they file under. An [exact] one owns only
+ * a holder of the same name: another spelling may be another person, and is not joined to it.
+ */
+data class Investor(val name: String, val aliases: List<String>, val exact: Boolean = false) {
     fun owns(holder: String): Boolean {
+        if (exact) return Shareholders.nameWords(holder).let { words -> words.isNotEmpty() && aliases.any { Shareholders.nameWords(it) == words } }
         val words = Shareholders.words(holder)
         return aliases.any { alias -> words.containsAll(Shareholders.words(alias)) }
     }
@@ -79,6 +83,34 @@ object Shareholders {
     )
 
     fun words(name: String): Set<String> = name.uppercase(Locale.ROOT).split(NOT_WORD).filter { it.isNotEmpty() }.toSet()
+
+    /**
+     * [words] without what does not tell one holder from another: M/s and an honorific before a name, and Ltd or
+     * Limited anywhere. Private is read as Pvt. An honorific goes when written with a dot, and Mr, Mrs, Dr and Smt
+     * without one too unless the name is a firm's: "MS" may be initials and "Shri" part of a name.
+     */
+    fun nameWords(name: String): Set<String> {
+        var rest = name.uppercase(Locale.ROOT).replace(FIRM, " ")
+        val person = words(rest).none { it in FIRM_WORDS }
+        while (true) {
+            val title = HONORIFIC.find(rest) ?: break
+            if (title.groupValues[2].isEmpty() && !(person && title.groupValues[1] in UNDOTTED)) break
+            rest = rest.substring(title.range.last + 1)
+        }
+        return rest.split(NOT_WORD).filter { it.isNotEmpty() && it !in LIMITED }.map { if (it == "PRIVATE") "PVT" else it }.toSet()
+    }
+
+    /** What a list of [positions] comes to: how many companies, and how many went each way. */
+    fun summary(positions: List<Position>): List<String> {
+        val holding = positions.count { it.change.now != null }
+        fun some(n: Int, what: String) = "$n $what".takeIf { n > 0 }
+        return listOfNotNull(
+            if (holding == 1) "1 company" else "$holding companies",
+            some(positions.count { it.change.direction > 0 }, "bought"),
+            some(positions.count { it.change.direction < 0 && it.change.now != null }, "sold"),
+            some(positions.count { it.change.direction < 0 && it.change.now == null }, "no longer among holders of 1%"),
+        )
+    }
 
     /** NSE's list of filings; the newest version of each company's quarter. Rows that are not a quarter's end are listings and mergers. */
     fun filings(rows: List<Map<String, String?>>): List<HoldingFiling> = rows.mapNotNull { row ->
@@ -175,5 +207,13 @@ object Shareholders {
 
     private val INITIALS = setOf("SBI", "LIC", "LICI", "HDFC", "ICICI", "UTI", "NPS", "LLC", "LLP", "DSP", "PTE", "II", "III", "ETF", "A/C", "HUF")
     private val NOT_WORD = Regex("[^A-Z0-9&]+")
+    private val FIRM = Regex("\\bM/S\\b")
+    private val HONORIFIC = Regex("^[^A-Z0-9&]*(MR|MRS|MS|MISS|DR|SHRI|SMT)(?![A-Z0-9&])(\\.?)")
+    private val UNDOTTED = setOf("MR", "MRS", "DR", "SMT")
+    private val FIRM_WORDS = setOf(
+        "LTD", "LIMITED", "PVT", "PRIVATE", "INVESTMENT", "INVESTMENTS", "TRUST", "FUND", "FUNDS", "LLP", "LLC", "CORPORATION",
+        "BANK", "COMPANY", "LABORATORIES", "INDUSTRIES", "ENTERPRISES", "HOLDINGS", "SECURITIES", "FOUNDATION",
+    )
+    private val LIMITED = setOf("LTD", "LIMITED")
     private val DAY: DateTimeFormatter = DateTimeFormatterBuilder().parseCaseInsensitive().appendPattern("dd-MMM-yyyy").toFormatter(Locale.US)
 }
