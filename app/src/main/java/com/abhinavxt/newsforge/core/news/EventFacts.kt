@@ -1,0 +1,281 @@
+package com.abhinavxt.newsforge.core.news
+
+import com.abhinavxt.newsforge.core.calendar.ResultHeadlines
+import com.abhinavxt.newsforge.core.dedupe.Headline
+import com.abhinavxt.newsforge.core.feed.FeedKind
+import com.abhinavxt.newsforge.core.model.Category
+import com.abhinavxt.newsforge.core.quote.TargetPrices
+import com.abhinavxt.newsforge.core.tag.SeedSymbols
+import com.abhinavxt.newsforge.core.tag.SymbolLexicon
+import java.time.LocalDate
+import java.util.Locale
+
+enum class Currency { INR, USD, EUR, GBP }
+
+/** An amount in whole units of its currency; [high] differs from [low] only for a range. */
+data class Money(val currency: Currency, val low: Double, val high: Double = low)
+
+/** [quarter] of the April to March year; [fy] is the calendar year it ends in, when the headline says. */
+data class Period(val quarter: Int, val fy: Int?)
+
+/** Who an order came from: its telling words, and its initials with "of" and "and" left out or kept. */
+data class Customer(val words: Set<String>, val initials: Set<String>)
+
+enum class Stance { DENIED, OFF, DONE, AGAIN, NONE }
+
+data class Facts(
+    val category: Category,
+    val named: List<String>,
+    val money: List<Money>,
+    val period: Period?,
+    val days: Set<String>,
+    val customer: Customer?,
+    val stance: Stance,
+    val numbers: Set<String>,
+    val percents: Set<String>,
+    val words: Set<String>,
+    val headline: Set<String>,
+    val filing: Boolean,
+    val report: Boolean,
+    /** A calendar notice, a reference page or a broker call: each stands by itself. */
+    val alone: Boolean,
+) {
+    /** The first amount in each currency. */
+    val lead: Map<Currency, Money> = money.groupBy { it.currency }.mapValues { it.value.first() }
+}
+
+/** Reads from a story what decides whether it and another tell of one event. */
+object EventFacts {
+
+    fun of(v: NewsVersion, symbol: String, lexicon: SymbolLexicon = SeedSymbols.LEXICON): Facts {
+        val filing = v.feedKind.isNse
+        // A filing's title is only the name of a form; what happened is in its text.
+        val text = if (filing) "${v.title}. ${v.detail.orEmpty()}" else v.title
+        val named = if (filing) {
+            listOf(if (symbol in v.tags) symbol else v.tags.firstOrNull() ?: symbol)
+        } else {
+            v.named.ifEmpty { listOf(symbol) }
+        }
+
+        val periods = periods(text)
+        val noPeriods = blank(text, periods.map { it.first })
+        val dates = dates(noPeriods)
+        val found = amounts(text)
+        val amountRanges = found.map { it.range }
+        val percents = PERCENT.findAll(text).toList()
+        val bare = blank(noPeriods, amountRanges + dates.map { it.first } + percents.map { it.range })
+        val names = lexicon.spans(text).map { it.start until it.end }
+
+        return Facts(
+            category = v.category,
+            named = named,
+            money = found.filterNot { it.aside }.map { it.money },
+            period = periods.firstOrNull()?.second,
+            days = dates.flatMapTo(HashSet()) { it.second },
+            customer = customer(blank(noPeriods, dates.map { it.first })),
+            stance = STANCES.firstOrNull { it.second.containsMatchIn(noPeriods) }?.first ?: Stance.NONE,
+            numbers = NUMBER.findAll(bare).map { it.value.replace(",", "") }.filterNot { YEAR.matches(it) }.toSet(),
+            percents = percents.mapTo(HashSet()) { it.groupValues[1].replace(",", "") },
+            words = Headline.tokenSet(blank(text, names + amountRanges + dates.map { it.first })) - FILLER,
+            headline = Headline.tokenSet(text),
+            filing = filing,
+            report = ResultHeadlines.isReport(v.title, v.detail),
+            alone = v.feedKind == FeedKind.NSE_BOARD_MEETING || v.feedKind == FeedKind.NSE_CORP_ACTION ||
+                (!filing && (isReferencePage(v.title) || isBrokerCall(v.title, v.category))),
+        )
+    }
+
+    fun isReferencePage(title: String): Boolean = REFERENCE.containsMatchIn(title)
+
+    fun isBrokerCall(title: String, category: Category): Boolean =
+        category == Category.PRICE_TARGET || TargetPrices.parse(title) != null ||
+            (BROKER.containsMatchIn(title) && CALL.containsMatchIn(title))
+
+    /** Every amount in [text], leaving out sizes of the company itself such as its order book or revenue. */
+    fun money(text: String): List<Money> = amounts(text).filterNot { it.aside }.map { it.money }
+
+    private class Found(val range: IntRange, val money: Money, val aside: Boolean)
+
+    private fun amounts(text: String): List<Found> {
+        val matches = ArrayList<Pair<IntRange, Money>>()
+        fun add(range: IntRange, currency: Currency, low: String, high: String, unit: String) {
+            if (matches.any { it.first.first <= range.last && range.first <= it.first.last }) return
+            val scale = scale(unit)
+            val a = (low.replace(",", "").toDoubleOrNull() ?: return) * scale
+            val b = high.replace(",", "").toDoubleOrNull()?.times(scale) ?: a
+            matches += range to Money(currency, minOf(a, b), maxOf(a, b))
+        }
+        for (m in PREFIXED.findAll(text)) {
+            val (sign, low, high, unit) = m.destructured
+            add(m.range, currency(sign), low, high, unit)
+        }
+        for (m in WORDED.findAll(text)) {
+            val (low, high, unit, word) = m.destructured
+            add(m.range, currency(word), low, high, unit)
+        }
+        for (m in CRORES.findAll(text)) {
+            val (low, high, unit) = m.destructured
+            add(m.range, Currency.INR, low, high, unit)
+        }
+        matches.sortBy { it.first.first }
+        var from = 0
+        return matches.map { (range, money) ->
+            // Only the words since the amount before can describe this one.
+            val before = text.substring(from, range.first)
+            from = range.last + 1
+            Found(range, money, ASIDE_BEFORE.containsMatchIn(before) || ASIDE_AFTER.containsMatchIn(text.substring(from)))
+        }
+    }
+
+    private fun currency(sign: String): Currency = when (sign.lowercase(Locale.US)) {
+        "$", "us$", "usd", "dollar", "dollars" -> Currency.USD
+        "€", "euro", "euros" -> Currency.EUR
+        "£", "pound", "pounds" -> Currency.GBP
+        else -> Currency.INR
+    }
+
+    private fun scale(unit: String): Double {
+        val u = unit.lowercase(Locale.US)
+        return when {
+            u.startsWith("lakh") && "crore" in u -> 1e12
+            u.startsWith("thousand") && "crore" in u -> 1e10
+            u.startsWith("cr") -> 1e7
+            u.startsWith("lakh") -> 1e5
+            u.startsWith("t") && u != "thousand" -> 1e12
+            u == "thousand" -> 1e3
+            u.startsWith("b") -> 1e9
+            u.startsWith("m") -> 1e6
+            else -> 1.0
+        }
+    }
+
+    private fun periods(text: String): List<Pair<IntRange, Period>> {
+        val found = ArrayList<Pair<IntRange, Period>>()
+        for (m in QUARTER_NUMBER.findAll(text)) {
+            val quarter = m.groupValues[1].toIntOrNull()
+                ?: (ORDINALS.indexOf(m.groupValues[2].lowercase(Locale.US)) + 1)
+            found += m.range to Period(quarter, m.groupValues[3].toIntOrNull()?.let { if (it < 100) 2000 + it else it })
+        }
+        for (regex in listOf(QUARTER_ENDED, MONTH_QUARTER)) {
+            for (m in regex.findAll(text)) {
+                val month = month(m.groupValues[1])
+                if (month % 3 != 0) continue
+                val year = m.groupValues[2].toIntOrNull()
+                found += m.range to Period((month / 3 + 2) % 4 + 1, year?.let { if (month > 3) it + 1 else it })
+            }
+        }
+        return found.sortedBy { it.first.first }
+    }
+
+    /** Each date or weekday; a date with a year also answers to its weekday. */
+    private fun dates(text: String): List<Pair<IntRange, List<String>>> {
+        val found = ArrayList<Pair<IntRange, List<String>>>()
+        fun add(range: IntRange, day: Int, month: Int, year: Int?) {
+            if (day !in 1..31 || month !in 1..12) return
+            val weekday = year?.let { runCatching { LocalDate.of(it, month, day).dayOfWeek.name }.getOrNull() }
+            found += range to listOfNotNull("$month-$day", weekday)
+        }
+        for (m in ISO_DATE.findAll(text)) add(m.range, m.groupValues[3].toInt(), m.groupValues[2].toInt(), m.groupValues[1].toInt())
+        for (m in DAY_MONTH.findAll(text)) add(m.range, m.groupValues[1].toInt(), month(m.groupValues[2]), m.groupValues[3].toIntOrNull())
+        for (m in MONTH_DAY.findAll(text)) add(m.range, m.groupValues[2].toInt(), month(m.groupValues[1]), m.groupValues[3].toIntOrNull())
+        for (m in WEEKDAY.findAll(text)) found += m.range to listOf(m.value.uppercase(Locale.US))
+        return found
+    }
+
+    private fun month(name: String): Int = MONTHS.indexOf(name.take(3).lowercase(Locale.US)) + 1
+
+    private fun customer(text: String): Customer? {
+        for (m in FROM.findAll(text)) {
+            val after = text.substring(m.range.last + 1)
+            val name = after.substring(0, CUSTOMER_END.find(after)?.range?.first ?: after.length)
+            val all = WORD.findAll(name).map { it.value }.filterNot { it.equals("the", true) }.take(8).toList()
+            if (all.isEmpty()) continue
+            val words = all.map { it.lowercase(Locale.US) }
+            val joined = words.filter { it != "of" && it != "and" }
+            val telling = (joined - GENERIC).ifEmpty { joined }.toSet()
+            val initials = listOf(joined, words).filter { it.size > 1 }.mapTo(HashSet()) { list -> list.joinToString("") { it.take(1) } }
+            return Customer(telling, initials)
+        }
+        return null
+    }
+
+    private fun blank(text: String, ranges: List<IntRange>): String {
+        if (ranges.isEmpty()) return text
+        val chars = text.toCharArray()
+        for (range in ranges) for (i in range) chars[i] = ' '
+        return String(chars)
+    }
+
+    private fun regex(pattern: String) = Regex(pattern, RegexOption.IGNORE_CASE)
+
+    private const val NUM = "(\\d+(?:,\\d+)*(?:\\.\\d+)?)"
+    private const val RANGE = "(?:\\s?(?:-|–|to)\\s?(?:(?:rs\\.?|inr|₹|\\$)\\s?)?$NUM)?"
+    private const val CRORE_UNIT = "(?:lakh[\\s-]+|thousand[\\s-]+)?crores?|cr"
+    private const val UNIT = "$CRORE_UNIT|lakhs?|trillion|tn|billion|bn|million|mn|thousand|(?<=\\d)[bm]"
+
+    private val PREFIXED = regex("(?<![a-z])(rs\\.?|inr|usd|us\\$|\\$|₹|€|£)\\s?$NUM$RANGE(?:[\\s-]*((?:$UNIT)(?![a-z])))?")
+    private val WORDED = regex("(?<![\\w.,])$NUM$RANGE[\\s-]*(?:((?:$UNIT)(?![a-z]))[\\s-]*)?(rupees|dollars?|euros?|pounds)\\b")
+    private val CRORES = regex("(?<![\\w.,])$NUM$RANGE[\\s-]*((?:$CRORE_UNIT))(?![a-z])")
+
+    private const val OF_THE_COMPANY = "(?:order[\\s-]?book|market[\\s-]cap(?:itali[sz]ation)?|m-?cap|revenues?|turnover)"
+    private val ASIDE_BEFORE = regex(
+        "\\b$OF_THE_COMPANY\\b(?:\\s|:|-|\\d+(?:\\.\\d+)?\\s?(?:%|per ?cent)|\\b(?:is|at|of|to|now|stands?|stood|rises?|rose|up|down|" +
+            "jumps?|grows?|grew|falls?|fell|climbs?|surges?|by|hits?|crosses|crossed|tops|reach(?:es)?|nearly|near|over|around|about|above|worth)\\b)*$",
+    )
+    private val ASIDE_AFTER = regex("^[\\s-]*(?:(?:in|of)\\s+)?$OF_THE_COMPANY\\b")
+
+    private val MONTHS = listOf("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+    private val ORDINALS = listOf("first", "second", "third", "fourth")
+
+    // "May" must be capitalised: "may 5" is a verb and a count.
+    private const val MONTH = "((?-i:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)" +
+        "(?:uary|ruary|ch|il|e|y|ust|tember|t|ober|ember)?\\b)"
+    private val ISO_DATE = regex("\\b(20\\d\\d)-(\\d\\d)-(\\d\\d)\\b")
+    private val DAY_MONTH = regex("\\b(\\d{1,2})(?:st|nd|rd|th)?[\\s-]+$MONTH\\b(?:[\\s,-]+(20\\d\\d))?")
+    private val MONTH_DAY = regex("\\b$MONTH[\\s-]+(\\d{1,2})(?:st|nd|rd|th)?(?![\\w%]|[.,]\\d)(?:[\\s,-]+(20\\d\\d))?")
+    private val WEEKDAY = regex("\\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\\b")
+
+    private val QUARTER_NUMBER = regex("\\b(?:q([1-4])|(first|second|third|fourth)[\\s-]quarter)(?:\\s?fy\\s?'?(\\d{4}|\\d{2}))?(?![a-z0-9])")
+    private val MONTH_QUARTER = regex("\\b$MONTH(?:\\s+(20\\d\\d))?[\\s-]+quarter\\b")
+    private val QUARTER_ENDED = regex(
+        "\\bquarter\\s+end(?:ed|ing)\\s+(?:on\\s+)?(?:\\d{1,2}(?:st|nd|rd|th)?\\s+)?$MONTH(?:\\s+\\d{1,2}(?:st|nd|rd|th)?\\b)?(?:[\\s,]+(20\\d\\d))?",
+    )
+
+    private val FROM = regex("\\bfrom\\s+")
+    private val CUSTOMER_END = regex("[,;:|?!()—–₹$\\d]|\\s-\\s|\\.(?:\\s|$)|\\b(?:for|worth|to|on|after|as|with|rs|inr)\\b")
+    private val WORD = Regex("[A-Za-z]+")
+    private val GENERIC = setOf(
+        "india", "indian", "ministry", "government", "govt", "national", "state", "authority",
+        "corporation", "corp", "department", "board", "company", "limited", "ltd", "s",
+    )
+
+    private val STANCES = listOf(
+        Stance.DENIED to regex("\\b(?:den(?:y|ies|ied|ial)|refut\\w+|clarif\\w+|no plans?|baseless|fake)\\b"),
+        Stance.OFF to regex("\\b(?:cancel\\w*|scrap(?:s|ped)?|terminat\\w+|quash\\w*|sets? aside)\\b"),
+        Stance.DONE to regex("\\b(?:complet(?:es|ed|ion)|conclud\\w+)\\b"),
+        Stance.AGAIN to regex("\\b(?:another|second|third|fresh|repeat order)\\b"),
+    )
+
+    private val PERCENT = regex("$NUM\\s?(?:%|per ?cent\\b|pct\\b)")
+    private val NUMBER = Regex("(?<![A-Za-z0-9.,])\\d+(?:,\\d+)*(?:\\.\\d+)?(?![0-9])")
+    private val YEAR = Regex("(?:19|20)\\d\\d")
+
+    private val FILLER = setOf(
+        "share", "stock", "price", "ltd", "limited", "company", "india", "crore", "lakh", "billion", "million",
+    )
+
+    private val REFERENCE = regex(
+        "(?:share|stock) price (?:today|live)|seasonal returns|chart(?:s|bild)?\\b|\\bfinancials\\b|income statement|" +
+            "news by .+ on tradingview|price prediction|\\b(?:target|prediction)s?\\b.{0,12}\\b20(?:2[7-9]|[3-9]\\d)\\b|" +
+            "recruitment|\\bexam\\b|admit card|interview schedule|index explained",
+    )
+    private val BROKER = regex(
+        "\\b(?:motilal oswal|mofsl|jefferies|clsa|citi|citigroup|kotak (?:securities|institutional)|morgan stanley|goldman|" +
+            "jp ?morgan|nomura|macquarie|ubs|bernstein|hsbc|nuvama|icici securities|hdfc securities|axis securities|emkay|" +
+            "prabhudas|anand rathi|antique|elara|investec|bofa|sharekhan|geojit)\\b",
+    )
+    private val CALL = regex(
+        "\\b(?:buy|sell|hold|add|reduce|neutral|overweight|underweight|outperform|underperform|accumulate|equal.?weight|" +
+            "target|upside|downside|coverage)\\b",
+    )
+}
