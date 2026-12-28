@@ -2,6 +2,7 @@
 
 package com.abhinavxt.newsforge.data
 
+import com.abhinavxt.newsforge.core.calendar.ResultHeadlines
 import com.abhinavxt.newsforge.core.scan.ResultsMeeting
 import kotlinx.coroutines.NonCancellable
 import android.util.Log
@@ -782,6 +783,15 @@ class NewsRepository(
                 )
             }
         }
+
+    /** Companies an exchange has carried actual results of since [since], not merely a date for them, and when last. */
+    suspend fun resultsReportedSince(since: Long): Map<String, Long> = withContext(ioDispatcher) {
+        articleDao.officialResults(since)
+            .filter { ResultHeadlines.isReport(it.title, it.summary) }
+            .sortedBy { it.publishedAt }
+            .flatMap { story -> splitTokens(story.symbols).map { it to story.publishedAt } }
+            .toMap()
+    }
 
     suspend fun alreadyNotified(since: Long): Set<String> =
         withContext(ioDispatcher) { notifiedDao.recent(since).toSet() }

@@ -238,6 +238,16 @@ class AppContainer(context: Context) {
         com.abhinavxt.newsforge.data.SegmentRepository(nseFilings, java.io.File(appContext.noBackupFilesDir, "segments"))
     }
 
+    /** Followed companies' quarterly figures, kept through cache clears. */
+    val resultsRepository: com.abhinavxt.newsforge.data.ResultsRepository by lazy {
+        com.abhinavxt.newsforge.data.ResultsRepository(nseFilings, appContext.filesDir)
+    }
+
+    internal val resultsCheck: com.abhinavxt.newsforge.work.ResultsCheck by lazy {
+        val state = appContext.getSharedPreferences(com.abhinavxt.newsforge.work.ResultsCheck.PREFERENCES, Context.MODE_PRIVATE)
+        com.abhinavxt.newsforge.work.ResultsCheck(resultsRepository, state, notifier::postResults)
+    }
+
     private val nseFilings by lazy { com.abhinavxt.newsforge.data.net.NseFilingsClient(fetcher) }
 
     val strengthRepository: com.abhinavxt.newsforge.data.StrengthRepository by lazy {
