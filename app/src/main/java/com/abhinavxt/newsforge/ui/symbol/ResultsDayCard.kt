@@ -51,6 +51,7 @@ fun ResultsDayCard(
     NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 6.dp)) {
         Eyebrow("${card.quarter} results", Modifier.semantics { heading() })
         Text("${card.basis} · ${card.filed}", style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(top = 4.dp))
+        Text("Amounts in crore; EPS is rupees a share.", style = MaterialTheme.typography.labelSmall, color = Chalk500)
         // Each row is read out whole, so the column names are not read on their own.
         Row(Modifier.fillMaxWidth().padding(top = 8.dp).clearAndSetSemantics {}) {
             Cell("", Modifier.weight(LABEL_WEIGHT), TextAlign.Start)
