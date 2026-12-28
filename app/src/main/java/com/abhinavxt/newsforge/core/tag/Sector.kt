@@ -28,6 +28,7 @@ enum class Sector(val label: String) {
     CHEMICALS("Chemicals"),
     CAPITAL_GOODS("Capital goods"),
     CONSUMER("Consumer"),
+    HEALTHCARE("Healthcare"),
     ;
 
     companion object {

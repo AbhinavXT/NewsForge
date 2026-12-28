@@ -42,7 +42,7 @@ object SeedSymbols {
         SymbolEntry("DRREDDY", "Dr Reddys Laboratories", listOf("Dr Reddy's", "Dr Reddys"), sector = "PHARMA"),
         SymbolEntry("CIPLA", "Cipla", sector = "PHARMA"),
         SymbolEntry("DIVISLAB", "Divis Laboratories", listOf("Divi's Labs", "Divis Labs"), sector = "PHARMA"),
-        SymbolEntry("APOLLOHOSP", "Apollo Hospitals", sector = "PHARMA"),
+        SymbolEntry("APOLLOHOSP", "Apollo Hospitals", sector = "HEALTHCARE"),
         SymbolEntry("NESTLEIND", "Nestle India", sector = "FMCG"),
         SymbolEntry("BRITANNIA", "Britannia Industries", listOf("Britannia"), sector = "FMCG"),
         SymbolEntry("TATACONSUM", "Tata Consumer Products", listOf("Tata Consumer"), sector = "FMCG"),
