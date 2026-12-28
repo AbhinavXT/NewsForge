@@ -23,6 +23,11 @@ data class HoldingIncome(
     val unpricedLastYear: Int = 0,
     /** A demerger in the last twelve months: last year's payouts may not repeat. */
     val demergedLastYear: Boolean = false,
+    /**
+     * [trailingPerShare] is a floor: some of the last year's dividends have no stated amount,
+     * or the dates read so far do not reach a year back.
+     */
+    val floor: Boolean = false,
     /** Shares a split or bonus before [next]'s ex-date turns one of today's into; null when none does. */
     val nextFactor: Double? = null,
     val nextAfterBonus: Boolean = false,
@@ -44,7 +49,7 @@ data class IncomeSummary(
     val yieldLeftOut: Int,
     /** Held symbols with no dividend data: shown as not known, never as ₹0. */
     val notKnown: List<String>,
-    /** Held symbols whose last year has dividends of unstated amount, so their figure is a floor. */
+    /** Held symbols whose figure is a floor: unstated amounts in the last year, or a short read. */
     val partial: List<String>,
 )
 
@@ -54,8 +59,10 @@ object DividendIncome {
     /**
      * [holdings] maps a symbol to (shares, cost a share or null). [events] are the known companies'
      * actions; [covered] the span of dates the store has read for the whole market, null when none.
-     * A symbol absent from [events] is known to pay nothing only when [covered] spans the last year
-     * up to [today]; otherwise it is not known.
+     * With [covered] null, [events] are taken as complete for the symbols they hold (as when read
+     * per company back to the first buy). With [covered] set, only a span reaching from a year ago to
+     * [today] settles the last year: a symbol absent from [events] then pays nothing; with a shorter
+     * span it is not known, or a floor when what was read already shows a payout. Never 0 unread.
      */
     fun summary(
         holdings: Map<String, Pair<Double, Double?>>,
@@ -67,6 +74,7 @@ object DividendIncome {
     ): IncomeSummary {
         val yearAgo = today.minusYears(1)
         val spansYear = covered != null && !covered.start.isAfter(yearAgo) && !covered.endInclusive.isBefore(today)
+        val shortRead = covered != null && !spansYear
         val announced = ArrayList<DividendLine>()
         val announcedUnpriced = ArrayList<Pair<String, LocalDate>>()
         val rows = holdings.filterValues { it.first > 1e-9 }.toSortedMap().map { (symbol, held) ->
@@ -82,8 +90,11 @@ object DividendIncome {
             futureUnpriced.forEach { announcedUnpriced += symbol to it }
             val next = future.firstOrNull()
             val (nextFactor, nextBonus) = next?.let { sharesBefore(it.exDate, e, today) } ?: (null to false)
-            val trailing = e.payouts.filter { it.exDate.isAfter(yearAgo) && !it.exDate.isAfter(today) }
-                .sumOf { Dividends.perShareNow(it, e.factors, today) }
+            val lastYear = e.payouts.filter { it.exDate.isAfter(yearAgo) && !it.exDate.isAfter(today) }
+            val unpricedLastYear = e.unpriced.count { it.isAfter(yearAgo) && !it.isAfter(today) }
+            val read = lastYear.sumOf { Dividends.perShareNow(it, e.factors, today) }
+            // A short read that shows nothing paid says nothing about the year.
+            val trailing = read.takeUnless { shortRead && it <= 0 }
             HoldingIncome(
                 symbol = symbol,
                 shares = shares,
@@ -91,10 +102,11 @@ object DividendIncome {
                 next = next,
                 nextUnpriced = futureUnpriced.firstOrNull()?.takeIf { next == null || it.isBefore(next.exDate) },
                 trailingPerShare = trailing,
-                expected12m = trailing * shares,
-                yieldOnCost = cost?.takeIf { it > 0 }?.let { trailing / it },
-                yieldOnPrice = prices[symbol]?.takeIf { it > 0 }?.let { trailing / it },
-                unpricedLastYear = e.unpriced.count { it.isAfter(yearAgo) && !it.isAfter(today) },
+                expected12m = trailing?.let { it * shares },
+                yieldOnCost = trailing?.let { t -> cost?.takeIf { it > 0 }?.let { t / it } },
+                yieldOnPrice = trailing?.let { t -> prices[symbol]?.takeIf { it > 0 }?.let { t / it } },
+                unpricedLastYear = unpricedLastYear,
+                floor = trailing != null && (shortRead || unpricedLastYear > 0 || lastYear.any { it.partial }),
                 demergedLastYear = e.demergers.any { it.isAfter(yearAgo) && !it.isAfter(today) },
                 nextFactor = nextFactor,
                 nextAfterBonus = nextBonus,
@@ -113,7 +125,7 @@ object DividendIncome {
             yieldOnCost = costed.takeIf { it.isNotEmpty() && costSum > 0 }?.let { c -> c.sumOf { it.expected12m!! } / costSum },
             yieldLeftOut = rows.size - costed.size,
             notKnown = rows.filter { it.trailingPerShare == null }.map { it.symbol },
-            partial = rows.filter { it.unpricedLastYear > 0 }.map { it.symbol },
+            partial = rows.filter { it.floor }.map { it.symbol },
         )
     }
 

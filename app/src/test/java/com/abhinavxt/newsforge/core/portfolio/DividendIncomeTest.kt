@@ -21,16 +21,54 @@ class DividendIncomeTest {
         assertNull(short.rows.single { it.symbol == "B" }.expected12m)
         assertEquals(40.0, short.expected12m!!, 1e-9)
         assertEquals(1, short.yieldLeftOut)
+        // A month's read shows A's payout but cannot say it was all of A's year.
+        assertEquals(listOf("A"), short.partial)
+        assertTrue(short.rows.single { it.symbol == "A" }.floor)
         val none = DividendIncome.summary(holdings, events, null, emptyMap(), null, today)
         assertEquals(listOf("B"), none.notKnown)
         val full = DividendIncome.summary(holdings, events, fullYear, emptyMap(), null, today)
         assertTrue(full.notKnown.isEmpty())
+        assertTrue(full.partial.isEmpty())
         val b = full.rows.single { it.symbol == "B" }
         assertEquals(0.0, b.expected12m!!, 0.0)
         assertEquals(0.0, b.yieldOnCost!!, 0.0)
         assertEquals(40.0 / (1000 + 250), full.yieldOnCost!!, 1e-12)
         assertEquals(0, full.yieldLeftOut)
         assertNull(DividendIncome.summary(mapOf("B" to (5.0 to 50.0)), emptyMap(), null, emptyMap(), null, today).expected12m)
+    }
+
+    @Test fun `before the backfill a stock seen in the short read with nothing paid is not known, not 0`() {
+        val itc = ShareEvents(listOf(pay("ITC", "2027-01-06", 6.5)), emptyList())
+        val s = DividendIncome.summary(mapOf("ITC" to (200.0 to 400.0)), mapOf("ITC" to itc), day("2026-11-28")..day("2027-01-27"), mapOf("ITC" to 420.0), null, today)
+        val r = s.rows.single()
+        assertEquals(listOf("ITC"), s.notKnown)
+        assertNull(r.trailingPerShare)
+        assertNull(r.expected12m)
+        assertNull(r.yieldOnCost)
+        assertNull(r.yieldOnPrice)
+        assertNull(s.expected12m)
+        assertNull(s.yieldOnCost)
+        // What is announced is still shown.
+        assertEquals(day("2027-01-06"), r.next!!.exDate)
+        assertEquals(listOf(1300.0), s.announced.map { it.rupees })
+    }
+
+    @Test fun `a partial payout makes the figure a floor`() {
+        val e = ShareEvents(listOf(Payout("A", day("2026-06-01"), 10.0, partial = true)), emptyList())
+        val s = DividendIncome.summary(mapOf("A" to (1.0 to 100.0)), mapOf("A" to e), fullYear, emptyMap(), null, today)
+        assertEquals(10.0, s.rows.single().trailingPerShare!!, 0.0)
+        assertEquals(listOf("A"), s.partial)
+    }
+
+    @Test fun `a split on the ex-date itself means the payout was on the old shares`() {
+        val past = ShareEvents(listOf(pay("A", "2026-06-01", 10.0)), listOf(day("2026-06-01") to 5.0))
+        val r = DividendIncome.summary(mapOf("A" to (50.0 to 20.0)), mapOf("A" to past), fullYear, emptyMap(), null, today).rows.single()
+        assertEquals(2.0, r.trailingPerShare!!, 1e-12)
+        // One ahead on its own ex-date is not counted on the new shares before it pays.
+        val ahead = ShareEvents(listOf(pay("A", "2027-01-10", 10.0)), listOf(day("2027-01-10") to 5.0))
+        val s = DividendIncome.summary(mapOf("A" to (50.0 to 20.0)), mapOf("A" to ahead), fullYear, emptyMap(), null, today)
+        assertNull(s.rows.single().nextFactor)
+        assertEquals(listOf(500.0), s.announced.map { it.rupees })
     }
 
     @Test fun `a payout before a split or bonus is rescaled to today's shares`() {
