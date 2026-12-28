@@ -41,7 +41,8 @@ class WeeklyReviewTest {
         ipos: List<IpoListing> = emptyList(),
         now: Long = sunday,
         since: LocalDate? = null,
-    ) = WeeklyReview.build(now, followed, holdings, bars, events, alerts, meetings, dividends(payouts, unpriced), ipos, since)
+        muted: Set<String> = emptySet(),
+    ) = WeeklyReview.build(now, followed, holdings, bars, events, alerts, meetings, dividends(payouts, unpriced), ipos, since, muted)
 
     private fun dividends(payouts: List<Payout>, unpriced: Map<String, List<LocalDate>>) =
         (payouts.map { it.symbol } + unpriced.keys).distinct().associateWith { symbol ->
@@ -63,6 +64,12 @@ class WeeklyReviewTest {
         assertTrue(review.moves.isEmpty() && review.gainers.isEmpty() && review.notPriced.isEmpty())
         assertTrue(review.ahead.exDates.isEmpty())
         assertEquals(10.0, review.holdings!!.percent, 1e-9)
+    }
+
+    @Test
+    fun `a muted holding with no price is not named`() {
+        val review = build(holdings = mapOf("X" to 1.0, "Y" to 1.0), bars = mapOf("X" to weekTo(110.0)), muted = setOf("Y"))
+        assertTrue(review.holdings!!.leftOut.isEmpty())
     }
 
     @Test

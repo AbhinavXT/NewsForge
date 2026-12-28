@@ -142,7 +142,7 @@ data class WeeklyReview(
          * @param priceEvents the market's ex-dates that change a price, past and ahead.
          * @param holdings shares held now, by symbol.
          * @param alertsSince the day the alert log began, if known.
-         * @param muted stocks left out of the moves and the week ahead; a muted holding still counts in [HoldingsMove].
+         * @param muted stocks left out of the moves and the week ahead; a muted holding still counts in [HoldingsMove], unnamed when it is unpriced.
          */
         fun build(
             nowMillis: Long,
@@ -175,7 +175,7 @@ data class WeeklyReview(
             val before = weighed.sumOf { held.getValue(it) * priced.getValue(it).base }
             val holdingsMove = if (before > 0) {
                 val after = weighed.sumOf { held.getValue(it) * priced.getValue(it).last }
-                HoldingsMove((after / before - 1) * 100, weighed.size, (held.keys - priced.keys).sorted())
+                HoldingsMove((after / before - 1) * 100, weighed.size, (held.keys - priced.keys - muted).sorted())
             } else null
 
             return WeeklyReview(
