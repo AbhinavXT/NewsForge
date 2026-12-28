@@ -34,7 +34,36 @@ class HolderIndexTest {
         assertEquals(listOf("Mr. Ramesh Kumar Shah", "Ramesh K Shah"), index.search("shah ram").map { it.name })
         val followed = Investor("Ramesh Shah", listOf("Ramesh Shah"), exact = true)
         assertTrue(!followed.owns("Ramesh K Shah"))
-        assertTrue(followed.owns("Shri SHAH RAMESH"))
+        assertTrue(followed.owns("Shri. SHAH RAMESH"))
+    }
+
+    private fun same(a: String, b: String) = Shareholders.nameWords(a) == Shareholders.nameWords(b)
+
+    @Test
+    fun initialsAndPartsOfAFirmsNameAreNotHonorifics() {
+        assertTrue(!same("MS Dhoni Subramanian", "Dhoni Subramanian"))
+        assertTrue(!same("Shri Ram Investments Ltd", "Ram Investments Ltd"))
+        assertTrue(!same("Dr Reddy's Laboratories", "Reddy's Laboratories"))
+        assertTrue(!same("LIC", "Life Insurance Corporation of India"))
+        assertTrue(!same("Ramesh Shah HUF", "Ramesh Shah"))
+        for (title in listOf("Mr.", "Mr", "Ms.", "Mrs", "Dr.", "Dr", "Smt", "Shri.")) assertTrue(title, same("$title Rakesh Jhunjhunwala", "Rakesh Jhunjhunwala"))
+        assertTrue(same("Zenith Ltd", "Zenith Limited"))
+        assertTrue(same("Zenith Pvt Ltd", "Zenith Private Limited"))
+    }
+
+    @Test
+    fun oneLetterIsTooShortButATitleAloneIsSearched() {
+        assertTrue(index.tooShort("a"))
+        assertTrue(!index.tooShort("ze"))
+        assertTrue(!index.tooShort("dr"))
+    }
+
+    @Test
+    fun aBuildNoLongerWantedStops() {
+        var seen = 0
+        val stopped = runCatching { HolderIndex.of(mapOf(company("AAA"), company("BBB"))) { if (++seen == 2) error("stop") } }
+        assertTrue(stopped.isFailure)
+        assertEquals(2, seen)
     }
 
     @Test

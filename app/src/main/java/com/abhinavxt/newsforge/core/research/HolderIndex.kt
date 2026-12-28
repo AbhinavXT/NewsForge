@@ -23,21 +23,29 @@ class HolderIndex private constructor(
     /** How many of them are read to another quarter. */
     val otherQuarter: Int,
 ) {
+    /** Fewer letters than [search] looks for. */
+    fun tooShort(query: String): Boolean = typed(query).sumOf { it.length } < MIN_LETTERS
+
+    // A title typed alone is searched for as it is, not dropped to nothing.
+    private fun typed(query: String): Set<String> = Shareholders.nameWords(query).ifEmpty { Shareholders.words(query) - "LTD" - "LIMITED" }
+
     /** Names with a word beginning with each word of [query], those in most companies first. */
     fun search(query: String): List<FoundHolder> {
-        val typed = Shareholders.nameWords(query)
-        if (typed.sumOf { it.length } < MIN_LETTERS) return emptyList()
+        if (tooShort(query)) return emptyList()
+        val typed = typed(query)
         return holders.filter { holder -> typed.all { t -> holder.words.any { it.startsWith(t) } } }
     }
 
     companion object {
         private const val MIN_LETTERS = 2
 
-        fun of(book: Map<String, List<QuarterHolders>>): HolderIndex {
+        /** [onEach] is called before each company, to stop a build that is no longer wanted. */
+        fun of(book: Map<String, List<QuarterHolders>>, onEach: () -> Unit = {}): HolderIndex {
             val latest = book.values.mapNotNull { quarters -> quarters.maxByOrNull { it.quarter } }
             val names = HashMap<Set<String>, String>()
             val stakes = HashMap<Set<String>, LinkedHashMap<String, Stake>>()
             for (company in latest) {
+                onEach()
                 for (holder in company.holders) {
                     val words = Shareholders.nameWords(holder.name)
                     if (words.isEmpty()) continue

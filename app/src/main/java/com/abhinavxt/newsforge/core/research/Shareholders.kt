@@ -85,12 +85,20 @@ object Shareholders {
     fun words(name: String): Set<String> = name.uppercase(Locale.ROOT).split(NOT_WORD).filter { it.isNotEmpty() }.toSet()
 
     /**
-     * [words] without what does not tell one holder from another: Mr, Mrs, Ms, Miss, Dr, Shri, Smt and M/s before
-     * a name, and Ltd or Limited anywhere. Private is read as Pvt.
+     * [words] without what does not tell one holder from another: M/s and an honorific before a name, and Ltd or
+     * Limited anywhere. Private is read as Pvt. An honorific goes when written with a dot, and Mr, Mrs, Dr and Smt
+     * without one too unless the name is a firm's: "MS" may be initials and "Shri" part of a name.
      */
-    fun nameWords(name: String): Set<String> = name.uppercase(Locale.ROOT).replace(FIRM, " ").split(NOT_WORD)
-        .filter { it.isNotEmpty() }.dropWhile { it in TITLES }.filter { it !in LIMITED }
-        .map { if (it == "PRIVATE") "PVT" else it }.toSet()
+    fun nameWords(name: String): Set<String> {
+        var rest = name.uppercase(Locale.ROOT).replace(FIRM, " ")
+        val person = words(rest).none { it in FIRM_WORDS }
+        while (true) {
+            val title = HONORIFIC.find(rest) ?: break
+            if (title.groupValues[2].isEmpty() && !(person && title.groupValues[1] in UNDOTTED)) break
+            rest = rest.substring(title.range.last + 1)
+        }
+        return rest.split(NOT_WORD).filter { it.isNotEmpty() && it !in LIMITED }.map { if (it == "PRIVATE") "PVT" else it }.toSet()
+    }
 
     /** What a list of [positions] comes to: how many companies, and how many went each way. */
     fun summary(positions: List<Position>): List<String> {
@@ -200,7 +208,12 @@ object Shareholders {
     private val INITIALS = setOf("SBI", "LIC", "LICI", "HDFC", "ICICI", "UTI", "NPS", "LLC", "LLP", "DSP", "PTE", "II", "III", "ETF", "A/C", "HUF")
     private val NOT_WORD = Regex("[^A-Z0-9&]+")
     private val FIRM = Regex("\\bM/S\\b")
-    private val TITLES = setOf("MR", "MRS", "MS", "MISS", "DR", "SHRI", "SMT")
+    private val HONORIFIC = Regex("^[^A-Z0-9&]*(MR|MRS|MS|MISS|DR|SHRI|SMT)(?![A-Z0-9&])(\\.?)")
+    private val UNDOTTED = setOf("MR", "MRS", "DR", "SMT")
+    private val FIRM_WORDS = setOf(
+        "LTD", "LIMITED", "PVT", "PRIVATE", "INVESTMENT", "INVESTMENTS", "TRUST", "FUND", "FUNDS", "LLP", "LLC", "CORPORATION",
+        "BANK", "COMPANY", "LABORATORIES", "INDUSTRIES", "ENTERPRISES", "HOLDINGS", "SECURITIES", "FOUNDATION",
+    )
     private val LIMITED = setOf("LTD", "LIMITED")
     private val DAY: DateTimeFormatter = DateTimeFormatterBuilder().parseCaseInsensitive().appendPattern("dd-MMM-yyyy").toFormatter(Locale.US)
 }

@@ -52,6 +52,7 @@ internal fun LazyListScope.holderSearch(
             if (index.otherQuarter > 0) Text("${index.otherQuarter} of them are read to another quarter, named beside the share.", style = MaterialTheme.typography.bodySmall, color = Chalk500)
             Text("The same name can be another person.", style = MaterialTheme.typography.bodySmall, color = Chalk500)
             when {
+                index.tooShort(query) -> Text("Type 2 letters or more", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
                 found == 0 -> Text("No name found.", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
                 found > SHOWN -> Text("Showing $SHOWN of $found names. Type more to narrow them.", style = MaterialTheme.typography.bodySmall, color = Chalk500)
             }

@@ -1,6 +1,8 @@
 package com.abhinavxt.newsforge.data
 
+import com.abhinavxt.newsforge.core.research.Holder
 import com.abhinavxt.newsforge.core.research.HolderIndex
+import com.abhinavxt.newsforge.core.research.Investor
 import com.abhinavxt.newsforge.core.research.QuarterHolders
 import com.abhinavxt.newsforge.core.research.Shareholders
 import com.abhinavxt.newsforge.data.net.FeedFetcher
@@ -29,11 +31,19 @@ class ShareholderRepositoryTest {
     private fun file(name: String) = javaClass.getResourceAsStream("/nse/$name")!!.readBytes()
 
     private var requests = 0
+    /** Filing lists and filings asked for; the visit for NSE's cookies is not one. */
+    private val read = mutableListOf<String>()
 
-    private fun repository(code: () -> Int = { 200 }, waitMillis: Long = 0): ShareholderRepository {
+    private fun repository(
+        code: () -> Int = { 200 },
+        waitMillis: Long = 0,
+        holders: List<Holder> = emptyList(),
+        followed: () -> List<Investor> = { emptyList() },
+    ): ShareholderRepository {
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             requests++
             val url = chain.request().url.toString()
+            if ("share-holdings-master" in url || url.endsWith(".xml")) read += url
             val body = when {
                 "share-holdings-master" in url -> file("shareholding-list.json").also { Thread.sleep(waitMillis) }
                 url.endsWith(".xml") -> file("shareholding-titan.xml")
@@ -44,10 +54,10 @@ class ShareholderRepositoryTest {
         }.build()
         var now = 0L
         val dir = folder.newFolder()
-        val held = QuarterHolders("TITAN", LocalDate.of(2026, 9, 30), emptyList())
+        val held = QuarterHolders("TITAN", LocalDate.of(2026, 9, 30), holders)
         dir.resolve("holders.jsonl").writeText(Shareholders.encode(held))
         // A clock that leaps, so the gap between requests costs the test nothing.
-        return ShareholderRepository(NseFilingsClient(FeedFetcher(client)) { 10_000L.let { now += it; now } }, dir)
+        return ShareholderRepository(NseFilingsClient(FeedFetcher(client)) { 10_000L.let { now += it; now } }, dir, followed = followed)
     }
 
     private fun ShareholderRepository.readPrevious() = runBlocking {
@@ -81,13 +91,39 @@ class ShareholderRepositoryTest {
         assertEquals(listOf("TITAN"), repository.lackingPrevious(repository.book.value))
     }
 
+    private val named = listOf(Holder("Sunita Rao", 2.0, 100, false))
+
     @Test
     fun searchingAndFollowingAskNothingOfNse() = runBlocking {
-        val repository = repository()
+        val repository = repository(holders = named)
         repository.load()
-        HolderIndex.of(repository.book.value).search("titan")
-        val followed = FollowedInvestors(FakePreferences()).apply { follow("Ramesh Damani") }
-        followed.investors.forEach { Shareholders.positions(it, repository.book.value) }
+        assertEquals("Sunita Rao", HolderIndex.of(repository.book.value).search("sunita").single().name)
+        val followed = FollowedInvestors(FakePreferences()).apply { follow("Sunita Rao") }
+        assertEquals(listOf("TITAN"), followed.investors.flatMap { Shareholders.positions(it, repository.book.value) }.map { it.symbol })
         assertEquals(0, requests)
+    }
+
+    private fun ShareholderRepository.tappedScan() = runBlocking {
+        start { listOf("TITAN") }
+        scan.first { !it.running }
+    }
+
+    @Test
+    fun aFollowedNameHasTheQuarterBeforeReadInATappedScan() {
+        val followed = FollowedInvestors(FakePreferences()).apply { follow("Sunita Rao") }
+        val repository = repository(holders = named, followed = { followed.investors })
+        repository.tappedScan()
+        // The market's list, then the company's own list and its filing for the quarter before.
+        assertEquals(3, read.size)
+        assertEquals(1, read.count { it.endsWith(".xml") })
+        assertEquals(2, repository.book.value.getValue("TITAN").size)
+    }
+
+    @Test
+    fun aNameNotFollowedHasNothingMoreRead() {
+        val repository = repository(holders = named)
+        repository.tappedScan()
+        assertEquals(1, read.size)
+        assertEquals(1, repository.book.value.getValue("TITAN").size)
     }
 }
