@@ -65,6 +65,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.LocalActivity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import com.abhinavxt.newsforge.ui.nav.capsWidth
+import androidx.compose.foundation.layout.widthIn
 import com.abhinavxt.newsforge.ui.nav.widthClass
 import com.abhinavxt.newsforge.ui.nav.usesRail
 import com.abhinavxt.newsforge.ui.nav.tabIcon
@@ -1721,13 +1723,23 @@ fun NewsForgeRoot(
                         if (stateKey !in nav.screenKeys()) screenStates.removeState(stateKey)
                     }
                 }
-                screenStates.SaveableStateProvider(stateKey) {
-                    ScreenBody(screen)
+                // Text and lists stop at a readable width; charts and tables take the window.
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                    Box(
+                        (if (capsWidth(screen.tab, screen.detail)) Modifier.widthIn(max = MAX_CONTENT_WIDTH) else Modifier)
+                            .fillMaxSize()
+                    ) {
+                        screenStates.SaveableStateProvider(stateKey) {
+                            ScreenBody(screen)
+                        }
+                    }
                 }
             }
         }
     }
 }
+
+private val MAX_CONTENT_WIDTH = 840.dp
 
 /** Where the app is, reduced to what decides which screen is drawn. */
 private data class Screen(val tab: Tab, val detail: Detail?, val depth: Int)
