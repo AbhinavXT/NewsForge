@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -39,10 +38,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.abhinavxt.newsforge.R
+import com.abhinavxt.newsforge.core.research.ExtraReasons
 import com.abhinavxt.newsforge.core.research.Factor
 import com.abhinavxt.newsforge.core.research.Fundamentals
 import com.abhinavxt.newsforge.core.research.Horizon
-import com.abhinavxt.newsforge.core.research.StockScore
 import com.abhinavxt.newsforge.core.research.Technicals
 import com.abhinavxt.newsforge.core.research.Verdict
 import com.abhinavxt.newsforge.data.WebStory
@@ -51,7 +50,6 @@ import com.abhinavxt.newsforge.ui.components.IconCircleButton
 import com.abhinavxt.newsforge.ui.components.KeyValue
 import com.abhinavxt.newsforge.ui.components.NfCard
 import com.abhinavxt.newsforge.ui.components.Pill
-import com.abhinavxt.newsforge.ui.components.ScoreBar
 import com.abhinavxt.newsforge.ui.components.ScreenGutter
 import com.abhinavxt.newsforge.ui.components.SectionTitle
 import com.abhinavxt.newsforge.ui.components.Stat
@@ -61,14 +59,13 @@ import com.abhinavxt.newsforge.ui.theme.Accent
 import com.abhinavxt.newsforge.ui.theme.CatPolicy
 import com.abhinavxt.newsforge.ui.theme.Chalk500
 import com.abhinavxt.newsforge.ui.theme.NumStyle
-import com.abhinavxt.newsforge.ui.theme.PriceStyle
 import com.abhinavxt.newsforge.ui.theme.QuoteDown
 import com.abhinavxt.newsforge.ui.theme.QuoteUp
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
 
-/** The buy-strength score with every point behind it, the rule scores for each horizon, and the technicals they read. */
+/** The buy-strength score with every point behind it, its record on this stock, and the technicals it reads. */
 internal fun LazyListScope.scoreItems(
     report: StockReport,
     horizon: Horizon,
@@ -97,13 +94,11 @@ internal fun LazyListScope.scoreItems(
         }
     }
     buyStrengthItems(report.strength, report.strengthComplete, horizon, onHorizon, onOpenLearn, tuning, report.updatedAtMillis)
+    ExtraReasons.of(report.scores).takeIf { it.isNotEmpty() && report.strength[horizon] != null }?.let { extra ->
+        item("extra-reasons") { ExtraReasonsCard(extra) }
+    }
     strengthRecordItems(report.strength[horizon], report.scoreHistory, tuning, onOpenBacktest)
     pastCallItems(report, onLoadPastCalls, onToggleAllPastCalls, onOpenScoreCheck)
-    if (report.scores.isNotEmpty()) {
-        item("scores-title") { SectionTitle("Rule scores by horizon") }
-        item("scores") { ScoresOverview(report.scores, onHorizon) }
-    }
-    report.scores[horizon]?.let { score -> item("reasons") { ReasonsCard(score) } }
     report.technicals?.let { t ->
         item("tech-title") { SectionTitle("Price and technicals") }
         item("tech") { TechnicalsCard(t, report) }
@@ -174,48 +169,10 @@ internal fun LazyListScope.webNewsItems(report: StockReport, onOpenLink: (String
 }
 
 @Composable
-private fun ScoresOverview(scores: Map<Horizon, StockScore>, onSelect: (Horizon) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = ScreenGutter),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Horizon.entries.forEach { h ->
-            val score = scores[h]
-            NfCard(Modifier.weight(1f), onClick = { onSelect(h) }, contentPadding = PaddingValues(12.dp)) {
-                Eyebrow(h.label)
-                Text(
-                    score?.takeIf { it.verdict != Verdict.UNKNOWN }?.score?.toString() ?: "—",
-                    style = PriceStyle,
-                    color = score?.let { verdictColor(it.verdict) } ?: Chalk500,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-                Text(
-                    score?.verdict?.label ?: "…",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = score?.let { verdictColor(it.verdict) } ?: Chalk500,
-                    maxLines = 1,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ReasonsCard(score: StockScore) {
-    NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp), rail = verdictColor(score.verdict)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(score.horizon.blurb, style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.weight(1f))
-        }
-        ScoreBar(score.score / 100f, verdictColor(score.verdict), Modifier.fillMaxWidth().padding(vertical = 10.dp))
-        if (score.verdict == Verdict.UNKNOWN) {
-            Text(
-                "Only %.0f%% of what this horizon reads was available.".format(Locale.US, score.coverage * 100),
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-        score.reasonsFor.forEach { FactorLine(it, up = true) }
-        score.reasonsAgainst.forEach { FactorLine(it, up = false) }
-        score.factors.filter { it.points in -0.05..0.05 }.forEach { FactorLine(it, up = null) }
+private fun ExtraReasonsCard(reasons: List<Factor>) {
+    NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp)) {
+        Eyebrow("Also worth knowing")
+        reasons.forEach { FactorLine(it, up = if (it.points > 0.05) true else if (it.points < -0.05) false else null) }
     }
 }
 
