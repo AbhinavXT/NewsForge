@@ -47,9 +47,9 @@ fun IncomeCard(i: PortfolioIncome, value: Double, fromTradebook: Boolean, onOpen
                 Stat(
                     "Next 12 months",
                     s.expected12m?.let(::money) ?: "Not known",
+                    // The cell has room for one of the two.
                     caption = s.expected12m?.let { e ->
-                        val share = if (value > 0) " · " + percent(e / value) + " of value" else ""
-                        (if (floor) "at least" else "expected") + share
+                        if (floor) "at least" else if (value > 0) percent(e / value) + " of value" else "expected"
                     },
                 ),
                 Stat(
