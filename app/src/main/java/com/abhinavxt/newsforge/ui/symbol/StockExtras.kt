@@ -111,7 +111,11 @@ private fun Payouts(symbol: String, extras: MarketExtrasRepository) {
     val read by produceState<Result<ShareEvents?>?>(null, symbol) { value = Result.success(extras.shareEvents(symbol, today.minusYears(5))) }
     val events = read?.getOrNull()
     val rows = events?.let { e ->
-        e.payouts.map { it.exDate to "₹%s a share".format(Locale.US, "%.2f".format(Locale.US, it.perShare).trimEnd('0').trimEnd('.')) } +
+        e.payouts.map {
+            it.exDate to (if (it.partial) "at least " else "") + "₹%s a share".format(Locale.US, "%.2f".format(Locale.US, it.perShare).trimEnd('0').trimEnd('.'))
+        } +
+            // A date with a priced dividend says what it lacks through that one's "at least".
+            e.unpriced.filter { day -> e.payouts.none { it.exDate == day } }.map { it to "dividend, amount not stated" } +
             e.factors.map { (day, factor) -> day to "split or bonus: 1 share became %s".format(Locale.US, "%.2f".format(Locale.US, factor).trimEnd('0').trimEnd('.')) }
     }.orEmpty().sortedByDescending { it.first }
     Column {

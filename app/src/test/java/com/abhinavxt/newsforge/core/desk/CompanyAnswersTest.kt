@@ -86,6 +86,24 @@ class CompanyAnswersTest {
     }
 
     @Test
+    fun dividendsWithNoStatedAmountAreNeverShownAsTheWhole() {
+        val today = LocalDate.of(2026, 12, 25)
+        val part = ShareEvents(
+            listOf(Payout("BEL", LocalDate.of(2026, 8, 1), 3.0, partial = true)),
+            emptyList(),
+            unpriced = listOf(LocalDate.of(2026, 3, 1), LocalDate.of(2027, 1, 5)),
+        )
+        val text = CompanyAnswers.dividends("BEL", part, today, 100.0 to "NSE, 24 Dec")
+        assertTrue(text, text.contains("BEL paid at least ₹3.00 a share in the last year."))
+        assertTrue(text, text.contains("Yield at least 3.0% on"))
+        assertTrue(text, text.contains("1 Aug: at least ₹3.00"))
+        assertTrue(text, text.contains("1 Mar: amount not stated"))
+        assertTrue(text, text.contains("Due: a dividend, amount not stated, ex-date 5 Jan."))
+        val unstated = ShareEvents(emptyList(), emptyList(), unpriced = listOf(LocalDate.of(2026, 3, 1)))
+        assertEquals("BEL paid a dividend in the last year; its amount is not stated.", CompanyAnswers.dividends("BEL", unstated, today, null))
+    }
+
+    @Test
     fun holdersAndInvestorsSayHowMuchWasRead() {
         assertEquals("No shareholding filing was read for BEL.", CompanyAnswers.holders("BEL", emptyList()))
         val quarter = QuarterHolders("BEL", LocalDate.of(2026, 9, 30), listOf(Holder("Ashish Kacholia", 1.5, 10, false)))
