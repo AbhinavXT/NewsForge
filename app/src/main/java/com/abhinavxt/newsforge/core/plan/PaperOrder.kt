@@ -15,6 +15,8 @@ data class PaperAsk(
     val trail: Double?,
     val intraday: Boolean,
     val setup: String = "",
+    /** The stock is known to be in BE: see [TradeToTrade]. */
+    val tradeToTrade: Boolean = false,
 )
 
 sealed interface PaperOrder {
@@ -39,6 +41,7 @@ object PaperOrders {
         val side = if (ask.long) "buy" else "short"
         val rupees = exactRupees(entry)
         return when {
+            ask.tradeToTrade && (ask.intraday || !ask.long) -> PaperOrder.Bad("${TradeToTrade.DELIVERY_ONLY}.")
             shares <= 0 -> PaperOrder.Bad("Not a single share fits that.")
             !(shares * entry <= cash) -> PaperOrder.Bad("Not enough cash: that takes ${PaperBook.compact(shares * entry)} of ${PaperBook.compact(cash)}.")
             ask.trail != null && !(ask.trail > 0) -> PaperOrder.Bad("The trail has to be above 0.")

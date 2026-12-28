@@ -47,6 +47,9 @@ interface AutoSources {
     /** Whether Zerodha is sending price history, which lets everything be read at once. */
     val hasHistory: Boolean
 
+    /** Which of [symbols] are known to be trade-to-trade. */
+    suspend fun tradeToTrade(symbols: Collection<String>): Set<String> = emptySet()
+
     /** The stocks on [list]; null when it could not be read, which is not the same as empty. */
     suspend fun symbols(list: StockList): List<String>?
 
@@ -98,8 +101,11 @@ class LiveAutoSources(
     private val desk: DeskRepository,
     private val hasKiteHistory: () -> Boolean,
     private val startLearning: () -> Unit,
+    private val inBe: suspend (Collection<String>) -> Set<String>,
 ) : AutoSources {
     override val hasHistory: Boolean get() = hasKiteHistory()
+
+    override suspend fun tradeToTrade(symbols: Collection<String>): Set<String> = inBe(symbols)
 
     override suspend fun symbols(list: StockList): List<String>? {
         // The index list comes back empty only when it could not be fetched and none is cached.
