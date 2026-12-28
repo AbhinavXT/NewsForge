@@ -24,6 +24,8 @@ import com.abhinavxt.newsforge.ui.components.Pill
 import com.abhinavxt.newsforge.ui.components.ScreenGutter
 import com.abhinavxt.newsforge.ui.components.ScreenHeader
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.isImeVisible
@@ -39,6 +41,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -65,6 +68,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import com.abhinavxt.newsforge.data.desk.DeskJob
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -77,11 +82,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.abhinavxt.newsforge.core.quote.PriceAlertKind
+import com.abhinavxt.newsforge.core.desk.DeskAction
+import com.abhinavxt.newsforge.core.desk.DeskActions
 import com.abhinavxt.newsforge.core.desk.DeskCommand
 import com.abhinavxt.newsforge.core.desk.DeskCommands
+import com.abhinavxt.newsforge.core.desk.DeskFilter
 import com.abhinavxt.newsforge.core.desk.DeskLine
 import com.abhinavxt.newsforge.core.desk.DeskMessage
 import com.abhinavxt.newsforge.core.desk.TestAnswers
+import com.abhinavxt.newsforge.ui.symbol.AddPriceAlertDialog
 import com.abhinavxt.newsforge.ui.theme.Chalk500
 import com.abhinavxt.newsforge.ui.util.RelativeTime
 
@@ -94,10 +104,15 @@ fun DeskScreen(
     onCancel: (key: String) -> Unit,
     onOpenSymbol: (String) -> Unit,
     onOpenChart: (String) -> Unit,
+    onPaperTrade: (String) -> Unit,
+    onSetAlert: (String, PriceAlertKind, Double) -> Unit,
+    lastPrice: (String) -> Double?,
+    onFilter: (DeskFilter) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var command by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
-    val listState = rememberLazyListState()
+    // A chip opens its log at the newest row, not where another chip was scrolled to.
+    val listState = key(state.filter) { rememberLazyListState() }
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
 
@@ -108,6 +123,38 @@ fun DeskScreen(
 
     LaunchedEffect(state.messages.firstOrNull()?.id) {
         if (listState.firstVisibleItemIndex <= FOLLOW_THRESHOLD) listState.animateScrollToItem(0)
+    }
+
+    fun send(line: String) {
+        onSend(line)
+        // On a short window the keyboard leaves no room for the answer.
+        if (short) keyboard?.hide()
+        // Typing is asking to see the answer, wherever the list was.
+        scope.launch { listState.animateScrollToItem(0) }
+    }
+
+    var alerting by rememberSaveable { mutableStateOf<String?>(null) }
+    alerting?.let { symbol ->
+        AddPriceAlertDialog(
+            lastPrice = lastPrice(symbol),
+            presets = emptyList(),
+            symbol = symbol,
+            onAdd = { kind, value ->
+                alerting = null
+                onSetAlert(symbol, kind, value)
+            },
+            onDismiss = { alerting = null },
+        )
+    }
+
+    fun act(action: DeskAction) {
+        when (action) {
+            is DeskAction.Chart -> onOpenChart(action.symbol)
+            is DeskAction.SetAlert -> alerting = action.symbol
+            is DeskAction.PaperTrade -> onPaperTrade(action.symbol)
+            is DeskAction.Again ->
+                if (action.runs) send(action.line) else command = TextFieldValue(action.line, TextRange(action.line.length))
+        }
     }
 
     Scaffold(
@@ -122,12 +169,9 @@ fun DeskScreen(
                 onMarkAllRead = onMarkAllRead.takeIf { short },
                 onValueChange = { command = it },
                 onSend = {
-                    onSend(command.text)
+                    val line = command.text
                     command = TextFieldValue()
-                    // On a short window the keyboard leaves no room for the answer.
-                    if (short) keyboard?.hide()
-                    // Typing is asking to see the answer, wherever the list was.
-                    scope.launch { listState.animateScrollToItem(0) }
+                    send(line)
                 },
             )
         },
@@ -153,30 +197,52 @@ fun DeskScreen(
             Column(Modifier.heightIn(max = if (short) 56.dp else 144.dp).verticalScroll(rememberScrollState())) {
                 for (job in state.running) RunningRow(job, onCancel)
             }
+            // On its side with the keyboard up the chips would be all there is of the log. The chosen one still applies.
+            val typing = short && WindowInsets.isImeVisible
+            // Empty while typing rather than taken out of the list, which would leave it scrolled past them.
+            val chips: @Composable () -> Unit = { if (!typing) Filters(state.filter, onFilter) }
+            // On a short window they scroll away with the log, which needs the room.
+            if (!short) chips()
             if (state.messages.isEmpty()) {
-                EmptyState(
-                    icon = R.drawable.ic_desk,
-                    title = "Nothing noticed yet",
-                    body = "Price alerts, strategy flips, scans, Board set-ups, pre-open gaps, " +
-                        "insider trades and delivery spikes land here. Type help to see what you can ask.",
-                )
+                Column(if (short) Modifier.verticalScroll(rememberScrollState()) else Modifier) {
+                    if (short) chips()
+                    val all = state.filter == DeskFilter.ALL
+                    EmptyState(
+                        icon = R.drawable.ic_desk,
+                        title = if (all) "Nothing noticed yet" else state.filter.empty,
+                        body = if (!all) null else "Price alerts, strategy flips, scans, Board set-ups, pre-open gaps, " +
+                            "insider trades and delivery spikes land here. Type help to see what you can ask.",
+                    )
+                }
             } else {
                 LazyColumn(
                     Modifier.fillMaxSize(),
                     state = listState,
-                    contentPadding = PaddingValues(
-                        start = ScreenGutter,
-                        end = ScreenGutter,
-                        top = 4.dp,
-                        bottom = 16.dp,
-                    ),
+                    contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    if (short) item(key = "filters") { chips() }
                     items(state.messages, key = { it.id }) { message ->
-                        MessageRow(message, state.nowMillis, state.lost[message.id], onOpenSymbol, onOpenChart)
+                        Box(Modifier.padding(horizontal = ScreenGutter)) {
+                            MessageRow(message, state.nowMillis, state.lost[message.id], onOpenSymbol, onOpenChart, ::act)
+                        }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun Filters(chosen: DeskFilter, onFilter: (DeskFilter) -> Unit) {
+    ChipStrip {
+        for (filter in DeskFilter.entries) {
+            NfChip(
+                label = filter.label,
+                selected = filter == chosen,
+                onClick = { onFilter(filter) },
+                modifier = Modifier.semantics { selected = filter == chosen },
+            )
         }
     }
 }
@@ -211,35 +277,46 @@ private fun MessageRow(
     lost: String?,
     onOpenSymbol: (String) -> Unit,
     onOpenChart: (String) -> Unit,
+    onAction: (DeskAction) -> Unit,
 ) {
-    NfCard(contentPadding = PaddingValues(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 12.dp)) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Pill(message.tag, Chalk500)
-            Text(
-                text = RelativeTime.format(message.atMillis, nowMillis),
-                style = NumStyle.copy(fontSize = 11.sp),
-                color = Chalk500,
-            )
-        }
-        message.title?.let {
-            Text(
-                text = it,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(top = 6.dp),
-            )
+    val actions = remember(message) { DeskActions.of(message) }
+    // The menu button's own height stands in for the padding above the first line.
+    val top = if (actions.isEmpty()) 12.dp else 0.dp
+    NfCard(contentPadding = PaddingValues(start = 16.dp, end = 14.dp, top = top, bottom = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            FlowRow(
+                Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                Pill(message.tag, Chalk500)
+                // A word as well as a colour, so that it is read out.
+                if (message.unread) Pill("Unread", MaterialTheme.colorScheme.primary, dot = true)
+                Text(
+                    text = RelativeTime.format(message.atMillis, nowMillis),
+                    style = NumStyle.copy(fontSize = 11.sp),
+                    color = Chalk500,
+                )
+            }
+            if (actions.isNotEmpty()) RowMenu(message, RelativeTime.ago(message.atMillis, nowMillis), actions, onAction)
         }
         val link = TextLinkStyles(SpanStyle(color = MaterialTheme.colorScheme.primary))
-        val body = buildAnnotatedString {
-            append(message.body)
-            for (span in DeskSpans.find(message.body, message.symbols)) {
+        fun linked(text: String) = buildAnnotatedString {
+            append(text)
+            for (span in DeskSpans.find(text, message.symbols)) {
                 addLink(LinkAnnotation.Clickable(span.symbol, link) { onOpenSymbol(span.symbol) }, span.start, span.end)
             }
         }
+        message.title?.let {
+            Text(
+                text = linked(it),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(top = if (actions.isEmpty()) 6.dp else 0.dp),
+            )
+        }
+        val body = linked(message.body)
         val prose = MaterialTheme.typography.bodySmall
         val colour = MaterialTheme.colorScheme.onSurfaceVariant
         // A heatmap is words, grid, words, with blank lines between.
@@ -277,6 +354,46 @@ private fun MessageRow(
         }
         message.chart?.let { symbol ->
             TextButton(onClick = { onOpenChart(symbol) }) { Text("Open chart") }
+        }
+    }
+}
+
+/** The row's buttons, behind one tap so that the log stays a log. */
+@Composable
+private fun RowMenu(message: DeskMessage, age: String, actions: List<DeskAction>, onAction: (DeskAction) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconCircleButton(
+            icon = R.drawable.ic_more,
+            // Told apart when read out one after another: several rows can be about one stock.
+            contentDescription = "Actions for ${DeskActions.stock(message) ?: message.title ?: message.body}, ${message.tag}, $age",
+            onClick = { open = true },
+            container = Color.Transparent,
+            tint = Chalk500,
+            size = 48.dp,
+        )
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            for (action in actions) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            when (action) {
+                                is DeskAction.Chart -> "Chart"
+                                is DeskAction.SetAlert -> "Set alert"
+                                is DeskAction.PaperTrade -> "Paper trade"
+                                is DeskAction.Again -> if (action.runs) "Run again" else "Put in the field"
+                            },
+                        )
+                    },
+                    onClick = {
+                        // The menu takes taps while it fades out; only the first counts.
+                        if (open) {
+                            open = false
+                            onAction(action)
+                        }
+                    },
+                )
+            }
         }
     }
 }

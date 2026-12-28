@@ -38,7 +38,7 @@ object Notables {
         val sessions = (queue.size + slots - 1) / slots
         val notice = DeskNotice(
             key = "insider-turns#$total#$sessions",
-            tag = "Insider",
+            tag = DeskTag.INSIDER,
             title = "Insider checks take turns",
             body = "NSE is asked about $max stocks a session. All $total are covered over $sessions sessions" +
                 if (always.isEmpty()) "." else ", held ones every time.",
@@ -57,8 +57,9 @@ object Notables {
             }
             DeskNotice(
                 key = "insider#${t.symbol}#${t.person}#${t.tradeDate}#${t.shares}#${t.transaction}",
-                tag = "Insider",
+                tag = DeskTag.INSIDER,
                 title = "${t.symbol} insider $side",
+                symbols = listOf(t.symbol),
                 body = listOfNotNull(
                     "${t.person} (${t.category})",
                     t.shares?.let { String.format(Locale.US, "%,d shares", it) },
@@ -79,8 +80,9 @@ object Notables {
             .map {
                 DeskNotice(
                     key = "delivery#${it.symbol}#$on",
-                    tag = "Delivery",
+                    tag = DeskTag.DELIVERY,
                     title = "${it.symbol} delivery spike",
+                    symbols = listOf(it.symbol),
                     body = String.format(Locale.US, "Delivery %.1f× its average (%.0f%%), price %+.1f%%", it.times, it.latest.percent, it.latest.changePercent),
                 )
             }

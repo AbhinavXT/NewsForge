@@ -56,6 +56,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import com.abhinavxt.newsforge.ui.today.globalCueItems
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -433,6 +434,8 @@ fun NewsForgeRoot(
     // Some notices are not about an article, so it opens the log rather than a story.
     LaunchedEffect(openDesk) {
         if (openDesk) {
+            // What was tapped must not be hidden by the chip left chosen.
+            deskRepository.filter.value = com.abhinavxt.newsforge.core.desk.DeskFilter.ALL
             nav = Nav.selectTab(nav, Tab.DESK)
             onDeskConsumed()
         }
@@ -1740,6 +1743,17 @@ fun NewsForgeRoot(
                             onCancel = deskViewModel::cancel,
                             onOpenSymbol = pushSymbol,
                             onOpenChart = { open(Detail.Chart(it)) },
+                            onPaperTrade = { open(Detail.Paper(it)) },
+                            onSetAlert = { symbol, kind, threshold ->
+                                app.appScope.launch(Dispatchers.Main) {
+                                    // Nothing on this tab lists alerts, so say that it was taken.
+                                    val set = runCatching { app.priceAlertRepository.add(symbol, kind, threshold) }.isSuccess
+                                    val said = if (set) "Alert set for $symbol" else "The alert could not be saved"
+                                    android.widget.Toast.makeText(context, said, android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            lastPrice = { app.quoteRepository.quotes().value[it]?.ltp },
+                            onFilter = deskViewModel::show,
                         )
                     }
 
