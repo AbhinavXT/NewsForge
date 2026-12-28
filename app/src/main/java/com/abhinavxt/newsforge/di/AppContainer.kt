@@ -305,6 +305,11 @@ class AppContainer(context: Context) {
         com.abhinavxt.newsforge.data.IndexWeightsRepository({ marketDataRepository.indexRows("NIFTY 50") }, appContext.cacheDir)
     }
 
+    /** The reader's limits for how much one stock, sector or top three should be. */
+    val balancePreferences: com.abhinavxt.newsforge.data.BalancePreferences by lazy {
+        com.abhinavxt.newsforge.data.BalancePreferences(appContext)
+    }
+
     /** The paper-trading book. */
     val paperRepository: com.abhinavxt.newsforge.data.PaperRepository by lazy {
         com.abhinavxt.newsforge.data.PaperRepository(appContext)
