@@ -557,7 +557,8 @@ private fun ChartSection(
         }
         if (chart.range.weekly && history.size < 2) {
             Text(
-                if (chart.longLoading) "Loading, about 25 seconds from NSE."
+                if (chart.longLoading && chart.longSlow) "Loading, about 25 seconds from NSE."
+                else if (chart.longLoading) "Loading…"
                 else "No price history for this range. Tap it again to retry.",
                 style = MaterialTheme.typography.bodySmall,
                 color = Chalk500,
@@ -593,6 +594,12 @@ private fun ChartSection(
 
         chart.longNotes.forEach {
             Text(it, style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
+        }
+
+        if (chart.range.weekly && chart.longFailed) {
+            // Choosing the range again reads it again.
+            if (chart.longLoading) Text("Loading…", style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(horizontal = 16.dp))
+            else NfChip(label = "Retry", selected = false, onClick = { onSetRange(chart.range) }, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         }
 
         if (picking && settings != null) {

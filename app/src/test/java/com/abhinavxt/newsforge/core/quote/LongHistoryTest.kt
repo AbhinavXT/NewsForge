@@ -154,12 +154,42 @@ class LongHistoryTest {
         assertEquals(byGap, LongHistory.chart("X", byGap, bonus(gapped, 2.0), today, BarSource.NSE).bars)
     }
 
+    @Test
+    fun `a flat 1 to 10 bonus before a split the app divided out is still taken out`() {
+        val raw = bars(60) { if (it < 45) 2198.25 else 219.825 }
+        val events = ShareEvents(
+            emptyList(), listOf(dayOf(raw[30]) to 1.1, dayOf(raw[45]) to 10.0), bonuses = listOf(dayOf(raw[30]) to 1.1),
+        )
+        val chart = LongHistory.chart("X", CorporateActions.adjust(raw), events, today, BarSource.NSE)
+        assertEquals(219.825 / 1.1, chart.bars.first().close, 1e-9)
+        assertEquals(219.825, chart.bars[30].close, 1e-9)
+    }
+
+    @Test
+    fun `today's session joins the long history only when none is missing before it`() {
+        val daily = bars(10) { 100.0 + it }
+        assertEquals(daily, LongHistory.withToday(daily.dropLast(1), daily, today))
+        assertEquals(daily, LongHistory.withToday(daily, daily, today))
+        assertEquals(daily.dropLast(2), LongHistory.withToday(daily.dropLast(2), daily, today))
+        assertEquals(daily.dropLast(1), LongHistory.withToday(daily.dropLast(1), daily.dropLast(1), today))
+        assertTrue(LongHistory.withToday(emptyList(), daily, today).isEmpty())
+    }
+
+    @Test
+    fun `a history that could not be read is not said to have none`() {
+        val some = bars(100)
+        val from = today.minusYears(5)
+        assertEquals("The longer history could not be read.", LongHistory.lateStart(some, from, Shortfall.FAILED))
+        assertTrue(LongHistory.lateStart(some, from, Shortfall.CUT)!!.endsWith("could not all be read."))
+        assertNull(LongHistory.lateStart(some, dayOf(some.first()), Shortfall.CUT))
+    }
+
     private fun refresh(held: List<Candle>, source: List<Candle>, asked: MutableList<Int?>) = runBlocking {
-        LongHistory.refreshed(held, today) { days ->
+        LongHistory.refreshed(held, today, BarSource.NSE) { days ->
             asked += days
             val from = days?.let { today.minusDays(it.toLong()) }
-            LongHistory.Read(source.filter { from == null || !dayOf(it).isBefore(from) }, 1_910)
-        }
+            LongHistory.Read(source.filter { from == null || !dayOf(it).isBefore(from) }, 1_910, BarSource.NSE)
+        }.bars
     }
 
     @Test

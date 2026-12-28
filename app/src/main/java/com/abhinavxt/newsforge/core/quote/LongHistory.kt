@@ -20,6 +20,9 @@ enum class BarSource {
     UNKNOWN,
 }
 
+/** What a long history may be missing: [CUT], the source gave only part of it; [FAILED], it gave none. */
+enum class Shortfall { NONE, CUT, FAILED }
+
 /** Years of daily bars: how a stored history is topped up, and how it is restated for the chart. */
 object LongHistory {
 
@@ -31,34 +34,61 @@ object LongHistory {
     /** The most days a top-up can ask for and stay within one request to NSE. */
     private const val MAX_TOP_UP_DAYS = 85L
 
-    /** A source's answer, and how many days back its whole history goes. */
-    class Read(val bars: List<Candle>, val spanDays: Long)
+    /** A source's answer, and how many days back its whole history goes; [cut] when part of it did not answer. */
+    class Read(val bars: List<Candle>, val spanDays: Long, val source: BarSource = BarSource.UNKNOWN, val cut: Boolean = false)
 
     /**
      * The history to store: [held] topped up with the days since its last bar, or read whole when
      * there is none, it is too old, or the days both have differ, which says prices were restated.
-     * Empty when the source gave nothing newer than what is held.
+     * It is also read whole when the last whole read was [heldCut] or its source is not known, and only
+     * topped up if that read is not one to replace it with. No bars when the source gave nothing newer than what is held.
      *
      * @param ask the source's bars for the last so many days, or for all of them on null.
      */
-    suspend fun refreshed(held: List<Candle>, today: LocalDate, ask: suspend (days: Int?) -> Read): List<Candle> {
+    suspend fun refreshed(
+        held: List<Candle>,
+        today: LocalDate,
+        heldSource: BarSource,
+        heldCut: Boolean = false,
+        ask: suspend (days: Int?) -> Read,
+    ): Read {
+        var whole: Read? = null
+        suspend fun whole() = whole ?: ask(null).also { whole = it }
         if (held.isNotEmpty()) {
+            if (heldCut || heldSource == BarSource.UNKNOWN) {
+                val got = whole()
+                if (replacesHistory(held, got.bars)) return got
+            }
             val last = day(held.last())
             val days = ChronoUnit.DAYS.between(last, today) + OVERLAP_DAYS
             if (days <= MAX_TOP_UP_DAYS) {
                 val got = ask(days.toInt())
-                if (got.bars.isEmpty()) return emptyList()
+                val none = Read(emptyList(), got.spanDays)
+                if (got.bars.isEmpty()) return none
                 val closes = held.associate { day(it) to it.close }
                 val both = got.bars.mapNotNull { bar -> closes[day(bar)]?.let { bar.close to it } }
                 if (both.isNotEmpty() && both.all { (a, b) -> kotlin.math.abs(a - b) <= b * 1e-6 }) {
-                    if (day(got.bars.last()) < last) return emptyList()
+                    if (day(got.bars.last()) < last) return none
                     val first = day(got.bars.first())
                     val floor = today.minusDays(got.spanDays)
-                    return (held.filter { day(it) < first } + got.bars).dropWhile { day(it) < floor }
+                    val bars = (held.filter { day(it) < first } + got.bars).dropWhile { day(it) < floor }
+                    // A top-up from another source than the bars it was added to leaves some of each.
+                    return Read(bars, got.spanDays, heldSource.takeIf { it == got.source } ?: BarSource.UNKNOWN, heldCut)
                 }
             }
         }
-        return ask(null).bars
+        return whole()
+    }
+
+    /**
+     * [bars] with today's session from [daily] added, for a week still being traded: the long history holds
+     * finished sessions only. Left out when sessions would be missing before it.
+     */
+    fun withToday(bars: List<Candle>, daily: List<Candle>, today: LocalDate): List<Candle> {
+        val session = daily.lastOrNull()?.takeIf { day(it) == today } ?: return bars
+        val last = bars.lastOrNull()?.let { day(it) } ?: return bars
+        if (last >= today || NseSeries.sessionsBetween(last, today) > 0) return bars
+        return bars + session
     }
 
     /** Why a bonus could not be dealt with. */
@@ -128,6 +158,8 @@ object LongHistory {
             val open = sorted[at].open.takeIf { it > 0 } ?: sorted[at].close
             val gap = if (open > 0) sorted[at - 1].close / open else 0.0
             val third = (factor - 1) / 3
+            // Volumes whole over the later actions alone were not divided by this gap, however flat it is.
+            val laterOnly = later * split > 1 && CorporateActions.sizedBy(before, later * split)
             val asSent = CorporateActions.asSent(before)
             // As traded, a price on a 5-paisa tick over 5 is still on a paisa, so there the lack of a gap tells too.
             if (CorporateActions.sizedBy(before, factor * later * split) && (!asSent || asTraded && open > 0 && gap < 1 + third)) {
@@ -136,7 +168,7 @@ object LongHistory {
             }
             if (asTraded) {
                 // Divided by the gap itself, for want of the announced ratio, the volumes are not whole over it.
-                if (asSent || !CorporateActions.gapScaled(sorted, at)) factors += sorted[at].openTimeMillis to factor
+                if (asSent || laterOnly || !CorporateActions.gapScaled(sorted, at)) factors += sorted[at].openTimeMillis to factor
                 continue
             }
             if (open <= 0) continue
@@ -153,7 +185,9 @@ object LongHistory {
     data class Note(val day: LocalDate, val text: String)
 
     /** The daily bars as the chart draws them, what is said under it and the ex-dates to mark. */
-    class Chart(val bars: List<Candle>, val notes: List<Note>, val events: List<PriceEvent>)
+    class Chart(val bars: List<Candle>, val notes: List<Note>, val events: List<PriceEvent>, val shortfall: Shortfall = Shortfall.NONE) {
+        fun short(of: Shortfall) = Chart(bars, notes, events, of)
+    }
 
     /**
      * [bars], the long history of [symbol], restated for the announced bonuses and splits it still holds.
@@ -199,10 +233,16 @@ object LongHistory {
         return Chart(CorporateActions.scaled(sorted, steps.factors), notes.sortedBy { it.day }, marks)
     }
 
-    /** Said when the prices begin later than the range does, as after a listing or a change of name. */
-    fun lateStart(bars: List<Candle>, from: LocalDate): String? =
-        bars.firstOrNull()?.let { day(it) }?.takeIf { it.isAfter(from.plusDays(START_SLACK_DAYS)) }
-            ?.let { "Prices start on ${DAY.format(it)}: none earlier were given." }
+    /**
+     * Said when the prices begin later than the range does, as after a listing or a change of name,
+     * or when the longer history could not be read.
+     */
+    fun lateStart(bars: List<Candle>, from: LocalDate, shortfall: Shortfall = Shortfall.NONE): String? {
+        if (shortfall == Shortfall.FAILED) return "The longer history could not be read."
+        val first = bars.firstOrNull()?.let { day(it) }?.takeIf { it.isAfter(from.plusDays(START_SLACK_DAYS)) } ?: return null
+        val why = if (shortfall == Shortfall.CUT) "the longer history could not all be read." else "none earlier were given."
+        return "Prices start on ${DAY.format(first)}: $why"
+    }
 
     private fun day(bar: Candle): LocalDate = Instant.ofEpochMilli(bar.openTimeMillis).atZone(MarketClock.ZONE).toLocalDate()
 

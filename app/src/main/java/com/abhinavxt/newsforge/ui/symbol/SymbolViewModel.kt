@@ -15,6 +15,7 @@ import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.NewsForgeApp
 import com.abhinavxt.newsforge.core.portfolio.PriceEvent
 import com.abhinavxt.newsforge.core.quote.LongHistory
+import com.abhinavxt.newsforge.core.quote.Shortfall
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.ta.ChartBars
 import com.abhinavxt.newsforge.core.ta.Timeframe
@@ -156,6 +157,10 @@ data class SymbolChartState(
     val compare: CompareLine? = null,
     /** For a weekly range: the long history is being read. */
     val longLoading: Boolean = false,
+    /** For a weekly range: the whole history is being read from NSE, which is slow. */
+    val longSlow: Boolean = false,
+    /** For a weekly range: the longer history was not read, and can be asked for again. */
+    val longFailed: Boolean = false,
     /** For a weekly range: what to say under the chart. */
     val longNotes: List<String> = emptyList(),
     /** For a weekly range: the company's own ex-dates, to mark. */
@@ -196,6 +201,8 @@ class SymbolViewModel(
     private val listEvents: suspend () -> PriceEvents? = { null },
     /** Up to five years of the stock, restated; many requests the first time, so asked only for a weekly range. */
     private val longChart: suspend () -> LongHistory.Chart? = { null },
+    /** Whether [longChart] is reading the whole history from NSE. */
+    private val longReadingWhole: kotlinx.coroutines.flow.Flow<Boolean> = flowOf(false),
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
@@ -436,7 +443,9 @@ class SymbolViewModel(
     val chartState: StateFlow<SymbolChartState> = combine(range, compareSymbol) { r, c -> r to c }
         .flatMapLatest { (selected, other) ->
             // No comparison over years: the other company's long history is not held.
-            if (selected.weekly) return@flatMapLatest combine(chartBase(selected), long, longLoading) { base, read, loading -> weekly(base, read, loading) }
+            if (selected.weekly) return@flatMapLatest combine(chartBase(selected), long, longLoading, longReadingWhole) { base, read, loading, slow ->
+                weekly(base, read, loading).copy(longSlow = slow)
+            }
             val otherBars = other
                 ?.let { candleRepository.series(it, selected.interval) }
                 ?: flowOf(emptyList())
@@ -478,19 +487,23 @@ class SymbolViewModel(
     private fun weekly(base: SymbolChartState, read: LongHistory.Chart?, loading: Boolean): SymbolChartState {
         val from = clock() - base.range.windowMillis
         val firstDay = java.time.Instant.ofEpochMilli(from).atZone(MarketClock.ZONE).toLocalDate()
-        val history = ChartBars.resample(read?.bars.orEmpty(), Timeframe.WEEK)
+        // The stored daily bars hold today's session, which the long history does not yet.
+        val today = java.time.Instant.ofEpochMilli(clock()).atZone(MarketClock.ZONE).toLocalDate()
+        val history = ChartBars.resample(LongHistory.withToday(read?.bars.orEmpty(), base.history, today), Timeframe.WEEK)
         val shown = history.filter { it.openTimeMillis >= from }
         return base.copy(
             candles = shown,
             history = history,
             longLoading = loading,
-            longNotes = read?.let { listOfNotNull(LongHistory.lateStart(it.bars, firstDay)) + it.notes.filter { n -> !n.day.isBefore(firstDay) }.map { n -> n.text } }.orEmpty(),
+            longNotes = read?.let { listOfNotNull(LongHistory.lateStart(it.bars, firstDay, it.shortfall)) + it.notes.filter { n -> !n.day.isBefore(firstDay) }.map { n -> n.text } }.orEmpty(),
             longEvents = read?.events.orEmpty(),
+            longFailed = read?.shortfall == Shortfall.FAILED,
         )
     }
 
+    /** Reads the long history, again if the last try did not get it. */
     private fun loadLong() {
-        if (longLoading.value || long.value != null) return
+        if (longLoading.value || long.value.let { it != null && it.shortfall != Shortfall.FAILED }) return
         longLoading.value = true
         viewModelScope.launch {
             try {
@@ -774,8 +787,9 @@ class SymbolViewModel(
                         val bars = read.bars
                         // Nothing to restate without prices, so nothing more is asked.
                         val events = if (bars.isEmpty()) null else app.marketExtrasRepository.shareEvents(symbol, today.minusYears(5))
-                        LongHistory.chart(symbol.trim().uppercase(), bars, events, today, read.source)
+                        LongHistory.chart(symbol.trim().uppercase(), bars, events, today, read.source).short(read.shortfall)
                     },
+                    longReadingWhole = app.strategyRepository.readingWhole.map { symbol.trim().uppercase() in it },
                 )
             }
         }
