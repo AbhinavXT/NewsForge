@@ -90,6 +90,7 @@ import com.abhinavxt.newsforge.core.desk.DeskCommands
 import com.abhinavxt.newsforge.core.desk.DeskFilter
 import com.abhinavxt.newsforge.core.desk.DeskLine
 import com.abhinavxt.newsforge.core.desk.DeskMessage
+import com.abhinavxt.newsforge.core.desk.DeskPins
 import com.abhinavxt.newsforge.core.desk.TestAnswers
 import com.abhinavxt.newsforge.ui.symbol.AddPriceAlertDialog
 import com.abhinavxt.newsforge.ui.theme.Chalk500
@@ -108,6 +109,10 @@ fun DeskScreen(
     onSetAlert: (String, PriceAlertKind, Double) -> Unit,
     lastPrice: (String) -> Double?,
     onFilter: (DeskFilter) -> Unit,
+    onPin: (String) -> Unit,
+    onUnpin: (String) -> Unit,
+    onMovePin: (line: String, by: Int) -> Unit,
+    onPinsOpened: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var command by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
@@ -147,6 +152,12 @@ fun DeskScreen(
         )
     }
 
+    var managing by rememberSaveable { mutableStateOf(false) }
+    // Here and not in the bar, whose strip goes away while a keyboard is up.
+    if (managing) {
+        DeskShortcutsSheet(state.pins, state.recentCommands, state.pinFailed, short, onPin, onUnpin, onMovePin) { managing = false }
+    }
+
     fun act(action: DeskAction) {
         when (action) {
             is DeskAction.Chart -> onOpenChart(action.symbol)
@@ -163,7 +174,12 @@ fun DeskScreen(
         bottomBar = {
             CommandBar(
                 value = command,
+                pins = state.pins,
                 recent = state.recentCommands,
+                onManagePins = {
+                    onPinsOpened()
+                    managing = true
+                },
                 suggester = suggester,
                 // With no header, its button moves down beside the field.
                 onMarkAllRead = onMarkAllRead.takeIf { short },
@@ -398,11 +414,13 @@ private fun RowMenu(message: DeskMessage, age: String, actions: List<DeskAction>
     }
 }
 
-/** A line typed to the app, with the ones used before above it. */
+/** A line typed to the app, with the pinned ones and those used before above it. */
 @Composable
 private fun CommandBar(
     value: TextFieldValue,
+    pins: List<String>,
     recent: List<String>,
+    onManagePins: () -> Unit,
     suggester: DeskSuggester,
     onValueChange: (TextFieldValue) -> Unit,
     onSend: () -> Unit,
@@ -431,15 +449,35 @@ private fun CommandBar(
     ) {
         // Only while the field is empty: once there is something to send, a row of past
         // commands is competing with the thing being typed.
-        if (recent.isNotEmpty() && value.text.isEmpty() && !cramped) {
-            ChipStrip {
-                for (line in recent) {
-                    NfChip(
-                        label = line,
-                        selected = false,
-                        monospace = true,
-                        onClick = { put(line) },
-                    )
+        if (value.text.isEmpty() && !cramped) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // Outside the strip, so that it stays put while the chips scroll.
+                IconCircleButton(
+                    icon = R.drawable.ic_pin,
+                    contentDescription = "Pinned commands",
+                    onClick = onManagePins,
+                    modifier = Modifier.padding(start = ScreenGutter),
+                    size = 48.dp,
+                )
+                ChipStrip(Modifier.weight(1f)) {
+                    for (line in pins) {
+                        NfChip(
+                            label = line,
+                            selected = false,
+                            monospace = true,
+                            accent = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.semantics { contentDescription = "Pinned: $line" },
+                            onClick = { put(line) },
+                        )
+                    }
+                    for (line in DeskPins.unpinned(recent, pins)) {
+                        NfChip(
+                            label = line,
+                            selected = false,
+                            monospace = true,
+                            onClick = { put(line) },
+                        )
+                    }
                 }
             }
         }

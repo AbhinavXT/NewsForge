@@ -43,12 +43,14 @@ class TradeBooksColumnsTest {
         val words = WordAlertRepository(FakePreferences(), folder.newFolder().resolve("word_matches"), { emptySet() })
         val investors = FollowedInvestors(FakePreferences())
         val lists = NamedLists(FakePreferences())
+        val shortcuts = DeskShortcuts(FakePreferences())
         val books = TradeBooks(
             PaperRepository(phone), PaperRepository(phone, "scan"), PaperRepository(phone, "strategy"), TradingPreferences(phone),
             PortfolioRepository(phone), holdings, ChartPreferences(phone), AutoTraderRepository(noTrader, noSources, folder.root),
             ResearchNoteRepository(phone, holdings), columns, forecasts,
             words, investors, lists,
-        )
+        ) { shortcutReads++; shortcuts }
+        var shortcutReads = 0
     }
 
     @Test fun `words for filings travel in the backup`() {
@@ -83,6 +85,32 @@ class TradeBooksColumnsTest {
         assertEquals(listOf("banks" to listOf("HDFCBANK"), "Metals" to listOf("VEDL")), new.lists.lists.value.map { it.name to it.symbols })
         assertEquals(2, new.books.listCount)
         assertEquals(". Lists restored: 1", TradeBooks.restoredNote(0, 0, lists = 1))
+    }
+
+    @Test fun `pinned commands travel in the backup, adding to the phone's`() {
+        val old = App()
+        old.shortcuts.update { it.copy(pins = listOf("portfolio", "news")) }
+        val file = BackupJson.encode(emptyList(), "2026-12-29T00:00:00Z", old.books.export())
+        val new = App()
+        new.shortcuts.update { it.copy(pins = listOf("news", "help")) }
+        assertEquals(0, new.books.restore(BackupJson.books(file)))
+        assertEquals(listOf("news", "help", "portfolio"), new.shortcuts.state.value.pins)
+        assertEquals(3, new.books.pinCount)
+        assertEquals(". Pinned commands restored: 1", TradeBooks.restoredNote(0, 0, pins = 1))
+    }
+
+    @Test fun `a backup from before the pins restores and leaves them alone`() {
+        val old = used().books.export() - "deskShortcuts"
+        val phone = App().apply { shortcuts.update { it.copy(pins = listOf("help")) } }
+        assertEquals(1, phone.books.restore(old))
+        assertEquals(listOf("help"), phone.shortcuts.state.value.pins)
+    }
+
+    @Test fun `building the books does not read the pins`() {
+        val phone = App()
+        assertEquals(0, phone.shortcutReads)
+        phone.books.export()
+        assertEquals(1, phone.shortcutReads)
     }
 
     private fun used() = App().apply {
