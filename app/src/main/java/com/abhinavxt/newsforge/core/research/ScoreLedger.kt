@@ -5,6 +5,7 @@ import com.abhinavxt.newsforge.core.rank.MarketClock
 import java.time.Instant
 import java.time.LocalDate
 import java.util.Locale
+import kotlin.math.abs
 
 /** One buy-strength reading, kept so the score can later be checked against what happened. */
 data class ScoreMark(
@@ -20,8 +21,10 @@ data class ScoreMark(
     val complete: Boolean = false,
     /** Written by the after-close sweep, or over one it wrote. */
     val swept: Boolean = false,
-    /** When [price] was taken; asked of a new mark only, and not saved. */
+    /** When [price] was taken; 0 on older marks, and where it came from the daily bars. */
     val pricedAtMillis: Long = 0,
+    /** The Nifty's level at that time, when one was held. */
+    val nifty: Double? = null,
 )
 
 /** How marks in one verdict band did afterwards. */
@@ -60,8 +63,13 @@ object ScoreLedger {
     fun encode(marks: List<ScoreMark>): String = marks.joinToString("\n") { m ->
         listOf(m.symbol, m.day, m.score.toString(), m.verdict.name, String.format(Locale.US, "%.2f", m.price),
             m.pillars.entries.joinToString(",") { (p, v) -> "${p.name}=$v" },
-        ).joinToString("|") + listOfNotNull("full".takeIf { m.complete }, "close".takeIf { m.swept })
-            .joinToString(",").let { if (it.isEmpty()) "" else "|$it" }
+        ).joinToString("|") + listOfNotNull(
+            "full".takeIf { m.complete },
+            "close".takeIf { m.swept },
+            // Flags, not fields: releases that drop longer lines ignore a flag they do not know.
+            m.pricedAtMillis.takeIf { it > 0 }?.let { "at=$it" },
+            m.nifty?.let { String.format(Locale.US, "nifty=%.2f", it) },
+        ).joinToString(",").let { if (it.isEmpty()) "" else "|$it" }
     }
 
     fun decode(text: String?): List<ScoreMark> = text.orEmpty().lineSequence().mapNotNull { line ->
@@ -76,8 +84,41 @@ object ScoreLedger {
             kv.substringAfter('=', "").toIntOrNull()?.let { pillar to it }
         }.toMap()
         val flags = p.getOrNull(6).orEmpty().split(',')
-        ScoreMark(p[0], p[1], score, verdict, price, pillars, "full" in flags, "close" in flags)
+        fun value(key: String) = flags.firstOrNull { it.startsWith("$key=") }?.substringAfter('=')
+        ScoreMark(
+            p[0], p[1], score, verdict, price, pillars, "full" in flags, "close" in flags,
+            pricedAtMillis = value("at")?.toLongOrNull() ?: 0L,
+            nifty = value("nifty")?.toDoubleOrNull()?.takeIf { it > 0 },
+        )
     }.toList()
+
+    /** A score given before the open carries the close before it, give or take this much. */
+    private const val SAME_PRICE_PERCENT = 1.0
+
+    /** Kept prices have two decimals, the bars may carry more. */
+    private const val ROUNDING = 0.01
+
+    /** How far apart a price and the Nifty's level may be taken and still describe one moment. */
+    private const val NIFTY_APART_MS = 5L * 60 * 1000
+
+    /** The Nifty's [level], read at [levelAt], if it belongs beside a price taken at [pricedAt]. */
+    fun niftyBeside(pricedAt: Long, level: Double?, levelAt: Long): Double? {
+        if (level == null || level <= 0 || pricedAt <= 0 || abs(pricedAt - levelAt) > NIFTY_APART_MS) return null
+        val open = MarketClock.openMillis(LocalDate.parse(dayOf(pricedAt)))
+        // One from before the bell is still the last session's.
+        return level.takeIf { (levelAt < open) == (pricedAt < open) }
+    }
+
+    /** Whether [price] is about [close]: the same scale, and no real move between them. */
+    internal fun near(price: Double, close: Double): Boolean =
+        close > 0 && abs(price / close - 1) * 100 <= SAME_PRICE_PERCENT
+
+    /**
+     * Whether [price], kept on the day of [bar], is on the scale the bars are on now: not so after a
+     * split, say. A change of scale as small as a 1:20 bonus on a flat day can still pass.
+     */
+    internal fun onScale(price: Double, bar: Candle, before: Candle?): Boolean =
+        price in (bar.low - ROUNDING)..(bar.high + ROUNDING) || before != null && near(price, before.close)
 
     fun dayOf(millis: Long): String = Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate().toString()
 
@@ -103,7 +144,8 @@ object ScoreLedger {
 
     /**
      * Forward returns per band, from each mark's price to the close [5] and [20] sessions
-     * after its day. [bars] holds daily bars per symbol; marks without bars are left out.
+     * after its day. [bars] holds daily bars per symbol; marks without bars are left out. A price
+     * no longer on the bars' scale gives way to the close of the mark's day.
      */
     fun report(marks: List<ScoreMark>, bars: Map<String, List<Candle>>): LedgerReport {
         data class Row(val mark: ScoreMark, val r5: Double?, val r20: Double?)
@@ -114,11 +156,16 @@ object ScoreLedger {
             if (series.isEmpty() || day == null) return@map Row(m, null, null)
             val days = series.map { Instant.ofEpochMilli(it.openTimeMillis).atZone(MarketClock.ZONE).toLocalDate() }
             val start = days.indexOfFirst { it > day }
+            val at = days.indexOfLast { it <= day }
+            val base = series.getOrNull(at)?.let { bar ->
+                val fits = if (days[at] == day) onScale(m.price, bar, series.getOrNull(at - 1)) else near(m.price, bar.close)
+                if (fits) m.price else bar.close
+            } ?: m.price
             fun ahead(n: Int): Double? {
                 if (start < 0) return null
                 val idx = start + n - 1
                 val close = series.getOrNull(idx)?.close ?: return null
-                return (close - m.price) / m.price * 100.0
+                return (close - base) / base * 100.0
             }
             Row(m, ahead(5), ahead(20))
         }

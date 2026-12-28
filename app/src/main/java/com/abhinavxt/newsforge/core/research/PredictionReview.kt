@@ -11,6 +11,14 @@ import kotlin.math.abs
 import kotlin.math.sign
 import kotlin.math.sqrt
 
+/** Where the move a score is judged on starts, for the stock and the Nifty alike. */
+enum class CountedFrom(val text: String) {
+    SCORE("from the price when scored"),
+    DAY_CLOSE("from that day's close"),
+    /** A day with no price of its own, whose kept price is not the last close either. */
+    CLOSE_BEFORE("from the close before"),
+}
+
 /** One kept score, five sessions on: what it called, what happened, and the news in between. */
 data class JudgedCall(
     val mark: ScoreMark,
@@ -20,6 +28,7 @@ data class JudgedCall(
     /** Tone of the company's own news that came out after the score. */
     val newsTone: Tone,
     val headline: String?,
+    val countedFrom: CountedFrom = CountedFrom.DAY_CLOSE,
 ) {
     /** +1 when the score said stronger than the market, −1 weaker, 0 no view. */
     val call: Int
@@ -147,12 +156,64 @@ object PredictionReview {
         )
     }
 
+    /** The stock's price and the Nifty's level a mark is counted from, both of one moment. */
+    internal data class Start(
+        val price: Double,
+        val market: Double?,
+        val from: CountedFrom,
+        /** Before the close of the mark's own day. */
+        val early: Boolean = false,
+    )
+
+    /**
+     * Where [mark], given on [day], is counted from: the price it was given at where the Nifty's level
+     * of the same moment is known, else a close of both. Null when the bars do not reach back to it.
+     */
+    internal fun startOf(
+        mark: ScoreMark,
+        day: LocalDate,
+        series: List<Candle>,
+        days: List<LocalDate>,
+        index: Map<LocalDate, Double>,
+    ): Start? {
+        val at = days.indexOfLast { it <= day }
+        if (at < 0) return null
+        val bar = series[at]
+        val taken = mark.pricedAtMillis.takeIf { it > 0 }
+        val open = MarketClock.openMillis(day)
+        val close = closeOf(day)
+        fun closing(from: CountedFrom) = Start(bar.close, index[days[at]], from)
+        // No session that day: the close before is the price the score was given on.
+        if (days[at] != day) {
+            val during = MarketClock.isTradingDay(day) && taken != null && taken >= open && taken < close
+            val kept = !during && ScoreLedger.near(mark.price, bar.close)
+            return closing(if (kept) CountedFrom.SCORE else CountedFrom.CLOSE_BEFORE)
+        }
+        val dayClose = closing(CountedFrom.DAY_CLOSE)
+        if (mark.swept || taken == null || taken >= close) return dayClose
+        val before = series.getOrNull(at - 1)
+        if (taken < open) {
+            // The close just before, not one from the far side of a hole in the bars.
+            val last = days.getOrNull(at - 1) ?: return dayClose
+            val held = before != null && last >= day.minusDays(5) && index.keys.none { it > last && it < day }
+            return if (held && ScoreLedger.near(mark.price, before!!.close)) {
+                Start(before.close, index[last], CountedFrom.SCORE, early = true)
+            } else {
+                dayClose
+            }
+        }
+        val level = mark.nifty ?: return dayClose
+        if (!ScoreLedger.onScale(mark.price, bar, before)) return dayClose
+        return Start(mark.price, level, CountedFrom.SCORE, early = true)
+    }
+
     /**
      * Every mark whose five sessions are over, newest first. Per stock the windows do not
      * overlap: a stock scored daily would otherwise count one move five times.
      *
-     * Returns run close to close on the same bars, not from the kept price, so a split
-     * between the two (which restates the bars) is not read as a crash.
+     * A window ends at the close [SESSIONS] sessions after the mark's day and starts where [startOf]
+     * says. A kept price is used only while it is on the bars' scale, so a split (which restates the
+     * bars) is not read as a crash.
      */
     fun judge(
         marks: List<ScoreMark>,
@@ -173,13 +234,22 @@ object PredictionReview {
                 val to = from + SESSIONS
                 // The bars must reach back to the mark, and the last session must be over.
                 if (from < 0 || to > days.lastIndex || days[from] < day.minusDays(5) || closeOf(days[to]) > nowMillis) return@mapNotNull null
-                val move = percent(series[from].close, series[to].close) ?: return@mapNotNull null
-                val market = percent(index[days[from]], index[days[to]]) ?: return@mapNotNull null
+                val start = startOf(mark, day, series, days, index) ?: return@mapNotNull null
+                // One counted from before that day's close would share a session with the window ending there.
+                if (start.early && day <= freeFrom) return@mapNotNull null
+                val move = percent(start.price, series[to].close) ?: return@mapNotNull null
+                val market = percent(start.market, index[days[to]]) ?: return@mapNotNull null
                 freeFrom = days[to]
-                val (tone, headline) = newsBetween(stories[symbol].orEmpty(), closeOf(day), closeOf(days[to]))
-                JudgedCall(mark, move, move - market, tone, headline)
+                val (tone, headline) = newsBetween(stories[symbol].orEmpty(), givenAt(mark, day), closeOf(days[to]))
+                JudgedCall(mark, move, move - market, tone, headline, start.from)
             }
         }.sortedByDescending { it.mark.day }
+    }
+
+    /** When the score was given, as far as is known: what came out later it could not have seen. */
+    private fun givenAt(mark: ScoreMark, day: LocalDate): Long {
+        val taken = mark.pricedAtMillis.takeIf { it > 0 } ?: return closeOf(day)
+        return if (mark.swept) maxOf(taken, closeOf(day)) else taken
     }
 
     /**

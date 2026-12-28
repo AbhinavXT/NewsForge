@@ -103,6 +103,8 @@ object MarketClock {
     /** Closing prices are settled this long after the bell; a day's bar saved sooner may be half formed. */
     const val SETTLE_MS = 30L * 60 * 1000
 
+    fun openMillis(day: LocalDate): Long = ZonedDateTime.of(day, OPEN_TIME, ZONE).toInstant().toEpochMilli()
+
     fun closeMillis(day: LocalDate): Long = ZonedDateTime.of(day, CLOSE_TIME, ZONE).toInstant().toEpochMilli()
 
     private fun finalMillis(day: LocalDate): Long = closeMillis(day) + SETTLE_MS

@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.abhinavxt.newsforge.core.research.CountedFrom
 import com.abhinavxt.newsforge.core.research.FiveSessions
 import com.abhinavxt.newsforge.core.research.NextSession
 import com.abhinavxt.newsforge.core.research.PastCall
@@ -90,7 +91,11 @@ private fun PastCallCard(c: PastCall) {
     NfCard(Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 3.dp)) {
         val day = runCatching { LocalDate.parse(c.mark.day).format(PAST_DATE) }.getOrDefault(c.mark.day)
         Text("$day · ${c.mark.verdict.label} ${c.mark.score}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-        val rest = c.rest?.let(::restLine)
+        val countedFrom = (c.five as? FiveSessions.Judged)?.call?.countedFrom ?: c.countedFrom
+        countedFrom?.let { PastLine("Counts ${it.text}", Chalk500) }
+        // Within the five sessions' own move when those start at the score, so it says so.
+        val inside = countedFrom == CountedFrom.SCORE && (c.rest is RestOfDay.FromScore || c.rest is RestOfDay.WholeDay)
+        val rest = c.rest?.let(::restLine)?.let { if (inside) "$it: part of the five sessions" else it }
         // Against the call, it goes beside the verdict in the move's own colour.
         val restColor = when {
             !c.restAgainst -> null
@@ -113,7 +118,7 @@ private fun PastCallCard(c: PastCall) {
             is FiveSessions.Judged -> {
                 val call = five.call
                 PastLine(
-                    "Five sessions %+.1f%% %s, %+.1f pts against the Nifty".format(Locale.US, call.movePercent, since, call.excessPercent),
+                    "Five sessions %+.1f%%, %+.1f pts against the Nifty".format(Locale.US, call.movePercent, call.excessPercent),
                 )
                 if (five.dayMissing) PastLine(DAY_MISSING, Chalk500)
                 if (rest != null && restColor != null) PastLine(rest, restColor)
@@ -134,7 +139,7 @@ private fun PastCallCard(c: PastCall) {
             }
             is FiveSessions.Pending -> PastLine("Judged after ${PredictionReview.SESSIONS} sessions: ${five.done} done", Chalk500)
             is FiveSessions.NoNifty -> {
-                PastLine("Five sessions %+.1f%% %s".format(Locale.US, five.movePercent, since))
+                PastLine("Five sessions %+.1f%%".format(Locale.US, five.movePercent))
                 if (five.dayMissing) PastLine(DAY_MISSING, Chalk500)
                 PastLine("Not judged: Nifty closes missing", Chalk500)
             }
