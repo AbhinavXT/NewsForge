@@ -212,7 +212,7 @@ fun ScansScreen(
                         val on = own.id == state.namedId
                         NfChip(
                             own.name, selected = on, onClick = { onSetNamedList(own) }, count = own.symbols.size,
-                            modifier = Modifier.heightIn(min = 48.dp).semantics { selected = on; contentDescription = "Your list ${own.name}, ${own.symbols.size} stocks" },
+                            modifier = Modifier.heightIn(min = 48.dp).semantics { selected = on; contentDescription = "Your list ${own.name}, ${if (own.symbols.size == 1) "1 stock" else "${own.symbols.size} stocks"}" },
                         )
                     }
                 }
