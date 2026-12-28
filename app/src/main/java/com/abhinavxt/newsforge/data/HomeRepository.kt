@@ -15,6 +15,7 @@ import com.abhinavxt.newsforge.core.home.PriorDay
 import com.abhinavxt.newsforge.core.home.SparkBars
 import com.abhinavxt.newsforge.core.home.Sparkline
 import com.abhinavxt.newsforge.core.kite.KiteQuote
+import com.abhinavxt.newsforge.core.kite.LoginPrompt
 import com.abhinavxt.newsforge.core.lists.NamedList
 import com.abhinavxt.newsforge.core.plan.PaperTrade
 import com.abhinavxt.newsforge.core.quote.Candle
@@ -240,7 +241,8 @@ class HomeRepository(
                         ?.let { HomePrice(it, row.timestampMillis?.let { at -> dayOf(at) >= session } == true) }
                     if (signedIn && account != null) {
                         val newer = AccountSummary.newer(rows, account.atMillis, ::price)
-                        HomeAccount(AccountSummary.zerodha(account.holdings, account.positions, account.free, newer), true, account.atMillis, error)
+                        val today = LoginPrompt.loginDay(account.atMillis) == LoginPrompt.loginDay(clock())
+                        HomeAccount(AccountSummary.zerodha(account.holdings, account.positions + account.closed, account.free, newer, today), true, account.atMillis, error)
                     } else {
                         val known = rows.mapNotNull { (s, row) -> price(row)?.let { s to it } }.toMap()
                         val problem = error.takeIf { signedIn } ?: SAVED_UNREAD.takeIf { paper == null }

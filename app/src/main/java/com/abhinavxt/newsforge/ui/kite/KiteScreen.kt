@@ -113,7 +113,8 @@ fun KiteScreen(kite: KiteRepository, candles: CandleRepository, alerts: Indicato
             account?.let { a ->
                 val held = a.holdings
                 val prices = kitePrices(a, quotes)
-                val totals = kiteSummary(a, prices).holdings
+                val summary = kiteSummary(a, prices)
+                val totals = summary.holdings
                 fun last(p: KitePosition) = prices[p.symbol]?.last ?: p.lastPrice
                 item("sum") {
                     val gain = totals?.pnl
@@ -128,8 +129,13 @@ fun KiteScreen(kite: KiteRepository, candles: CandleRepository, alerts: Indicato
                         totals?.uncostedNote?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(top = 4.dp)) }
                     }
                 }
-                if (a.positions.isNotEmpty()) {
+                summary.positions?.let { pos ->
                     item("pos-title") { SectionTitle("Open positions", count = a.positions.size) }
+                    item("pos-sum") {
+                        fun stat(label: String, v: Double?) =
+                            Stat(label, v?.let { rs(it) } ?: "not known", color = v?.let { if (it >= 0) QuoteUp else QuoteDown } ?: Chalk500)
+                        StatStrip(listOf(stat("Open P&L", pos.openPnl), stat("Today", pos.dayPnl)), Modifier.padding(horizontal = ScreenGutter))
+                    }
                     items(a.positions, key = { "p:${it.symbol}:${it.product}" }) { PositionCard(it, last(it), candles, it.symbol in stopAlerts, { toggleStop(it.symbol) }) { onOpenSymbol(it.symbol) } }
                 }
                 item("hold-title") { SectionTitle("Holdings", count = held.size) }

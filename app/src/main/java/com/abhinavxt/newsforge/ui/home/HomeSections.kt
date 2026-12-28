@@ -225,20 +225,30 @@ private fun PositionsCard(positions: OpenPositions, from: String?, onClick: () -
         pnl?.let { money(it, signed = true) } ?: "—",
         pnl?.let { moveColor(it, 0) } ?: Color.Unspecified,
         count,
-        "$title, " + (pnl?.let { "${if (it < 0) "loss" else "profit"} ${spokenMoney(kotlin.math.abs(it))}" } ?: "not known") + ", $count",
+        "$title, " + spokenPnl(pnl) + ", $count" + (if (paper) "" else ", today ${spokenPnl(positions.dayPnl)}"),
         from,
         onClick,
         modifier,
+        // Paper trades have no figure for the day.
+        today = if (paper) null else "Today " + (positions.dayPnl?.let { money(it, signed = true) } ?: "not known"),
+        todayColor = positions.dayPnl?.let { moveColor(it, 0) } ?: Color.Unspecified,
     )
 }
 
+private fun spokenPnl(v: Double?) =
+    v?.let { "${if (it < 0) "loss" else "profit"} ${spokenMoney(kotlin.math.abs(it))}" } ?: "not known"
+
 @Composable
-private fun SmallCard(title: String, value: String, color: Color, under: String, spoken: String, from: String?, onClick: () -> Unit, modifier: Modifier) {
+private fun SmallCard(
+    title: String, value: String, color: Color, under: String, spoken: String, from: String?, onClick: () -> Unit, modifier: Modifier,
+    today: String? = null, todayColor: Color = Color.Unspecified,
+) {
     NfCard(modifier, onClick = onClick) {
         Column(Modifier.clearAndSetSemantics { contentDescription = listOfNotNull(spoken, from).joinToString(", ") }) {
             Text(title, style = MaterialTheme.typography.titleSmall)
             Text(value, style = NumStyle.copy(fontSize = 16.sp, lineHeight = 22.sp), color = color, modifier = Modifier.padding(top = 6.dp))
             Quiet(under)
+            today?.let { Text(it, style = NumStyle, color = todayColor, modifier = Modifier.padding(top = 4.dp)) }
             from?.let { Quiet(it) }
         }
     }

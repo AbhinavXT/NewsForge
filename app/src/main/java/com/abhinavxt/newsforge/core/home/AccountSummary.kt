@@ -56,6 +56,11 @@ data class OpenPositions(
      */
     val openPnl: Double?,
     val partial: Boolean,
+    /**
+     * Today's P&L on Zerodha's positions, those closed today among them; holdings are not in it. Null when
+     * it is not known: a position came without its figure, the read is from an earlier day, or this is paper.
+     */
+    val dayPnl: Double? = null,
 )
 
 data class AccountSummary(
@@ -63,7 +68,7 @@ data class AccountSummary(
     val holdings: HeldTotals?,
     /** Money free to trade with; only Zerodha says. */
     val funds: Double?,
-    /** Null when there are none. */
+    /** Null when there are none open, and none closed today. */
     val positions: OpenPositions?,
 ) {
     companion object {
@@ -75,8 +80,14 @@ data class AccountSummary(
             rows.filterValues { (it.timestampMillis ?: 0L) > atMillis }
                 .mapNotNull { (s, row) -> price(row)?.let { s to it } }.toMap()
 
-        /** [prices] are newer than the account read; a symbol without one keeps Zerodha's own price. */
-        fun zerodha(held: List<KitePosition>, positions: List<KitePosition>, free: Double?, prices: Map<String, HomePrice> = emptyMap()): AccountSummary {
+        /**
+         * [prices] are newer than the account read; a symbol without one keeps Zerodha's own price.
+         * [positions] may hold those closed today, at no shares. [readToday] is false for a read from an earlier day.
+         */
+        fun zerodha(
+            held: List<KitePosition>, positions: List<KitePosition>, free: Double?, prices: Map<String, HomePrice> = emptyMap(),
+            readToday: Boolean = true,
+        ): AccountSummary {
             val views = held.map { p ->
                 val last = prices[p.symbol]?.last ?: p.lastPrice.takeIf { it > 0 }
                 // Zerodha gives no average for some shares (gifts, transfers in): no P&L on those, as the desk has it.
@@ -84,18 +95,21 @@ data class AccountSummary(
             }
             val stale = held.count { prices[it.symbol]?.live == false }
             val open = positions.filter { it.quantity != 0 }
+            // What the price has moved since the read; a short's quantity is negative.
+            fun moved(p: KitePosition): Double {
+                val now = prices[p.symbol]?.last
+                return if (now != null && p.lastPrice > 0) p.quantity * (now - p.lastPrice) else 0.0
+            }
             return AccountSummary(
                 holdings = totals(AccountSource.ZERODHA, views, stale),
                 funds = free,
-                positions = if (open.isEmpty()) null else OpenPositions(
+                positions = if (positions.isEmpty()) null else OpenPositions(
                     AccountSource.ZERODHA,
                     open.size,
-                    // Zerodha's figure, carried on by what the price has moved since it was read; a short's quantity is negative.
-                    open.sumOf { p ->
-                        val now = prices[p.symbol]?.last
-                        p.pnl + if (now != null && p.lastPrice > 0) p.quantity * (now - p.lastPrice) else 0.0
-                    },
+                    // Zerodha's figures, carried on by what the price has moved.
+                    open.sumOf { it.pnl + moved(it) },
                     open.any { prices[it.symbol]?.live == false },
+                    if (!readToday || positions.any { it.m2m == null }) null else positions.sumOf { it.m2m!! + moved(it) },
                 ),
             )
         }
