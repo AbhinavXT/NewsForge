@@ -273,11 +273,13 @@ fun PriceAlertsCard(
 }
 
 @Composable
-private fun AddPriceAlertDialog(
+internal fun AddPriceAlertDialog(
     lastPrice: Double?,
     presets: List<Pair<String, Double>>,
     onAdd: (PriceAlertKind, Double) -> Unit,
     onDismiss: () -> Unit,
+    /** Named in the title where the screen behind does not say whose alert it is. */
+    symbol: String? = null,
 ) {
     var kind by rememberSaveable { mutableStateOf(PriceAlertKind.ABOVE) }
     // Starts at the price for a level and at a round figure for the rest, so the common
@@ -298,7 +300,7 @@ private fun AddPriceAlertDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("New price alert") },
+        title = { Text("New price alert" + symbol?.let { " for $it" }.orEmpty()) },
         text = {
             Column(
                 Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()),

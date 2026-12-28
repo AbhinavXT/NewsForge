@@ -24,6 +24,8 @@ import com.abhinavxt.newsforge.ui.components.Pill
 import com.abhinavxt.newsforge.ui.components.ScreenGutter
 import com.abhinavxt.newsforge.ui.components.ScreenHeader
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.isImeVisible
@@ -65,6 +67,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import com.abhinavxt.newsforge.data.desk.DeskJob
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -77,11 +81,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.abhinavxt.newsforge.core.quote.PriceAlertKind
+import com.abhinavxt.newsforge.core.desk.DeskAction
+import com.abhinavxt.newsforge.core.desk.DeskActions
 import com.abhinavxt.newsforge.core.desk.DeskCommand
 import com.abhinavxt.newsforge.core.desk.DeskCommands
 import com.abhinavxt.newsforge.core.desk.DeskLine
 import com.abhinavxt.newsforge.core.desk.DeskMessage
 import com.abhinavxt.newsforge.core.desk.TestAnswers
+import com.abhinavxt.newsforge.ui.symbol.AddPriceAlertDialog
 import com.abhinavxt.newsforge.ui.theme.Chalk500
 import com.abhinavxt.newsforge.ui.util.RelativeTime
 
@@ -94,6 +102,9 @@ fun DeskScreen(
     onCancel: (key: String) -> Unit,
     onOpenSymbol: (String) -> Unit,
     onOpenChart: (String) -> Unit,
+    onPaperTrade: (String) -> Unit,
+    onSetAlert: (String, PriceAlertKind, Double) -> Unit,
+    lastPrice: (String) -> Double?,
     modifier: Modifier = Modifier,
 ) {
     var command by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
@@ -110,6 +121,38 @@ fun DeskScreen(
         if (listState.firstVisibleItemIndex <= FOLLOW_THRESHOLD) listState.animateScrollToItem(0)
     }
 
+    fun send(line: String) {
+        onSend(line)
+        // On a short window the keyboard leaves no room for the answer.
+        if (short) keyboard?.hide()
+        // Typing is asking to see the answer, wherever the list was.
+        scope.launch { listState.animateScrollToItem(0) }
+    }
+
+    var alerting by rememberSaveable { mutableStateOf<String?>(null) }
+    alerting?.let { symbol ->
+        AddPriceAlertDialog(
+            lastPrice = lastPrice(symbol),
+            presets = emptyList(),
+            symbol = symbol,
+            onAdd = { kind, value ->
+                alerting = null
+                onSetAlert(symbol, kind, value)
+            },
+            onDismiss = { alerting = null },
+        )
+    }
+
+    fun act(action: DeskAction) {
+        when (action) {
+            is DeskAction.Chart -> onOpenChart(action.symbol)
+            is DeskAction.SetAlert -> alerting = action.symbol
+            is DeskAction.PaperTrade -> onPaperTrade(action.symbol)
+            is DeskAction.Again ->
+                if (action.runs) send(action.line) else command = TextFieldValue(action.line, TextRange(action.line.length))
+        }
+    }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
@@ -122,12 +165,9 @@ fun DeskScreen(
                 onMarkAllRead = onMarkAllRead.takeIf { short },
                 onValueChange = { command = it },
                 onSend = {
-                    onSend(command.text)
+                    val line = command.text
                     command = TextFieldValue()
-                    // On a short window the keyboard leaves no room for the answer.
-                    if (short) keyboard?.hide()
-                    // Typing is asking to see the answer, wherever the list was.
-                    scope.launch { listState.animateScrollToItem(0) }
+                    send(line)
                 },
             )
         },
@@ -173,7 +213,7 @@ fun DeskScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(state.messages, key = { it.id }) { message ->
-                        MessageRow(message, state.nowMillis, state.lost[message.id], onOpenSymbol, onOpenChart)
+                        MessageRow(message, state.nowMillis, state.lost[message.id], onOpenSymbol, onOpenChart, ::act)
                     }
                 }
             }
@@ -211,18 +251,26 @@ private fun MessageRow(
     lost: String?,
     onOpenSymbol: (String) -> Unit,
     onOpenChart: (String) -> Unit,
+    onAction: (DeskAction) -> Unit,
 ) {
-    NfCard(contentPadding = PaddingValues(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 12.dp)) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Pill(message.tag, Chalk500)
-            Text(
-                text = RelativeTime.format(message.atMillis, nowMillis),
-                style = NumStyle.copy(fontSize = 11.sp),
-                color = Chalk500,
-            )
+    val actions = remember(message) { DeskActions.of(message) }
+    // The menu button's own height stands in for the padding above the first line.
+    val top = if (actions.isEmpty()) 12.dp else 0.dp
+    NfCard(contentPadding = PaddingValues(start = 16.dp, end = 14.dp, top = top, bottom = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            FlowRow(
+                Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                Pill(message.tag, Chalk500)
+                Text(
+                    text = RelativeTime.format(message.atMillis, nowMillis),
+                    style = NumStyle.copy(fontSize = 11.sp),
+                    color = Chalk500,
+                )
+            }
+            if (actions.isNotEmpty()) RowMenu(message, actions, onAction)
         }
         val link = TextLinkStyles(SpanStyle(color = MaterialTheme.colorScheme.primary))
         fun linked(text: String) = buildAnnotatedString {
@@ -237,7 +285,7 @@ private fun MessageRow(
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(top = 6.dp),
+                modifier = Modifier.padding(top = if (actions.isEmpty()) 6.dp else 0.dp),
             )
         }
         val body = linked(message.body)
@@ -278,6 +326,43 @@ private fun MessageRow(
         }
         message.chart?.let { symbol ->
             TextButton(onClick = { onOpenChart(symbol) }) { Text("Open chart") }
+        }
+    }
+}
+
+/** The row's buttons, behind one tap so that the log stays a log. */
+@Composable
+private fun RowMenu(message: DeskMessage, actions: List<DeskAction>, onAction: (DeskAction) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconCircleButton(
+            icon = R.drawable.ic_more,
+            // Told apart by what the row is about when read out one after another.
+            contentDescription = "Actions for ${DeskActions.stock(message) ?: message.title ?: message.body}",
+            onClick = { open = true },
+            container = Color.Transparent,
+            tint = Chalk500,
+            size = 48.dp,
+        )
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            for (action in actions) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            when (action) {
+                                is DeskAction.Chart -> "Chart"
+                                is DeskAction.SetAlert -> "Set alert"
+                                is DeskAction.PaperTrade -> "Paper trade"
+                                is DeskAction.Again -> if (action.runs) "Run again" else "Put in the field"
+                            },
+                        )
+                    },
+                    onClick = {
+                        open = false
+                        onAction(action)
+                    },
+                )
+            }
         }
     }
 }
