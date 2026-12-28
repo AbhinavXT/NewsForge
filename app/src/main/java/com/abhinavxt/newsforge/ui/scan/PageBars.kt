@@ -11,6 +11,8 @@ import com.abhinavxt.newsforge.data.PriceEvents
 import com.abhinavxt.newsforge.data.ScanUniverse
 import com.abhinavxt.newsforge.data.SessionBars
 import com.abhinavxt.newsforge.data.over
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -97,9 +99,17 @@ fun <T> Flow<T>.fromLast(first: T): Flow<T> {
 /** The stocks of [list]. */
 data class Listed(val list: ScanUniverse, val symbols: Set<String>, val named: String? = null)
 
-/** The companies whose pages may be fetched: none for the whole market, nor while the chosen list's members are unknown. */
+/**
+ * Loads the first bars of an own list's stocks, which no background sync does. Collect only while the
+ * page is shown: cancelling it stops the loading, and [warm] stops with it.
+ */
+suspend fun warmOwnList(listed: Flow<Listed>, warm: suspend (List<String>) -> Unit) = listed.collectLatest {
+    if (it.named != null) runCatching { warm(it.symbols.toList()) }.onFailure { e -> if (e is CancellationException) throw e }
+}
+
+/** The companies whose pages may be fetched: none for an own list, whose scan reads only saved pages, none for the whole market, nor while the chosen list's members are unknown. */
 fun pagesWanted(chosen: Flow<ScanUniverse>, listed: Flow<Listed>): Flow<Pair<ScanUniverse, Set<String>>> =
-    combine(chosen, listed) { u, l -> u to if (l.list == u && u != ScanUniverse.ALL) l.symbols else emptySet() }.distinctUntilChanged()
+    combine(chosen, listed) { u, l -> u to if (l.named == null && l.list == u && u != ScanUniverse.ALL) l.symbols else emptySet() }.distinctUntilChanged()
 
 /** What a run over [list] under [rules] found. */
 data class Scanned(val list: ScanUniverse?, val rules: List<ScanRule>, val results: ScanResults, val named: String? = null) {

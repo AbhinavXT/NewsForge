@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.data
 
+import com.abhinavxt.newsforge.core.lists.NamedListRules
 import com.abhinavxt.newsforge.ui.scan.ScansUiState
 import com.abhinavxt.newsforge.ui.scan.Scanned
 import com.abhinavxt.newsforge.core.scan.ScanResults
@@ -94,5 +95,23 @@ class NamedListsTest {
         assertEquals(3, found.shown(ScanUniverse.FOLLOWED, emptyList(), "a").universe)
         assertEquals(0, found.shown(ScanUniverse.FOLLOWED, emptyList(), "b").universe)
         assertEquals(0, found.shown(ScanUniverse.FOLLOWED, emptyList()).universe)
+    }
+
+    @Test fun `a list holds two hundred stocks and no more`() {
+        val lists = store()
+        val id = lists.create("Big")!!
+        repeat(NamedListRules.MAX_STOCKS) { assertTrue(lists.add(id, "S$it")) }
+        assertFalse(lists.add(id, "ONEMORE"))
+        assertTrue(lists.add(id, "s0"))
+        assertEquals(NamedListRules.MAX_STOCKS, store().lists.value.single().symbols.size)
+        assertTrue(lists.remove(id, "S0"))
+        assertTrue(lists.add(id, "ONEMORE"))
+    }
+
+    @Test fun `a non-breaking space names the same list`() {
+        val lists = store()
+        assertEquals("My Banks", NamedListRules.cleanName("\u00a0My\u00a0\u2007 Banks\u202f"))
+        lists.create("My Banks")
+        assertNull(lists.create("My\u00a0Banks"))
     }
 }

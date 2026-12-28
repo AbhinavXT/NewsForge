@@ -7,6 +7,7 @@ package com.abhinavxt.newsforge.ui.feed
 
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.layout.heightIn
 import com.abhinavxt.newsforge.core.lists.NamedList
 import com.abhinavxt.newsforge.ui.theme.EyebrowStyle
@@ -904,6 +905,10 @@ private fun ScreenRow(
     }
 }
 
+/** What TalkBack says of a list's chip. */
+internal fun listChipDescription(list: NamedList) =
+    "Stocks in your list ${list.name}, ${if (list.symbols.size == 1) "1 stock" else "${list.symbols.size} stocks"}"
+
 /** The reader's own lists, as filters. Absent until there is one. */
 @Composable
 private fun ListRow(lists: List<NamedList>, selected: String?, onToggle: (String) -> Unit) {
@@ -916,7 +921,10 @@ private fun ListRow(lists: List<NamedList>, selected: String?, onToggle: (String
                 count = list.symbols.size,
                 selected = on,
                 onClick = { onToggle(list.id) },
-                modifier = Modifier.heightIn(min = 48.dp).semantics { this.selected = on },
+                modifier = Modifier.heightIn(min = 48.dp).semantics {
+                    this.selected = on
+                    contentDescription = listChipDescription(list)
+                },
             )
         }
     }

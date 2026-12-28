@@ -136,6 +136,7 @@ private fun OneList(
                         }
                     },
                 )
+                if (NamedListRules.isFull(list)) Text(NamedListRules.FULL, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                 if (unknown) Text("Choose a company from the suggestions.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                 FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     TonalButton("Rename", { renaming = list.name })

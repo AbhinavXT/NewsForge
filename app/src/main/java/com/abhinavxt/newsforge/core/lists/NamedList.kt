@@ -7,8 +7,17 @@ data class NamedList(val id: String, val name: String, val symbols: List<String>
 
 object NamedListRules {
     const val MAX_NAME = 40
+    const val MAX_STOCKS = 200
+    const val FULL = "A list holds at most $MAX_STOCKS stocks. Remove one to add another."
 
-    fun cleanName(name: String): String = name.trim().replace(Regex("\\s+"), " ").take(MAX_NAME).trim()
+    /** Any run of spaces, the non-breaking ones too, counts as one. */
+    fun cleanName(name: String): String = name
+        .map { if (it.isWhitespace() || Character.isSpaceChar(it) || it == '\u0085') ' ' else it }.joinToString("")
+        .split(' ').filter { it.isNotEmpty() }.joinToString(" ")
+        .take(MAX_NAME).trim()
+
+    /** Whether [list] has no room for a stock it does not hold. */
+    fun isFull(list: NamedList): Boolean = list.symbols.size >= MAX_STOCKS
 
     fun symbol(raw: String): String = raw.trim().uppercase(Locale.US)
 

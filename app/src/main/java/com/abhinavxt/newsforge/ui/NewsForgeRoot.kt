@@ -814,6 +814,7 @@ fun NewsForgeRoot(
                             }
                         }
                         LaunchedEffect(visiting) { scansViewModel.visit(visiting) }
+                        LaunchedEffect(Unit) { scansViewModel.warmListWhileShown() }
                         val scans by scansViewModel.uiState.collectAsStateWithLifecycle()
                         val preview by scansViewModel.previewCount.collectAsStateWithLifecycle()
                         val choices by scansViewModel.choices.collectAsStateWithLifecycle()

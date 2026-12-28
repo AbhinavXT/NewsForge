@@ -366,7 +366,8 @@ class ScansViewModel(
             } catch (e: NotEnoughMemory) {
                 ScanResults(loaded = true, problem = e.message)
             }
-            Scanned(stocks.list, all, found, stocks.named)
+            val own = if (stocks.named == null) found else found.copy(ownList = ownListHeld(stocks, facts))
+            Scanned(stocks.list, all, own, stocks.named)
         }
         .flowOn(Dispatchers.Default)
         // The page and the headlines read it.
@@ -479,7 +480,7 @@ class ScansViewModel(
             nowMillis = now,
             offline = off,
             results = base.results.copy(loadedSessions = load.sessions ?: base.results.loadedSessions, wholeMarket = load.universe == ScanUniverse.ALL),
-            prices = priceStatus(load, base.selected),
+            prices = priceStatus(load, base.selected) ?: base.results.ownList?.priceNote(base.results.universe)?.let { PriceStatus(it, null) },
             loading = loading,
         )
     }
@@ -545,8 +546,9 @@ class ScansViewModel(
         // Ask for history for names that have none yet, so a newly chosen index starts
         // filling in while the screen is open rather than only on the next sync.
         viewModelScope.launch {
-            universe.collect { (list, symbols) ->
-                runCatching { candles.warm((if (list == ScanUniverse.ALL) news.watchlistSymbols().keys else symbols).toList(), max = WARM_ON_OPEN) }
+            universe.collect { (list, symbols, named) ->
+                // An own list's are loaded only while the page is shown: [warmListWhileShown].
+                if (named == null) runCatching { candles.warm((if (list == ScanUniverse.ALL) news.watchlistSymbols().keys else symbols).toList(), max = WARM_ON_OPEN) }
             }
         }
         // The market lists come from the quote fetch; make sure one has happened.
@@ -554,6 +556,9 @@ class ScansViewModel(
             runCatching { quotes.refresh(news.pricedSymbols()) }
         }
     }
+
+    /** For the screen to run while it is shown. */
+    suspend fun warmListWhileShown() = warmOwnList(universe) { candles.warm(it, max = WARM_ON_OPEN) }
 
     private suspend fun priceStatus(load: FileLoad, rule: ScanRule?): PriceStatus? {
         val (universe, asked, state, wanted) = load
@@ -729,6 +734,12 @@ data class HitTable(val key: TableKey, val view: TableView?, val problem: String
 /** The scan's hits against close, change and the reader's [words], from what the scan read; no server is asked. */
 suspend fun hitTable(symbols: List<String>, paged: Set<String>, words: List<String>, bars: Map<String, List<Candle>>, facts: FactsRepository, events: PriceEvents?): ScanTable =
     scanTable(symbols, ScanTable.columns(ScanTable.FIXED + words), bars, facts, events, paged)
+
+/** What the phone holds of an own list's stocks; no server is asked. */
+internal suspend fun ownListHeld(stocks: HeldStocks, facts: FactsRepository?) = ScanResults.OwnList(
+    prices = stocks.symbols.count { it in stocks.bars },
+    pages = facts?.pages(stocks.symbols)?.size ?: 0,
+)
 
 /** The id of the chosen scan, kept in [saved]. */
 internal fun chosenScan(saved: SavedStateHandle) = saved.getMutableStateFlow("selected", ScanRule.PRESETS.first().id)

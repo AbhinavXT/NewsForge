@@ -32,11 +32,22 @@ data class ScanResults(
     val loadedSessions: Int? = null,
     /** Every NSE stock was scanned, for which no company page is fetched. */
     val wholeMarket: Boolean = false,
+    /** Set when an own list was scanned, for which nothing is fetched by itself. */
+    val ownList: OwnList? = null,
     /** Why nothing could be scanned at all. */
     val problem: String? = null,
     /** The sectors and industries on the pages of the stocks scanned, when a rule asks for one. */
     val groups: GroupNames = GroupNames(),
 ) {
+    /** How many of an own list's stocks have daily prices, and a saved company page. */
+    data class OwnList(val prices: Int, val pages: Int) {
+        fun priceNote(universe: Int): String? =
+            if (prices >= universe) null else "Prices held for $prices of $universe stocks in this list. Open a stock to load its prices."
+
+        fun pageNote(universe: Int): String? =
+            if (pages >= universe) null else "Company figures for $pages of $universe: they come from pages you opened."
+    }
+
     /** Why [rules] cannot be judged in full, or null. */
     fun missingNote(rules: List<ScanRule>): String? {
         val data = data ?: return null
@@ -132,7 +143,8 @@ data class ScanResults(
         missingNote(listOf(rule))?.let { return listOfNotNull(LeftOut.note(leftOut(listOf(rule))), it).joinToString(" ") }
         val checked = judged(listOf(rule))
         if (!rule.needsAccounts) return checked.takeIf { it < universe }?.let { "Checked $it of $universe stocks. ${unchecked(rule)}" }
-        val soFar = if (wholeMarket) "Checked $checked of $universe stocks. $NOT_FETCHED" else "Checked $checked of $universe companies so far. " +
+        val soFar = if (ownList != null) listOfNotNull("Checked $checked of $universe stocks.", ownList.pageNote(universe)).joinToString(" ")
+        else if (wholeMarket) "Checked $checked of $universe stocks. $NOT_FETCHED" else "Checked $checked of $universe companies so far. " +
             if (rule.accountsOnly) "Accounts arrive one every couple of seconds while this page is open."
             else "This one also needs price history, which arrives for a few names at a time."
         return listOfNotNull(LeftOut.note(leftOut(listOf(rule))), gapNote(listOf(rule)), soFar.takeIf { checked + leftOut(listOf(rule)).size + unaskable(listOf(rule)) < universe })
@@ -176,7 +188,10 @@ data class ScanResults(
         missingNote(listOf(rule))?.let { return listOfNotNull(LeftOut.note(out), dated, it).joinToString(" ") }
         val strength = rule.formula?.facts.orEmpty().any { it in STRENGTH_FACTS }
         val need = if (strength) maxOf(rule.minBars, STRENGTH_BARS + 1) else rule.minBars
-        val rest = if (rule.needsAccounts && wholeMarket) NOT_FETCHED else REST_UNCHECKED + if (rule.needsAccounts) {
+        val unsaved = if (rule.needsAccounts) ownList?.pageNote(universe) else null
+        val rest = if (unsaved != null) unsaved else if (rule.needsAccounts && ownList != null) {
+            REST_UNCHECKED + "their price history has not loaded yet, or is too short."
+        } else if (rule.needsAccounts && wholeMarket) NOT_FETCHED else REST_UNCHECKED + if (rule.needsAccounts) {
             "their accounts or price history have not loaded yet. Check again later."
         } else if (wholeMarket && loadedSessions != null && need <= loadedSessions) {
             "they have not traded in the last few days, or they have fewer than the $need sessions this scan needs."

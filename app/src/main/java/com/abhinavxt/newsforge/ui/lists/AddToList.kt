@@ -55,14 +55,18 @@ fun AddToList(symbol: String, modifier: Modifier = Modifier) {
             Text("Lists holding $symbol", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
             for (list in lists) {
                 val on = key in list.symbols
+                val full = !on && NamedListRules.isFull(list)
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = on, role = Role.Checkbox) {
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = on, enabled = !full, role = Role.Checkbox) {
                         if (it) store.add(list.id, key) else store.remove(list.id, key)
                     },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Checkbox(checked = on, onCheckedChange = null)
-                    Text(list.name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(start = 12.dp))
+                    Checkbox(checked = on, onCheckedChange = null, enabled = !full)
+                    Column(Modifier.padding(start = 12.dp)) {
+                        Text(list.name, style = MaterialTheme.typography.bodyLarge)
+                        if (full) Text(NamedListRules.FULL, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    }
                 }
             }
             val refusal = NamedListRules.nameRefusal(name, lists).takeIf { name.isNotBlank() }
