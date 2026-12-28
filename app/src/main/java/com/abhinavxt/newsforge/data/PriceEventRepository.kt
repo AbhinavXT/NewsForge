@@ -55,6 +55,11 @@ class PriceEventRepository(
     private val clock: () -> Long = System::currentTimeMillis,
     // shortcut: a floor for the first answer, which has nothing to be compared with (NSE lists about 2,000 rows a year).
     private val minYearRows: Int = 1000,
+    /**
+     * The rows of every answer kept, all kinds, and the ex-dates they answer for. It asks for
+     * nothing, and whatever it throws is dropped: the price events never depend on it.
+     */
+    private val seen: (List<Map<String, String?>>, LocalDate, LocalDate) -> Unit = { _, _, _ -> },
 ) {
     private val file = File(cacheDir, "price_events.txt")
     private val lock = Mutex()
@@ -95,11 +100,12 @@ class PriceEventRepository(
             if ((held == null || tries.answeredOn != today) && tries.asked < MAX_TRIES && !waiting) {
                 // Failed until answered, so that a process killed mid-request still waits.
                 tries = tries.copy(failedAt = now)
-                refresh(held, today)?.let {
+                refresh(held, today)?.let { (it, rows, start) ->
                     held = it
                     save(it)
                     tries = Tries(answeredOn = today)
                     saveTries()
+                    runCatching { seen(rows, start, it.to) }
                     written.update { n -> n + 1 }
                 }
             }
@@ -120,8 +126,11 @@ class PriceEventRepository(
     private fun usable(list: PriceEvents? = held): PriceEvents? =
         list?.let { if (it.to > Instant.ofEpochMilli(clock()).atZone(IST).toLocalDate()) PriceEvents(it.from, it.from, it.all, it.rows) else it }
 
+    /** A kept answer: the list it makes, and its [rows], asked for ex-dates from [start] on. */
+    private data class Answer(val events: PriceEvents, val rows: List<Map<String, String?>>, val start: LocalDate)
+
     /** Null when NSE will not answer or the answer is refused. */
-    private suspend fun refresh(last: PriceEvents?, today: LocalDate): PriceEvents? {
+    private suspend fun refresh(last: PriceEvents?, today: LocalDate): Answer? {
         // Too old an answer to top up, or one dated ahead of the clock, is fetched whole again.
         val whole = last == null || last.to > today || last.to < today.minusDays(STALE_DAYS)
         val from = today.minusYears(2)
@@ -159,7 +168,7 @@ class PriceEventRepository(
             .filter { it.exDate >= since }.distinct().sortedBy { it.exDate }
         val kept = last?.rows.orEmpty().filterKeys { it >= since && it < start }
         // Up to today only if the answer reaches it; otherwise the days after its last ex-date were not seen.
-        return PriceEvents(since, minOf(today, counts.keys.max()), events, kept + counts)
+        return Answer(PriceEvents(since, minOf(today, counts.keys.max()), events, kept + counts), rows, start)
     }
 
     /**
@@ -172,15 +181,7 @@ class PriceEventRepository(
         tries = tries.copy(asked = tries.asked + 1)
         saveTries()
         val rows = fetch(start, end)?.takeIf { it.size >= minRows } ?: return null
-        val dates = rows.mapNotNull { Dividends.rowDate(it) }
-        if ((rows.size - dates.size) * 100L > rows.size * (100L - MIN_PERCENT)) return null
-        val past = dates.filter { it in start..pastEnd }
-        val latest = past.maxOrNull() ?: return null
-        val months = past.mapTo(HashSet()) { YearMonth.from(it) }
-        val everyMonth = generateSequence(YearMonth.from(start)) { it.plusMonths(1) }
-            .takeWhile { it.atEndOfMonth() <= pastEnd }
-            .all { it.atDay(1) < start || it in months }
-        return rows.takeIf { everyMonth && latest >= pastEnd.minusDays(MAX_GAP_DAYS) }
+        return rows.takeIf { wholeAnswer(it, start, pastEnd) }
     }
 
     /** Null for a missing or damaged file: the header carries the numbers of lines that must follow. */
@@ -243,9 +244,26 @@ class PriceEventRepository(
         const val STALE_DAYS = 300L
         const val RETRY_MS = 60L * 60 * 1000
         const val MAX_TRIES = 4
-        const val MIN_PERCENT = 95
         const val REFUSAL_DAYS = 3
-        // Real answers go at most 9 days without an ex-date.
-        const val MAX_GAP_DAYS = 10L
     }
+}
+
+private const val MIN_PERCENT = 95
+// Real answers go at most 9 days without an ex-date.
+private const val MAX_GAP_DAYS = 10L
+
+/**
+ * Whether [rows] look like the whole answer for ex-dates from [start] to at least [pastEnd]: dates
+ * readable, no month without an ex-date, and one near the end.
+ */
+internal fun wholeAnswer(rows: List<Map<String, String?>>, start: LocalDate, pastEnd: LocalDate): Boolean {
+    val dates = rows.mapNotNull { Dividends.rowDate(it) }
+    if ((rows.size - dates.size) * 100L > rows.size * (100L - MIN_PERCENT)) return false
+    val past = dates.filter { it in start..pastEnd }
+    val latest = past.maxOrNull() ?: return false
+    val months = past.mapTo(HashSet()) { YearMonth.from(it) }
+    val everyMonth = generateSequence(YearMonth.from(start)) { it.plusMonths(1) }
+        .takeWhile { it.atEndOfMonth() <= pastEnd }
+        .all { it.atDay(1) < start || it in months }
+    return everyMonth && latest >= pastEnd.minusDays(MAX_GAP_DAYS)
 }

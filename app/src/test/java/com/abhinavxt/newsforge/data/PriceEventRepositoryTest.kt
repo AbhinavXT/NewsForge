@@ -314,4 +314,39 @@ class PriceEventRepositoryTest {
         }
         assertEquals(4, asked.size)
     }
+
+    @Test fun `every kept answer is passed on whole, with the ex-dates it answers for`() = runBlocking {
+        val heard = ArrayList<Triple<Set<String>, LocalDate, LocalDate>>()
+        fun listening() = PriceEventRepository(
+            { from, to -> asked += from to to; answer(from, to) }, folder.root,
+            { today.atTime(hour, 0).atZone(ZoneId.of("Asia/Kolkata")).toInstant().toEpochMilli() },
+            minYearRows = 1,
+            seen = { rows, from, to -> heard += Triple(rows.mapTo(HashSet()) { it["symbol"]!! }, from, to) },
+        )
+        listening().events()
+        assertEquals(today.minusYears(2) to today, heard.single().second to heard.single().third)
+        assertEquals(setOf("OLD", "ABC", "SOON", "DIV0", "DIV1"), heard.single().first)
+        today = today.plusDays(1)
+        // Refused as short: nothing is heard.
+        answer = { from, to -> firstPart(within(from, to)) }
+        listening().events()
+        assertEquals(1, heard.size)
+        answer = { from, to -> within(from, to) }
+        hour += 2
+        listening().events()
+        assertEquals(today.minusDays(31) to today, heard.last().second to heard.last().third)
+    }
+
+    @Test fun `a listener that fails changes nothing for the price events`() = runBlocking {
+        val repository = PriceEventRepository(
+            { from, to -> asked += from to to; answer(from, to) }, folder.root,
+            { today.atTime(hour, 0).atZone(ZoneId.of("Asia/Kolkata")).toInstant().toEpochMilli() },
+            minYearRows = 1,
+            seen = { _, _, _ -> throw IllegalStateException("no") },
+        )
+        assertEquals(listOf("OLD", "ABC", "SOON"), symbols(repository.events()))
+        assertEquals(1, repository.written.value)
+        assertEquals(listOf("OLD", "ABC", "SOON"), symbols(repository().events()))
+        assertEquals(2, asked.size)
+    }
 }
