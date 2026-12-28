@@ -40,7 +40,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import com.abhinavxt.newsforge.ui.theme.Chalk500
 import com.abhinavxt.newsforge.ui.theme.Hairline
-import androidx.annotation.DrawableRes
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -66,6 +65,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.LocalActivity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import com.abhinavxt.newsforge.ui.nav.widthClass
+import com.abhinavxt.newsforge.ui.nav.usesRail
+import com.abhinavxt.newsforge.ui.nav.tabIcon
+import com.abhinavxt.newsforge.ui.nav.railInsets
+import com.abhinavxt.newsforge.ui.nav.NavRail
+import com.abhinavxt.newsforge.ui.nav.NAV_MAX_FONT_SCALE
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -1652,58 +1660,70 @@ fun NewsForgeRoot(
         }
     }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        bottomBar = {
-            Column {
-                ListenBar(
-                    state = listening,
-                    onToggle = narrator::toggle,
-                    onNext = narrator::next,
-                    onPrevious = narrator::previous,
-                    onStop = narrator::stop,
-                )
-                if (nav.current !is Detail.Chart) {
-                    NavDock(
-                        selected = nav.tab,
-                        onSelect = { tab -> nav = Nav.selectTab(nav, tab) },
+    val windowPx = LocalWindowInfo.current.containerSize
+    val windowDensity = LocalDensity.current
+    val widthDp = with(windowDensity) { windowPx.width.toDp() }.value.toInt()
+    val rail = usesRail(widthClass(widthDp))
+
+    Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        if (rail && nav.current !is Detail.Chart) {
+            NavRail(selected = nav.tab, onSelect = { tab -> nav = Nav.selectTab(nav, tab) })
+        }
+        Scaffold(
+            modifier = if (rail) Modifier.consumeWindowInsets(railInsets.only(WindowInsetsSides.Start)) else Modifier,
+            containerColor = MaterialTheme.colorScheme.background,
+            bottomBar = {
+                // With no dock under it, the player has to clear the navigation bar itself.
+                Column(if (rail && listening.active) Modifier.navigationBarsPadding() else Modifier) {
+                    ListenBar(
+                        state = listening,
+                        onToggle = narrator::toggle,
+                        onNext = narrator::next,
+                        onPrevious = narrator::previous,
+                        onStop = narrator::stop,
                     )
+                    if (!rail && nav.current !is Detail.Chart) {
+                        NavDock(
+                            selected = nav.tab,
+                            onSelect = { tab -> nav = Nav.selectTab(nav, tab) },
+                        )
+                    }
                 }
-            }
-        },
-    ) { padding ->
-        AnimatedContent(
-            targetState = screen,
-            modifier = Modifier
-                .padding(padding)
-                // Declared as consumed, not merely applied. Everything below this asks the
-                // window for insets of its own — each screen's header, the Desk tab's command
-                // bar — and without this they get the full figure back and pad a second
-                // time for a system bar the container has already cleared. That is the
-                // doubled gap above every title, and it is also what would make the
-                // keyboard padding below overshoot by the height of the navigation bar
-                // instead of landing the composer on top of the keyboard.
-                .consumeWindowInsets(padding)
-                .fillMaxSize(),
-            // Keyed on where you are, not on the whole nav state: a change to some other
-            // tab's stack must not replay an animation on the screen being looked at.
-            // A string, because saved state is found again by this key's hash, and an enum's
-            // hash differs in the process that restores it.
-            contentKey = { screenKey(it.tab, it.depth, it.detail) },
-            transitionSpec = { screenTransition(initialState, targetState) },
-            label = "screen",
-        ) { screen ->
-            val stateKey = screenKey(screen.tab, screen.depth, screen.detail)
-            // Declared before the provider, so it is disposed after the provider has saved.
-            DisposableEffect(stateKey) {
-                composedScreens += stateKey
-                onDispose {
-                    composedScreens -= stateKey
-                    if (stateKey !in nav.screenKeys()) screenStates.removeState(stateKey)
+            },
+        ) { padding ->
+            AnimatedContent(
+                targetState = screen,
+                modifier = Modifier
+                    .padding(padding)
+                    // Declared as consumed, not merely applied. Everything below this asks the
+                    // window for insets of its own — each screen's header, the Desk tab's command
+                    // bar — and without this they get the full figure back and pad a second
+                    // time for a system bar the container has already cleared. That is the
+                    // doubled gap above every title, and it is also what would make the
+                    // keyboard padding below overshoot by the height of the navigation bar
+                    // instead of landing the composer on top of the keyboard.
+                    .consumeWindowInsets(padding)
+                    .fillMaxSize(),
+                // Keyed on where you are, not on the whole nav state: a change to some other
+                // tab's stack must not replay an animation on the screen being looked at.
+                // A string, because saved state is found again by this key's hash, and an enum's
+                // hash differs in the process that restores it.
+                contentKey = { screenKey(it.tab, it.depth, it.detail) },
+                transitionSpec = { screenTransition(initialState, targetState) },
+                label = "screen",
+            ) { screen ->
+                val stateKey = screenKey(screen.tab, screen.depth, screen.detail)
+                // Declared before the provider, so it is disposed after the provider has saved.
+                DisposableEffect(stateKey) {
+                    composedScreens += stateKey
+                    onDispose {
+                        composedScreens -= stateKey
+                        if (stateKey !in nav.screenKeys()) screenStates.removeState(stateKey)
+                    }
                 }
-            }
-            screenStates.SaveableStateProvider(stateKey) {
-                ScreenBody(screen)
+                screenStates.SaveableStateProvider(stateKey) {
+                    ScreenBody(screen)
+                }
             }
         }
     }
@@ -1744,12 +1764,10 @@ private fun screenTransition(from: Screen, to: Screen): ContentTransform {
 private fun NavDock(selected: Tab, onSelect: (Tab) -> Unit) {
     val density = LocalDensity.current
     // Five labels share one row: past this scale "Calendar" and "Portfolio" no longer fit.
-    CompositionLocalProvider(LocalDensity provides Density(density.density, minOf(density.fontScale, DOCK_MAX_FONT_SCALE))) {
+    CompositionLocalProvider(LocalDensity provides Density(density.density, minOf(density.fontScale, NAV_MAX_FONT_SCALE))) {
         DockRow(selected, onSelect)
     }
 }
-
-private const val DOCK_MAX_FONT_SCALE = 1.25f
 
 @Composable
 private fun DockRow(selected: Tab, onSelect: (Tab) -> Unit) {
@@ -1964,19 +1982,3 @@ internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, St
         NavState(tab, stacks.mapValues { it.value.toList() })
     },
 )
-
-/**
- * Icons for the bottom bar.
- *
- * Mapped here rather than hung off [Tab] so the navigation model stays a pure enum with
- * no resource ids in it — `Nav` is covered by plain JVM tests and should not need an
- * Android `R` on the classpath to be one.
- */
-@DrawableRes
-private fun tabIcon(tab: Tab): Int = when (tab) {
-    Tab.HOME -> R.drawable.ic_home
-    Tab.NEWS -> R.drawable.ic_news
-    Tab.CALENDAR -> R.drawable.ic_calendar
-    Tab.DESK -> R.drawable.ic_desk
-    Tab.PORTFOLIO -> R.drawable.ic_briefcase
-}
