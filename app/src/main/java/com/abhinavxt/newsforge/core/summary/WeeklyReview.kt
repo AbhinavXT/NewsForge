@@ -62,7 +62,7 @@ data class AheadExDate(
         get() = when {
             action != null -> action.name.lowercase().replaceFirstChar(Char::uppercase)
             perShare == null -> "Dividend, amount not stated"
-            else -> "Dividend ${if (atLeast) "at least " else ""}₹${BigDecimal.valueOf(perShare).stripTrailingZeros().toPlainString()} a share"
+            else -> "Dividend ${if (atLeast) "at least " else ""}₹${BigDecimal.valueOf(perShare).setScale(2, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()} a share"
         }
 }
 

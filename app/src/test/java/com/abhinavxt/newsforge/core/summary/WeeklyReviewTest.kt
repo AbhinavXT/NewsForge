@@ -322,4 +322,9 @@ class WeeklyReviewTest {
             WeeklyReview.lines(review),
         )
     }
+
+    @Test
+    fun `a summed dividend prints without floating point noise`() {
+        assertEquals("Dividend ₹3.3 a share", AheadExDate("XYZ", java.time.LocalDate.of(2027, 1, 4), perShare = 1.1 + 2.2).label)
+    }
 }
