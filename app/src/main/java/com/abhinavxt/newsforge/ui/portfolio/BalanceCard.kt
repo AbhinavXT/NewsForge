@@ -62,11 +62,9 @@ import kotlin.math.roundToInt
 
 private val AS_OF = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.US)
 private const val STOCKS_SHOWN = 10
-private const val OTHER = "Other/unknown"
 
 private fun share(v: Double) = String.format(Locale.US, "%.1f%%", v * 100)
 private fun limit(v: Double) = String.format(Locale.US, "%.0f%%", v * 100)
-private fun sectorName(name: String) = if (name == Balance.NOT_CLASSIFIED) OTHER else name
 
 /** What [BalanceCard] shows. [index] is null while [indexLoading], or when there are no weights to show. */
 data class BalanceView(
@@ -166,7 +164,7 @@ fun BalanceCard(view: BalanceView, onLimits: (BalanceLimits) -> Unit, onOpenSymb
             Heading("Sectors")
             val (mine, notHeld) = b.sectors.partition { it.mine > 0 }
             for (s in mine) {
-                val name = sectorName(s.name)
+                val name = s.name
                 val over = b.breaches.any { it.kind == BreachKind.SECTOR && it.name == s.name }
                 val nifty = s.nifty?.let { "Nifty 50 ${share(it)}" }
                 WeightBar(
@@ -176,7 +174,7 @@ fun BalanceCard(view: BalanceView, onLimits: (BalanceLimits) -> Unit, onOpenSymb
                 )
             }
             val missing = notHeld.filter { (it.nifty ?: 0.0) >= 0.0005 }
-            if (missing.isNotEmpty()) Note("In the Nifty 50 but not held: ${missing.joinToString { "${sectorName(it.name)} ${share(it.nifty!!)}" }}.")
+            if (missing.isNotEmpty()) Note("In the Nifty 50 but not held: ${missing.joinToString { "${it.name} ${share(it.nifty!!)}" }}.")
             Note(
                 (if (index != null) "Thin bars are the Nifty 50. Overlap is the weight held in common with it, stock by stock. " else "") +
                     "The upright mark is your limit.",
