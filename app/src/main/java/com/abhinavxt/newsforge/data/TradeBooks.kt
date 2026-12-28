@@ -1,6 +1,7 @@
 package com.abhinavxt.newsforge.data
 
 import com.abhinavxt.newsforge.core.backup.FollowedBackup
+import com.abhinavxt.newsforge.core.backup.MuteBackup
 /** Everything the reader has recorded about their own trades and stocks, and their chart lines and columns, for the backup file. */
 class TradeBooks(
     private val paper: PaperRepository,
@@ -79,7 +80,7 @@ class TradeBooks(
 
     companion object {
         /** What a restore says of what it added. */
-        fun restoredNote(rows: Int, choices: Int, words: Int = 0, names: Int = 0, followed: FollowedRestore = FollowedRestore(), lists: Int = 0): String =
+        fun restoredNote(rows: Int, choices: Int, words: Int = 0, names: Int = 0, followed: FollowedRestore = FollowedRestore(), lists: Int = 0, mutes: MuteRestore = MuteRestore()): String =
             (if (rows > 0) ". $rows trades, holdings, notes, forecasts and chart lines added" else "") +
                 (if (choices > 0) ". Table columns and figures restored" else "") +
                 (if (words > 0) ". Words for filings restored: $words" else "") +
@@ -91,6 +92,14 @@ class TradeBooks(
                 ).joinToString().let { if (it.isEmpty()) "" else ". " + it.replaceFirstChar(Char::uppercaseChar) } +
                 (if (followed.leftOut > 0) {
                     ". Followed stocks left out: ${followed.leftOut} (a file brings at most ${FollowedBackup.MAX_FOLLOWS})"
+                } else {
+                    ""
+                }) +
+                (if (mutes.added > 0) ". Mutes added: ${mutes.added}" else "") +
+                (if (mutes.leftOut > 0) ". Mutes left out: ${mutes.leftOut} (a file brings at most ${MuteBackup.MAX_MUTES})" else "") +
+                (if (mutes.unknownKinds.isNotEmpty()) {
+                    ". Mutes skipped, of kinds this version does not know: ${mutes.unknownKinds.take(3).joinToString()}" +
+                        (if (mutes.unknownKinds.size > 3) " and ${mutes.unknownKinds.size - 3} more" else "")
                 } else {
                     ""
                 })
