@@ -2,6 +2,8 @@
 
 package com.abhinavxt.newsforge.ui
 
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.CompositionLocalProvider
@@ -23,7 +25,6 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -1381,6 +1382,91 @@ fun NewsForgeRoot(
 
                     is Detail.Holdings -> HoldingsRoute(onBack = { Nav.pop(nav)?.let { nav = it } })
 
+                    is Detail.Settings -> {
+                        // The same instances the Desk tab and the Feeds screen use — view models
+                        // are scoped to the activity.
+                        val feedsViewModel: FeedManagerViewModel = viewModel(factory = feedsFactory)
+                        val feedsState by feedsViewModel.uiState.collectAsStateWithLifecycle()
+                        val deskViewModel: DeskViewModel = viewModel(
+                            factory = DeskViewModel.factory(deskRepository, app.deskTerminal, deskPreferences),
+                        )
+                        val deskState by deskViewModel.uiState.collectAsStateWithLifecycle()
+                        SettingsScreen(
+                            onBack = { Nav.pop(nav)?.let { nav = it } },
+                            appLock = app.appLock,
+                            theme = ThemeState.current,
+                            onSelectTheme = { theme ->
+                                appearancePreferences.theme = theme
+                                ThemeState.current = theme
+                            },
+                            mode = ThemeState.mode,
+                            onSelectMode = { mode ->
+                                appearancePreferences.mode = mode
+                                ThemeState.mode = mode
+                            },
+                            swipeStockTabs = appearancePreferences.swipeStockTabs.collectAsStateWithLifecycle().value,
+                            onSetSwipeStockTabs = appearancePreferences::setSwipeStockTabs,
+                            nowMillis = (state as? FeedUiState.Ready)?.nowMillis
+                                ?: System.currentTimeMillis(),
+                            alertsEnabled = alertsEnabled,
+                            onToggleAlerts = { enabled ->
+                                alertPreferences.enabled = enabled
+                            },
+                            loginReminder = loginReminder.takeIf { app.kiteRepository.hasKeys },
+                            onToggleLoginReminder = { enabled ->
+                                alertPreferences.loginReminder = enabled
+                                loginReminder = enabled
+                            },
+                            sensitivity = sensitivity,
+                            onSelectSensitivity = { level ->
+                                alertPreferences.sensitivity = level
+                                sensitivityName = level.name
+                            },
+                            quietHours = QuietHours(
+                                enabled = quietEnabled,
+                                from = LocalTime.ofSecondOfDay(quietFrom.toLong()),
+                                until = LocalTime.ofSecondOfDay(quietUntil.toLong()),
+                                digest = digestEnabled,
+                            ),
+                            onSetQuietHours = { quiet ->
+                                alertPreferences.quietEnabled = quiet.enabled
+                                alertPreferences.quietFrom = quiet.from
+                                alertPreferences.quietUntil = quiet.until
+                                alertPreferences.digestEnabled = quiet.digest
+                                quietEnabled = quiet.enabled
+                                quietFrom = quiet.from.toSecondOfDay()
+                                quietUntil = quiet.until.toSecondOfDay()
+                                digestEnabled = quiet.digest
+                            },
+                            watchEnabled = watchEnabled,
+                            onToggleWatch = { enabled ->
+                                watchPreferences.enabled = enabled
+                                // Asked at the moment it is wanted, when the reason is
+                                // obvious. Without it the watch only runs on days the
+                                // app is open when a segment begins.
+                                if (enabled && !BackgroundStart.isExempt(context)) {
+                                    BackgroundStart.request(context)
+                                }
+                                // Applied immediately rather than at next launch: a
+                                // toggle that does nothing until restart reads as broken.
+                                if (enabled) {
+                                    MarketWatchWorker.reschedule(context)
+                                } else {
+                                    MarketWatchWorker.cancel(context)
+                                }
+                            },
+                            recentCommands = deskState.recentCommands.size,
+                            onClearRecentCommands = deskViewModel::clearRecentCommands,
+                            feeds = feedsState,
+                            onManageFeeds = { nav = Nav.push(nav, Detail.Feeds) },
+                            onRemoveMute = feedsViewModel::removeMute,
+                            onRefreshCompanyList = feedsViewModel::refreshCompanyList,
+                            onExportTo = feedsViewModel::exportTo,
+                            onImportFrom = feedsViewModel::importFrom,
+                            onClearBackupMessage = feedsViewModel::clearBackupMessage,
+                        )
+                    }
+
                     is Detail.Feeds -> {
                         val feedsViewModel: FeedManagerViewModel = viewModel(factory = feedsFactory)
                         val feedsState by feedsViewModel.uiState.collectAsStateWithLifecycle()
@@ -1481,6 +1567,10 @@ fun NewsForgeRoot(
                     }
 
                     null -> when (screen.tab) {
+                        Tab.HOME -> com.abhinavxt.newsforge.ui.home.HomeRoute(
+                            onOpenSettings = { nav = Nav.push(nav, Detail.Settings) },
+                        )
+
                         Tab.NEWS -> FeedScreen(
                             state = state,
                             banner = { com.abhinavxt.newsforge.ui.kite.ZerodhaLoginCard(app.kiteRepository, alertPreferences, logInToZerodha) },
@@ -1572,89 +1662,6 @@ fun NewsForgeRoot(
 
                         Tab.PORTFOLIO -> HoldingsRoute(onBack = null)
 
-                        Tab.SETTINGS -> {
-                            // The same instances the Desk tab and the Feeds screen use — view models
-                            // are scoped to the activity.
-                            val feedsViewModel: FeedManagerViewModel = viewModel(factory = feedsFactory)
-                            val feedsState by feedsViewModel.uiState.collectAsStateWithLifecycle()
-                            val deskViewModel: DeskViewModel = viewModel(
-                                factory = DeskViewModel.factory(deskRepository, app.deskTerminal, deskPreferences),
-                            )
-                            val deskState by deskViewModel.uiState.collectAsStateWithLifecycle()
-                            SettingsScreen(
-                                appLock = app.appLock,
-                                theme = ThemeState.current,
-                                onSelectTheme = { theme ->
-                                    appearancePreferences.theme = theme
-                                    ThemeState.current = theme
-                                },
-                                mode = ThemeState.mode,
-                                onSelectMode = { mode ->
-                                    appearancePreferences.mode = mode
-                                    ThemeState.mode = mode
-                                },
-                                swipeStockTabs = appearancePreferences.swipeStockTabs.collectAsStateWithLifecycle().value,
-                                onSetSwipeStockTabs = appearancePreferences::setSwipeStockTabs,
-                                nowMillis = (state as? FeedUiState.Ready)?.nowMillis
-                                    ?: System.currentTimeMillis(),
-                                alertsEnabled = alertsEnabled,
-                                onToggleAlerts = { enabled ->
-                                    alertPreferences.enabled = enabled
-                                },
-                                loginReminder = loginReminder.takeIf { app.kiteRepository.hasKeys },
-                                onToggleLoginReminder = { enabled ->
-                                    alertPreferences.loginReminder = enabled
-                                    loginReminder = enabled
-                                },
-                                sensitivity = sensitivity,
-                                onSelectSensitivity = { level ->
-                                    alertPreferences.sensitivity = level
-                                    sensitivityName = level.name
-                                },
-                                quietHours = QuietHours(
-                                    enabled = quietEnabled,
-                                    from = LocalTime.ofSecondOfDay(quietFrom.toLong()),
-                                    until = LocalTime.ofSecondOfDay(quietUntil.toLong()),
-                                    digest = digestEnabled,
-                                ),
-                                onSetQuietHours = { quiet ->
-                                    alertPreferences.quietEnabled = quiet.enabled
-                                    alertPreferences.quietFrom = quiet.from
-                                    alertPreferences.quietUntil = quiet.until
-                                    alertPreferences.digestEnabled = quiet.digest
-                                    quietEnabled = quiet.enabled
-                                    quietFrom = quiet.from.toSecondOfDay()
-                                    quietUntil = quiet.until.toSecondOfDay()
-                                    digestEnabled = quiet.digest
-                                },
-                                watchEnabled = watchEnabled,
-                                onToggleWatch = { enabled ->
-                                    watchPreferences.enabled = enabled
-                                    // Asked at the moment it is wanted, when the reason is
-                                    // obvious. Without it the watch only runs on days the
-                                    // app is open when a segment begins.
-                                    if (enabled && !BackgroundStart.isExempt(context)) {
-                                        BackgroundStart.request(context)
-                                    }
-                                    // Applied immediately rather than at next launch: a
-                                    // toggle that does nothing until restart reads as broken.
-                                    if (enabled) {
-                                        MarketWatchWorker.reschedule(context)
-                                    } else {
-                                        MarketWatchWorker.cancel(context)
-                                    }
-                                },
-                                recentCommands = deskState.recentCommands.size,
-                                onClearRecentCommands = deskViewModel::clearRecentCommands,
-                                feeds = feedsState,
-                                onManageFeeds = { nav = Nav.push(nav, Detail.Feeds) },
-                                onRemoveMute = feedsViewModel::removeMute,
-                                onRefreshCompanyList = feedsViewModel::refreshCompanyList,
-                                onExportTo = feedsViewModel::exportTo,
-                                onImportFrom = feedsViewModel::importFrom,
-                                onClearBackupMessage = feedsViewModel::clearBackupMessage,
-                            )
-                        }
                     }
                 }
             }
@@ -1735,9 +1742,11 @@ private fun DockRow(selected: Tab, onSelect: (Tab) -> Unit) {
                     Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .clickable(
+                        .selectable(
+                            selected = isSelected,
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
+                            role = Role.Tab,
                         ) { onSelect(tab) },
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
@@ -1774,7 +1783,7 @@ private fun DockRow(selected: Tab, onSelect: (Tab) -> Unit) {
  * Saves nav across process death as a flat list of strings.
  *
  * `NavState` holds a map of lists, which the default saver cannot bundle. Flattening keeps
- * a rotation on a symbol screen from dumping the user back at the News root.
+ * a rotation on a symbol screen from dumping the user back at Home.
  */
 internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, String>(
     save = { state ->
@@ -1822,6 +1831,7 @@ internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, St
                         is Detail.Backtest -> add("${tab.name}:BACKTEST:")
                         is Detail.Holdings -> add("${tab.name}:HOLDINGS:")
                         is Detail.Feeds -> add("${tab.name}:FEEDS:")
+                        is Detail.Settings -> add("${tab.name}:SETTINGS:")
                         is Detail.Ask -> add("${tab.name}:ASK:")
                         is Detail.StrategyLab -> add("${tab.name}:STRATEGY:${detail.symbol}")
                         is Detail.Value -> add("${tab.name}:VALUE:")
@@ -1845,7 +1855,7 @@ internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, St
         }
     },
     restore = { saved ->
-        val tab = Tab.entries.firstOrNull { it.name == saved.firstOrNull() } ?: Tab.NEWS
+        val tab = Tab.entries.firstOrNull { it.name == saved.firstOrNull() } ?: Tab.HOME
         val stacks = LinkedHashMap<Tab, MutableList<Detail>>()
         for (entry in saved.drop(1)) {
             val parts = entry.split(':', limit = 3)
@@ -1890,6 +1900,7 @@ internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, St
                 "BACKTEST" -> Detail.Backtest
                 "HOLDINGS" -> Detail.Holdings
                 "FEEDS" -> Detail.Feeds
+                "SETTINGS" -> Detail.Settings
                 "ASK" -> Detail.Ask
                 "STRATEGY" -> Detail.StrategyLab(parts[2])
                 "VALUE" -> Detail.Value
@@ -1924,9 +1935,9 @@ internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, St
  */
 @DrawableRes
 private fun tabIcon(tab: Tab): Int = when (tab) {
+    Tab.HOME -> R.drawable.ic_home
     Tab.NEWS -> R.drawable.ic_news
     Tab.CALENDAR -> R.drawable.ic_calendar
     Tab.DESK -> R.drawable.ic_desk
     Tab.PORTFOLIO -> R.drawable.ic_briefcase
-    Tab.SETTINGS -> R.drawable.ic_settings
 }
