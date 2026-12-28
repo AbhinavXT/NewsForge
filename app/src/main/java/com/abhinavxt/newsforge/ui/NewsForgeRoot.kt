@@ -1715,12 +1715,14 @@ fun NewsForgeRoot(
         pane(screen) { ScreenBody(it) }
     }
 
+    val railShown = rail && nav.current !is Detail.Chart
     Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        if (rail && nav.current !is Detail.Chart) {
+        if (railShown) {
             NavRail(selected = nav.tab, onSelect = { tab -> nav = Nav.selectTab(nav, tab) })
         }
         Scaffold(
-            modifier = if (rail) Modifier.consumeWindowInsets(railInsets.only(WindowInsetsSides.Start)) else Modifier,
+            // Not on the chart: with no rail there, it has to pad for that side itself.
+            modifier = if (railShown) Modifier.consumeWindowInsets(railInsets.only(WindowInsetsSides.Start)) else Modifier,
             containerColor = MaterialTheme.colorScheme.background,
             bottomBar = {
                 // With no dock under it, the player has to clear the navigation bar itself.
