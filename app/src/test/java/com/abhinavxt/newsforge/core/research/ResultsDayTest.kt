@@ -36,6 +36,7 @@ class ResultsDayTest {
         assertEquals("to a loss", net(-5.0, 5.0).note)
         assertEquals("a smaller loss", net(-2.0, -5.0).note)
         assertEquals("a bigger loss", net(-8.0, -5.0).note)
+        assertEquals("the same loss", net(-5.0, -5.0).note)
         assertEquals("from nothing", net(5.0, 0.0).note)
         assertNull(net(-5.0, 5.0).growthPct)
         assertNull(net(5.0, -5.0).growthPct)
@@ -58,6 +59,32 @@ class ResultsDayTest {
         assertEquals(5.0, eps.then!!, 0.001)
         assertEquals(20.0, eps.growthPct!!, 0.001)
         assertEquals("year ago adjusted for a split or bonus", eps.note)
+    }
+
+    @Test
+    fun `does not restate a year ago that came from elsewhere, already restated`() {
+        val bonus = PriceEvent("ITC", LocalDate.of(2026, 6, 1), PriceAction.BONUS, 0.5)
+        val then = quarter(2025, null, null, 5.0).copy(source = "Screener")
+        val eps = ResultFigures.compare(quarter(2026, null, null, 6.0), then, events = listOf(bonus)).lines[3]
+        assertEquals(5.0, eps.then!!, 0.001)
+        assertNull(eps.note)
+    }
+
+    @Test
+    fun `calls a lender's first line revenue`() {
+        val day = ResultFigures.compare(quarter(2026, 108.0, 20.0).copy(lender = true), quarter(2025, 100.0, 20.0))
+        assertEquals("Revenue", day.lines[0].label)
+        assertEquals("ITC Q2: revenue +8%, net profit 0% on a year ago", ResultFigures.notificationLine(day))
+        val typed = ResultFigures.vsForecast(day, forecast(field(10.0, true), null))
+        assertEquals(8.0, typed.single().actual!!, 0.001)
+    }
+
+    @Test
+    fun `says why a lender's profit growth has no percentage`() {
+        val lender = forecast(field(10.0, true), null, lender = true)
+        val check = ResultFigures.compare(quarter(2026, null, 5.0), quarter(2025, null, -5.0), lender).vsForecast.single()
+        assertNull(check.actual)
+        assertTrue(check.text.startsWith("From a loss this quarter on a year ago; you assumed 10% a year."))
     }
 
     @Test

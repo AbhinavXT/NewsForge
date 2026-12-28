@@ -1,6 +1,8 @@
 package com.abhinavxt.newsforge.core.research
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Test
 import java.time.LocalDate
@@ -26,6 +28,7 @@ class ResultFiguresTest {
         assertEquals(73188.0 - (55887.0 - 252.0 - 1262.0), q.operatingProfit!!, 0.01)
         assertEquals("the owners' share", 13884.0, q.netProfit!!, 0.01)
         assertEquals(38.37, q.eps!!, 0.001)
+        assertFalse(q.lender)
         assertEquals(september, q.quarterEnd)
     }
 
@@ -42,8 +45,51 @@ class ResultFiguresTest {
         val q = ResultFigures.parse(file("results-hdfcbank-full.xml"), filing("HDFCBANK"))!!
         assertEquals(95131.63, q.sales!!, 0.01)
         assertNull(q.operatingProfit)
+        assertTrue(q.lender)
         assertEquals(20700.03, q.netProfit!!, 0.01)
         assertEquals(13.43, q.eps!!, 0.001)
+    }
+
+    @Test
+    fun `an NBFC files the company's lines but has no operating profit`() {
+        val q = ResultFigures.parse(file("results-bajfinance-full.xml"), filing("BAJFINANCE"))!!
+        assertTrue(q.lender)
+        assertEquals(24546.37, q.sales!!, 0.01)
+        assertNull(q.operatingProfit)
+        assertEquals("the owners' share", 6266.2, q.netProfit!!, 0.01)
+        assertEquals(10.07, q.eps!!, 0.001)
+    }
+
+    @Test
+    fun `knows a lender by its lines when the form is not named`() {
+        val q = ResultFigures.parse(
+            xml(
+                "RevenueFromOperations" to "1000000000", "Expenses" to "900000000", "FinanceCosts" to "400000000",
+                "DepreciationDepletionAndAmortisationExpense" to "10000000", "ImpairmentOnFinancialInstruments" to "5000000",
+            ),
+            filing("A"),
+        )!!
+        assertTrue(q.lender)
+        assertNull(q.operatingProfit)
+    }
+
+    /** Synthetic: the bank's filing with its profit after minority interest made to differ from the whole. */
+    @Test
+    fun `a group bank's profit is the one after minority interest`() {
+        val tag = "ProfitLossAfterTaxesMinorityInterestAndShareOfProfitLossOfAssociates"
+        val real = String(file("results-hdfcbank-full.xml"))
+        val line = Regex("(<in-capmkt:$tag [^>]*contextRef=\"OneD\"[^>]*>)207000300000<")
+        assertTrue(line.containsMatchIn(real))
+        val edited = line.replace(real) { it.groupValues[1] + "198000000000<" }.toByteArray()
+        assertEquals(19800.0, ResultFigures.parse(edited, filing("HDFCBANK"))!!.netProfit!!, 0.01)
+        assertEquals(20700.03, ResultFigures.parse(edited, filing("HDFCBANK", consolidated = false))!!.netProfit!!, 0.01)
+    }
+
+    @Test
+    fun `a standalone filing takes the whole profit, not the owners' line`() {
+        val xml = xml("ProfitLossForPeriod" to "500000000", "ProfitOrLossAttributableToOwnersOfParent" to "400000000")
+        assertEquals(50.0, ResultFigures.parse(xml, filing("A", consolidated = false))!!.netProfit!!, 0.0)
+        assertEquals(40.0, ResultFigures.parse(xml, filing("A"))!!.netProfit!!, 0.0)
     }
 
     @Test
