@@ -8,6 +8,7 @@ import androidx.core.graphics.drawable.IconCompat
 import com.abhinavxt.newsforge.MainActivity
 import com.abhinavxt.newsforge.R
 import com.abhinavxt.newsforge.core.home.HomeLayout
+import com.abhinavxt.newsforge.core.home.HomePin
 import com.abhinavxt.newsforge.core.home.LauncherShortcut
 import com.abhinavxt.newsforge.core.home.LauncherShortcuts
 import com.abhinavxt.newsforge.core.home.PinScreen
@@ -38,6 +39,7 @@ object ShortcutPublisher {
                 // A shortcut list is a convenience: a launcher that refuses it must not stop the app.
                 runCatching {
                     withContext(Dispatchers.IO) {
+                        matchCopies(context, layout.pins)
                         val max = ShortcutManagerCompat.getMaxShortcutCountPerActivity(context)
                         val wanted = LauncherShortcuts.select(layout.pins, max)
                         // Left as it was when refused, so the next time to the front tries again.
@@ -45,6 +47,16 @@ object ShortcutPublisher {
                     }
                 }.onFailure { android.util.Log.w("ShortcutPublisher", it.javaClass.simpleName) }
             }
+    }
+
+    // A copy dragged to the home screen outlives the list here, so it is switched off and on with the pin.
+    private fun matchCopies(context: Context, pins: List<HomePin>) {
+        val copies = ShortcutManagerCompat.getShortcuts(context, ShortcutManagerCompat.FLAG_MATCH_PINNED)
+        val (gone, held) = copies.partition { LauncherShortcuts.unpinned(it.id, pins) }
+        val off = gone.filter { it.isEnabled }.map { it.id }
+        if (off.isNotEmpty()) ShortcutManagerCompat.disableShortcuts(context, off, "No longer pinned")
+        val on = held.filter { !it.isEnabled }
+        if (on.isNotEmpty()) ShortcutManagerCompat.enableShortcuts(context, on)
     }
 
     private fun publish(context: Context, wanted: List<LauncherShortcut>): Boolean =

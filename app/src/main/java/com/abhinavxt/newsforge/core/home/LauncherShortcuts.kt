@@ -25,6 +25,9 @@ object LauncherShortcuts {
     /** The screen called [id]; null for anything else, as another app can send any text. */
     fun screen(id: String?): PinScreen? = PinScreen.entries.firstOrNull { it.id == id }
 
+    /** Whether [id] is a stock's shortcut for one that [pins] no longer holds. */
+    fun unpinned(id: String, pins: List<HomePin>): Boolean = id.startsWith("stock:") && pins.none { it.key == id }
+
     /**
      * The first pinned stocks in Home's order, then screens. [launcherMax] is what the launcher
      * takes for one activity.

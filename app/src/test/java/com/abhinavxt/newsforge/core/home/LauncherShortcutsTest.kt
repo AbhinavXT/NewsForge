@@ -1,7 +1,9 @@
 package com.abhinavxt.newsforge.core.home
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LauncherShortcutsTest {
@@ -36,6 +38,14 @@ class LauncherShortcutsTest {
     @Test
     fun unpinningBringsUpTheNextStock() {
         assertEquals(listOf("stock:TCS", "stock:M&M"), ids(HomePins.unpin(pins, "stock:INFY")).take(2))
+    }
+
+    @Test
+    fun onlyAStockNoLongerOnHomeIsUnpinned() {
+        assertTrue(LauncherShortcuts.unpinned("stock:SBIN", pins))
+        // Third on Home: not offered, but still pinned.
+        assertFalse(LauncherShortcuts.unpinned("stock:M&M", pins))
+        assertFalse(LauncherShortcuts.unpinned("screen:scans", emptyList()))
     }
 
     @Test
