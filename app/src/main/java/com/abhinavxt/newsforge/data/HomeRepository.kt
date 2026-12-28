@@ -38,6 +38,9 @@ import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.retryWhen
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
@@ -48,8 +51,11 @@ import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.Instant
 import java.time.LocalDate
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /** One index of the header; [last] is null until a price has arrived. */
@@ -57,7 +63,8 @@ data class HomeIndex(val name: String, val last: Double? = null, val changePerce
 
 /**
  * The account card. [summary] carries where its figures are from. [atMillis] is when Zerodha was
- * read, null for figures from the phone. [error] is why the last read of Zerodha failed.
+ * read, null for figures from the phone. [error] is why the last read of Zerodha, or signed out of
+ * the paper trades saved on the phone, failed.
  */
 data class HomeAccount(val summary: AccountSummary, val signedIn: Boolean, val atMillis: Long? = null, val error: String? = null)
 
@@ -66,7 +73,8 @@ data class HomeRow(val symbol: String, val last: Double?, val changePercent: Dou
 
 /**
  * One list tab. [considered] of [universe] stocks had what it takes to be judged. [asOfMillis] is
- * the newest price among them, null when none has arrived.
+ * the newest price among them, null when none has arrived. [failed]: something saved on the phone
+ * could not be read, so what is here is from before or has parts missing; it is being tried again.
  */
 data class HomeListState(
     val list: HomeList,
@@ -75,6 +83,7 @@ data class HomeListState(
     val universe: Int,
     val tooFewPages: Boolean,
     val asOfMillis: Long?,
+    val failed: Boolean = false,
 )
 
 /** Everything [HomeRepository] reads, so that tests can stand in for it. None of the reads places an order. */
@@ -168,6 +177,15 @@ class HomeRepository(
     @Volatile private var accountAskedAt = 0L
     @Volatile private var rowsAskedAt = 0L
     @Volatile private var rowsAsked = 0
+    /** One asking at a time, whether a tick's or a pull's, so that two never both find a read due. */
+    private val indicesTurn = Mutex()
+    private val accountTurn = Mutex()
+    private val rowsTurn = Mutex()
+    private val heldTurn = Mutex()
+    @Volatile private var accountReadsDone = 0
+    /** When a held stock's quote page was last asked, over all and for each; guarded by [heldTurn]. */
+    private var heldAt: Long? = null
+    private val heldAskedAt = HashMap<String, Long>()
 
     fun indices(): Flow<List<HomeIndex>> {
         val wanted = layout.map { it.indices }.distinctUntilChanged()
@@ -184,97 +202,143 @@ class HomeRepository(
         )
     }
 
-    fun account(): Flow<HomeAccount> {
+    fun account(): Flow<HomeAccount> = flow {
         val prices = combine(sources.rows, sources.quotes, ::merged)
-        val book = combine(sources.holdings, sources.paper) { held, paper -> held to paper }
-        return shown(
-            work = {
-                if (sources.checkLogin()) readAccount(force = false) else priceHeld()
-            },
-            data = combine(sources.signedIn, sources.account, book, prices, accountError) { signedIn, account, (held, paper), rows, error ->
-                val session = lastSession()
-                fun price(row: DeskPayload) = row.ltp?.takeIf { it > 0 }
-                    ?.let { HomePrice(it, row.timestampMillis?.let { at -> dayOf(at) >= session } == true) }
-                if (signedIn && account != null) {
-                    // Only what is newer than the account read: Zerodha's own price is better than an older quote.
-                    val newer = rows.filterValues { (it.timestampMillis ?: 0L) > account.atMillis }
-                        .mapNotNull { (s, row) -> price(row)?.let { s to it } }.toMap()
-                    HomeAccount(AccountSummary.zerodha(account.holdings, account.positions, account.free, newer), true, account.atMillis, error)
-                } else {
-                    val known = rows.mapNotNull { (s, row) -> price(row)?.let { s to it } }.toMap()
-                    HomeAccount(AccountSummary.phone(held, paper, known), signedIn, error = error.takeIf { signedIn })
-                }
-            },
+        val book = combine(sources.holdings, sources.paper.retried()) { held, paper -> held to paper }
+        // The last paper trades that could be read, for this collection.
+        var lastPaper = emptyList<PaperTrade>()
+        emitAll(
+            shown(
+                work = {
+                    if (sources.checkLogin()) readAccount(force = false) else priceHeld()
+                },
+                data = combine(sources.signedIn, sources.account, book, prices, accountError) { signedIn, account, (held, paper), rows, error ->
+                    if (paper != null) lastPaper = paper
+                    val session = lastSession()
+                    fun price(row: DeskPayload) = row.ltp?.takeIf { it > 0 }
+                        ?.let { HomePrice(it, row.timestampMillis?.let { at -> dayOf(at) >= session } == true) }
+                    if (signedIn && account != null) {
+                        // Only what is newer than the account read: Zerodha's own price is better than an older quote.
+                        val newer = rows.filterValues { (it.timestampMillis ?: 0L) > account.atMillis }
+                            .mapNotNull { (s, row) -> price(row)?.let { s to it } }.toMap()
+                        HomeAccount(AccountSummary.zerodha(account.holdings, account.positions, account.free, newer), true, account.atMillis, error)
+                    } else {
+                        val known = rows.mapNotNull { (s, row) -> price(row)?.let { s to it } }.toMap()
+                        val problem = error.takeIf { signedIn } ?: SAVED_UNREAD.takeIf { paper == null }
+                        HomeAccount(AccountSummary.phone(held, lastPaper, known), signedIn, error = problem)
+                    }
+                },
+            ),
         )
     }
 
-    fun list(list: HomeList): Flow<HomeListState> {
-        val universe = universe()
+    fun list(list: HomeList): Flow<HomeListState> = flow {
         // The files' and the saved pages' versions.
-        val changed = combine(sources.sessionVersion, if (list.fromPages) sources.pagesWritten else flowOf(0), ::Pair)
+        val changed = combine(
+            sources.sessionVersion.retried().filterNotNull(),
+            if (list.fromPages) sources.pagesWritten.retried().filterNotNull() else flowOf(0),
+            ::Pair,
+        )
         val prices = combine(sources.rows, sources.quotes, ::merged)
-        // Kept for as long as this flow is collected: parsing saved pages or six files on every tick of a price is too much.
+        // Kept for as long as this collection: parsing saved pages or six files on every tick of a price is too much.
         var figures: Pair<Any, Map<String, Map<Formula.Fact, Double>>>? = null
         var files: Pair<Any, SessionBars>? = null
         var history: Pair<Any, History>? = null
+        var good: HomeListState? = null
+        // Set when a read failed: the next tick then has another go.
+        val failed = AtomicBoolean()
+        val again = MutableStateFlow(0)
         suspend fun sessions(symbols: Set<String>, version: Int): SessionBars {
             val key = symbols to version
             return files?.takeIf { it.first == key }?.second ?: sources.sessionBars(BARS, symbols).also { files = key to it }
         }
-        return shown(
-            work = { readRows() },
-            data = combine(universe, prices, changed) { symbols, rows, versions -> Triple(symbols, rows, versions) }.conflate().map { (symbols, rows, versions) ->
-                val (fileVersion, pageVersion) = versions
-                val times = symbols.mapNotNull { s -> rows[s]?.takeIf { it.timeKnown }?.timestampMillis }
-                val asOf = times.maxOrNull()
-                // The trading day the rows are of, which at a weekend is not today.
-                val day = asOf?.let(::dayOf) ?: lastSession()
-                val result: HomeListResult = if (list.fromPages) {
-                    val key = listOf(symbols, pageVersion, dayOf(clock()))
-                    val own = figures?.takeIf { it.first == key }?.second
-                        ?: sources.savedFigures(list.rules, symbols).also { figures = key to it }
-                    HomeLists.fromPages(list, symbols, own, clock())
-                } else {
-                    val prior = if (list != HomeList.GAP_UP && list != HomeList.GAP_DOWN) emptyMap() else {
-                        val bars = sessions(symbols, fileVersion)
-                        symbols.mapNotNull { s -> PriorDay.before(bars.bars(s), day)?.let { s to it } }.toMap()
-                    }
-                    HomeLists.fromRows(list, symbols, rows, prior, day = day)
+        suspend fun state(symbols: Set<String>, rows: Map<String, DeskPayload>, fileVersion: Int, pageVersion: Int): HomeListState {
+            val times = symbols.mapNotNull { s -> rows[s]?.takeIf { it.timeKnown }?.timestampMillis }
+            val asOf = times.maxOrNull()
+            // The trading day the rows are of, which at a weekend is not today.
+            val day = asOf?.let(::dayOf) ?: lastSession()
+            val result: HomeListResult = if (list.fromPages) {
+                val key = listOf(symbols, pageVersion, dayOf(clock()))
+                val own = figures?.takeIf { it.first == key }?.second
+                    ?: sources.savedFigures(list.rules, symbols).also { figures = key to it }
+                HomeLists.fromPages(list, symbols, own, clock())
+            } else {
+                val prior = if (list != HomeList.GAP_UP && list != HomeList.GAP_DOWN) emptyMap() else {
+                    val bars = sessions(symbols, fileVersion)
+                    symbols.mapNotNull { s -> PriorDay.before(bars.bars(s), day)?.let { s to it } }.toMap()
                 }
-                val names = result.entries.map { it.symbol }
-                val sparks = if (names.isEmpty()) emptyMap() else {
-                    val read = sessions(symbols, fileVersion)
-                    // Read once for the same stocks: prices move far more often than these.
-                    val key = listOf(names.toSet(), fileVersion, day)
-                    val saved = history?.takeIf { it.first == key }?.second
-                        ?: History(sources.priceEvents(), sources.storedBars(names)).also { history = key to it }
-                    sparklines(names, rows, day, read, saved)
+                HomeLists.fromRows(list, symbols, rows, prior, day = day)
+            }
+            val names = result.entries.map { it.symbol }
+            var linesUnread = false
+            val sparks = if (names.isEmpty()) emptyMap() else try {
+                val read = sessions(symbols, fileVersion)
+                // Read once for the same stocks: prices move far more often than these.
+                val key = listOf(names.toSet(), fileVersion, day)
+                val saved = history?.takeIf { it.first == key }?.second
+                    ?: History(sources.priceEvents(), sources.storedBars(names)).also { history = key to it }
+                sparklines(names, rows, day, read, saved)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // The rows stand without their lines.
+                linesUnread = true
+                emptyMap()
+            }
+            return HomeListState(
+                list,
+                result.entries.map { e ->
+                    val row = rows[e.symbol]
+                    HomeRow(e.symbol, row?.ltp, row?.changePercent, e.figure, sparks[e.symbol])
+                },
+                result.considered,
+                result.universe,
+                list.fromPages && result.tooFewPages,
+                asOf,
+                linesUnread,
+            )
+        }
+        val data = combine(universe().retried(), prices, changed, again) { symbols, rows, versions, _ -> Triple(symbols, rows, versions) }
+            .conflate()
+            .map { (symbols, rows, versions) ->
+                val read = try {
+                    symbols?.let { state(it, rows, versions.first, versions.second) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
                 }
-                HomeListState(
-                    list,
-                    result.entries.map { e ->
-                        val row = rows[e.symbol]
-                        HomeRow(e.symbol, row?.ltp, row?.changePercent, e.figure, sparks[e.symbol])
-                    },
-                    result.considered,
-                    result.universe,
-                    list.fromPages && result.tooFewPages,
-                    asOf,
-                )
-            },
+                failed.set(read == null || read.failed)
+                if (read != null) read.also { good = it }
+                else good?.copy(failed = true) ?: HomeListState(list, emptyList(), 0, symbols?.size ?: 0, false, null, failed = true)
+            }
+        emitAll(
+            shown(
+                work = {
+                    if (failed.get()) again.update { it + 1 }
+                    readRows()
+                },
+                data = data,
+            ),
         )
     }
 
     fun ipos(): Flow<IpoBoardResult?> = flow {
-        emit(sources.cachedIpos())
+        var cached: IpoBoardResult? = null
+        quietly { cached = sources.cachedIpos() }
+        emit(cached)
         while (true) {
+            var board: IpoBoardResult? = null
+            var read = false
             // The repository holds the board for a while and keeps the last good one.
-            emit(sources.ipos())
-            delay(IPO_LOOK_MS)
+            quietly { board = sources.ipos(); read = true }
+            if (read) emit(board)
+            delay(if (read) IPO_LOOK_MS else tickMillis)
         }
     }.distinctUntilChanged()
 
-    fun earnings(): Flow<List<UpcomingEvent>> = sources.events.map { all -> all.filter { it.type == EventType.RESULTS } }.flowOn(compute)
+    fun earnings(): Flow<List<UpcomingEvent>> =
+        sources.events.retried().filterNotNull().map { all -> all.filter { it.type == EventType.RESULTS } }.flowOn(compute)
 
     fun economy(): Flow<List<UpcomingEvent>> = flow {
         while (true) {
@@ -288,19 +352,29 @@ class HomeRepository(
      * own minimum gaps. Returns why Zerodha could not be read, or null.
      */
     suspend fun refresh(): String? {
-        val problem = if (sources.checkLogin()) readAccount(force = true) else null
+        var signedIn = false
+        var problem: String? = null
+        try {
+            signedIn = sources.checkLogin()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            problem = ZERODHA_UNREAD
+        }
+        if (signedIn) problem = readAccount(force = true)
         quietly { readIndices(layout.first().indices, force = true) }
         quietly { sources.refreshRows() }
         return problem
     }
 
-    private suspend fun readIndices(names: List<String>, force: Boolean) {
+    private suspend fun readIndices(names: List<String>, force: Boolean) = indicesTurn.withLock {
         val now = clock()
         val none = kiteIndices.value.isEmpty() && sources.headline.value.indices.isEmpty()
-        // Out of market hours only what has not been asked since the close, for these names, or not at all.
+        // Out of market hours only for names not asked, when there is nothing, or once after the close has settled.
+        val settled = MarketClock.lastCloseMillis(now) + CLOSE_READ_AFTER_MS
         val due = force || MarketClock.phase(now) == MarketPhase.OPEN || none || names != indicesAskedFor ||
-            indicesAskedAt < MarketClock.lastCloseMillis(now)
-        if (!due || indicesAskedAt != 0L && now - indicesAskedAt < Headline.GAP_MS) return
+            now >= settled && indicesAskedAt < settled
+        if (!due || indicesAskedAt != 0L && now - indicesAskedAt < Headline.GAP_MS) return@withLock
         indicesAskedAt = now
         indicesAskedFor = names
         if (sources.checkLogin()) {
@@ -312,44 +386,77 @@ class HomeRepository(
                 name to HomeIndex(name, q.last, change, clock())
             }
             kiteIndices.update { it + read }
-            if (read.size == names.size) return
+            if (read.size == names.size) return@withLock
         }
         sources.refreshIndices()
     }
 
     private suspend fun readAccount(force: Boolean): String? {
-        val now = clock()
-        if (!force) {
-            val last = maxOf(accountAskedAt, sources.account.value?.atMillis ?: 0L)
-            if (last != 0L && now - last < ACCOUNT_GAP_MS) return accountError.value
-            if (MarketClock.phase(now) == MarketPhase.WEEKEND && sources.account.value != null) return accountError.value
+        val seen = accountReadsDone
+        return accountTurn.withLock {
+            // Someone else read while this waited: that answer serves.
+            if (accountReadsDone != seen) return@withLock accountError.value
+            val now = clock()
+            if (!force) {
+                val readAt = sources.account.value?.atMillis
+                val last = maxOf(accountAskedAt, readAt ?: 0L)
+                if (last != 0L && now - last < ACCOUNT_GAP_MS) return@withLock accountError.value
+                // With the market shut, one good read after the close is all there is to have.
+                if (MarketClock.phase(now) != MarketPhase.OPEN && readAt != null && readAt >= MarketClock.lastCloseMillis(now)) {
+                    return@withLock accountError.value
+                }
+            }
+            accountAskedAt = now
+            val problem = try {
+                sources.readAccount()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Not the exception's own words: they could quote what Zerodha sent.
+                ZERODHA_UNREAD
+            }
+            accountError.value = problem
+            accountReadsDone++
+            problem
         }
-        accountAskedAt = now
-        return sources.readAccount().also { accountError.value = it }
     }
 
-    /** Signed out, holdings and paper trades outside the index rows are priced one by one. */
+    /**
+     * Signed out, holdings and paper trades outside the index rows are priced one by one. One quote
+     * page at most every [HELD_SPACING_MS] however many ticks and collectors ask, which is never
+     * more than twelve in five minutes and never a burst; a read that fails has had its turn.
+     */
     private suspend fun priceHeld() {
         readRows()
         val rows = sources.rows.value
         if (rows.isEmpty()) return
         val wanted = (sources.holdings.value.map { it.symbol } + sources.paper.first().filter { it.open && !it.pending }.map { it.symbol })
             .distinct().filter { it !in rows }
-        val unpriced = wanted.filter { it !in sources.quotes.value }
-        val due = if (MarketClock.phase(clock()) == MarketPhase.OPEN) wanted else unpriced
-        if (due.isNotEmpty()) sources.refreshQuotes(due)
+        heldTurn.withLock {
+            val now = clock()
+            if (heldAt?.let { now - it < HELD_SPACING_MS } == true) return@withLock
+            val trading = MarketClock.phase(now) == MarketPhase.OPEN
+            val next = wanted
+                .filter { trading || it !in sources.quotes.value }
+                .filter { symbol -> heldAskedAt[symbol]?.let { now - it >= HELD_GAP_MS } != false }
+                // Longest unasked first.
+                .minByOrNull { heldAskedAt[it] ?: 0L } ?: return@withLock
+            heldAt = now
+            heldAskedAt[next] = now
+            sources.refreshQuotes(listOf(next))
+        }
     }
 
     /** The app's own polling keeps the rows fresh; this only fills them when the page finds none. */
-    private suspend fun readRows() {
+    private suspend fun readRows() = rowsTurn.withLock {
         if (sources.rows.value.isNotEmpty()) {
             rowsAsked = 0
-            return
+            return@withLock
         }
         val now = clock()
         // Soon once more, since a refresh just made for others holds the first one back; then at the app's own pace.
         val gap = if (rowsAsked < 2) ROWS_RETRY_MS else PollingPolicy.intervalMillisAt(now) ?: IDLE_ROWS_GAP_MS
-        if (rowsAskedAt != 0L && now - rowsAskedAt < gap) return
+        if (rowsAskedAt != 0L && now - rowsAskedAt < gap) return@withLock
         rowsAskedAt = now
         rowsAsked++
         sources.refreshRows()
@@ -434,6 +541,14 @@ class HomeRepository(
         .buffer(kotlinx.coroutines.channels.Channel.CONFLATED)
         .flowOn(compute)
 
+    /** A source that fails gives null and is collected afresh a tick later, so that the flow lives on. */
+    private fun <T> Flow<T>.retried(): Flow<T?> = map<T, T?> { it }.retryWhen { cause, _ ->
+        if (cause !is Exception || cause is CancellationException) return@retryWhen false
+        emit(null)
+        delay(tickMillis)
+        true
+    }
+
     /** A failed read leaves what was shown; nothing is logged, as a message could name a holding. */
     private suspend fun quietly(block: suspend () -> Unit) {
         try {
@@ -465,6 +580,13 @@ class HomeRepository(
         const val IPO_LOOK_MS = 15L * 60 * 1000
         /** Five closes to draw, and one more in case the newest is of the day itself. */
         const val BARS = 6
+        /** The indices are read once more this long after the close, when NSE's figures are the day's last. */
+        const val CLOSE_READ_AFTER_MS = 15L * 60 * 1000
+        /** Between two quote pages for held stocks, and before the same stock's again. */
+        const val HELD_SPACING_MS = 25_000L
+        const val HELD_GAP_MS = 5L * 60 * 1000
+        const val ZERODHA_UNREAD = "Could not read Zerodha"
+        const val SAVED_UNREAD = "Could not read what is saved on this phone"
     }
 }
 
@@ -497,6 +619,7 @@ class LiveHomeSources(private val app: AppContainer) : HomeSources {
     override val events get() = app.repository.upcomingEvents()
 
     private companion object {
+        /** [HomeRepository] spaces these itself; this is what others' reads of the same stock are held to. */
         const val HELD_GAP_MS = 5L * 60 * 1000
     }
 }

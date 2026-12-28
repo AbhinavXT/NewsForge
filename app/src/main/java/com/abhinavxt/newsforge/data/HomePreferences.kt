@@ -2,16 +2,20 @@ package com.abhinavxt.newsforge.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import com.abhinavxt.newsforge.core.home.HomeLayout
 import com.abhinavxt.newsforge.core.home.HomeList
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.launch
 
 /**
  * What the reader chose to see on the home page. It holds no secret, so Auto Backup takes it with
@@ -24,6 +28,7 @@ class HomePreferences(
     constructor(context: Context) : this({ context.applicationContext.getSharedPreferences("home", Context.MODE_PRIVATE) })
 
     private val prefs by lazy(open)
+    private val writes = CoroutineScope(SupervisorJob() + io)
     private val state = MutableStateFlow<HomeLayout?>(null)
 
     /** The stored layout, read off the main thread on first collection, then every change. */
@@ -33,10 +38,13 @@ class HomePreferences(
         emitAll(state.filterNotNull())
     }.flowOn(io)
 
-    /** Seen by [layout] at once; written to disk behind the caller. */
+    /** Seen by [layout] at once; the file is opened and written off the caller's thread. */
     fun save(layout: HomeLayout) {
         state.value = layout
-        prefs.edit().putString(KEY, layout.encode()).apply()
+        writes.launch {
+            // The newest, whichever save this write is for: two can run out of order.
+            synchronized(writes) { prefs.edit { putString(KEY, state.value?.encode()) } }
+        }
     }
 
     fun reset() = save(HomeLayout.default(LIST_IDS))

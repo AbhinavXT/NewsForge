@@ -20,6 +20,8 @@ import com.abhinavxt.newsforge.core.scan.ScanRule
 import com.abhinavxt.newsforge.data.net.FeedFetcher
 import com.abhinavxt.newsforge.data.tag.SymbolDirectory
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -44,6 +46,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 import java.time.LocalDate
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.zip.GZIPOutputStream
@@ -62,7 +65,8 @@ class HomeRepositoryTest {
         override val account = MutableStateFlow<KiteAccount?>(null)
         val accountReads = CopyOnWriteArrayList<Long>()
         var onRead: () -> Unit = {}
-        override suspend fun readAccount(): String? { accountReads += 1; onRead(); return null }
+        var readGate: CompletableDeferred<Unit>? = null
+        override suspend fun readAccount(): String? { accountReads += 1; readGate?.await(); onRead(); return null }
         val kiteAsked = CopyOnWriteArrayList<List<String>>()
         var kiteAnswers = emptyMap<String, KiteQuote>()
         override suspend fun kiteQuotes(keys: List<String>, into: MutableMap<String, KiteQuote>): String? {
@@ -79,22 +83,29 @@ class HomeRepositoryTest {
         val rowReads = CopyOnWriteArrayList<Long>()
         override suspend fun refreshRows() { rowReads += 1 }
         val priced = CopyOnWriteArrayList<String>()
-        override suspend fun refreshQuotes(symbols: List<String>) { priced += symbols }
+        var onPrice: () -> Unit = {}
+        override suspend fun refreshQuotes(symbols: List<String>) { priced += symbols; onPrice() }
         override suspend fun members(index: String) = emptyList<String>()
         override val followed: Flow<List<String>> = flowOf(emptyList())
         override val named: Flow<List<NamedList>> = flowOf(emptyList())
         override val holdings = MutableStateFlow<List<Holding>>(emptyList())
-        override val paper: Flow<List<PaperTrade>> = flowOf(emptyList())
+        var onPaper: () -> Unit = {}
+        override val paper: Flow<List<PaperTrade>> = flow { onPaper(); emit(emptyList()) }
         override val sessionVersion = MutableStateFlow(0)
         var bars = SessionBars(emptyList(), emptyMap())
-        override suspend fun sessionBars(count: Int, symbols: Set<String>) = bars
-        override suspend fun storedBars(symbols: List<String>) = emptyMap<String, List<com.abhinavxt.newsforge.core.quote.Candle>>()
+        var onBars: () -> Unit = {}
+        var onStored: () -> Unit = {}
+        var onFigures: () -> Unit = {}
+        var onEvents: () -> Unit = {}
+        override suspend fun sessionBars(count: Int, symbols: Set<String>): SessionBars { onBars(); return bars }
+        override suspend fun storedBars(symbols: List<String>): Map<String, List<com.abhinavxt.newsforge.core.quote.Candle>> { onStored(); return emptyMap() }
         var events_ = emptyList<PriceEvent>()
-        override suspend fun priceEvents() = PriceEvents(LocalDate.of(2026, 1, 1), LocalDate.of(2026, 3, 13), events_)
+        override suspend fun priceEvents(): PriceEvents { onEvents(); return PriceEvents(LocalDate.of(2026, 1, 1), LocalDate.of(2026, 3, 13), events_) }
         override val pagesWritten = MutableStateFlow(0)
-        override suspend fun savedFigures(rules: List<ScanRule>, symbols: Set<String>) = emptyMap<String, Map<Formula.Fact, Double>>()
+        override suspend fun savedFigures(rules: List<ScanRule>, symbols: Set<String>): Map<String, Map<Formula.Fact, Double>> { onFigures(); return emptyMap() }
         override fun cachedIpos(): IpoBoardResult? = null
-        override suspend fun ipos(): IpoBoardResult? = null
+        var board: () -> IpoBoardResult? = { null }
+        override suspend fun ipos(): IpoBoardResult? = board()
         override val events: Flow<List<UpcomingEvent>> = flowOf(emptyList())
     }
 
@@ -276,7 +287,138 @@ class HomeRepositoryTest {
     @Test fun `the layout is saved and read back`() = runBlocking {
         val prefs = FakePreferences()
         val changed = HomeLayout.default(HomePreferences.LIST_IDS).copy(chartButton = false, indices = listOf("NIFTY IT"))
-        HomePreferences({ prefs }).save(changed)
+        HomePreferences({ prefs }, Dispatchers.Unconfined).save(changed)
         assertEquals(changed, HomePreferences({ prefs }).layout.first())
+    }
+
+    @Test fun `a save before any collection opens the file off the caller's thread`() = runBlocking {
+        val opened = CompletableDeferred<Thread>()
+        val preferences = HomePreferences({ opened.complete(Thread.currentThread()); FakePreferences() })
+        preferences.save(HomeLayout.default(HomePreferences.LIST_IDS))
+        assertTrue(withTimeout(5_000) { opened.await() } !== Thread.currentThread())
+    }
+
+    /** Lets the ticks run, then moves the clock on, for [minutes] in steps of [step] milliseconds. */
+    private suspend fun pass(minutes: Int, step: Long) = repeat((minutes * 60_000L / step).toInt()) {
+        delay(12)
+        now += step
+    }
+
+    @Test fun `thirty held stocks cost at most twelve quote pages in five minutes`() {
+        fake.holdings.value = (1..30).map { Holding("H$it", 1.0, 10.0) }
+        fake.rows.value = mapOf(row("A", 100.0))
+        val repository = repository()
+        val at = CopyOnWriteArrayList<Long>()
+        val start = now
+        // Every read fails: each has still had its turn.
+        fake.onPrice = { at += now; throw IOException("refused") }
+        runBlocking {
+            val jobs = List(2) { launch(Dispatchers.Default) { repository.account().collect { } } }
+            pass(10, 5_000)
+            jobs.forEach { it.cancelAndJoin() }
+        }
+        // The tenth minute's own instant is the next window's.
+        val within = at.count { it < start + 600_000 }
+        assertTrue("$within", within in 20..24)
+        assertEquals(at.size, fake.priced.size)
+        assertTrue(at.zipWithNext().all { (a, b) -> b - a >= 25_000 })
+        assertTrue(at.all { from -> at.count { it >= from && it < from + 300_000 } <= 12 })
+        assertEquals(at.size, fake.priced.toSet().size)
+    }
+
+    private fun failing() {
+        throw IllegalStateException("5 TCS at 3000")
+    }
+
+    @Test fun `a list outlives a failing read and recovers`() {
+        fake.rows.value = mapOf(row("A", 55.0, 50.0))
+        fun recovers(list: HomeList, set: (() -> Unit) -> Unit) = runBlocking {
+            set { failing() }
+            val seen = CopyOnWriteArrayList<HomeListState>()
+            val repository = repository()
+            val job = launch(Dispatchers.Default) { repository.list(list).collect { seen += it } }
+            withTimeout(5_000) { while (seen.none { it.failed }) delay(2) }
+            delay(20)
+            set {}
+            withTimeout(5_000) { while (seen.last().failed) delay(2) }
+            assertTrue(job.isActive)
+            job.cancelAndJoin()
+        }
+        recovers(HomeList.MOST_ACTIVE) { fake.onBars = it }
+        recovers(HomeList.GAP_UP) { fake.onBars = it }
+        recovers(HomeList.MOST_ACTIVE) { fake.onStored = it }
+        recovers(HomeList.MOST_ACTIVE) { fake.onEvents = it }
+        recovers(HomeList.MARKET_CAP) { fake.onFigures = it }
+    }
+
+    @Test fun `the account outlives failing paper trades and recovers`() = runBlocking {
+        fake.onPaper = { failing() }
+        val seen = CopyOnWriteArrayList<HomeAccount>()
+        val repository = repository()
+        val job = launch(Dispatchers.Default) { repository.account().collect { seen += it } }
+        withTimeout(5_000) { while (seen.none { it.error != null }) delay(2) }
+        fake.onPaper = {}
+        withTimeout(5_000) { while (seen.last().error != null) delay(2) }
+        job.cancelAndJoin()
+    }
+
+    @Test fun `IPOs outlive a failing read and recover`() = runBlocking {
+        var reads = 0
+        val board = IpoBoardResult(emptyList(), "x", now)
+        fake.board = { if (reads++ < 3) failing(); board }
+        assertEquals(board, withTimeout(5_000) { repository().ipos().first { it != null } })
+    }
+
+    @Test fun `a pull answers any failure with a message that quotes none of it`() = runBlocking {
+        fake.signedIn.value = true
+        fake.onRead = { failing() }
+        assertEquals("Could not read Zerodha", repository().refresh())
+    }
+
+    @Test fun `a tick and two pulls at once read Zerodha once`() = runBlocking {
+        fake.signedIn.value = true
+        fake.onRead = { fake.account.value = KiteAccount(atMillis = now) }
+        val gate = CompletableDeferred<Unit>()
+        fake.readGate = gate
+        val repository = repository()
+        val job = launch(Dispatchers.Default) { repository.account().collect { } }
+        withTimeout(5_000) { while (fake.accountReads.isEmpty()) delay(2) }
+        val pulls = List(2) { launch(Dispatchers.Default) { repository.refresh() } }
+        delay(50)
+        gate.complete(Unit)
+        pulls.forEach { it.join() }
+        job.cancelAndJoin()
+        assertEquals(1, fake.accountReads.size)
+    }
+
+    @Test fun `with the market shut one read after the close is enough`() {
+        fake.signedIn.value = true
+        fake.onRead = { fake.account.value = KiteAccount(atMillis = now) }
+        // Read in the session, then left until the evening.
+        fake.account.value = KiteAccount(atMillis = at(friday, 14))
+        now = at(friday, 20)
+        watch(repository().account()) {
+            delay(40)
+            now += 60 * 60_000L
+            delay(60)
+        }
+        assertEquals(1, fake.accountReads.size)
+    }
+
+    @Test fun `the indices are read again fifteen minutes after the close, not at it`() {
+        now = at(friday, 15, 29)
+        fake.onIndices = { fake.headline.value = Headline(layout.indices.map { HeadlineIndex(it, 1.0, null, null, null, null, null, null, null) }, now) }
+        watch(repository().indices()) {
+            delay(40)
+            now = at(friday, 15, 44)
+            delay(60)
+            assertEquals(1, fake.indexReads.size)
+            now = at(friday, 15, 45)
+            delay(60)
+            assertEquals(2, fake.indexReads.size)
+            now = at(friday, 18)
+            delay(60)
+        }
+        assertEquals(2, fake.indexReads.size)
     }
 }
