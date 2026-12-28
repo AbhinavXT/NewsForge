@@ -11,27 +11,31 @@ class LauncherShortcutsTest {
         HomePin.Scan("custom:1"),
         HomePin.Stock("TCS"),
         HomePin.Stock("M&M"),
-        HomePin.Stock("BAJAJ-AUTO"),
-        HomePin.Stock("SBIN"),
     )
 
+    private fun ids(pins: List<HomePin>, max: Int = 15) = LauncherShortcuts.select(pins, max).map { it.id }
+
     @Test
-    fun theFirstFourPinnedStocksInOrder() {
-        assertEquals(listOf("INFY", "TCS", "M&M", "BAJAJ-AUTO"), LauncherShortcuts.stocks(pins, 15))
-        assertEquals(listOf("TCS", "INFY"), LauncherShortcuts.stocks(listOf(HomePin.Stock("TCS"), HomePin.Stock("INFY")), 15))
+    fun twoPinnedStocksThenScreens() {
+        assertEquals(listOf("stock:INFY", "stock:TCS", "screen:scans", "screen:ipos"), ids(pins))
     }
 
     @Test
-    fun theLaunchersLimitLeavesRoomForTheScreens() {
-        assertEquals(listOf("INFY"), LauncherShortcuts.stocks(pins, 5))
-        assertEquals(emptyList<String>(), LauncherShortcuts.stocks(pins, 4))
-        assertEquals(emptyList<String>(), LauncherShortcuts.stocks(pins, 0))
+    fun screensFillWhatStocksLeave() {
+        assertEquals(listOf("screen:scans", "screen:ipos", "screen:ask", "screen:paper"), ids(emptyList()))
+        assertEquals(listOf("stock:TCS", "screen:scans", "screen:ipos", "screen:ask"), ids(listOf(HomePin.Stock("TCS"))))
     }
 
     @Test
-    fun unpinningDropsTheStock() {
-        val after = HomePins.unpin(pins, "stock:INFY")
-        assertEquals(listOf("TCS", "M&M", "BAJAJ-AUTO", "SBIN"), LauncherShortcuts.stocks(after, 15))
+    fun theLaunchersLimitIsKept() {
+        assertEquals(listOf("stock:INFY", "stock:TCS", "screen:scans"), ids(pins, 3))
+        assertEquals(listOf("stock:INFY"), ids(pins, 1))
+        assertEquals(emptyList<String>(), ids(pins, 0))
+    }
+
+    @Test
+    fun unpinningBringsUpTheNextStock() {
+        assertEquals(listOf("stock:TCS", "stock:M&M"), ids(HomePins.unpin(pins, "stock:INFY")).take(2))
     }
 
     @Test

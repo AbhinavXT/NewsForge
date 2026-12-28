@@ -306,7 +306,7 @@ class MainActivity : ComponentActivity() {
         /** Set by the morning's Zerodha login reminder. */
         const val EXTRA_OPEN_LOGIN = "open_zerodha_login"
 
-        /** A [PinScreen] id, set by the launcher shortcuts in res/xml/shortcuts.xml. */
+        /** A [PinScreen] id, set by the launcher shortcuts. */
         const val EXTRA_OPEN_SCREEN = "open_screen"
     }
 }

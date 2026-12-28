@@ -1,8 +1,4 @@
 <resources>
     <string name="app_name">NewsForge</string>
     <string name="market_widget_description">Nifty, Bank Nifty, breadth, your biggest movers and the top story</string>
-    <string name="shortcut_scans">Scans</string>
-    <string name="shortcut_ipos">IPOs</string>
-    <string name="shortcut_ask">Ask NewsForge</string>
-    <string name="shortcut_paper">Paper trading</string>
 </resources>

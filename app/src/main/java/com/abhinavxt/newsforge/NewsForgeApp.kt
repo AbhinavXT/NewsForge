@@ -26,7 +26,7 @@ class NewsForgeApp : Application() {
         container.appScope.launch { container.finishScanEdits() }
         // Follows the pins from any screen, and catches up with a layout restored from a backup.
         container.appScope.launch {
-            com.abhinavxt.newsforge.widget.StockShortcuts.keepInStep(this@NewsForgeApp, container.homePreferences.layout)
+            com.abhinavxt.newsforge.widget.ShortcutPublisher.keepInStep(this@NewsForgeApp, container.homePreferences.layout)
         }
         // Touched first: every clock check below and in the workers reads the list it loads.
         container.holidayRepository
