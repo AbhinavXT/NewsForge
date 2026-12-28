@@ -50,10 +50,10 @@ data class FeedMergeResult(
 /**
  * Reading and writing the feed list as a file.
  *
- * Feed configuration is the one part of this app that is genuinely expensive to lose. The
- * articles regenerate on the next sync and the watchlist is a dozen tickers you could
- * retype; a feed list is an accumulation of URLs found over months, several of which no
- * longer appear anywhere obvious on the sites that publish them.
+ * A feed list is an accumulation of URLs found over months, several of which no longer
+ * appear anywhere obvious on the sites that publish them. The articles regenerate on the
+ * next sync and stay out; the reader's other choices, followed stocks among them (see
+ * [FollowedBackup]), travel beside the feeds under [BOOKS_KEY].
  *
  * Kept pure so the merge rules — which are the part with judgement in them — are testable
  * without a device. The JSON and the file picker live in the layers above.
