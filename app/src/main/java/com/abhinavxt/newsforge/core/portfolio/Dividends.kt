@@ -5,8 +5,8 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
-/** One dividend: rupees a share, to whoever held the day before [exDate]. */
-data class Payout(val symbol: String, val exDate: LocalDate, val perShare: Double)
+/** One dividend: rupees a share, to whoever held the day before [exDate]; [recordDate] when NSE gives one. */
+data class Payout(val symbol: String, val exDate: LocalDate, val perShare: Double, val recordDate: LocalDate? = null)
 
 /** A company's dividends, and the splits and bonuses that changed its share count. */
 data class ShareEvents(
@@ -15,10 +15,15 @@ data class ShareEvents(
     /** Those of [factors] that are bonuses, which raise the equity capital where a split does not. */
     val bonuses: List<Pair<LocalDate, Double>> = emptyList(),
     val demergers: List<LocalDate> = emptyList(),
+    /** Ex-dates of dividends whose amount the subject does not state: known to be paid, never counted as 0. */
+    val unpriced: List<LocalDate> = emptyList(),
 )
 
-/** Rupees received or due on one payout. */
-data class DividendLine(val payout: Payout, val shares: Double) {
+/**
+ * Rupees received or due on one payout. [afterFactor] is set when a split or bonus falls between
+ * today and the ex-date: [shares] already counts the shares it adds, and [afterBonus] says which kind.
+ */
+data class DividendLine(val payout: Payout, val shares: Double, val afterFactor: Double? = null, val afterBonus: Boolean = false) {
     val rupees: Double get() = shares * payout.perShare
 }
 
@@ -30,7 +35,12 @@ data class PriceEvent(val symbol: String, val exDate: LocalDate, val action: Pri
 
 /** Reads NSE's corporate actions, whose subjects are prose: "Interim Dividend - Rs 6.50 Per Share". */
 object Dividends {
-    private val AMOUNT = Regex("dividend\\D*?(?:rs|re|inr|₹)\\W*(\\d+(?:\\.\\d+)?)", RegexOption.IGNORE_CASE)
+    private val AMOUNT = Regex("dividend\\D*?(?:rs|re|inr|₹)\\W*(\\d[\\d,]*(?:\\.\\d+)?)", RegexOption.IGNORE_CASE)
+    // "Dividend - 150%": a share of the face value.
+    private val PERCENT = Regex("dividend\\D*?(\\d+(?:\\.\\d+)?)\\s*%", RegexOption.IGNORE_CASE)
+    private val DIVIDEND = Regex("\\bdividends?\\b", RegexOption.IGNORE_CASE)
+    // Rows of these series are shares; the rest are bonds, REIT and InvIT units and the like.
+    private val SHARE_SERIES = setOf("EQ", "BE")
     private val BONUS = Regex("bonus\\D*(\\d+)\\s*:\\s*(\\d+)", RegexOption.IGNORE_CASE)
     // One row can name several actions; "/-" after a price does not separate them.
     private val ACTIONS = Regex("/(?!-)|&|\\+|\\band\\b", RegexOption.IGNORE_CASE)
@@ -90,24 +100,75 @@ object Dividends {
         // Kept by kind, so a bonus and a split of the same size on one day both count.
         val factors = ArrayList<Triple<LocalDate, Regex, Double>>()
         val demergers = ArrayList<LocalDate>()
+        val unpriced = ArrayList<LocalDate>()
         for (row in rows) {
             val symbol = row["symbol"]?.trim()?.uppercase()?.takeIf { it.isNotEmpty() } ?: continue
             val subject = row["subject"] ?: row["purpose"] ?: continue
             val date = exDate(row) ?: continue
-            // One row can carry an interim and a special dividend.
-            AMOUNT.findAll(subject).sumOf { it.groupValues[1].toDouble() }.takeIf { it > 0 }?.let { payouts += Payout(symbol, date, it) }
+            when (val amount = dividend(subject, row["faceVal"])) {
+                null -> Unit
+                else -> if (amount > 0) payouts += Payout(symbol, date, amount, recordDate(row)) else unpriced += date
+            }
             bonusShares(subject)?.let { factors += Triple(date, BONUS, it) }
             splitShares(subject)?.let { factors += Triple(date, SPLIT, it) }
             if (PRICE_ACTIONS.getValue(PriceAction.DEMERGER).containsMatchIn(subject)) demergers += date
         }
         val kept = factors.distinct().sortedBy { it.first }
+        // A revised row repeats the payout; a row that later gained its amount leaves the unpriced one stale.
+        val paid = payouts.distinctBy { Triple(it.symbol, it.exDate, it.perShare) }.sortedBy { it.exDate }
+        val priced = paid.map { it.exDate }.toSet()
         return ShareEvents(
-            payouts.distinct().sortedBy { it.exDate },
+            paid,
             kept.map { it.first to it.third },
             bonuses = kept.filter { it.second == BONUS }.map { it.first to it.third },
             demergers = demergers.distinct().sorted(),
+            unpriced = unpriced.filterNot { it in priced }.distinct().sorted(),
         )
     }
+
+    /**
+     * Rupees a share that [subject] declares: stated amounts summed (an interim and a special in one
+     * row), else a percentage of [faceVal]. 0 when it names a dividend whose amount cannot be read;
+     * null when it names none. Dividends on preference shares are not the ordinary holder's.
+     */
+    internal fun dividend(subject: String, faceVal: String?): Double? {
+        var named = false
+        var unreadable = false
+        var total = 0.0
+        for (part in subject.split(ACTIONS)) {
+            if (!DIVIDEND.containsMatchIn(part) || NOT_SHARES.containsMatchIn(part)) continue
+            named = true
+            val stated = AMOUNT.findAll(part).mapNotNull { it.groupValues[1].replace(",", "").toDoubleOrNull() }.sum()
+            val amount = if (stated > 0) stated else {
+                val face = faceVal?.trim()?.toDoubleOrNull()?.takeIf { it > 0 }
+                val pct = PERCENT.findAll(part).mapNotNull { it.groupValues[1].toDoubleOrNull() }.sum()
+                if (face != null) face * pct / 100 else 0.0
+            }
+            // One unreadable part leaves the row's total unknown, not short.
+            if (amount > 0) total += amount else unreadable = true
+        }
+        return if (!named) null else if (unreadable) 0.0 else total
+    }
+
+    private fun recordDate(row: Map<String, String?>): LocalDate? = (row["recDate"] ?: row["recordDate"])?.let { FeedDates.parse(it) }
+        ?.let { Instant.ofEpochMilli(it).atZone(IST).toLocalDate() }
+
+    /**
+     * The whole market's rows, read per company: what a dividend store takes in. Rows of series
+     * other than EQ and BE (bonds, REIT and InvIT units) are left out; a row with no series is kept.
+     */
+    fun dividendRows(rows: List<Map<String, String?>>): Map<String, ShareEvents> = rows
+        .filter { r -> r["series"]?.trim()?.uppercase()?.takeIf { it.isNotEmpty() && it != "-" }?.let { it in SHARE_SERIES } ?: true }
+        .groupBy { it["symbol"]?.trim()?.uppercase().orEmpty() }
+        .filterKeys { it.isNotEmpty() }
+        .mapValues { (_, r) -> parse(r) }
+
+    /**
+     * [p]'s rupees on one of today's shares: divided by every split and bonus from its ex-date
+     * (a same-day one included, as the payout was on the old shares) up to [today].
+     */
+    fun perShareNow(p: Payout, factors: List<Pair<LocalDate, Double>>, today: LocalDate): Double =
+        p.perShare / factors.filter { !it.first.isBefore(p.exDate) && !it.first.isAfter(today) }.fold(1.0) { a, f -> a * f.second }
 
     /**
      * What the tradebook's shares have earned. [trades] are as traded: the shares held the
@@ -131,9 +192,7 @@ object Dividends {
     /** A year's income if every company pays again what it paid in the last twelve months. */
     fun yearly(shares: Map<String, Double>, events: Map<String, ShareEvents>, today: LocalDate): Double = shares.entries.sumOf { (s, n) ->
         val e = events[s] ?: return@sumOf 0.0
-        e.payouts.filter { it.exDate.isAfter(today.minusYears(1)) && !it.exDate.isAfter(today) }.sumOf { p ->
-            // A payout before a split was on fewer, larger shares.
-            p.perShare / e.factors.filter { !it.first.isBefore(p.exDate) && !it.first.isAfter(today) }.fold(1.0) { a, f -> a * f.second }
-        } * n
+        // A payout before a split was on fewer, larger shares.
+        e.payouts.filter { it.exDate.isAfter(today.minusYears(1)) && !it.exDate.isAfter(today) }.sumOf { perShareNow(it, e.factors, today) } * n
     }
 }
