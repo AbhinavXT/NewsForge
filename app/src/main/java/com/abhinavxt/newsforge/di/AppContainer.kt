@@ -305,20 +305,21 @@ class AppContainer(context: Context) {
         CoroutineScope(SupervisorJob() + Dispatchers.Default + failed)
     }
 
-    /** The paper-only automatic trader. */
     /**
-     * Which of [symbols] are trade-to-trade, from what the phone holds: today's quote, else NSE's newest price
-     * file, else what its history lately showed. A stock none of them knows is left out.
+     * Which of [symbols] are trade-to-trade, from what the phone holds, asking nothing: see
+     * [com.abhinavxt.newsforge.core.plan.TradeToTrade.inBe]. A stock nothing is known of is left out.
      */
     suspend fun tradeToTrade(symbols: Collection<String>): Set<String> {
         if (symbols.isEmpty()) return emptySet()
         val filed = sessionFileRepository.latestSeries()
         return symbols.filterTo(HashSet()) { symbol ->
-            val series = marketDataRepository.quotedSeriesToday(symbol) ?: filed[symbol]
-            if (series != null) series == com.abhinavxt.newsforge.core.quote.NseSeries.BE else marketDataRepository.notedInBe(symbol)
+            com.abhinavxt.newsforge.core.plan.TradeToTrade.inBe(
+                marketDataRepository.quotedSeriesToday(symbol), filed[symbol], marketDataRepository.beNotedOn(symbol),
+            )
         }
     }
 
+    /** The paper-only automatic trader. */
     val autoTrader: com.abhinavxt.newsforge.data.AutoTraderRepository by lazy {
         com.abhinavxt.newsforge.data.AutoTraderRepository(
             com.abhinavxt.newsforge.data.PrefsAutoStore(appContext),

@@ -437,11 +437,12 @@ object TradeAnswers {
     /** The paper trade to open, with its cash and price checked as they stand at [now]. */
     fun newTrade(
         startCash: Double, trades: List<PaperTrade>, new: PaperNew, symbol: String, mark: Mark, riskSetting: Double, now: Long,
+        tradeToTrade: Boolean = false,
     ): PaperTrade {
         val session = MarketClock.phase(now) == MarketPhase.OPEN
         // A limit waits for its own price; a market order fills at this one.
         if (session && new.limit == null) checkFresh(symbol, mark, now)
-        val ask = PaperAsk(symbol, new.long, mark.last, new.quantity, new.stop, new.target, new.limit, new.trail, new.intraday)
+        val ask = PaperAsk(symbol, new.long, mark.last, new.quantity, new.stop, new.target, new.limit, new.trail, new.intraday, tradeToTrade = tradeToTrade)
         val cash = PaperBook.stats(startCash, trades, emptyMap()).cash
         // An old close cannot fill a market order, so with no live price it only waits.
         val order = PaperOrders.place(ask, cash, PaperOrders.riskRupees(riskSetting), session && mark.source != "last close", now)
@@ -475,7 +476,7 @@ object TradeAnswers {
         if (MarketClock.phase(now) != MarketPhase.OPEN) throw DeskProblem("The market is shut.")
         if (mark == null || mark.source == "last close") throw DeskProblem("No live price for ${t.symbol}.")
         checkFresh(t.symbol, mark, now)
-        return t to (quantity ?: t.quantity)
+        return TradeToTrade.delivered(t, tradeToTrade, now) to (quantity ?: t.quantity)
     }
 
     fun placed(t: PaperTrade, cashLeft: Double, mark: Mark): DeskAnswer {

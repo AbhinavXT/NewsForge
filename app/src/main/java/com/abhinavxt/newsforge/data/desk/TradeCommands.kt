@@ -169,10 +169,12 @@ class TradeCommands(private val app: AppContainer) {
     private suspend fun place(new: PaperNew, usage: String): DeskReply {
         val symbol = lookup.symbol(new.word, usage).symbol
         val mark = mark(symbol)
+        // After the price: that quote also says the series.
+        val inBe = symbol in app.tradeToTrade(setOf(symbol))
         return DeskReply.Change {
             ending(TradeAnswers.NOT_CHANGED) {
                 val (startCash, trades) = paperBook.book.value
-                val trade = TradeAnswers.newTrade(startCash, trades, new, symbol, mark, trading.current().riskRupees, System.currentTimeMillis())
+                val trade = TradeAnswers.newTrade(startCash, trades, new, symbol, mark, trading.current().riskRupees, System.currentTimeMillis(), inBe)
                 val cash = PaperBook.stats(startCash, trades, emptyMap()).cash
                 paperBook.open(trade)
                 TradeAnswers.placed(trade, cash - trade.cost, mark)

@@ -556,15 +556,19 @@ private fun NewTradeDialog(app: AppContainer, cash: Double, startSymbol: String?
     val tg = target.toDoubleOrNull()
     val suggested = e?.let { PaperBook.sizeFor(it, st, PaperOrders.riskRupees(risk.riskRupees), cash) }
     val q = if (qty.isBlank()) suggested ?: 0 else qty.toIntOrNull() ?: 0
+    // By symbol, so an answer for another one is never used. The price's quote also says the series.
+    val series by produceState<Pair<String, Boolean>?>(null, quoted, ltp, status) { value = quoted to (quoted in app.tradeToTrade(setOf(quoted))) }
+    val inBe = series?.takeIf { it.first == quoted }?.second
     fun order(now: Long): PaperOrder? = if (price == null || e == null) null else PaperOrders.place(
         PaperAsk(
             symbol = quoted, long = long, price = price, quantity = if (qty.isBlank()) null else qty.toIntOrNull() ?: 0,
             stop = st, target = tg, limit = e.takeIf { limitOrder }, trail = trail.toDoubleOrNull(), intraday = intraday, setup = setup.trim(),
+            tradeToTrade = inBe == true,
         ),
         cash, PaperOrders.riskRupees(risk.riskRupees), live, now,
     )
     // A field that cannot be read is not the same as one left blank.
-    val valid = order(0) is PaperOrder.Ok && okOrBlank(trail) && (st != null || stop.isBlank()) && (tg != null || target.isBlank())
+    val valid = inBe != null && order(0) is PaperOrder.Ok && okOrBlank(trail) && (st != null || stop.isBlank()) && (tg != null || target.isBlank())
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("New paper trade") },
@@ -607,6 +611,9 @@ private fun NewTradeDialog(app: AppContainer, cash: Double, startSymbol: String?
                     } + if (intraday) " Squares off at 3:20 pm." else "",
                     style = MaterialTheme.typography.labelSmall, color = Chalk500,
                 )
+                if (inBe == true && price != null && (intraday || !long)) {
+                    Text("${TradeToTrade.DELIVERY_ONLY}.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
                 status?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Accent) }
             }
         },

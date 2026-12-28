@@ -110,7 +110,7 @@ data class PaperStats(
  *
  * Shares of a trade-to-trade stock are not sold in the session they were bought in, by stop, target,
  * trail or square-off: see [TradeToTrade]. Those are checked from the next session, against that
- * session's prices. An intraday buy of one is carried into it, never booked at the buying day's close.
+ * session's prices. An intraday buy of one still open then is held for delivery: see [TradeToTrade.delivered].
  *
  * A market order lives for one session: the one it was placed in, or the next to open. A limit
  * waits until its price is met, since it cannot fill at a worse one.
@@ -133,7 +133,7 @@ object PaperBook {
     const val TOO_FEW_SHARES = "No whole share left after a split or bonus"
     private const val MAX_SHARE_ASKS = 12
     private const val SHARE_RETRY_MS = 30L * 60 * 1000
-    private const val OPEN_MINUTE = 9 * 60 + 15
+    internal const val OPEN_MINUTE = 9 * 60 + 15
     private const val CLOSE_MINUTE = 15 * 60 + 30
     private const val SQUARE_OFF_MINUTE = 15 * 60 + 20
 
@@ -356,11 +356,12 @@ object PaperBook {
     }
 
     private fun carry(
-        t: PaperTrade, q: DeskPayload, ltp: Double, stamp: Long, nowMillis: Long, tradeToTrade: Set<String>, fromOpen: Boolean = false,
+        held: PaperTrade, q: DeskPayload, ltp: Double, stamp: Long, nowMillis: Long, tradeToTrade: Set<String>, fromOpen: Boolean = false,
     ): PaperTrade {
+        val t = TradeToTrade.delivered(held, tradeToTrade, stamp)
         val locked = TradeToTrade.locked(t, tradeToTrade, stamp)
         val sameDay = istDay(stamp) == istDay(t.openedAtMillis)
-        if (t.intraday && !sameDay && !(t.long && t.symbol in tradeToTrade)) {
+        if (t.intraday && !sameDay) {
             // The app slept through the square-off. The previous close is that day's only in the very next session;
             // later, the price now is booked, dated now.
             val missed = q.previousClose?.takeIf { it > 0 && istDay(stamp) == tradingDayFrom(istDay(t.openedAtMillis) + 1) }
@@ -446,13 +447,14 @@ object PaperBook {
     fun close(
         trades: List<PaperTrade>, id: Long, shares: Int, price: Double, nowMillis: Long, tradeToTrade: Set<String> = emptySet(),
     ): List<PaperTrade> {
-        val t = trades.firstOrNull { it.id == id && it.open && !it.pending } ?: return trades
-        if (TradeToTrade.locked(t, tradeToTrade, nowMillis)) return trades
+        val held = trades.firstOrNull { it.id == id && it.open && !it.pending } ?: return trades
+        if (TradeToTrade.locked(held, tradeToTrade, nowMillis)) return trades
+        val t = TradeToTrade.delivered(held, tradeToTrade, nowMillis)
         val exit = slipped(price, buying = !t.long)
         val done = t.copy(exit = exit, closedAtMillis = nowMillis, exitReason = "Closed")
         if (shares >= t.quantity || shares < 1) return trades.map { if (it.id == id) done else it }
         val sold = done.copy(id = trades.maxOf { it.id } + 1, quantity = shares)
-        return trades.map { if (it.id == id) it.copy(quantity = t.quantity - shares) else it } + sold
+        return trades.map { if (it.id == id) t.copy(quantity = t.quantity - shares) else it } + sold
     }
 
     /** What the closed trades say about the trader, in plain words; empty until there are enough. */
@@ -567,7 +569,7 @@ object PaperBook {
 
     private val IST: TimeZone = TimeZone.getTimeZone("Asia/Kolkata")
     internal fun istDay(millis: Long): Long = (millis + IST.getOffset(millis)) / 86_400_000L
-    private fun minuteOfDay(millis: Long): Int = ((millis + IST.getOffset(millis)) % 86_400_000L / 60_000L).toInt()
+    internal fun minuteOfDay(millis: Long): Int = ((millis + IST.getOffset(millis)) % 86_400_000L / 60_000L).toInt()
 
     /** 3:20 in the afternoon of the day [millis] falls on. */
     private fun squareOffAt(millis: Long): Long = istDay(millis) * 86_400_000L - IST.getOffset(millis) + SQUARE_OFF_MINUTE * 60_000L

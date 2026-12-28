@@ -33,6 +33,7 @@ class TradeToTradeTest {
 
     @Test
     fun `it can be sold from the next session`() {
+        assertTrue(TradeToTrade.locked(trade, be, at(9, 9, 0)))
         assertFalse(TradeToTrade.locked(trade, be, at(9, 9, 30)))
         assertFalse(PaperBook.close(listOf(trade), 1, 10, 101.0, at(9, 10), be).single().open)
         // Bought on Friday: the weekend is no session.
@@ -81,10 +82,38 @@ class TradeToTradeTest {
     }
 
     @Test
-    fun `an intraday buy is carried, not squared off on the buying day`() {
+    fun `an intraday buy still open the next session is held for delivery`() {
         val intraday = trade.copy(intraday = true)
         assertNull(advance(intraday, quote(101.0, at(8, 15, 25))).exit)
-        assertNull(advance(intraday, quote(101.0, at(9, 10))).exit)
-        assertEquals("Square-off", advance(intraday, quote(101.0, at(9, 15, 25))).exitReason)
+        val carried = advance(intraday, quote(101.0, at(9, 15, 25)))
+        assertNull(carried.exit)
+        assertFalse(carried.intraday)
+        // Sold by hand before any price check, it is still charged as delivery.
+        assertFalse(PaperBook.close(listOf(intraday), 1, 10, 101.0, at(9, 10), be).single().intraday)
+    }
+
+    @Test
+    fun `intraday and short orders are refused`() {
+        fun place(long: Boolean, intraday: Boolean, inBe: Boolean = true) = PaperOrders.place(
+            PaperAsk("XYZ", long, 100.0, 1, null, null, null, null, intraday, tradeToTrade = inBe), 1000.0, 100.0, true, bought,
+        )
+        val refused = PaperOrder.Bad("${TradeToTrade.DELIVERY_ONLY}.")
+        assertEquals(refused, place(long = true, intraday = true))
+        assertEquals(refused, place(long = false, intraday = false))
+        assertTrue(place(long = true, intraday = false) is PaperOrder.Ok)
+        assertTrue(place(long = false, intraday = true, inBe = false) is PaperOrder.Ok)
+    }
+
+    @Test
+    fun `the newest source says the series`() {
+        val day = LocalDate.of(2026, 9, 8)
+        assertTrue(TradeToTrade.inBe(null, day to "EQ", day.plusDays(1)))
+        assertFalse(TradeToTrade.inBe(null, day to "EQ", day.minusDays(1)))
+        assertFalse(TradeToTrade.inBe(null, day to "EQ", null))
+        assertTrue(TradeToTrade.inBe(null, day to "BE", day.minusDays(1)))
+        assertTrue(TradeToTrade.inBe(null, null, day))
+        assertFalse(TradeToTrade.inBe("EQ", day to "BE", day))
+        assertTrue(TradeToTrade.inBe("BE", day to "EQ", null))
+        assertFalse(TradeToTrade.inBe(null, null, null))
     }
 }

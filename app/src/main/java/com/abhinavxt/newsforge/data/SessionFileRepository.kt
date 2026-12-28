@@ -204,10 +204,10 @@ class SessionFileRepository(
 
     fun has(day: LocalDate) = file(day).exists()
 
-    /** By symbol, the series in the newest file held; empty when that is more than a week old. */
-    suspend fun latestSeries(): Map<String, String> = withContext(Dispatchers.IO) {
+    /** By symbol, the day and series of the newest file held; empty when that is more than a week old. */
+    suspend fun latestSeries(): Map<String, Pair<LocalDate, String>> = withContext(Dispatchers.IO) {
         val day = days().lastOrNull()?.takeIf { it >= today().toLocalDate().minusDays(7) } ?: return@withContext emptyMap()
-        read(day)?.rows?.associate { it.symbol to it.series }.orEmpty()
+        read(day)?.rows?.associate { it.symbol to (day to it.series) }.orEmpty()
     }
 
     /** Null when not held. A damaged file is removed, so that it is asked for again. */
