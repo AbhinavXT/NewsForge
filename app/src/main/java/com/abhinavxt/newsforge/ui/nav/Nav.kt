@@ -66,6 +66,9 @@ sealed interface Detail {
     /** Unread stories one at a time. The queue itself is held by the shell. */
     data object CatchUp : Detail
 
+    /** Words the reader wants to hear of in filings, and the filings that held them. */
+    data object Words : Detail
+
     /** The list of market tools: options, heatmap, compare, results, insiders, funds. */
     data object Tools : Detail
 

@@ -139,6 +139,11 @@ class NewsRepository(
     private val clock: () -> Long = System::currentTimeMillis,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     /**
+     * Shown each NSE list as it arrived, before the routine filings are dropped and the text is cut, for the
+     * reader's words in filings.
+     */
+    private val filingRows: suspend (FeedKind, List<Map<String, String?>>) -> Unit = { _, _ -> },
+    /**
      * Where ranking and row mapping happen.
      *
      * Room confines the query itself, but every operator downstream of it runs wherever
@@ -1086,6 +1091,14 @@ class NewsRepository(
                         // One decode feeds both consumers: the article parser and the
                         // calendar extractor read the same rows.
                         val rows = NseJson.rows(result.bytes)
+                        try {
+                            filingRows(feed.kind, rows)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            // The words are not worth the feed: it is stored as it would be without them.
+                            Log.w(TAG, "Words in filings: ${e.javaClass.simpleName}")
+                        }
                         storeCalendar(NseFilings.calendarEvents(feed.kind, rows, feed.id))
                         NseFilings.parse(feed.kind, rows)
                     } else {

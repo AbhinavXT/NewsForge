@@ -81,6 +81,11 @@ class Notifier(private val context: Context, private val alertsOn: () -> Boolean
                 description = "Large deals, orders and policy across the market"
             }
         )
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL_WORDS, "Words in filings", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Filings that hold a word you asked for"
+            }
+        )
         // World news was removed; without this its channel stays in the system settings.
         manager.deleteNotificationChannel("world_news")
         manager.createNotificationChannel(
@@ -205,6 +210,35 @@ class Notifier(private val context: Context, private val alertsOn: () -> Boolean
             true
         } catch (e: SecurityException) {
             Log.w(TAG, "Scan alert refused", e)
+            false
+        }
+    }
+
+    /** Filings that hold the reader's words: one notification for all a sync found. The words stay off the lock screen. */
+    fun postWords(matches: List<com.abhinavxt.newsforge.core.notify.WordMatch>): Boolean {
+        if (matches.isEmpty() || !canPost() || channelBlocked(CHANNEL_WORDS)) return false
+        ensureChannels()
+        val (title, lines) = com.abhinavxt.newsforge.core.notify.WordAlerts.notice(matches)
+        // A new one does not replace an unread one before it.
+        val key = "words#${matches.first().id}"
+        val intent = Intent(context, MainActivity::class.java).apply {
+            putExtra(MainActivity.EXTRA_OPEN_WORDS, true)
+            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        val notification = NotificationCompat.Builder(context, CHANNEL_WORDS)
+            .setSmallIcon(R.drawable.ic_stat_newsforge)
+            .setContentTitle(title)
+            .setContentText(lines.first())
+            .setStyle(NotificationCompat.BigTextStyle().bigText(lines.joinToString("\n")))
+            .setContentIntent(PendingIntent.getActivity(context, key.hashCode(), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+            .build()
+        return try {
+            NotificationManagerCompat.from(context).notify(key.hashCode(), notification)
+            true
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Words in filings refused", e)
             false
         }
     }
@@ -996,6 +1030,7 @@ class Notifier(private val context: Context, private val alertsOn: () -> Boolean
         private const val STRENGTH_ID = 4310
         private const val LOGIN_ID = 4311
         private const val MAX_STRENGTH_LINES = 6
+        const val CHANNEL_WORDS = "filing_words"
         const val CHANNEL_SCANS = "scan_digests"
         const val CHANNEL_SETUPS = "live_setups"
         const val CHANNEL_SCAN_ALERTS = "scan_alerts"

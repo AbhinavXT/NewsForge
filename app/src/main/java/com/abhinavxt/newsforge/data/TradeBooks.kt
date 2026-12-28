@@ -13,6 +13,7 @@ class TradeBooks(
     private val notes: ResearchNoteRepository,
     private val columns: ColumnChoices,
     private val forecasts: ForecastRepository,
+    private val words: WordAlertRepository,
 ) {
     /** Whether restoring [books] would leave this phone's auto trader as it is although they carry one. */
     fun keepsOwnTrader(books: Map<String, String>): Boolean = "autoTrader" in books && autoTrader.started
@@ -35,6 +36,7 @@ class TradeBooks(
         "columns" to columns.export(),
         "forecasts" to forecasts.export(),
         "chartLines" to charts.exportDrawings(),
+        "wordAlerts" to words.export(),
     ) + listOfNotNull(autoTrader.export()?.let { "autoTrader" to it })
 
     /** How many of the reader's table and figure choices were taken; they are not rows, so [restore] leaves them. */
@@ -53,6 +55,8 @@ class TradeBooks(
             "forecasts" -> forecasts.restore(raw)
             "chartLines" -> charts.restoreDrawings(raw)
             "autoTrader" -> autoTrader.restore(raw)
+            // Words are not rows, so they are not in the count.
+            "wordAlerts" -> 0.also { words.restore(raw) }
             else -> 0
         }
     }

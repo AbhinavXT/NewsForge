@@ -186,12 +186,17 @@ object NseFilings {
      */
     private data class Match(val category: Category?)
 
-    /**
-     * @param record one feed row, values already stringified.
-     * @return null when the row is unusable or immaterial. Returning null rather than
-     *   throwing is deliberate: one odd record must not abort a poll of two thousand.
-     */
-    fun normalize(kind: FeedKind, record: Map<String, String?>): ParsedItem? {
+    /** One row's fields as NSE sent them: the text uncut, and nothing judged yet. */
+    internal data class Row(
+        val symbol: String,
+        val headline: String,
+        val detail: String,
+        val whenText: String,
+        val attachment: String,
+    )
+
+    /** Null when the row is not an NSE one, or names no company or no subject. */
+    internal fun row(kind: FeedKind, record: Map<String, String?>): Row? {
         val symbol: String
         val headline: String
         val detail: String
@@ -202,7 +207,7 @@ object NseFilings {
             FeedKind.NSE_ANNOUNCEMENT -> {
                 symbol = first(record, "symbol", "sm_symbol")
                 headline = first(record, "desc", "subject")
-                detail = first(record, "attchmntText", "sm_desc").take(300)
+                detail = first(record, "attchmntText", "sm_desc")
                 whenText = first(record, "an_dt", "sort_date", "exchdisstime")
                 attachment = first(record, "attchmntFile")
             }
@@ -219,7 +224,7 @@ object NseFilings {
             FeedKind.NSE_BOARD_MEETING -> {
                 symbol = first(record, "bm_symbol", "symbol")
                 headline = first(record, "bm_purpose", "purpose")
-                detail = first(record, "bm_desc", "desc").take(300)
+                detail = first(record, "bm_desc", "desc")
                 whenText = first(record, "bm_date", "meetingDate", "date")
                 attachment = first(record, "attachment")
             }
@@ -228,6 +233,22 @@ object NseFilings {
         }
 
         if (symbol.isEmpty() || headline.isEmpty()) return null
+        return Row(symbol, headline, detail, whenText, attachment)
+    }
+
+    /**
+     * @param record one feed row, values already stringified.
+     * @return null when the row is unusable or immaterial. Returning null rather than
+     *   throwing is deliberate: one odd record must not abort a poll of two thousand.
+     */
+    fun normalize(kind: FeedKind, record: Map<String, String?>): ParsedItem? {
+        val row = row(kind, record) ?: return null
+        val symbol = row.symbol
+        val headline = row.headline
+        val detail = row.detail.take(300)
+        val whenText = row.whenText
+        val attachment = row.attachment
+
         val match = classify(headline, detail) ?: return null
 
         val ticker = symbol.uppercase(Locale.US)

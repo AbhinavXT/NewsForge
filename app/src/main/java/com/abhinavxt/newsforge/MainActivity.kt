@@ -36,6 +36,7 @@ class MainActivity : ComponentActivity() {
     private val pendingSymbol = mutableStateOf<String?>(null)
     private val pendingDesk = mutableStateOf(false)
     private val pendingBrief = mutableStateOf(false)
+    private val pendingWords = mutableStateOf(false)
     private val pendingLogin = mutableStateOf(false)
     private val pendingScan = mutableStateOf<com.abhinavxt.newsforge.data.ScanAlert?>(null)
     private val pendingStoryLink = mutableStateOf<String?>(null)
@@ -119,6 +120,8 @@ class MainActivity : ComponentActivity() {
                                 onDeskConsumed = { pendingDesk.value = false },
                                 openBrief = pendingBrief.value,
                                 onBriefConsumed = { pendingBrief.value = false },
+                                openWords = pendingWords.value,
+                                onWordsConsumed = { pendingWords.value = false },
                                 openStoryLink = pendingStoryLink.value,
                                 onStoryLinkConsumed = { pendingStoryLink.value = null },
                                 openLogin = pendingLogin.value,
@@ -188,6 +191,10 @@ class MainActivity : ComponentActivity() {
             intent.removeExtra(EXTRA_OPEN_BRIEF)
             pendingBrief.value = true
         }
+        if (intent?.getBooleanExtra(EXTRA_OPEN_WORDS, false) == true) {
+            intent.removeExtra(EXTRA_OPEN_WORDS)
+            pendingWords.value = true
+        }
         // A flag and nothing else: this activity is exported, so no address or token is taken from it.
         if (intent?.getBooleanExtra(EXTRA_OPEN_LOGIN, false) == true) {
             intent.removeExtra(EXTRA_OPEN_LOGIN)
@@ -252,6 +259,9 @@ class MainActivity : ComponentActivity() {
 
         /** Set by the morning brief's notification. */
         const val EXTRA_OPEN_BRIEF = "open_brief"
+
+        /** Set by the notification of words found in filings. */
+        const val EXTRA_OPEN_WORDS = "open_filing_words"
 
         /** Set by the morning's Zerodha login reminder. */
         const val EXTRA_OPEN_LOGIN = "open_zerodha_login"
