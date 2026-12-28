@@ -38,7 +38,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.abhinavxt.newsforge.R
 import com.abhinavxt.newsforge.core.plan.ChartMark
-import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.quote.PriceAlertKind
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.rank.MarketPhase
@@ -96,22 +95,7 @@ fun FullChartScreen(symbol: String, model: SymbolViewModel, settings: ChartPrefe
     val listed by model.priceEvents.collectAsStateWithLifecycle()
     val intraday = frame.source.isIntraday
     val bars = remember(stored, frame, quote) {
-        val last = quote?.ltp
-        val at = quote?.timestampMillis
-        val live = if (intraday || last == null || at == null) stored else {
-            ChartBars.withSession(
-                stored,
-                Candle(
-                    openTimeMillis = at,
-                    open = quote.dayOpen ?: last,
-                    high = maxOf(quote.dayHigh ?: last, last),
-                    low = minOf(quote.dayLow ?: last, last),
-                    close = last,
-                    volume = quote.volume?.toDouble() ?: 0.0,
-                ),
-            )
-        }
-        ChartBars.resample(live, frame)
+        ChartBars.resample(if (intraday) stored else ChartBars.withQuote(stored, quote), frame)
     }
 
     val events = remember(bars, signals) { if (signals) ChartEvents.of(bars, intraday) else emptyList() }

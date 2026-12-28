@@ -533,8 +533,11 @@ class SymbolViewModel(
                 volumeHistoryRepository.curve(symbol),
                 priceBook,
             ) { pending, curve, book -> Triple(pending, curve, book) }.combine(foundTargets, ::Pair),
-        ) { bars, dailyBars, stories, quote, (extras, web) ->
+        ) { stored, dailyBars, stories, quote, (extras, web) ->
             val now = clock()
+            // Today's session from the quote, as the full-screen chart draws it.
+            val live = atClose(quote, dailyBars.filter { MarketClock.isFinalDaily(it.openTimeMillis, now) })
+            val bars = if (selected.interval.isIntraday) stored else ChartBars.withQuote(stored, live)
             val windowed = bars.filter { it.openTimeMillis >= now - selected.windowMillis }
             val closes = windowed.map { it.close }
             SymbolChartState(
@@ -544,7 +547,7 @@ class SymbolViewModel(
                 rsi = Indicators.rsi(closes),
                 macd = Indicators.macd(closes),
                 mfi = Indicators.mfi(windowed),
-                yearRange = Range.over(dailyBars, now) ?: exchangeYearRange(quote),
+                yearRange = Range.over(ChartBars.withQuote(dailyBars, live), now) ?: exchangeYearRange(quote),
                 price = PriceSummaries.of(quote, dailyBars),
                 // Only the stories inside the window, or the tick strip marks days
                 // that are not on the axis and every mark is off by the overflow.

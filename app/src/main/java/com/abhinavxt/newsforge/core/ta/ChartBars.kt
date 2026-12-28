@@ -93,6 +93,29 @@ object ChartBars {
     }
 
     /**
+     * Daily [bars] with [quote]'s session as the last one. The exchange's history has no bar for a session
+     * still running, so without this a daily chart ends a session behind the price above it.
+     * A quote from a shut day or from before the open is not a session and adds nothing.
+     */
+    fun withQuote(bars: List<Candle>, quote: DeskPayload?): List<Candle> {
+        val last = quote?.ltp?.takeIf { it > 0 } ?: return bars
+        val at = quote.timestampMillis ?: return bars
+        val time = Instant.ofEpochMilli(at).atZone(MarketClock.ZONE)
+        if (!MarketClock.isTradingDay(time.toLocalDate()) || time.toLocalTime() < MarketClock.OPEN_TIME) return bars
+        return withSession(
+            bars,
+            Candle(
+                openTimeMillis = at,
+                open = quote.dayOpen ?: last,
+                high = maxOf(quote.dayHigh ?: last, last),
+                low = minOf(quote.dayLow ?: last, last),
+                close = last,
+                volume = quote.volume?.toDouble() ?: 0.0,
+            ),
+        )
+    }
+
+    /**
      * The finished session [quote] describes as the bar after [last], or null when it is not
      * the next one: a missed day, or a split since, needs the history read again instead.
      */

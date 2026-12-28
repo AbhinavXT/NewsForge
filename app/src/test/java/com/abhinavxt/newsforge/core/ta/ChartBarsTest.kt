@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.core.ta
 
+import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import org.junit.Assert.assertEquals
@@ -45,6 +46,20 @@ class ChartBarsTest {
         assertEquals(3, next.size)
         assertEquals(at("2026-12-24T00:00"), next.last().openTimeMillis)
         assertEquals(bars, ChartBars.withSession(bars, bar("2026-12-22T14:00", 5.0, 5.0, 5.0, 5.0)))
+    }
+
+    @Test
+    fun `a running session is added to daily bars that end before it`() {
+        // Monday, after a Friday holiday: the exchange's history still ends on Thursday.
+        val bars = listOf(bar("2026-12-23T00:00", 1086.3, 1091.8, 1078.0, 1091.8), bar("2026-12-24T00:00", 1091.7, 1096.0, 1085.3, 1092.0))
+        fun quote(time: String) = DeskPayload("SBIN", kind = "quote", ltp = 1094.0, dayOpen = 1090.0, dayHigh = 1097.8, dayLow = 1083.0, volume = 3_975_000L, timestampMillis = at(time))
+        val live = ChartBars.withQuote(bars, quote("2026-12-28T13:00"))
+        assertEquals(Candle(at("2026-12-28T00:00"), 1090.0, 1097.8, 1083.0, 1094.0, 3_975_000.0), live.last())
+        assertEquals(bars, live.dropLast(1))
+        // Before the open, or on a shut day, there is no session to draw.
+        assertEquals(bars, ChartBars.withQuote(bars, quote("2026-12-28T09:05")))
+        assertEquals(bars, ChartBars.withQuote(bars, quote("2026-12-26T13:00")))
+        assertEquals(bars, ChartBars.withQuote(bars, null))
     }
 
     @Test
