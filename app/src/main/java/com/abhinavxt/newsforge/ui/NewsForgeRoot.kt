@@ -627,6 +627,9 @@ fun NewsForgeRoot(
                                     onOpenLearn = { open(Detail.Learn) },
                                     onOpenBacktest = { open(Detail.Backtest) },
                                     onRefresh = reportViewModel::refresh,
+                                    onLoadPastCalls = reportViewModel::loadPastCalls,
+                                    onToggleAllPastCalls = reportViewModel::toggleAllPastCalls,
+                                    onOpenScoreCheck = { open(Detail.ScoreCheck) },
                                 )
                             }
                         },
