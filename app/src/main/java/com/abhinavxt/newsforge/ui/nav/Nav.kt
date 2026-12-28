@@ -122,6 +122,9 @@ sealed interface Detail {
     /** What fell hard today and why, and which stocks swing enough in a day to matter. */
     data object Swings : Detail
 
+    /** The week behind and the one ahead, for the followed and held stocks. */
+    data object WeeklyReview : Detail
+
     /** What to focus on this morning, and why. */
     data object MorningBrief : Detail
 

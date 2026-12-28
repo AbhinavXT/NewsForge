@@ -112,6 +112,9 @@ data class WeeklyReview(
             return if (today.dayOfWeek >= DayOfWeek.SATURDAY) monday else monday.minusWeeks(1)
         }
 
+        /** Whether [saved] is missing or about a week that is no longer the latest finished one. */
+        fun outdated(saved: WeeklyReview?, nowMillis: Long): Boolean = saved == null || saved.weekOf != weekOf(day(nowMillis))
+
         /**
          * The week to send a review of now, to be remembered as [lastSent] once posted; null when
          * it is not time. The time is Sunday from 18:00 to Monday 08:30 IST, and quiet hours are

@@ -192,6 +192,8 @@ fun NewsForgeRoot(
     onDeskConsumed: () -> Unit = {},
     openBrief: Boolean = false,
     onBriefConsumed: () -> Unit = {},
+    openReview: Boolean = false,
+    onReviewConsumed: () -> Unit = {},
     openWords: Boolean = false,
     onWordsConsumed: () -> Unit = {},
     openStoryLink: String? = null,
@@ -389,6 +391,13 @@ fun NewsForgeRoot(
         if (openBrief) {
             nav = Nav.pushOn(nav, Tab.NEWS, Detail.MorningBrief)
             onBriefConsumed()
+        }
+    }
+
+    LaunchedEffect(openReview) {
+        if (openReview) {
+            nav = Nav.pushOn(nav, Tab.CALENDAR, Detail.WeeklyReview)
+            onReviewConsumed()
         }
     }
 
@@ -1304,6 +1313,14 @@ fun NewsForgeRoot(
                     onBack = { Nav.pop(nav)?.let { nav = it } },
                 )
 
+                is Detail.WeeklyReview -> com.abhinavxt.newsforge.ui.review.WeeklyReviewScreen(
+                    model = viewModel(
+                        factory = com.abhinavxt.newsforge.ui.review.WeeklyReviewViewModel.factory(app.weeklyReviewRepository),
+                    ),
+                    onOpenSymbol = pushSymbol,
+                    onBack = ::leave,
+                )
+
                 is Detail.Swings -> {
                     val swingsViewModel: com.abhinavxt.newsforge.ui.scan.SwingsViewModel = viewModel(
                         factory = com.abhinavxt.newsforge.ui.scan.SwingsViewModel.factory(app),
@@ -1678,6 +1695,7 @@ fun NewsForgeRoot(
                             state = calendarState,
                             onToggleFollowedOnly = calendarViewModel::toggleFollowedOnly,
                             onSelectSymbol = pushSymbol,
+                            onOpenReview = { open(Detail.WeeklyReview) },
                         )
                     }
 
@@ -1992,6 +2010,7 @@ internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, St
                         is Detail.ZerodhaLogin -> add("${tab.name}:ZERODHA_LOGIN:")
                         is Detail.FundXray -> add("${tab.name}:FUND_XRAY:")
                         is Detail.Swings -> add("${tab.name}:SWINGS:")
+                        is Detail.WeeklyReview -> add("${tab.name}:WEEKLY_REVIEW:")
                         is Detail.MorningBrief -> add("${tab.name}:BRIEF:")
                         is Detail.Portfolio -> add("${tab.name}:PORTFOLIO:")
                         is Detail.Flows -> add("${tab.name}:FLOWS:")
@@ -2061,6 +2080,7 @@ internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, St
                 "ZERODHA_LOGIN" -> Detail.ZerodhaLogin
                 "FUND_XRAY" -> Detail.FundXray
                 "SWINGS" -> Detail.Swings
+                "WEEKLY_REVIEW" -> Detail.WeeklyReview
                 "BRIEF" -> Detail.MorningBrief
                 "PORTFOLIO" -> Detail.Portfolio
                 "FLOWS" -> Detail.Flows

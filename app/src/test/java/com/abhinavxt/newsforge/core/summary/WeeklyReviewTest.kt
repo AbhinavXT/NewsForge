@@ -78,6 +78,14 @@ class WeeklyReviewTest {
         WeeklyReview.dueWeek(at(now), last?.let(::day), settings, on)
 
     @Test
+    fun `a saved review is outdated when a later week has finished`() {
+        val review = build()
+        assertEquals(true, WeeklyReview.outdated(null, sunday))
+        assertEquals(false, WeeklyReview.outdated(review, at("2027-01-01T18:00")))
+        assertEquals(true, WeeklyReview.outdated(review, at("2027-01-02T09:00")))
+    }
+
+    @Test
     fun `it is time from Sunday evening until Monday morning`() {
         val open = AlertSettings(quietFrom = LocalTime.MIDNIGHT, quietUntil = LocalTime.MIDNIGHT)
         val week = day("2026-12-21")
