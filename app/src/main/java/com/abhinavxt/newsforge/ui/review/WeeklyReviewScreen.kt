@@ -83,7 +83,7 @@ fun WeeklyReviewScreen(model: WeeklyReviewViewModel, onOpenSymbol: (String) -> U
                     if (!review.hasStocks) item(key = "no-stocks") {
                         Note("You follow and hold no stocks yet. Follow a stock or add a holding, and its week shows here.")
                     } else {
-                        item(key = "holdings") { Holdings(review) }
+                        if (review.hasHoldings) item(key = "holdings") { Holdings(review) }
                         item(key = "moves") { Moves(review, onOpenSymbol) }
                     }
                     item(key = "alerts") { Alerts(review) }

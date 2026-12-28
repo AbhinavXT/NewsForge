@@ -89,6 +89,8 @@ data class WeeklyReview(
     val holdings: HoldingsMove?,
     val alerts: WeekAlerts,
     val ahead: WeekAhead,
+    /** Whether any shares are held; without this, no [holdings] could mean none held or none priced. */
+    val hasHoldings: Boolean = false,
 ) {
     companion object {
         private const val SHOWN = 3
@@ -185,6 +187,7 @@ data class WeeklyReview(
                 notPriced = stocks.filter { it !in priced && it !in muted },
                 pricedTo = pricedTo,
                 holdings = holdingsMove,
+                hasHoldings = held.isNotEmpty(),
                 alerts = alerts(alerts, week, end, alertsSince),
                 ahead = ahead(week.plusWeeks(1), stocks.toSet() - muted, meetings, dividends, priceEvents, ipos),
             )

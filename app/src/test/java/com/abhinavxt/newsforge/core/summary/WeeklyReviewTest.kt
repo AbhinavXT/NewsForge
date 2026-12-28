@@ -78,6 +78,14 @@ class WeeklyReviewTest {
         WeeklyReview.dueWeek(at(now), last?.let(::day), settings, on)
 
     @Test
+    fun `no shares held is told apart from none priced`() {
+        assertEquals(false, build(holdings = emptyMap()).hasHoldings)
+        val unpriced = build(holdings = mapOf("X" to 1.0), bars = emptyMap())
+        assertTrue(unpriced.hasHoldings && unpriced.holdings == null)
+        assertTrue(WeeklyReviewJson.decode(WeeklyReviewJson.encode(unpriced))!!.hasHoldings)
+    }
+
+    @Test
     fun `a saved review is outdated when a later week has finished`() {
         val review = build(followed = setOf("X"))
         assertEquals(true, WeeklyReview.outdated(null, sunday, false))
