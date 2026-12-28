@@ -107,12 +107,11 @@ internal fun spokenPin(pin: HomePin, name: String?, quote: HomePinQuote?): Strin
     else -> "$name screen"
 }
 
-/** The reader's shortcuts, wrapping onto as many rows as they need; nothing when there are none. */
+/** The reader's shortcuts, wrapping onto as many rows as they need. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PinnedSection(model: HomeViewModel, layout: HomeLayout, names: PinNames, onOpen: (PinTarget) -> Unit) {
     val pins = HomePins.shown(layout.pins)
-    if (pins.isEmpty()) return
     // Prices are asked for only when a stock is pinned.
     val quotes = if (pins.any { it is HomePin.Stock }) model.pinned.collectAsStateWithLifecycle().value else emptyMap()
     var gone by rememberSaveable { mutableStateOf<String?>(null) }

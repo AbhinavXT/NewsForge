@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.abhinavxt.newsforge.R
+import com.abhinavxt.newsforge.core.home.HomePins
 import com.abhinavxt.newsforge.core.home.HomeSection
 import com.abhinavxt.newsforge.data.HomeIndex
 import com.abhinavxt.newsforge.data.HomePreferences
@@ -87,9 +88,11 @@ fun HomeScreen(model: HomeViewModel, names: PinNames, actions: HomeActions, modi
     var customising by rememberSaveable { mutableStateOf(false) }
     val list = rememberLazyListState()
     val shown = layout
+    // With nothing pinned there is no row for shortcuts, not even an empty one.
+    val rows = shown?.shownSections?.filter { it in IN_PAGE && (it != HomeSection.PINS || HomePins.shown(shown.pins).isNotEmpty()) }.orEmpty()
     // The list holds its place by what is at the top, so a section switched back on above that
     // would be out of sight: a change of sections starts the page from the top.
-    val order = shown?.shownSections?.joinToString { it.id }
+    val order = shown?.let { (listOf(HomeSection.INDICES).filter { it in shown.shownSections } + rows).joinToString { it.id } }
     var seenOrder by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(order) {
         if (order == null) return@LaunchedEffect
@@ -124,12 +127,12 @@ fun HomeScreen(model: HomeViewModel, names: PinNames, actions: HomeActions, modi
                     contentPadding = PaddingValues(bottom = if (chart) 88.dp else 24.dp),
                 ) {
                     if (indicesInPage) item(key = HomeSection.INDICES.id) { LargeIndices(model) }
-                    items(shown.shownSections.filter { it in IN_PAGE }, key = { it.id }) { section ->
+                    items(rows, key = { it.id }) { section ->
                         when (section) {
                             HomeSection.ACCOUNT -> AccountSection(model, actions.openHoldings, actions.openZerodha, actions.openPaper, actions.signIn)
                             HomeSection.LISTS -> ListsSection(model, shown, actions.openStock, actions.openScans) { customising = true }
                             HomeSection.EVENTS -> EventsSection(model, shown, actions.openStock, actions.openIpo, actions.openIpos, actions.openCalendar) {
-                                val before = shown.shownSections.filter { it in IN_PAGE }.indexOf(HomeSection.EVENTS)
+                                val before = rows.indexOf(HomeSection.EVENTS)
                                 list.animateScrollToItem(before + if (indicesInPage) 1 else 0)
                             }
                             HomeSection.PINS -> PinnedSection(model, shown, names) { target ->
