@@ -305,10 +305,8 @@ fun NewsForgeRoot(
     // The list and the detail, when the window holds both.
     fun sideBySide() = panes(nav.tab, nav.stacks[nav.tab].orEmpty(), widthDp, heightDp)
     // Straight to Zerodha's page when a login is what is missing; else the Zerodha screen, which says why not.
-    val logInToZerodha: () -> Unit = {
-        val kite = app.kiteRepository
-        nav = Nav.push(nav, if (kite.hasKeys && !kite.checkLogin()) Detail.ZerodhaLogin else Detail.Kite)
-    }
+    fun zerodhaScreen(): Detail =
+        if (app.kiteRepository.hasKeys && !app.kiteRepository.checkLogin()) Detail.ZerodhaLogin else Detail.Kite
     // The catch-up queue, as cluster ids, fixed when it starts. Saveable so a rotation
     // mid-session keeps the reader on the same card of the same pile.
     var catchUpIds by rememberSaveable { mutableStateOf(listOf<String>()) }
@@ -401,7 +399,7 @@ fun NewsForgeRoot(
 
     LaunchedEffect(openLogin) {
         if (openLogin) {
-            logInToZerodha()
+            nav = Nav.push(nav, zerodhaScreen())
             onLoginConsumed()
         }
     }
@@ -431,9 +429,14 @@ fun NewsForgeRoot(
     fun ScreenBody(screen: Screen) {
         // Asked when something is tapped: whether this is the list with a detail beside it.
         fun isList() = screen.tab == nav.tab && sideBySide()?.first == screen.depth - 1
-        // From that list a stock or article takes the place of the one already open.
+        // From that list a stock or article takes the place of the one already open. Anything
+        // else closes it first, so back from the new screen returns to the list.
         fun open(detail: Detail) {
-            nav = if (isList()) Nav.openBeside(nav, detail) else Nav.push(nav, detail)
+            nav = when {
+                !isList() -> Nav.push(nav, detail)
+                detail is Detail.Symbol || detail is Detail.Reader -> Nav.openBeside(nav, detail)
+                else -> Nav.push(Nav.pop(nav) ?: nav, detail)
+            }
         }
         // A list's own back arrow leaves the list, with whatever is open beside it.
         fun leave() {
@@ -450,6 +453,7 @@ fun NewsForgeRoot(
             feedViewModel.onStoryOpened(scored.article.clusterId)
             openLink(scored.article.link)
         }
+        val logInToZerodha: () -> Unit = { open(zerodhaScreen()) }
         Column(Modifier.fillMaxSize()) {
             when (val detail = screen.detail) {
                 is Detail.Symbol -> {
@@ -523,7 +527,7 @@ fun NewsForgeRoot(
                         chartSettings = chartPreferences,
                         studies = symbolStudies,
                         onSetRange = symbolViewModel::setRange,
-                        onOpenChart = { nav = Nav.push(nav, Detail.Chart(detail.symbol)) },
+                        onOpenChart = { open(Detail.Chart(detail.symbol)) },
                         onSetTier = symbolViewModel::setTier,
                         onSetAlertLevel = symbolViewModel::setAlertLevel,
                         onOpenStory = openStory,
@@ -574,14 +578,14 @@ fun NewsForgeRoot(
                         swipeTabs = appearancePreferences.swipeStockTabs.collectAsStateWithLifecycle().value,
                         holding = app.holdingsRepository.holdings.collectAsStateWithLifecycle().value.firstOrNull { it.symbol == detail.symbol },
                         zerodhaCost = { buy, shares, price -> app.kiteRepository.cost(detail.symbol, buy, shares, price) },
-                        noteCard = { com.abhinavxt.newsforge.ui.research.NoteCard(app, detail.symbol) { nav = Nav.push(nav, Detail.Note(detail.symbol)) } },
+                        noteCard = { com.abhinavxt.newsforge.ui.research.NoteCard(app, detail.symbol) { open(Detail.Note(detail.symbol)) } },
                         scoreCard = { open -> com.abhinavxt.newsforge.ui.research.ScoreCard(report?.strength?.get(com.abhinavxt.newsforge.core.research.Horizon.SWING), open) },
                         scoreItems = {
                             report?.let {
                                 scoreItems(
                                     it, horizon, { h -> horizon = h }, tuning,
-                                    onOpenLearn = { nav = Nav.push(nav, Detail.Learn) },
-                                    onOpenBacktest = { nav = Nav.push(nav, Detail.Backtest) },
+                                    onOpenLearn = { open(Detail.Learn) },
+                                    onOpenBacktest = { open(Detail.Backtest) },
                                     onRefresh = reportViewModel::refresh,
                                 )
                             }
@@ -601,23 +605,23 @@ fun NewsForgeRoot(
                             item(key = "tools") {
                                 com.abhinavxt.newsforge.ui.symbol.ToolChips(
                                     listOfNotNull(
-                                        "Paper trade" to { nav = Nav.push(nav, Detail.Paper(detail.symbol)) },
-                                        ("Options" to { nav = Nav.push(nav, Detail.Options(detail.symbol)) }).takeIf { detail.symbol in derivativesDay.futures },
-                                        "Test a strategy" to { nav = Nav.push(nav, Detail.StrategyLab(detail.symbol)) },
-                                        "Compare" to { nav = Nav.push(nav, Detail.Compare(listOf(detail.symbol))) },
+                                        "Paper trade" to { open(Detail.Paper(detail.symbol)) },
+                                        ("Options" to { open(Detail.Options(detail.symbol)) }).takeIf { detail.symbol in derivativesDay.futures },
+                                        "Test a strategy" to { open(Detail.StrategyLab(detail.symbol)) },
+                                        "Compare" to { open(Detail.Compare(listOf(detail.symbol))) },
                                     ),
                                 )
                             }
                             yourTradeItems(
                                 journal.filter { it.symbol == detail.symbol }, paperBook.second.filter { it.symbol == detail.symbol },
                                 symbolState.quote?.ltp ?: symbolChart.price?.last,
-                                onOpenJournal = { nav = Nav.push(nav, Detail.Journal) },
+                                onOpenJournal = { open(Detail.Journal) },
                             )
                             item(key = "seasonality") {
                                 com.abhinavxt.newsforge.ui.symbol.SeasonalityCard(
                                     symbol = detail.symbol,
                                     load = { s -> app.candleRepository.deepDailyBars(s) },
-                                    onPaperTrade = { nav = Nav.push(nav, Detail.Paper(detail.symbol)) },
+                                    onPaperTrade = { open(Detail.Paper(detail.symbol)) },
                                 )
                             }
                         },
@@ -640,14 +644,14 @@ fun NewsForgeRoot(
                             item(key = "links") {
                                 com.abhinavxt.newsforge.ui.symbol.ToolChips(
                                     listOf(
-                                        "Materials, deals and partners" to { nav = Nav.push(nav, Detail.Web(detail.symbol)) },
-                                        "Others in its industry" to { nav = Nav.push(nav, Detail.Peers(detail.symbol)) },
+                                        "Materials, deals and partners" to { open(Detail.Web(detail.symbol)) },
+                                        "Others in its industry" to { open(Detail.Peers(detail.symbol)) },
                                     ),
                                 )
                             }
                             item(key = "indices") { com.abhinavxt.newsforge.ui.research.IndexLine(detail.symbol, exchangeLive?.indices) }
                             report?.let {
-                                accountItems(it, { nav = Nav.push(nav, Detail.Accounts(detail.symbol)) }) { nav = Nav.push(nav, Detail.Documents(detail.symbol)) }
+                                accountItems(it, { open(Detail.Accounts(detail.symbol)) }) { open(Detail.Documents(detail.symbol)) }
                             }
                             segmentItems(segmentBook[detail.symbol].orEmpty()) { app.segmentRepository.ensure(detail.symbol) }
                             item(key = "insights") { com.abhinavxt.newsforge.ui.research.StockInsights(detail.symbol, report?.fundamentals, app) }
@@ -845,7 +849,7 @@ fun NewsForgeRoot(
                         onBack = ::leave,
                         onLoadRest = scansViewModel::loadRest,
                         onLoadNow = scansViewModel::tryLoadNow,
-                        onOpenFeeds = { nav = Nav.push(nav, Detail.Feeds) },
+                        onOpenFeeds = { open(Detail.Feeds) },
                     )
                 }
 
@@ -866,7 +870,7 @@ fun NewsForgeRoot(
                         state = today,
                         onRefresh = todayViewModel::refresh,
                         onOpenSymbol = pushSymbol,
-                        onOpenJournal = { nav = Nav.push(nav, Detail.Journal) },
+                        onOpenJournal = { open(Detail.Journal) },
                         onSetRisk = todayViewModel::setRisk,
                         onSetMaxCapital = todayViewModel::setMaxCapital,
                         onSetLiveScanAlerts = todayViewModel::setLiveScanAlerts,
@@ -876,7 +880,7 @@ fun NewsForgeRoot(
                         extraItems = {
                             item(key = "morning-brief") {
                                 com.abhinavxt.newsforge.ui.components.TonalButton(
-                                    "Morning brief: what to focus on", { nav = Nav.push(nav, Detail.MorningBrief) },
+                                    "Morning brief: what to focus on", { open(Detail.MorningBrief) },
                                     Modifier.fillMaxWidth().padding(horizontal = com.abhinavxt.newsforge.ui.components.ScreenGutter, vertical = 4.dp),
                                     icon = R.drawable.ic_today,
                                 )
@@ -925,13 +929,13 @@ fun NewsForgeRoot(
 
                 is Detail.Changes -> com.abhinavxt.newsforge.ui.research.ChangesScreen(
                     app = app,
-                    onOpen = { symbol, tab -> nav = Nav.push(nav, Detail.Symbol(symbol, tab)) },
+                    onOpen = { symbol, tab -> open(Detail.Symbol(symbol, tab)) },
                     onBack = { Nav.pop(nav)?.let { nav = it } },
                 )
 
                 is Detail.Notes -> com.abhinavxt.newsforge.ui.research.NotesScreen(
                     app = app,
-                    onOpenNote = { nav = Nav.push(nav, Detail.Note(it)) },
+                    onOpenNote = { open(Detail.Note(it)) },
                     onOpenSymbol = pushSymbol,
                     onBack = { Nav.pop(nav)?.let { nav = it } },
                 )
@@ -967,7 +971,7 @@ fun NewsForgeRoot(
                         onSetByStrength = rankingViewModel::setByStrength,
                         onRerun = rankingViewModel::run,
                         onOpenResearch = pushSymbol,
-                        onOpenSearch = { nav = Nav.push(nav, Detail.Research) },
+                        onOpenSearch = { open(Detail.Research) },
                         onBack = ::leave,
                     )
                 }
@@ -982,7 +986,7 @@ fun NewsForgeRoot(
                         onRefresh = { ipoBoardViewModel.refresh() },
                         onSetFilter = ipoBoardViewModel::setFilter,
                         onSetTab = ipoBoardViewModel::setTab,
-                        onOpenIpo = { row -> nav = Nav.push(nav, Detail.Ipo(row.id, row.name)) },
+                        onOpenIpo = { row -> open(Detail.Ipo(row.id, row.name)) },
                         // Google News redirects and PDFs are for the browser, not the reader.
                         onOpenLink = { link ->
                             if (link.contains("news.google.com")) Links.open(context, link) else openLink(link)
@@ -1054,7 +1058,7 @@ fun NewsForgeRoot(
                                 com.abhinavxt.newsforge.ui.tools.Tool.PAPER -> Detail.Paper()
                                 com.abhinavxt.newsforge.ui.tools.Tool.AUTO_TRADER -> Detail.AutoTrader
                             }
-                            nav = Nav.push(nav, next)
+                            open(next)
                         },
                         onBack = { Nav.pop(nav)?.let { nav = it } },
                     )
@@ -1176,8 +1180,8 @@ fun NewsForgeRoot(
                         onRefresh = scoreCheckViewModel::refresh,
                         onClear = scoreCheckViewModel::clear,
                         onSetLearning = scoreCheckViewModel::setLearning,
-                        onOpenRankings = { nav = Nav.push(nav, Detail.Rankings) },
-                        onOpenBacktest = { nav = Nav.push(nav, Detail.Backtest) },
+                        onOpenRankings = { open(Detail.Rankings) },
+                        onOpenBacktest = { open(Detail.Backtest) },
                         onBack = { Nav.pop(nav)?.let { nav = it } },
                     )
                 }
@@ -1209,7 +1213,7 @@ fun NewsForgeRoot(
 
                 is Detail.Portfolio -> com.abhinavxt.newsforge.ui.portfolio.PortfolioScreen(
                     app = app,
-                    onOpenSymbol = { nav = Nav.push(nav, Detail.Symbol(it)) },
+                    onOpenSymbol = { open(Detail.Symbol(it)) },
                     onBack = { Nav.pop(nav)?.let { nav = it } },
                 )
 
@@ -1218,8 +1222,8 @@ fun NewsForgeRoot(
                         search = { symbolDirectory.search(it, 12) },
                         alerts = app.alertPreferences.linkAlerts,
                         onSetAlerts = { app.alertPreferences.linkAlerts = it },
-                        onOpenMaterial = { nav = Nav.push(nav, Detail.MaterialUsers(it.name)) },
-                        onOpen = { nav = Nav.push(nav, Detail.Web(it)) },
+                        onOpenMaterial = { open(Detail.MaterialUsers(it.name)) },
+                        onOpen = { open(Detail.Web(it)) },
                         onBack = { Nav.pop(nav)?.let { nav = it } },
                     )
                 } else {
@@ -1232,9 +1236,9 @@ fun NewsForgeRoot(
                         symbol = detail.symbol,
                         state = webState,
                         onRefresh = webViewModel::refresh,
-                        onOpenWeb = { nav = Nav.push(nav, Detail.Web(it)) },
-                        onOpenMaterial = { nav = Nav.push(nav, Detail.MaterialUsers(it.name)) },
-                        onOpenPeers = { nav = Nav.push(nav, Detail.Peers(detail.symbol)) },
+                        onOpenWeb = { open(Detail.Web(it)) },
+                        onOpenMaterial = { open(Detail.MaterialUsers(it.name)) },
+                        onOpenPeers = { open(Detail.Peers(detail.symbol)) },
                         onOpenSymbol = pushSymbol,
                         // Google News links are redirects the reader cannot follow.
                         onOpenLink = { link ->
@@ -1249,7 +1253,7 @@ fun NewsForgeRoot(
                     if (material != null) {
                         com.abhinavxt.newsforge.ui.links.MaterialUsersScreen(
                             material, app.stockWebRepository,
-                            onOpenWeb = { nav = Nav.push(nav, Detail.Web(it)) },
+                            onOpenWeb = { open(Detail.Web(it)) },
                             onBack = { Nav.pop(nav)?.let { nav = it } },
                         )
                     }
@@ -1261,7 +1265,7 @@ fun NewsForgeRoot(
                         key = "peers-${detail.symbol}",
                         factory = com.abhinavxt.newsforge.ui.links.PeerFiguresViewModel.factory(app.researchRepository, detail.symbol),
                     ),
-                    onOpenWeb = { nav = Nav.push(nav, Detail.Web(it)) },
+                    onOpenWeb = { open(Detail.Web(it)) },
                     onOpenSymbol = pushSymbol,
                     onBack = { Nav.pop(nav)?.let { nav = it } },
                 )
@@ -1365,7 +1369,7 @@ fun NewsForgeRoot(
 
                 is Detail.Paper -> com.abhinavxt.newsforge.ui.paper.PaperScreen(
                     app = app,
-                    onOpenSymbol = { nav = Nav.push(nav, Detail.Symbol(it)) },
+                    onOpenSymbol = { open(Detail.Symbol(it)) },
                     onBack = { Nav.pop(nav)?.let { nav = it } },
                     startSymbol = detail.symbol,
                 )
@@ -1466,7 +1470,7 @@ fun NewsForgeRoot(
                         recentCommands = deskState.recentCommands.size,
                         onClearRecentCommands = deskViewModel::clearRecentCommands,
                         feeds = feedsState,
-                        onManageFeeds = { nav = Nav.push(nav, Detail.Feeds) },
+                        onManageFeeds = { open(Detail.Feeds) },
                         onRemoveMute = feedsViewModel::removeMute,
                         onRefreshCompanyList = feedsViewModel::refreshCompanyList,
                         onExportTo = feedsViewModel::exportTo,
@@ -1576,16 +1580,16 @@ fun NewsForgeRoot(
 
                 null -> when (screen.tab) {
                     Tab.HOME -> com.abhinavxt.newsforge.ui.home.HomeRoute(
-                        onOpenSettings = { nav = Nav.push(nav, Detail.Settings) },
+                        onOpenSettings = { open(Detail.Settings) },
                         onOpenStock = pushSymbol,
-                        onOpenHoldings = { nav = Nav.push(nav, Detail.Holdings) },
-                        onOpenZerodha = { nav = Nav.push(nav, Detail.Kite) },
-                        onOpenPaper = { nav = Nav.push(nav, Detail.Paper()) },
-                        onOpenIpo = { id, name -> nav = Nav.push(nav, Detail.Ipo(id, name)) },
-                        onOpenIpos = { nav = Nav.push(nav, Detail.Ipos) },
+                        onOpenHoldings = { open(Detail.Holdings) },
+                        onOpenZerodha = { open(Detail.Kite) },
+                        onOpenPaper = { open(Detail.Paper()) },
+                        onOpenIpo = { id, name -> open(Detail.Ipo(id, name)) },
+                        onOpenIpos = { open(Detail.Ipos) },
                         onOpenCalendar = { nav = Nav.selectTab(nav, Tab.CALENDAR) },
-                        onOpenScans = { nav = Nav.push(nav, Detail.Scans()) },
-                        onOpenChart = { nav = Nav.push(nav, Detail.Chart(it)) },
+                        onOpenScans = { open(Detail.Scans()) },
+                        onOpenChart = { open(Detail.Chart(it)) },
                         onSignIn = logInToZerodha,
                     )
 
@@ -1593,8 +1597,8 @@ fun NewsForgeRoot(
                         state = state,
                         banner = { com.abhinavxt.newsforge.ui.kite.ZerodhaLoginCard(app.kiteRepository, alertPreferences, logInToZerodha) },
                         impacts = filingImpacts,
-                        onOpenAsk = { nav = Nav.push(nav, Detail.Ask) },
-                        onOpenPortfolio = { nav = Nav.push(nav, Detail.Portfolio) },
+                        onOpenAsk = { open(Detail.Ask) },
+                        onOpenPortfolio = { open(Detail.Portfolio) },
                         symbolMatches = symbolMatches,
                         onOpenStory = openStory,
                         onMarkRead = { scored ->
@@ -1617,14 +1621,14 @@ fun NewsForgeRoot(
                             feedViewModel.toggleSaved(scored.article.id, !scored.article.saved)
                         },
                         onSelectGroup = feedViewModel::selectGroup,
-                        onOpenSectors = { nav = Nav.push(nav, Detail.Sectors) },
-                        onOpenBoard = { nav = Nav.push(nav, Detail.Board) },
-                        onOpenScans = { nav = Nav.push(nav, Detail.Scans()) },
-                        onOpenToday = { nav = Nav.push(nav, Detail.Today) },
-                        onOpenResearch = { nav = Nav.push(nav, Detail.Research) },
-                        onOpenRankings = { nav = Nav.push(nav, Detail.Rankings) },
-                        onOpenIpos = { nav = Nav.push(nav, Detail.Ipos) },
-                        onOpenTools = { nav = Nav.push(nav, Detail.Tools) },
+                        onOpenSectors = { open(Detail.Sectors) },
+                        onOpenBoard = { open(Detail.Board) },
+                        onOpenScans = { open(Detail.Scans()) },
+                        onOpenToday = { open(Detail.Today) },
+                        onOpenResearch = { open(Detail.Research) },
+                        onOpenRankings = { open(Detail.Rankings) },
+                        onOpenIpos = { open(Detail.Ipos) },
+                        onOpenTools = { open(Detail.Tools) },
                         onToggleWatchlist = feedViewModel::toggleWatchlistOnly,
                         onToggleSymbol = feedViewModel::toggleWatchlist,
                         onSetTier = { symbol, tier ->
@@ -1639,7 +1643,7 @@ fun NewsForgeRoot(
                         onOpenSymbol = pushSymbol,
                         onCatchUp = { ids ->
                             catchUpIds = ids
-                            nav = Nav.push(nav, Detail.CatchUp)
+                            open(Detail.CatchUp)
                         },
                         onQueryChange = feedViewModel::setQuery,
                         onToggleSaved = feedViewModel::toggleSavedOnly,
@@ -1674,7 +1678,7 @@ fun NewsForgeRoot(
                             onSend = deskViewModel::send,
                             onCancel = deskViewModel::cancel,
                             onOpenSymbol = pushSymbol,
-                            onOpenChart = { nav = Nav.push(nav, Detail.Chart(it)) },
+                            onOpenChart = { open(Detail.Chart(it)) },
                         )
                     }
 
