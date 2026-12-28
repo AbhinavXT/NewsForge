@@ -205,11 +205,13 @@ fun NewsForgeRoot(
     // What each screen had saved (scroll, search text), kept while it is covered by another.
     val screenStates = rememberSaveableStateHolder()
     val composedScreens = remember { mutableSetOf<String>() }
+    val panesByKey = remember { HashMap<String, @Composable (Screen, @Composable (Screen) -> Unit) -> Unit>() }
     var knownScreens by remember { mutableStateOf(nav.screenKeys()) }
     LaunchedEffect(nav) {
         val now = nav.screenKeys()
         // A screen still animating out is dropped by its own dispose, below.
         (knownScreens - now - composedScreens).forEach(screenStates::removeState)
+        panesByKey.keys.retainAll { it in now || it in composedScreens }
         knownScreens = now
     }
     val alertsEnabled by alertPreferences.enabledState.collectAsStateWithLifecycle()
@@ -1692,7 +1694,6 @@ fun NewsForgeRoot(
     // Each screen is movable content of its own: going from the list pane to the only pane
     // and back keeps what it had on it, and its saved state is found again after a rotation
     // whichever pane it lands in.
-    val panesByKey = remember { HashMap<String, @Composable (Screen, @Composable (Screen) -> Unit) -> Unit>() }
 
     @Composable
     fun Pane(screen: Screen) {
