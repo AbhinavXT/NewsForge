@@ -616,12 +616,14 @@ fun NewsForgeRoot(
                         newsItems = { report?.let { webNewsItems(it, openStoryLink) } },
                         tradeItems = {
                             item(key = "tools") {
+                                val pin = com.abhinavxt.newsforge.ui.home.pinAction(com.abhinavxt.newsforge.core.home.HomePins.stock(detail.symbol))
                                 com.abhinavxt.newsforge.ui.symbol.ToolChips(
                                     listOfNotNull(
                                         "Paper trade" to { open(Detail.Paper(detail.symbol)) },
                                         ("Options" to { open(Detail.Options(detail.symbol)) }).takeIf { detail.symbol in derivativesDay.futures },
                                         "Test a strategy" to { open(Detail.StrategyLab(detail.symbol)) },
                                         "Compare" to { open(Detail.Compare(listOf(detail.symbol))) },
+                                        pin?.let { it.label to it.toggle },
                                     ),
                                 )
                             }

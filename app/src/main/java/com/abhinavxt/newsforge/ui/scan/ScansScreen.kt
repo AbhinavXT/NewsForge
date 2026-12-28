@@ -61,7 +61,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import com.abhinavxt.newsforge.core.scan.EventGaps
 import com.abhinavxt.newsforge.core.scan.ScanHit
 import com.abhinavxt.newsforge.core.scan.ScanResults
+import com.abhinavxt.newsforge.core.home.HomePin
 import com.abhinavxt.newsforge.core.scan.ScanRule
+import com.abhinavxt.newsforge.ui.home.pinAction
 import com.abhinavxt.newsforge.core.scan.ScanSide
 import com.abhinavxt.newsforge.core.tag.Tone
 import com.abhinavxt.newsforge.data.ScanUniverse
@@ -321,6 +323,7 @@ fun ScansScreen(
                             } else {
                                 TonalButton("Change the limits", { editing = ScanEdit.copy(rule) })
                             }
+                            pinAction(HomePin.Scan(rule.id))?.let { TonalButton(it.label, it.toggle) }
                         }
                     }
                 }

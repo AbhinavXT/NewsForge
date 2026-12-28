@@ -2,7 +2,9 @@
 
 package com.abhinavxt.newsforge.ui.home
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -53,6 +55,7 @@ import com.abhinavxt.newsforge.core.home.HomeDividend
 import com.abhinavxt.newsforge.core.home.HomeDividends
 import com.abhinavxt.newsforge.core.home.HomeEvent
 import com.abhinavxt.newsforge.core.home.HomeLayout
+import com.abhinavxt.newsforge.core.home.HomePins
 import com.abhinavxt.newsforge.core.home.HomeUniverse
 import com.abhinavxt.newsforge.core.home.OpenPositions
 import com.abhinavxt.newsforge.core.ipo.IpoListing
@@ -343,6 +346,7 @@ internal fun TabStrip(labels: List<String>, selected: Int, onSelect: (Int) -> Un
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun StockRow(row: HomeRow, onClick: () -> Unit) {
     val percent = row.changePercent
@@ -353,10 +357,16 @@ private fun StockRow(row: HomeRow, onClick: () -> Unit) {
         percent?.let { spokenMove(it) },
     ).joinToString(", ") + (row.spark?.let { ". ${it.description}" } ?: "")
     val large = largeText()
+    val pin = pinAction(HomePins.stock(row.symbol))
     Box(
         Modifier
             .fillMaxWidth()
-            .clickable(onClickLabel = "Open ${row.symbol}", onClick = onClick)
+            .combinedClickable(
+                onClickLabel = "Open ${row.symbol}",
+                onLongClickLabel = pin?.label,
+                onLongClick = pin?.toggle,
+                onClick = onClick,
+            )
             .semantics { contentDescription = spoken },
     ) {
         Column(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 10.dp).clearAndSetSemantics { }) {
