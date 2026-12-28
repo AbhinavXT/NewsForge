@@ -18,6 +18,8 @@ class Market(
     val withheld: Set<String> = emptySet(),
     /** By stock, ex-dates that still show in its bars as a fall. */
     private val skewed: Map<String, List<Long>> = emptyMap(),
+    /** Stocks known to be in BE now, taken to have been so in every session read. */
+    val tradeToTrade: Set<String> = emptySet(),
 ) {
     private class Stock(val bars: List<Candle>, val days: LongArray) {
         val signals = ConcurrentHashMap<String, BooleanArray>()
