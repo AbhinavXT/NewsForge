@@ -116,6 +116,8 @@ fun BalanceCard(view: BalanceView, onLimits: (BalanceLimits) -> Unit, onOpenSymb
             val top3Over = b.breaches.any { it.kind == BreachKind.TOP3 }
             // Three or fewer are the top three, so there is nothing to check.
             val top3Checked = b.stocks.size > 3
+            val largest = b.stocks.first()
+            val largestOver = b.breaches.any { it.kind == BreachKind.STOCK && it.name == largest.name }
             StatStrip(
                 listOfNotNull(
                     Stat(
@@ -126,6 +128,7 @@ fun BalanceCard(view: BalanceView, onLimits: (BalanceLimits) -> Unit, onOpenSymb
                             b.unpriced.size.takeIf { it > 0 }?.let { "$it left out" },
                         ).joinToString(" · ").ifEmpty { null },
                     ),
+                    Stat("Largest", largest.name, caption = share(largest.share) + if (largestOver) " · over" else "", color = if (largestOver) CatPolicy else null),
                     b.top3Share?.let {
                         val caption = when {
                             !top3Checked -> "not checked"
