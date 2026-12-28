@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.core.desk
 
+import com.abhinavxt.newsforge.core.strategy.Strategy
 import java.util.Locale
 
 /** [words] could go where the cursor is; [command] is the one whose word has been typed in full. */
@@ -17,7 +18,8 @@ class DeskSuggester(
     others: Collection<String> = emptyList(),
 ) {
     private val followed = followed.distinct().sorted()
-    private val others = (others.distinct() - this.followed.toSet())
+    // Sorted, so that an exact ticker is ahead of those that only start the same.
+    private val others = (others.distinct() - this.followed.toSet()).sorted()
 
     fun suggest(line: String): DeskHints {
         val text = line.trimStart().removePrefix("/").trimStart()
@@ -76,6 +78,14 @@ class DeskSuggester(
         internal fun alternatives(token: String): List<String> =
             if ('=' in token) emptyList() else token.trim('[', ']').split('|').map { it.removeSuffix("…") }
 
+        /** The words that can follow [before] in a strategy's label; none once it is a whole name. */
+        private fun restOfStrategy(before: List<String>): List<String> {
+            val typed = before.joinToString(" ").lowercase(Locale.ROOT)
+            val labels = Strategy.entries.map { it.label.lowercase(Locale.ROOT) }
+            if (typed.isEmpty() || typed in labels || Strategy.entries.any { it.name.lowercase(Locale.ROOT) == typed }) return emptyList()
+            return labels.filter { it.startsWith("$typed ") }.map { it.split(' ')[before.size] }.distinct()
+        }
+
         /** What goes after [before], the arguments already typed; null when the usage does not say. */
         internal fun slot(command: DeskCommand, before: List<String>): Slot? {
             // The usage of `paper` names only its verbs.
@@ -84,6 +94,9 @@ class DeskSuggester(
             }
             // A strategy is one word or several, so the parser says where the stocks begin.
             if (command == DeskCommand.BATCH) {
+                // The parser takes one word for a strategy, so ask first whether the name goes on.
+                val rest = restOfStrategy(before)
+                if (rest.isNotEmpty()) return Slot(false, rest)
                 val ask = runCatching { TestAnswers.batchAsk(before) }.getOrNull() ?: return null
                 if (ask.stocks.any { it == "followed" || it == "held" }) return null
                 return Slot(true, if (ask.stocks.isEmpty()) listOf("followed", "held") else emptyList())

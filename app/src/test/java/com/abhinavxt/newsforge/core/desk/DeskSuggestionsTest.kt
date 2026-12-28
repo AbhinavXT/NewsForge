@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.core.desk
 
+import com.abhinavxt.newsforge.core.strategy.Strategy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -10,7 +11,7 @@ class DeskSuggestionsTest {
     private val suggester = DeskSuggester(
         available = DeskCommand.entries.toSet(),
         followed = listOf("TCS", "BEL", "BHEL", "M&M"),
-        others = listOf("BAJAJ-AUTO", "BEL", "BEML", "M&MFIN", "BPCL", "BSE", "BOSCH", "BIOCON", "BATA", "BDL", "INFY"),
+        others = listOf("BAJAJ-AUTO", "BEL", "BEML", "M&MFIN", "BPCL", "BSE", "BOSCH", "BIOCON", "BATA", "BDL", "INFY", "CIPLA", "AXISBANK"),
     )
 
     private fun words(line: String) = suggester.suggest(line).words
@@ -51,7 +52,7 @@ class DeskSuggestionsTest {
 
     @Test
     fun `followed stocks come first, at most eight in all`() {
-        assertEquals(listOf("BEL", "BHEL", "BAJAJ-AUTO", "BEML", "BPCL", "BSE", "BOSCH", "BIOCON"), words("alert b"))
+        assertEquals(listOf("BEL", "BHEL", "BAJAJ-AUTO", "BATA", "BDL", "BEML", "BIOCON", "BOSCH"), words("alert b"))
         assertEquals(listOf("BEL", "BEML"), words("price BE"))
     }
 
@@ -94,10 +95,46 @@ class DeskSuggestionsTest {
     @Test
     fun `stocks of a batch begin after the strategy`() {
         assertEquals(emptyList<String>(), words("batch super"))
-        assertEquals(emptyList<String>(), words("batch ema c"))
+        assertEquals(listOf("cross"), words("batch ema c"))
         assertEquals(listOf("followed", "held", "BEL", "BHEL", "M&M", "TCS"), words("batch supertrend "))
         assertEquals(listOf("BEL", "BEML"), words("batch ema cross BE"))
         assertEquals(emptyList<String>(), words("batch supertrend held B"))
+    }
+
+    @Test
+    fun `the rest of a strategy's name is offered before any stock`() {
+        assertEquals(listOf("average"), words("batch price above "))
+        assertEquals(listOf("an"), words("batch pullback in "))
+        assertEquals(listOf("adx"), words("batch supertrend + "))
+        assertEquals(listOf("cross", "above"), words("batch macd "))
+    }
+
+    @Test
+    fun `what is accepted for a batch can still be read`() {
+        val labels = Strategy.entries.map { it.label.lowercase() }
+        val stocks = setOf("followed", "held", "TCS", "BEL", "BHEL", "M&M", "CIPLA", "AXISBANK", "BAJAJ-AUTO", "BATA", "BDL", "BEML", "BIOCON", "BOSCH")
+        val lines = listOf(
+            "batch price above ", "batch price above a", "batch ema c", "batch pullback in ", "batch pullback in a",
+            "batch supertrend ", "batch ema cross BE", "batch supertrend + ",
+        )
+        for (line in lines) {
+            val offered = words(line)
+            assertTrue(line, offered.isNotEmpty())
+            for (word in offered) {
+                val accepted = acceptSuggestion(line, word)
+                val typed = accepted.trim().split(' ').drop(1)
+                val name = typed.joinToString(" ").lowercase()
+                val unfinished = labels.any { it.startsWith("$name ") }
+                val read = runCatching { TestAnswers.batchAsk(typed) }.getOrNull()
+                assertTrue(accepted, unfinished || read != null && stocks.containsAll(read.stocks))
+            }
+        }
+    }
+
+    @Test
+    fun `an exact ticker is offered however many start the same`() {
+        val many = DeskSuggester(DeskCommand.entries.toSet(), others = (1..9).map { "AB$it" } + "AB")
+        assertEquals("AB", many.suggest("price ab").words.first())
     }
 
     @Test
