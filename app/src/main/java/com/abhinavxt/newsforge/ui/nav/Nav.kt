@@ -159,7 +159,7 @@ sealed interface Detail {
     data object AutoTrader : Detail
 
     /** Paper trades: positions opened from the planner with no money at risk. */
-    data class Paper(val symbol: String? = null) : Detail
+    data class Paper(val symbol: String? = null, val plan: com.abhinavxt.newsforge.core.plan.PaperPrefill? = null) : Detail
 }
 
 /**

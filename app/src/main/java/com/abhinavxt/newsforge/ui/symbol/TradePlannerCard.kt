@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.abhinavxt.newsforge.core.market.BuyerWarning
+import com.abhinavxt.newsforge.core.plan.PaperPrefill
 import com.abhinavxt.newsforge.core.plan.PlanInputs
 import com.abhinavxt.newsforge.core.plan.PreTrade
 import com.abhinavxt.newsforge.core.plan.StopBasis
@@ -61,7 +62,8 @@ data class PlannerLevels(
 
 /**
  * Size a long from where it would be wrong: entry, stop, the rupees at risk, and out come
- * the quantity and the 1R–3R targets. "Log" puts it in the journal under a setup name.
+ * the quantity and the 1R–3R targets. "Log to journal" records a trade really placed, under a
+ * setup name; "Paper trade this plan" carries it to the paper book.
  */
 @Composable
 fun TradePlannerCard(
@@ -70,6 +72,7 @@ fun TradePlannerCard(
     riskRupees: Double,
     maxCapital: Double,
     onLog: (plan: TradePlan, setup: String, flags: Set<PreTrade>) -> Unit,
+    onPaper: (PaperPrefill) -> Unit,
     /** What the checklist needs to know; asked for once a plan is on screen. */
     facts: suspend () -> PreTrade.Companion.Facts = { PreTrade.Companion.Facts() },
     /** What Zerodha would need for an order: money free now, then the cost by product. Null when not logged in. */
@@ -86,7 +89,7 @@ fun TradePlannerCard(
     LaunchedEffect(symbol, levels.last) {
         if (entryText.isEmpty()) levels.last?.let { entryText = "%.2f".format(Locale.US, it) }
     }
-    val entry = entryText.toDoubleOrNull()
+    val entry = PaperPrefill.figure(entryText)
     fun stopFrom(selected: StopBasis): Double? = entry?.let {
         TradePlans.stopFor(selected, it, levels.vwap, levels.dayLow, levels.previousLow, levels.blockBottom, levels.atr)
     }
@@ -99,7 +102,7 @@ fun TradePlannerCard(
     }
     var sharesText by rememberSaveable(symbol) { mutableStateOf("") }
     val sized = entry?.let { e ->
-        stopText.toDoubleOrNull()?.let { s ->
+        PaperPrefill.figure(stopText)?.let { s ->
             TradePlans.plan(PlanInputs(e, s, riskRupees, maxCapital.takeIf { it > 0 }, levels.atr))
         }
     }
@@ -110,7 +113,7 @@ fun TradePlannerCard(
 
     var targetText by rememberSaveable(symbol) { mutableStateOf("") }
     val known by produceState<PreTrade.Companion.Facts?>(null, symbol, plan != null) { if (plan != null && value == null) value = facts() }
-    val warnings = if (plan == null) emptyMap() else known?.let { PreTrade.check(plan, targetText.toDoubleOrNull(), it) }.orEmpty()
+    val warnings = if (plan == null) emptyMap() else known?.let { PreTrade.check(plan, PaperPrefill.figure(targetText), it) }.orEmpty()
 
     NfCard(modifier = modifier.padding(horizontal = ScreenGutter, vertical = 6.dp), contentPadding = PaddingValues(14.dp)) {
         Eyebrow("Trade planner · risk ₹%,.0f".format(Locale.US, riskRupees))
@@ -136,6 +139,8 @@ fun TradePlannerCard(
                 onValueChange = { entryText = it },
                 label = { Text("Entry") },
                 singleLine = true,
+                isError = PaperPrefill.unreadable(entryText),
+                supportingText = unreadableNote(entryText),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 modifier = Modifier.weight(1f),
             )
@@ -147,6 +152,8 @@ fun TradePlannerCard(
                 },
                 label = { Text("Stop") },
                 singleLine = true,
+                isError = PaperPrefill.unreadable(stopText),
+                supportingText = unreadableNote(stopText),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 modifier = Modifier.weight(1f),
             )
@@ -222,6 +229,8 @@ fun TradePlannerCard(
                     onValueChange = { targetText = it },
                     label = { Text("Target (optional)") },
                     singleLine = true,
+                    isError = PaperPrefill.unreadable(targetText),
+                    supportingText = unreadableNote(targetText),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -235,17 +244,28 @@ fun TradePlannerCard(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                TextButton(
-                    onClick = {
-                        onLog(plan, setup.trim(), warnings.keys)
-                        logged = true
-                    },
-                    enabled = plan.quantity > 0,
-                ) { Text(if (logged) "Logged — log again" else "Log this trade") }
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(
+                        onClick = {
+                            onLog(plan, setup.trim(), warnings.keys)
+                            logged = true
+                        },
+                        enabled = plan.quantity > 0,
+                    ) { Text(if (logged) "Logged. Log again" else "Log to journal") }
+                    TextButton(
+                        onClick = { onPaper(PaperPrefill.from(symbol, plan, PaperPrefill.figure(targetText), setup.trim())) },
+                        // A target that cannot be read would be left behind without a word.
+                        enabled = plan.quantity > 0 && !PaperPrefill.unreadable(targetText),
+                    ) { Text("Paper trade this plan") }
+                }
+                Text("The journal is for trades you have really placed.", style = MaterialTheme.typography.labelSmall, color = Chalk500)
             }
         }
     }
 }
+
+private fun unreadableNote(typed: String): (@Composable () -> Unit)? =
+    if (PaperPrefill.unreadable(typed)) ({ Text(PaperPrefill.UNREADABLE) }) else null
 
 /** Whether the account can pay for this plan, kept or for the day only, and what the order itself costs. */
 @Composable
