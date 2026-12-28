@@ -32,6 +32,7 @@ import com.abhinavxt.newsforge.core.market.DeliveryDay
 import com.abhinavxt.newsforge.core.market.DeliveryHistory
 import com.abhinavxt.newsforge.core.market.RelativeStrength
 import com.abhinavxt.newsforge.core.market.Strength
+import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.quote.CandleInterval
 import com.abhinavxt.newsforge.core.research.Fundamentals
 import com.abhinavxt.newsforge.core.research.PeRange
@@ -67,10 +68,11 @@ fun StockInsights(symbol: String, f: Fundamentals?, app: AppContainer) {
         )
         value = value.copy(delivery = quietly { app.deliveryRepository.history(symbol) }.orEmpty())
     }
-    val pe by produceState<PeRange?>(null, symbol, f) {
-        // Several years of prices, so it is asked for only when there are accounts to set beside them.
-        value = f?.let { quietly { Valuations.peRange(it, Valuations.monthEnds(app.strategyRepository.longBars(symbol))) } }
+    // Several years of prices, so they are asked for only when there are accounts to set beside them. Null while they are read.
+    val bars by produceState<List<Candle>?>(null, symbol, f) {
+        value = if (f == null) null else quietly { app.strategyRepository.longBars(symbol) }.orEmpty()
     }
+    val pe = remember(f, bars) { f?.let { accounts -> bars?.let { Valuations.peRange(accounts, Valuations.monthEnds(it)) } } }
     Column {
         TrendCard(trends)
         if (f != null) {
@@ -78,6 +80,7 @@ fun StockInsights(symbol: String, f: Fundamentals?, app: AppContainer) {
             ForecastCard(f, pe, app.forecastRepository)
             pe?.let { PeHistoryCard(it) }
             QualityCard(f)
+            HistoryCharts(symbol, f, bars, app)
         }
     }
 }
