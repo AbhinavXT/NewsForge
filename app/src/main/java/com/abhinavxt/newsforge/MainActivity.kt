@@ -5,6 +5,7 @@ import com.abhinavxt.newsforge.ui.feed.LocalStoryBriefs
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import androidx.core.net.toUri
@@ -24,6 +25,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
+import com.abhinavxt.newsforge.core.appearance.TextSize
 import com.abhinavxt.newsforge.ui.LockScreen
 import com.abhinavxt.newsforge.ui.NewsForgeRoot
 import com.abhinavxt.newsforge.ui.reader.ReaderDeps
@@ -48,6 +50,20 @@ class MainActivity : ComponentActivity() {
      */
     private val requestNotifications =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* no-op */ }
+
+    /**
+     * The reader's text size goes into the activity's own configuration, not the Compose
+     * theme: dialogs, sheets and menus are separate windows that read their font scale from
+     * here. Changing it therefore recreates the activity, as changing the phone's does.
+     */
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(newBase)
+        val choice = (newBase.applicationContext as NewsForgeApp).container.appearancePreferences.textSize
+        if (choice == TextSize.DEFAULT) return
+        applyOverrideConfiguration(
+            Configuration().apply { fontScale = TextSize.scale(newBase.resources.configuration.fontScale, choice) },
+        )
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -134,6 +150,9 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        // A window kept by recreate(), as after a change of text size, goes back to fitting
+        // the content between the system bars, leaving them dark. Compose handles the insets.
+        (findViewById<View>(android.R.id.content).parent as? View)?.fitsSystemWindows = false
     }
 
     override fun onStart() {

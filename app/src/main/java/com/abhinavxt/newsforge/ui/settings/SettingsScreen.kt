@@ -65,6 +65,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -72,6 +73,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.abhinavxt.newsforge.R
+import com.abhinavxt.newsforge.core.appearance.TextSize
+import androidx.compose.ui.text.style.TextOverflow
 import com.abhinavxt.newsforge.core.backup.FeedBackup
 import com.abhinavxt.newsforge.core.mute.AlertSensitivity
 import com.abhinavxt.newsforge.core.mute.MuteRule
@@ -108,6 +111,8 @@ fun SettingsScreen(
     onSelectTheme: (AppTheme) -> Unit,
     mode: ThemeMode,
     onSelectMode: (ThemeMode) -> Unit,
+    textSize: TextSize,
+    onSelectTextSize: (TextSize) -> Unit,
     swipeStockTabs: Boolean,
     onSetSwipeStockTabs: (Boolean) -> Unit,
     nowMillis: Long,
@@ -178,6 +183,8 @@ fun SettingsScreen(
                 SectionTitle("Appearance")
                 GroupCard(Modifier.padding(horizontal = ScreenGutter)) {
                     ThemePicker(theme, onSelectTheme, mode, onSelectMode)
+                    GroupDivider()
+                    TextSizePicker(textSize, onSelectTextSize)
                     GroupDivider()
                     SettingToggle(
                         title = "Swipe between stock tabs",
@@ -377,6 +384,48 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TextSizePicker(selected: TextSize, onSelect: (TextSize) -> Unit) {
+    Column(Modifier.padding(16.dp)) {
+        Text(
+            text = "Text size",
+            style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.padding(bottom = 10.dp),
+        )
+        // Four equal segments break their labels mid-word once text is large.
+        if (LocalDensity.current.fontScale > 1.3f) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                for (size in TextSize.entries) {
+                    NfChip(label = size.label, selected = selected == size, onClick = { onSelect(size) })
+                }
+            }
+        } else {
+            SegmentedControl(
+                options = TextSize.entries.map { it.label },
+                selectedIndex = selected.ordinal,
+                onSelect = { onSelect(TextSize.entries[it]) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        Text(
+            text = "Nifty 50 closes higher as banks lead",
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 12.dp),
+        )
+        Text(
+            text = "On top of your phone's font size. Widgets and notifications follow the phone.",
+            style = MaterialTheme.typography.labelSmall,
+            color = Chalk500,
+            modifier = Modifier.padding(top = 6.dp),
+        )
     }
 }
 

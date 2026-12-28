@@ -181,4 +181,49 @@ class NavTest {
     fun `the Zerodha screen saved by an older version does not turn into a login`() {
         assertEquals(Detail.Kite, NavSaver.restore(listOf("NEWS", "NEWS:KITE:"))!!.current)
     }
+
+    @Test
+    fun openBesideReplacesTheStockOrArticleNextToAList() {
+        val story = Detail.Reader("https://example.com/story")
+        var state = Nav.openBeside(NavState(), symbol)
+        assertEquals(listOf<Detail>(symbol), state.stacks[Tab.HOME])
+        state = Nav.openBeside(state, other)
+        assertEquals(listOf<Detail>(other), state.stacks[Tab.HOME])
+        // A story in place of a stock and back again: still one step from the list.
+        state = Nav.openBeside(state, story)
+        assertEquals(listOf<Detail>(story), state.stacks[Tab.HOME])
+        state = Nav.openBeside(state, symbol)
+        assertEquals(listOf<Detail>(symbol), state.stacks[Tab.HOME])
+    }
+
+    @Test
+    fun backAfterOpenBesideReturnsToTheList() {
+        val list = Nav.pushOn(NavState(), Tab.DESK, Detail.Scans())
+        val state = Nav.openBeside(Nav.openBeside(list, symbol), other)
+        assertEquals(listOf(Detail.Scans(), other), state.stacks[Tab.DESK])
+        assertEquals(list, Nav.pop(state))
+    }
+
+    @Test
+    fun openBesidePushesWhenNoListIsDirectlyBeneath() {
+        // An article opened from a stock page, then another stock: nothing is lost.
+        val story = Detail.Reader("https://example.com/story")
+        val deep = Nav.push(Nav.push(NavState(), symbol), story)
+        assertEquals(listOf(symbol, story, other), Nav.openBeside(deep, other).stacks[Tab.HOME])
+
+        val calendar = Nav.pushOn(NavState(), Tab.CALENDAR, symbol)
+        assertEquals(listOf<Detail>(symbol, other), Nav.openBeside(calendar, other).stacks[Tab.CALENDAR])
+    }
+
+    @Test
+    fun openBesidePushesAScreenThatCannotSitBesideAList() {
+        val open = Nav.openBeside(NavState(), symbol)
+        assertEquals(listOf(symbol, Detail.Settings), Nav.openBeside(open, Detail.Settings).stacks[Tab.HOME])
+    }
+
+    @Test
+    fun openBesideOfTheScreenAlreadyOpenIsANoOp() {
+        val open = Nav.openBeside(NavState(), symbol)
+        assertSame(open, Nav.openBeside(open, symbol))
+    }
 }
