@@ -13,9 +13,9 @@ class NavTest {
     private val other = Detail.Symbol("INFY")
 
     @Test
-    fun startsOnNewsWithNothingPushed() {
+    fun startsOnHomeWithNothingPushed() {
         val state = NavState()
-        assertEquals(Tab.NEWS, state.tab)
+        assertEquals(Tab.HOME, state.tab)
         assertNull(state.current)
     }
 
@@ -53,7 +53,7 @@ class NavTest {
     @Test
     fun reselectingTheCurrentTabPopsItToItsRoot() {
         var state = Nav.push(NavState(), symbol)
-        state = Nav.selectTab(state, Tab.NEWS)
+        state = Nav.selectTab(state, Tab.HOME)
         assertNull(state.current)
     }
 
@@ -61,25 +61,26 @@ class NavTest {
     fun selectingADifferentTabDoesNotClearTheOneYouLeft() {
         var state = Nav.push(NavState(), symbol)
         state = Nav.selectTab(state, Tab.PORTFOLIO)
-        state = Nav.selectTab(state, Tab.NEWS)
+        state = Nav.selectTab(state, Tab.HOME)
         assertEquals(symbol, state.current)
     }
 
     @Test
-    fun backFromAnotherTabsRootReturnsToNews() {
-        val state = Nav.pop(NavState(tab = Tab.PORTFOLIO))
-        assertEquals(Tab.NEWS, state?.tab)
+    fun backFromAnotherTabsRootReturnsToHome() {
+        for (tab in Tab.entries - Tab.HOME) {
+            assertEquals(Tab.HOME, Nav.pop(NavState(tab = tab))?.tab)
+        }
     }
 
     @Test
-    fun backAtTheNewsRootHandsOffToTheSystem() {
+    fun backAtTheHomeRootHandsOffToTheSystem() {
         // Returning a state here instead of null would trap the user in the app.
         assertNull(Nav.pop(NavState()))
     }
 
     @Test
     fun feedsSurvivesSaveAndRestore() {
-        val state = Nav.pushOn(NavState(), Tab.SETTINGS, Detail.Feeds)
+        val state = Nav.push(Nav.push(NavState(), Detail.Settings), Detail.Feeds)
         val saved = with(NavSaver) { SaverScope { true }.save(state) }!!
         assertEquals(state, NavSaver.restore(saved))
     }
@@ -96,7 +97,23 @@ class NavTest {
     @Test
     fun stateSavedWithTheOldFeedsTabStillRestores() {
         val restored = NavSaver.restore(listOf("FEEDS", "FEEDS:SYMBOL:INFY", "NEWS:SYMBOL:TATASTEEL"))
-        assertEquals(NavState(Tab.NEWS, mapOf(Tab.NEWS to listOf<Detail>(symbol))), restored)
+        assertEquals(NavState(Tab.HOME, mapOf(Tab.NEWS to listOf<Detail>(symbol))), restored)
+    }
+
+    @Test
+    fun `settings opens over the tab it was asked from and back returns there`() {
+        val from = NavState(tab = Tab.PORTFOLIO)
+        val open = Nav.push(from, Detail.Settings)
+        assertEquals(Detail.Settings, open.current)
+        assertEquals(Tab.PORTFOLIO, Nav.pop(open)!!.tab)
+        assertNull(Nav.pop(open)!!.current)
+    }
+
+    @Test
+    fun `state saved on the old Settings tab opens Home`() {
+        val restored = NavSaver.restore(listOf("SETTINGS", "SETTINGS:FEEDS:", "DESK:SYMBOL:INFY"))!!
+        assertEquals(NavState(Tab.HOME, mapOf(Tab.DESK to listOf<Detail>(other))), restored)
+        assertNull(restored.current)
     }
 
     @Test
@@ -111,7 +128,7 @@ class NavTest {
     fun popDropsOnlyThePoppedScreen() {
         val state = Nav.push(Nav.push(NavState(), symbol), other)
         assertEquals(
-            setOf(screenKey(Tab.NEWS, 2, other)),
+            setOf(screenKey(Tab.HOME, 2, other)),
             state.screenKeys() - Nav.pop(state)!!.screenKeys(),
         )
     }
@@ -132,7 +149,7 @@ class NavTest {
         val state = Nav.push(Nav.push(Nav.push(NavState(), symbol), other), symbol)
         assertEquals(Tab.entries.size + 3, state.screenKeys().size)
         assertEquals(
-            setOf(screenKey(Tab.NEWS, 3, symbol)),
+            setOf(screenKey(Tab.HOME, 3, symbol)),
             state.screenKeys() - Nav.pop(state)!!.screenKeys(),
         )
     }

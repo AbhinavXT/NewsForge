@@ -104,6 +104,17 @@ class ScanAlertBarsTest {
         assertEquals(setOf("BEL"), read().today().keys)
     }
 
+    @Test fun `the home page's rows outlast a poll that nobody was watching`() {
+        keep = false
+        val repository = read()
+        assertEquals(setOf("BEL", "ITC"), repository.rows().value.keys)
+        assertTrue("the alerts' rows are still not held", repository.today().keys == setOf("BEL"))
+        now += 61_000
+        runCatching { runBlocking { repository.refresh(setOf("BEL")) } }
+        assertEquals(setOf("BEL", "ITC"), repository.rows().value.keys)
+        assertEquals("one request a poll, none for coming back", 2, requests)
+    }
+
     @Test fun `rows of yesterday, a holiday, before the open or a stopped feed are not today's bar`() {
         stamp = "2026-03-09 15:59:00"
         assertTrue(read(emptySet()).today().isEmpty())

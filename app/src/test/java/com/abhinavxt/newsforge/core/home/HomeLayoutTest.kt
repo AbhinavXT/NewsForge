@@ -22,7 +22,8 @@ class HomeLayoutTest {
         assertEquals(listOf(HomeEvent.IPOS, HomeEvent.EARNINGS), d.shownEvents)
         assertEquals(HomeUniverse.Index("NIFTY 500"), d.universe)
         assertEquals(listOf("NIFTY 50", "NIFTY BANK"), d.indices)
-        assertEquals("NIFTY 50", d.chartSymbol)
+        assertEquals("", d.chartSymbol)
+        assertFalse(d.chartButton)
     }
 
     @Test

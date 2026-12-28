@@ -133,6 +133,7 @@ fun SettingsScreen(
     onImportFrom: (Uri) -> Unit,
     onClearBackupMessage: () -> Unit,
     appLock: com.abhinavxt.newsforge.data.AppLock,
+    onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     // Re-read on every resume: the exemption is granted in system settings, and the row
@@ -162,7 +163,7 @@ fun SettingsScreen(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            ScreenHeader(title = "Settings", subtitle = "Appearance, alerts, data")
+            ScreenHeader(title = "Settings", subtitle = "Appearance, alerts, data", onBack = onBack)
         },
     ) { padding ->
         LazyColumn(

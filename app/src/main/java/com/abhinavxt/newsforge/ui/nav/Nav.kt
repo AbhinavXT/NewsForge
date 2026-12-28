@@ -2,15 +2,19 @@ package com.abhinavxt.newsforge.ui.nav
 
 /** Top-level destinations, one per bottom-bar entry. */
 enum class Tab(val label: String) {
+    /** First in the bar, and where a cold start and back from another tab's root land. */
+    HOME("Home"),
     NEWS("Markets"),
     CALENDAR("Calendar"),
     DESK("Desk"),
     PORTFOLIO("Portfolio"),
-    SETTINGS("Settings"),
 }
 
 /** Something pushed on top of a tab. */
 sealed interface Detail {
+    /** The app's settings, reached from Home's header. */
+    data object Settings : Detail
+
     /** [tab] is the stock page's tab to open on; null for the last one used. */
     data class Symbol(val symbol: String, val tab: Int? = null) : Detail
 
@@ -163,7 +167,7 @@ sealed interface Detail {
  * company, not to the calendar root.
  */
 data class NavState(
-    val tab: Tab = Tab.NEWS,
+    val tab: Tab = Tab.HOME,
     val stacks: Map<Tab, List<Detail>> = emptyMap(),
 ) {
     val current: Detail? get() = stacks[tab]?.lastOrNull()
@@ -212,14 +216,14 @@ object Nav {
     /**
      * @return the state after back, or null when there is nothing left to pop — the
      *   caller should then let the system handle it and leave the app, rather than
-     *   trapping the user on the News tab forever.
+     *   trapping the user on the Home tab forever.
      */
     fun pop(state: NavState): NavState? {
         val stack = state.stacks[state.tab].orEmpty()
         if (stack.isNotEmpty()) {
             return state.copy(stacks = state.stacks + (state.tab to stack.dropLast(1)))
         }
-        if (state.tab != Tab.NEWS) return state.copy(tab = Tab.NEWS)
+        if (state.tab != Tab.HOME) return state.copy(tab = Tab.HOME)
         return null
     }
 }
