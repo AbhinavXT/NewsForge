@@ -22,7 +22,7 @@ class DeskSpansTest {
     @Test
     fun `tags round trip`() {
         for (answer in listOf(DeskAnswer("x"), DeskAnswer("x", listOf("BEL", "M&M"), "BEL"), DeskAnswer("x", chart = "M&M"))) {
-            assertEquals(answer.symbols to answer.chart, DeskSpans.decode(DeskSpans.encode(answer)))
+            assertEquals(answer.symbols to answer.chart, DeskSpans.decode(DeskSpans.encode(answer.symbols, answer.chart)))
         }
     }
 }

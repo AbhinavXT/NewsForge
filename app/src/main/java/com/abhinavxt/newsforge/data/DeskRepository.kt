@@ -1,15 +1,18 @@
 package com.abhinavxt.newsforge.data
 
 import com.abhinavxt.newsforge.core.desk.DeskAnswer
+import com.abhinavxt.newsforge.core.desk.DeskFilter
 import com.abhinavxt.newsforge.core.desk.DeskMessage
 import com.abhinavxt.newsforge.core.desk.DeskNotice
 import com.abhinavxt.newsforge.core.desk.DeskNotices
 import com.abhinavxt.newsforge.core.desk.DeskSpans
+import com.abhinavxt.newsforge.core.desk.DeskTag
 import com.abhinavxt.newsforge.core.desk.answerId
 import com.abhinavxt.newsforge.core.desk.questionId
 import com.abhinavxt.newsforge.data.db.DeskDao
 import com.abhinavxt.newsforge.data.db.DeskMessageEntity
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import java.util.concurrent.atomic.AtomicLong
 
@@ -18,11 +21,17 @@ class DeskRepository(
     private val deskDao: DeskDao,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
-    fun recent(limit: Int = 200): Flow<List<DeskMessage>> = deskDao.observeRecent(limit).map { rows ->
+    /** The chip chosen on the tab, held here so that a tapped notification can put it back to all. */
+    val filter = MutableStateFlow(DeskFilter.ALL)
+
+    /** The newest [limit] rows under [filter], so that a quiet kind is not crowded out by the others. */
+    fun recent(filter: DeskFilter = DeskFilter.ALL, limit: Int = 200): Flow<List<DeskMessage>> = (
+        if (filter == DeskFilter.ALL) deskDao.observeRecent(limit) else deskDao.observeRecentOf(filter.tags, limit)
+        ).map { rows ->
         rows.filter { DeskNotices.owns(it.id) }
             .map {
                 val (symbols, chart) = DeskSpans.decode(it.tags)
-                DeskMessage(it.id, it.topic, it.title, it.body, it.receivedAt, symbols, chart)
+                DeskMessage(it.id, it.topic, it.title, it.body, it.receivedAt, symbols, chart, unread = !it.read)
             }
     }
 
@@ -49,7 +58,7 @@ class DeskRepository(
 
     /** Files a typed line and returns its key. */
     suspend fun question(line: String, key: String = newKey()): String {
-        val row = row(DeskNotice("", "You", null, line), key.toLong(), read = true)
+        val row = row(DeskNotice("", DeskTag.YOU, null, line), key.toLong(), read = true)
         deskDao.insertAll(listOf(row.copy(id = questionId(key))))
         return key
     }
@@ -57,17 +66,17 @@ class DeskRepository(
     suspend fun answer(key: String, line: String, answer: DeskAnswer) {
         // At least a millisecond later, so newest first puts the answer above its question.
         val at = maxOf(clock(), key.toLong() + 1)
-        val row = row(DeskNotice("", "Answer", line, answer.text), at, read = true)
-        deskDao.insertAll(listOf(row.copy(id = answerId(key), tags = DeskSpans.encode(answer))))
+        val row = row(DeskNotice("", DeskTag.ANSWER, line, answer.text), at, read = true)
+        deskDao.insertAll(listOf(row.copy(id = answerId(key), tags = DeskSpans.encode(answer.symbols, answer.chart))))
     }
 
     private fun row(notice: DeskNotice, at: Long, read: Boolean) = DeskMessageEntity(
         id = DeskNotices.id(notice.key),
-        topic = notice.tag,
+        topic = notice.tag.label,
         title = notice.title,
         body = notice.body,
         priority = 3,
-        tags = "",
+        tags = DeskSpans.encode(DeskSpans.named(notice.symbols, notice.title, notice.body)),
         clickUrl = null,
         receivedAt = at,
         read = read,
