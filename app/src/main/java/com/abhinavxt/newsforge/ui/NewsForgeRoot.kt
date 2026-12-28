@@ -1569,6 +1569,16 @@ fun NewsForgeRoot(
                     null -> when (screen.tab) {
                         Tab.HOME -> com.abhinavxt.newsforge.ui.home.HomeRoute(
                             onOpenSettings = { nav = Nav.push(nav, Detail.Settings) },
+                            onOpenStock = pushSymbol,
+                            onOpenHoldings = { nav = Nav.push(nav, Detail.Holdings) },
+                            onOpenZerodha = { nav = Nav.push(nav, Detail.Kite) },
+                            onOpenPaper = { nav = Nav.push(nav, Detail.Paper()) },
+                            onOpenIpo = { id, name -> nav = Nav.push(nav, Detail.Ipo(id, name)) },
+                            onOpenIpos = { nav = Nav.push(nav, Detail.Ipos) },
+                            onOpenCalendar = { nav = Nav.selectTab(nav, Tab.CALENDAR) },
+                            onOpenScans = { nav = Nav.push(nav, Detail.Scans()) },
+                            onOpenChart = { nav = Nav.push(nav, Detail.Chart(it)) },
+                            onSignIn = logInToZerodha,
                         )
 
                         Tab.NEWS -> FeedScreen(
