@@ -69,7 +69,14 @@ class AppContainer(context: Context) {
     val appearancePreferences: AppearancePreferences by lazy { AppearancePreferences(appContext) }
 
 
-    val notifier: Notifier by lazy { Notifier(appContext) { alertPreferences.enabled } }
+    /** What was notified lately, for the weekly review. */
+    val alertLogRepository: com.abhinavxt.newsforge.data.AlertLogRepository by lazy {
+        com.abhinavxt.newsforge.data.AlertLogRepository(java.io.File(appContext.filesDir, "alert_log.jsonl"))
+    }
+
+    val notifier: Notifier by lazy {
+        Notifier(appContext, { alertPreferences.enabled }) { type, symbols, title -> alertLogRepository.record(type, symbols, title) }
+    }
 
     /** Listen mode. App-scoped so speech survives rotation and tab changes. */
     val narrator: Narrator by lazy { Narrator(appContext) }

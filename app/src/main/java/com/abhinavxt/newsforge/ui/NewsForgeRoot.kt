@@ -199,6 +199,8 @@ fun NewsForgeRoot(
     }
     val alertsEnabled by alertPreferences.enabledState.collectAsStateWithLifecycle()
     var loginReminder by rememberSaveable { mutableStateOf(alertPreferences.loginReminder) }
+    var resultsNotify by rememberSaveable { mutableStateOf(alertPreferences.resultsNotify) }
+    var weeklyNotify by rememberSaveable { mutableStateOf(alertPreferences.weeklyNotify) }
     val watchEnabled by watchPreferences.enabledState.collectAsStateWithLifecycle()
     // Saved as its name rather than the enum: rememberSaveable's default saver only
     // handles Bundle-friendly types, and an enum survives rotation by luck at best.
@@ -1379,6 +1381,16 @@ fun NewsForgeRoot(
                         onToggleLoginReminder = { enabled ->
                             alertPreferences.loginReminder = enabled
                             loginReminder = enabled
+                        },
+                        resultsNotify = resultsNotify,
+                        onToggleResultsNotify = { enabled ->
+                            alertPreferences.resultsNotify = enabled
+                            resultsNotify = enabled
+                        },
+                        weeklyNotify = weeklyNotify,
+                        onToggleWeeklyNotify = { enabled ->
+                            alertPreferences.weeklyNotify = enabled
+                            weeklyNotify = enabled
                         },
                         sensitivity = sensitivity,
                         onSelectSensitivity = { level ->

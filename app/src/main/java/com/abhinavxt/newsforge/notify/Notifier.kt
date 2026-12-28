@@ -20,6 +20,7 @@ import com.abhinavxt.newsforge.core.notify.Alert
 import com.abhinavxt.newsforge.core.notify.AlertAction
 import com.abhinavxt.newsforge.core.notify.AlertActionButton
 import com.abhinavxt.newsforge.core.notify.AlertReasons
+import com.abhinavxt.newsforge.core.notify.AlertType
 import com.abhinavxt.newsforge.core.notify.AlertDigests
 import com.abhinavxt.newsforge.core.notify.AlertLevel
 import com.abhinavxt.newsforge.core.notify.EventAlert
@@ -36,7 +37,12 @@ import com.abhinavxt.newsforge.data.model.ArticleSummary
  * individually — someone who mutes market-wide noise should not thereby mute stories
  * about their own holdings.
  */
-class Notifier(private val context: Context, private val alertsOn: () -> Boolean) {
+class Notifier(
+    private val context: Context,
+    private val alertsOn: () -> Boolean,
+    /** Told of each notification once it is posted: its kind, stocks and title. */
+    private val log: (AlertType, List<String>, String) -> Unit = { _, _, _ -> },
+) {
 
     fun ensureChannels() {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -123,7 +129,7 @@ class Notifier(private val context: Context, private val alertsOn: () -> Boolean
      * Its own channel at high importance, apart from the digests: these are the ones worth
      * a sound, and a reader who wants only the summaries can silence them separately.
      */
-    fun postSetup(key: String, symbol: String, title: String, detail: String): Boolean {
+    fun postSetup(type: AlertType, key: String, symbol: String, title: String, detail: String): Boolean {
         if (!canPost()) return false
         ensureChannels()
         val id = key.hashCode()
@@ -140,6 +146,7 @@ class Notifier(private val context: Context, private val alertsOn: () -> Boolean
             .build()
         return try {
             NotificationManagerCompat.from(context).notify(id, notification)
+            log(type, listOf(symbol), title)
             true
         } catch (e: SecurityException) {
             Log.w(TAG, "Set-up alert refused", e)
@@ -174,6 +181,7 @@ class Notifier(private val context: Context, private val alertsOn: () -> Boolean
             .build()
         return try {
             NotificationManagerCompat.from(context).notify(key.hashCode(), notification)
+            log(AlertType.NOTE, listOf(symbol), title)
             true
         } catch (e: SecurityException) {
             Log.w(TAG, "Note alert refused", e)
@@ -207,6 +215,7 @@ class Notifier(private val context: Context, private val alertsOn: () -> Boolean
             .build()
         return try {
             NotificationManagerCompat.from(context).notify("$key#$session".hashCode(), notification)
+            log(AlertType.SCAN_ALERT, emptyList(), title)
             true
         } catch (e: SecurityException) {
             Log.w(TAG, "Scan alert refused", e)
@@ -236,6 +245,7 @@ class Notifier(private val context: Context, private val alertsOn: () -> Boolean
             .build()
         return try {
             NotificationManagerCompat.from(context).notify(key.hashCode(), notification)
+            log(AlertType.WORDS, matches.mapNotNull { it.symbol }, title)
             true
         } catch (e: SecurityException) {
             Log.w(TAG, "Words in filings refused", e)
@@ -264,6 +274,7 @@ class Notifier(private val context: Context, private val alertsOn: () -> Boolean
             .build()
         return try {
             NotificationManagerCompat.from(context).notify(LOGIN_ID, notification)
+            log(AlertType.LOGIN, emptyList(), "Log in to Zerodha")
             true
         } catch (e: SecurityException) {
             Log.w(TAG, "Login reminder refused", e)
@@ -302,7 +313,9 @@ class Notifier(private val context: Context, private val alertsOn: () -> Boolean
                 .setContentIntent(feedIntent("strength-changes"))
         }
         return try {
-            NotificationManagerCompat.from(context).notify(STRENGTH_ID, builder.build())
+            val notification = builder.build()
+            NotificationManagerCompat.from(context).notify(STRENGTH_ID, notification)
+            log(AlertType.STRENGTH, changes.map { it.symbol }, notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty())
             true
         } catch (e: SecurityException) {
             Log.w(TAG, "Strength alert refused", e)
@@ -312,10 +325,37 @@ class Notifier(private val context: Context, private val alertsOn: () -> Boolean
 
     /** The morning brief: the stocks to look at, one a line. It sounds, because it is timed for the open. */
     fun postMorningBrief(lines: List<String>): Boolean =
-        postBrief(if (lines.size == 1) "1 stock to focus on today" else "${lines.size} stocks to focus on today", lines, MORNING_BRIEF_ID, silent = false)
+        postBrief(AlertType.MORNING_BRIEF, if (lines.size == 1) "1 stock to focus on today" else "${lines.size} stocks to focus on today", lines, MORNING_BRIEF_ID, silent = false)
 
     /** How the day went. Silent: there is nothing to act on until tomorrow. */
-    fun postEveningWrap(lines: List<String>): Boolean = postBrief("How today went", lines, EVENING_WRAP_ID, silent = true)
+    fun postEveningWrap(lines: List<String>): Boolean = postBrief(AlertType.EVENING_WRAP, "How today went", lines, EVENING_WRAP_ID, silent = true)
+
+    /** The week behind and the one ahead; tapping it opens the weekly review. */
+    fun postWeekly(lines: List<String>): Boolean = postBrief(AlertType.WEEKLY, "Your week", lines, WEEKLY_ID, silent = false, open = MainActivity.EXTRA_OPEN_REVIEW)
+
+    /** A followed or held company has filed its quarter. A revised filing replaces the earlier notice. */
+    fun postResults(symbol: String, title: String, text: String): Boolean {
+        if (!canPost()) return false
+        ensureChannels()
+        val key = "results#$symbol"
+        val notification = NotificationCompat.Builder(context, CHANNEL_HIGH)
+            .setSmallIcon(R.drawable.ic_stat_newsforge)
+            .setContentTitle(title)
+            .setContentText(text.substringBefore('\n'))
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(symbolIntent(symbol, key))
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+            .build()
+        return try {
+            NotificationManagerCompat.from(context).notify(key.hashCode(), notification)
+            log(AlertType.RESULTS, listOf(symbol), title)
+            true
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Results notice refused", e)
+            false
+        }
+    }
 
     /** News on a holding beside the reader's own reason for owning it. Silent, and private on the lock screen. */
     fun postThesis(nudge: com.abhinavxt.newsforge.core.research.ThesisNudge): Boolean {
@@ -333,6 +373,7 @@ class Notifier(private val context: Context, private val alertsOn: () -> Boolean
             .build()
         return try {
             NotificationManagerCompat.from(context).notify(nudge.key.hashCode(), notification)
+            log(AlertType.THESIS, listOf(nudge.symbol), nudge.title)
             true
         } catch (e: SecurityException) {
             Log.w(TAG, "Thesis nudge refused", e)
@@ -340,14 +381,22 @@ class Notifier(private val context: Context, private val alertsOn: () -> Boolean
         }
     }
 
-    private fun postBrief(title: String, lines: List<String>, id: Int, silent: Boolean): Boolean {
+    private fun postBrief(
+        type: AlertType,
+        title: String,
+        lines: List<String>,
+        id: Int,
+        silent: Boolean,
+        /** The extra that tells the activity which screen to open. */
+        open: String = MainActivity.EXTRA_OPEN_BRIEF,
+    ): Boolean {
         if (lines.isEmpty() || !canPost()) return false
         ensureChannels()
         val style = NotificationCompat.InboxStyle().setBigContentTitle(title)
         // The shade shows no more than this many.
         for (line in lines.take(6)) style.addLine(line)
         val intent = Intent(context, MainActivity::class.java).apply {
-            putExtra(MainActivity.EXTRA_OPEN_BRIEF, true)
+            putExtra(open, true)
             addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
         val notification = NotificationCompat.Builder(context, CHANNEL_SCANS)
@@ -357,7 +406,7 @@ class Notifier(private val context: Context, private val alertsOn: () -> Boolean
             .setStyle(style)
             .setContentIntent(
                 PendingIntent.getActivity(
-                    context, "morning-brief".hashCode(), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    context, open.hashCode(), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 ),
             )
             .setSilent(silent)
@@ -366,6 +415,7 @@ class Notifier(private val context: Context, private val alertsOn: () -> Boolean
             .build()
         return try {
             NotificationManagerCompat.from(context).notify(id, notification)
+            log(type, emptyList(), title)
             true
         } catch (e: SecurityException) {
             Log.w(TAG, "Brief refused", e)
@@ -378,7 +428,7 @@ class Notifier(private val context: Context, private val alertsOn: () -> Boolean
      *
      * Silent: a list to read over coffee, not a signal to act on.
      */
-    fun postScanDigest(title: String, lines: List<String>, morning: Boolean, id: Int = if (morning) SCAN_MORNING_ID else SCAN_CLOSE_ID, openDesk: Boolean = false): Boolean {
+    fun postScanDigest(type: AlertType, title: String, lines: List<String>, morning: Boolean, id: Int = if (morning) SCAN_MORNING_ID else SCAN_CLOSE_ID, openDesk: Boolean = false): Boolean {
         if (lines.isEmpty() || !canPost()) return false
         ensureChannels()
         val style = NotificationCompat.InboxStyle().setBigContentTitle(title)
@@ -395,6 +445,7 @@ class Notifier(private val context: Context, private val alertsOn: () -> Boolean
             .build()
         return try {
             NotificationManagerCompat.from(context).notify(id, notification)
+            log(type, emptyList(), title)
             true
         } catch (e: SecurityException) {
             Log.w(TAG, "Scan digest refused", e)
@@ -495,6 +546,7 @@ class Notifier(private val context: Context, private val alertsOn: () -> Boolean
             try {
                 manager.notify(notificationId, notification)
                 posted += alert
+                log(AlertType.STORY, article.symbols, article.title)
             } catch (e: SecurityException) {
                 Log.w(TAG, "Notification refused", e)
                 break
@@ -645,6 +697,7 @@ class Notifier(private val context: Context, private val alertsOn: () -> Boolean
             try {
                 manager.notify(alert.key.hashCode(), notification)
                 posted += alert
+                log(AlertType.EVENT, listOf(alert.event.symbol), alert.headline())
             } catch (e: SecurityException) {
                 Log.w(TAG, "Reminder refused", e)
                 return posted
@@ -705,6 +758,7 @@ class Notifier(private val context: Context, private val alertsOn: () -> Boolean
             try {
                 manager.notify(alert.key.hashCode(), notification)
                 posted += alert
+                log(AlertType.BOARD, listOf(alert.row.symbol), alert.title)
             } catch (e: SecurityException) {
                 Log.w(TAG, "Board alert refused", e)
                 return posted
@@ -822,6 +876,7 @@ class Notifier(private val context: Context, private val alertsOn: () -> Boolean
             try {
                 manager.notify(id, notification)
                 posted += hit
+                log(AlertType.PRICE, listOf(hit.rule.symbol), PriceAlerts.headline(hit))
             } catch (e: SecurityException) {
                 Log.w(TAG, "Price alert refused", e)
                 return posted
@@ -853,6 +908,7 @@ class Notifier(private val context: Context, private val alertsOn: () -> Boolean
             try {
                 manager.notify("indicator#${hit.alert.id}".hashCode(), notification)
                 posted++
+                log(AlertType.INDICATOR, listOf(hit.alert.symbol), com.abhinavxt.newsforge.core.scan.IndicatorAlerts.headline(hit))
             } catch (e: SecurityException) {
                 Log.w(TAG, "Indicator alert refused", e)
                 return posted
@@ -906,6 +962,7 @@ class Notifier(private val context: Context, private val alertsOn: () -> Boolean
             .build()
         return try {
             NotificationManagerCompat.from(context).notify(id, notification)
+            log(AlertType.QUIET_DIGEST, alerts.flatMap { it.candidate.symbols }, title)
             true
         } catch (e: SecurityException) {
             Log.w(TAG, "Digest refused", e)
@@ -1029,6 +1086,7 @@ class Notifier(private val context: Context, private val alertsOn: () -> Boolean
         const val NOTABLES_ID = 4302
         private const val STRENGTH_ID = 4310
         private const val LOGIN_ID = 4311
+        private const val WEEKLY_ID = 4312
         private const val MAX_STRENGTH_LINES = 6
         const val CHANNEL_WORDS = "filing_words"
         const val CHANNEL_SCANS = "scan_digests"

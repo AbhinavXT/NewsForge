@@ -35,7 +35,9 @@ enum class AlertType(
     FLIPS("Strategy flips", "postScanDigest", false, false, "After the close."),
     THESIS("News against your reason for holding", "postThesis", false, true, "When such a story arrives."),
     STRENGTH("Buy-strength band changes", "postStrengthChanges", false, false, "After the close."),
-    NOTABLES("Insider trades and delivery spikes", "postScanDigest", false, true, "After the close.");
+    NOTABLES("Insider trades and delivery spikes", "postScanDigest", false, true, "After the close."),
+    RESULTS("Results of followed and held stocks", "postResults", false, true, "After the filing, once a quarter."),
+    WEEKLY("Weekly review", "postWeekly", false, true, "Sunday evening.");
 
     val line: String
         get() {
