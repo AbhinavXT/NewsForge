@@ -11,6 +11,8 @@ import com.abhinavxt.newsforge.data.PriceEvents
 import com.abhinavxt.newsforge.data.ScanUniverse
 import com.abhinavxt.newsforge.data.SessionBars
 import com.abhinavxt.newsforge.data.over
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -57,9 +59,9 @@ class PageBars(
         // The files are read once per change of the list or the files, not with every change of the stored bars.
         .flatMapLatest { of -> version.conflate().map { of to read(of.symbols) } }
         .flatMapLatest { (of, read) ->
-            val (list, names) = of
-            val inFiles = read.getOrElse { return@flatMapLatest flowOf(HeldStocks(names, emptyMap(), it.message, list)) }
-            stored(names).distinctUntilChanged().map { HeldStocks(names, inFiles?.over(names, it, events(), clock()) ?: it, list = list) }
+            val (list, names, named) = of
+            val inFiles = read.getOrElse { return@flatMapLatest flowOf(HeldStocks(names, emptyMap(), it.message, list, named)) }
+            stored(names).distinctUntilChanged().map { HeldStocks(names, inFiles?.over(names, it, events(), clock()) ?: it, list = list, named = named) }
         }
         .debounce(300)
         .onEach { held = it; drawn.update { n -> n + 1 } }
@@ -81,8 +83,8 @@ class PageBars(
  * or of [pages] lets a run finish, and then it runs once more over the newest, however many changes came.
  */
 fun <A, T> Flow<HeldStocks>.scanned(with: Flow<A>, pages: Flow<Int>, run: suspend (HeldStocks, A) -> T): Flow<T> =
-    combine(with, map { it.list to it.symbols }.distinctUntilChanged()) { a, of -> a to of }.flatMapLatest { (a, of) ->
-        combine(filter { it.list to it.symbols == of }, pages) { stocks, _ -> stocks }.conflate().map { run(it, a) }
+    combine(with, map { Listed(it.list ?: ScanUniverse.FOLLOWED, it.symbols, it.named) }.distinctUntilChanged()) { a, of -> a to of }.flatMapLatest { (a, of) ->
+        combine(filter { Listed(it.list ?: ScanUniverse.FOLLOWED, it.symbols, it.named) == of }, pages) { stocks, _ -> stocks }.conflate().map { run(it, a) }
     }
 
 /**
@@ -95,17 +97,25 @@ fun <T> Flow<T>.fromLast(first: T): Flow<T> {
 }
 
 /** The stocks of [list]. */
-data class Listed(val list: ScanUniverse, val symbols: Set<String>)
+data class Listed(val list: ScanUniverse, val symbols: Set<String>, val named: String? = null)
 
-/** The companies whose pages may be fetched: none for the whole market, nor while the chosen list's members are unknown. */
+/**
+ * Loads the first bars of an own list's stocks, which no background sync does. Collect only while the
+ * page is shown: cancelling it stops the loading, and [warm] stops with it.
+ */
+suspend fun warmOwnList(listed: Flow<Listed>, warm: suspend (List<String>) -> Unit) = listed.collectLatest {
+    if (it.named != null) runCatching { warm(it.symbols.toList()) }.onFailure { e -> if (e is CancellationException) throw e }
+}
+
+/** The companies whose pages may be fetched: none for an own list, whose scan reads only saved pages, none for the whole market, nor while the chosen list's members are unknown. */
 fun pagesWanted(chosen: Flow<ScanUniverse>, listed: Flow<Listed>): Flow<Pair<ScanUniverse, Set<String>>> =
-    combine(chosen, listed) { u, l -> u to if (l.list == u && u != ScanUniverse.ALL) l.symbols else emptySet() }.distinctUntilChanged()
+    combine(chosen, listed) { u, l -> u to if (l.named == null && l.list == u && u != ScanUniverse.ALL) l.symbols else emptySet() }.distinctUntilChanged()
 
 /** What a run over [list] under [rules] found. */
-data class Scanned(val list: ScanUniverse?, val rules: List<ScanRule>, val results: ScanResults) {
+data class Scanned(val list: ScanUniverse?, val rules: List<ScanRule>, val results: ScanResults, val named: String? = null) {
     /** Without what was found on another list, or under conditions since changed: that is being checked again. */
-    fun shown(list: ScanUniverse, rules: List<ScanRule>): ScanResults {
-        if (list != this.list) return ScanResults()
+    fun shown(list: ScanUniverse, rules: List<ScanRule>, named: String? = null): ScanResults {
+        if (list != this.list || named != this.named) return ScanResults()
         val now = rules.associateBy { it.id }
         val same = this.rules.filter { now[it.id]?.copy(name = it.name) == it }.mapTo(HashSet()) { it.id }
         return results.copy(hits = results.hits.filterKeys { it in same }, ran = results.ran.filterTo(HashSet()) { it in same })
@@ -115,13 +125,13 @@ data class Scanned(val list: ScanUniverse?, val rules: List<ScanRule>, val resul
 fun <T> Flow<T>.oneForAll(scope: CoroutineScope, first: T): Flow<T> = fromLast(first).shareIn(scope, SharingStarted.WhileSubscribed(), replay = 1)
 
 /** The selected rule's past signals on [list]; [problem] says why they could not be worked out. */
-data class TrackRecord(val list: ScanUniverse?, val rule: ScanRule, val backtest: Backtest?, val problem: String? = null)
+data class TrackRecord(val list: ScanUniverse?, val rule: ScanRule, val backtest: Backtest?, val problem: String? = null, val named: String? = null)
 
 suspend fun trackRecord(stocks: HeldStocks, rule: ScanRule, run: suspend () -> Backtest): TrackRecord {
-    stocks.problem?.let { return TrackRecord(stocks.list, rule, null, it) }
+    stocks.problem?.let { return TrackRecord(stocks.list, rule, null, it, stocks.named) }
     return try {
-        TrackRecord(stocks.list, rule, run())
+        TrackRecord(stocks.list, rule, run(), named = stocks.named)
     } catch (e: NotEnoughMemory) {
-        TrackRecord(stocks.list, rule, null, e.message)
+        TrackRecord(stocks.list, rule, null, e.message, stocks.named)
     }
 }

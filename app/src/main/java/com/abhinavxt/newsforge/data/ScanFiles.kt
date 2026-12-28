@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.data
 
+import com.abhinavxt.newsforge.core.lists.NamedList
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.scan.ScanBars
 import kotlinx.coroutines.Dispatchers
@@ -89,3 +90,15 @@ suspend fun scanSymbols(
     universe == ScanUniverse.ALL -> files?.market().orEmpty()
     else -> universe.index?.let { members(it) }.orEmpty()
 }
+
+/** What the Scans page reads: the stocks of the own list [named] alone, none once it is deleted; else [scanSymbols]. */
+suspend fun pageSymbols(
+    universe: ScanUniverse,
+    named: String?,
+    lists: List<NamedList>,
+    followed: suspend () -> Set<String>,
+    members: suspend (String) -> List<String>,
+    files: ScanFiles?,
+): Set<String> =
+    if (named != null) lists.firstOrNull { it.id == named }?.symbols.orEmpty().toSet()
+    else scanSymbols(universe, followed(), members, files)

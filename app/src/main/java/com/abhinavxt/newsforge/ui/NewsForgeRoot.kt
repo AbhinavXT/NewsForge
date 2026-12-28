@@ -218,6 +218,7 @@ fun NewsForgeRoot(
                 volumeHistoryRepository,
                 symbolDirectory,
                 savedArticles,
+                app.namedLists,
             )
         )
     val state by feedViewModel.uiState.collectAsStateWithLifecycle()
@@ -794,6 +795,7 @@ fun NewsForgeRoot(
                                 zerodha = { app.kiteRepository.hasHistory },
                                 unmetered = app.unmetered,
                                 columns = app.columnChoices,
+                                lists = app.namedLists,
                             ),
                         )
                         // The saved scan this entry shows, kept with it: chosen again after a kill, and replaced by whatever the reader picks next.
@@ -812,6 +814,7 @@ fun NewsForgeRoot(
                             }
                         }
                         LaunchedEffect(visiting) { scansViewModel.visit(visiting) }
+                        LaunchedEffect(Unit) { scansViewModel.warmListWhileShown() }
                         val scans by scansViewModel.uiState.collectAsStateWithLifecycle()
                         val preview by scansViewModel.previewCount.collectAsStateWithLifecycle()
                         val choices by scansViewModel.choices.collectAsStateWithLifecycle()
@@ -829,6 +832,7 @@ fun NewsForgeRoot(
                             onSelectRule = scansViewModel::select,
                             onExplain = scansViewModel::explain,
                             onSetUniverse = { visiting = null; scansViewModel.setUniverse(it) },
+                            onSetNamedList = { visiting = null; scansViewModel.setNamedList(it) },
                             onAddPipe = scansViewModel::addPipe,
                             onUpdatePipe = scansViewModel::updatePipe,
                             onRenamePipe = scansViewModel::renamePipe,
@@ -1038,6 +1042,7 @@ fun NewsForgeRoot(
                                     com.abhinavxt.newsforge.ui.tools.Tool.CHANGES -> Detail.Changes
                                     com.abhinavxt.newsforge.ui.tools.Tool.NOTES -> Detail.Notes
                                     com.abhinavxt.newsforge.ui.tools.Tool.WORDS -> Detail.Words
+                                    com.abhinavxt.newsforge.ui.tools.Tool.LISTS -> Detail.Lists
                                     com.abhinavxt.newsforge.ui.tools.Tool.SCORE_CHECK -> Detail.ScoreCheck
                                     com.abhinavxt.newsforge.ui.tools.Tool.BACKTEST -> Detail.Backtest
                                     com.abhinavxt.newsforge.ui.tools.Tool.HOLDINGS -> Detail.Holdings
@@ -1139,6 +1144,12 @@ fun NewsForgeRoot(
                         repository = app.shareholderRepository,
                         followed = app.followedInvestors,
                         nifty500 = { marketDataRepository.members("NIFTY 500") },
+                        onOpenSymbol = pushSymbol,
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                    )
+
+                    is Detail.Lists -> com.abhinavxt.newsforge.ui.lists.ListsScreen(
+                        store = app.namedLists,
                         onOpenSymbol = pushSymbol,
                         onBack = { Nav.pop(nav)?.let { nav = it } },
                     )
@@ -1527,6 +1538,7 @@ fun NewsForgeRoot(
                             onToggleUnread = feedViewModel::toggleUnreadOnly,
                             onClearFilters = feedViewModel::clearFilters,
                             onToggleScreen = feedViewModel::toggleScreen,
+                            onToggleList = feedViewModel::toggleList,
                             onSetMode = feedViewModel::setMode,
                             onRefresh = feedViewModel::refresh,
                         )
@@ -1789,6 +1801,7 @@ internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, St
                         is Detail.Changes -> add("${tab.name}:CHANGES:")
                         is Detail.Notes -> add("${tab.name}:NOTES:")
                         is Detail.Words -> add("${tab.name}:WORDS:")
+                        is Detail.Lists -> add("${tab.name}:LISTS:")
                         is Detail.Note -> add("${tab.name}:NOTE:${detail.symbol}")
                         is Detail.Ipos -> add("${tab.name}:IPOS:")
                         // The name may hold anything but a newline; the id goes first.
@@ -1857,6 +1870,7 @@ internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, St
                 "CHANGES" -> Detail.Changes
                 "NOTES" -> Detail.Notes
                 "WORDS" -> Detail.Words
+                "LISTS" -> Detail.Lists
                 "NOTE" -> Detail.Note(parts[2])
                 "IPOS" -> Detail.Ipos
                 "IPO" -> parts[2].substringBefore('|').toIntOrNull()

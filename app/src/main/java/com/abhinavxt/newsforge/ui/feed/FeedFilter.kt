@@ -54,10 +54,12 @@ data class FeedFilter(
      * which of twelve names they meant before they had seen any of the news.
      */
     val screen: String? = null,
+    /** The id of one of the reader's own lists, or null. */
+    val list: String? = null,
 ) {
     val isNarrowed: Boolean
         get() = group != null || watchlistOnly || unreadOnly || savedOnly ||
-            query.isNotBlank() || sector != null || screen != null
+            query.isNotBlank() || sector != null || screen != null || list != null
 }
 
 object FeedFiltering {
@@ -106,12 +108,15 @@ object FeedFiltering {
         watchlist: Set<String> = emptySet(),
         /** Symbols of the screen named by [FeedFilter.screen], if one is selected. */
         screenSymbols: Set<String> = emptySet(),
+        /** Symbols of the list named by [FeedFilter.list]; an empty list matches nothing. */
+        listSymbols: Set<String> = emptySet(),
     ): List<ScoredArticle> {
         if (!filter.isNarrowed) return items
         return items.filter { scored ->
             val article = scored.article
             when {
                 filter.screen != null && article.symbols.none { it in screenSymbols } -> false
+                filter.list != null && article.symbols.none { it in listSymbols } -> false
                 filter.group != null && article.category.group != filter.group -> false
                 filter.sector != null && filter.sector.name !in article.sectors -> false
                 filter.watchlistOnly && !matchesWatchlist(article.symbols, watchlist) -> false

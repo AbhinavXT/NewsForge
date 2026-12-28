@@ -50,6 +50,14 @@ class FeedFilteringTest {
     )
 
     @Test
+    fun ownListKeepsOnlyItsStocksAndAnEmptyOneNothing() {
+        val filter = FeedFilter(list = "a")
+        assertTrue(filter.isNarrowed)
+        assertEquals(listOf("results"), FeedFiltering.applyFilter(items, filter, listSymbols = setOf("INFY")).map { it.article.id })
+        assertEquals(emptyList<ScoredArticle>(), FeedFiltering.applyFilter(items, filter))
+    }
+
+    @Test
     fun noFilterKeepsEverything() {
         assertEquals(items, FeedFiltering.apply(items, FeedFilter()))
     }

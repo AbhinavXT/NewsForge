@@ -38,6 +38,8 @@ data class HeldStocks(
     val problem: String? = null,
     /** The list [symbols] are of. */
     val list: ScanUniverse? = null,
+    /** The reader's own list they are of, by id. */
+    val named: String? = null,
 )
 
 /** How many stocks an unsaved rule would match now. */

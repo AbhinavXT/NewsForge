@@ -55,8 +55,12 @@ import com.abhinavxt.newsforge.data.NewsRepository
 import com.abhinavxt.newsforge.data.QuoteRepository
 import com.abhinavxt.newsforge.data.ScanPreferences
 import com.abhinavxt.newsforge.data.ScanRunner
-import com.abhinavxt.newsforge.data.ScanSettings
 import com.abhinavxt.newsforge.data.ScanUniverse
+import com.abhinavxt.newsforge.core.lists.NamedList
+import com.abhinavxt.newsforge.data.ChosenList
+import com.abhinavxt.newsforge.data.NamedLists
+import com.abhinavxt.newsforge.data.pageSymbols
+import com.abhinavxt.newsforge.data.ScanSettings
 import com.abhinavxt.newsforge.data.VolumeHistoryRepository
 import com.abhinavxt.newsforge.data.ticks
 import com.abhinavxt.newsforge.data.whileWatched
@@ -114,11 +118,27 @@ data class ScansUiState(
     val loading: Loading = Loading(),
     /** The list a tapped alert opened, shown in place of the chosen one. */
     val visiting: ScanUniverse? = null,
+    /** The reader's own lists. */
+    val lists: List<NamedList> = emptyList(),
     /** On the selected scan's alert; null without one. */
     val alert: AlertStatus? = null,
 ) {
-    /** The list shown. */
-    val list: ScanUniverse get() = visiting ?: settings.universe
+    /** The list shown; [ScanUniverse.FOLLOWED] stands for an own list, which [namedId] then names. */
+    val list: ScanUniverse get() = visiting ?: if (settings.namedList != null) ScanUniverse.FOLLOWED else settings.universe
+    /** The id of the own list shown, deleted or not. */
+    val namedId: String? get() = if (visiting != null) null else settings.namedList?.id
+    val named: NamedList? get() = lists.firstOrNull { it.id == namedId }
+    /** What to say of the own list shown; null without one. */
+    val namedNote: String? get() {
+        val id = namedId ?: return null
+        val own = lists.firstOrNull { it.id == id }
+        val rest = "Digests and alerts still cover ${settings.universe.label}."
+        return when {
+            own == null -> "The list “${settings.namedList?.name}” has been deleted, so there is nothing to scan. Choose another list above."
+            own.symbols.isEmpty() -> "“${own.name}” has no stocks yet. Add them under Tools, My lists. $rest"
+            else -> "Scanning your list “${own.name}”. $rest"
+        }
+    }
     val selected: ScanRule? get() = rules.firstOrNull { it.id == selectedId }
     val selectedHits: List<ScanHit> get() = results.hits[selectedId].orEmpty()
 
@@ -198,6 +218,7 @@ class ScansViewModel(
     private val unmetered: () -> Boolean = { false },
     saved: SavedStateHandle = SavedStateHandle(),
     private val columns: ColumnChoices,
+    private val lists: NamedLists? = null,
 ) : ViewModel() {
 
     /** Whether the table is by industry. */
@@ -223,14 +244,28 @@ class ScansViewModel(
     /** The list of a tapped alert, until another is chosen or the page is left; the saved choice stays. */
     private val visiting = MutableStateFlow<ScanUniverse?>(null)
 
-    private val chosen = combine(preferences.settings, visiting) { s, visit -> visit ?: s.universe }.distinctUntilChanged()
+    /** An own list is read as the followed stocks are, stock by stock, so it goes as [ScanUniverse.FOLLOWED] with its id. */
+    private val picked = combine(preferences.settings, visiting) { s, visit -> pick(s, visit) }.distinctUntilChanged()
+
+    private val chosen = picked.map { it.first }.distinctUntilChanged()
+
+    private val ownLists: Flow<List<NamedList>> = lists?.lists ?: flowOf(emptyList())
+
+    private fun pick(s: ScanSettings, visit: ScanUniverse?): Pair<ScanUniverse, String?> = when {
+        visit != null -> visit to null
+        s.namedList != null -> ScanUniverse.FOLLOWED to s.namedList.id
+        else -> s.universe to null
+    }
+
+    private suspend fun symbolsOf(universe: ScanUniverse, named: String?, followed: suspend () -> Set<String>, members: suspend (String) -> List<String>): Set<String> =
+        pageSymbols(universe, named, lists?.lists?.value.orEmpty(), followed, members, files)
 
     /** Goes up as daily files arrive. */
     private val filesVersion = files?.sessions?.version ?: MutableStateFlow(0)
 
     /** Followed names plus the chosen list: an index's membership is fetched (and cached) on change. */
-    private val universe = combine(chosen, followed, filesVersion) { u, f, _ -> u to f }
-        .mapLatest { (u, f) -> Listed(u, scanSymbols(u, f, { runCatching { market.members(it) }.getOrDefault(emptyList()) }, files)) }
+    private val universe = combine(picked, followed, filesVersion, ownLists) { u, f, _, own -> Triple(u, f, own) }
+        .mapLatest { (of, f, _) -> Listed(of.first, symbolsOf(of.first, of.second, { f }, { runCatching { market.members(it) }.getOrDefault(emptyList()) }), of.second) }
         .distinctUntilChanged()
 
     private val restAsked = MutableStateFlow(false)
@@ -291,13 +326,15 @@ class ScansViewModel(
     fun preview(rule: ScanRule?) = preview.ask(rule)
 
     /** The sectors and industries of the stocks scanned whose company pages are on the phone. */
-    suspend fun heldGroups(): GroupNames = facts?.groups(
-        scanSymbols(preferences.current().universe, news.watchlistSymbols().keys, { preferences.members(it).first }, files),
-    ) ?: GroupNames()
+    suspend fun heldGroups(): GroupNames {
+        val (universe, named) = pick(preferences.current(), null)
+        return facts?.groups(symbolsOf(universe, named, { news.watchlistSymbols().keys }, { preferences.members(it).first })) ?: GroupNames()
+    }
 
     /** Never [universe], which may ask NSE for the index's members. */
     private suspend fun stocksOnPhone(): HeldStocks = pageBars.held ?: run {
-        val symbols = scanSymbols(visiting.value ?: preferences.current().universe, news.watchlistSymbols().keys, { preferences.members(it).first }, files)
+        val (universe, named) = pick(preferences.current(), visiting.value)
+        val symbols = symbolsOf(universe, named, { news.watchlistSymbols().keys }, { preferences.members(it).first })
         val stored = candles.dailySeries(symbols).first()
         HeldStocks(symbols, files?.read(symbols)?.over(symbols, stored, heldEvents(), clock()) ?: stored)
     }
@@ -329,7 +366,8 @@ class ScansViewModel(
             } catch (e: NotEnoughMemory) {
                 ScanResults(loaded = true, problem = e.message)
             }
-            Scanned(stocks.list, all, found)
+            val own = if (stocks.named == null) found else found.copy(ownList = ownListHeld(stocks, facts))
+            Scanned(stocks.list, all, own, stocks.named)
         }
         .flowOn(Dispatchers.Default)
         // The page and the headlines read it.
@@ -416,10 +454,10 @@ class ScansViewModel(
     }.flowOn(Dispatchers.Default).onStart { emit(null) }
 
     val uiState: StateFlow<ScansUiState> = combine(
-        combine(combine(preferences.settings, visiting, ::Pair), rules, selected, results, backtest) { (s, visit), r, id, res, bt ->
-            val list = visit ?: s.universe
-            val record = bt?.takeIf { it.list == list && it.rule == r.firstOrNull { rule -> rule.id == id } }
-            ScansUiState(settings = s, visiting = visit, rules = r, selectedId = id, results = res.shown(list, r), backtest = record?.backtest, backtestProblem = record?.problem)
+        combine(combine(preferences.settings, visiting, ownLists, ::Triple), rules, selected, results, backtest) { (s, visit, own), r, id, res, bt ->
+            val (list, named) = pick(s, visit)
+            val record = bt?.takeIf { it.list == list && it.named == named && it.rule == r.firstOrNull { rule -> rule.id == id } }
+            ScansUiState(settings = s, visiting = visit, rules = r, selectedId = id, lists = own, results = res.shown(list, r, named), backtest = record?.backtest, backtestProblem = record?.problem)
         }.combine(liveRecords) { base, live -> base.copy(liveRecords = live) }
             .combine(alertStatus) { base, alert -> base.copy(alert = alert?.of(base.settings, base.selectedId)) },
         combine(quotes.movers(), newsMovers, headlines, followed) { m, n, h, f -> listOf(m, n, h, f) },
@@ -442,7 +480,7 @@ class ScansViewModel(
             nowMillis = now,
             offline = off,
             results = base.results.copy(loadedSessions = load.sessions ?: base.results.loadedSessions, wholeMarket = load.universe == ScanUniverse.ALL),
-            prices = priceStatus(load, base.selected),
+            prices = priceStatus(load, base.selected) ?: base.results.ownList?.priceNote(base.results.universe)?.let { PriceStatus(it, null) },
             loading = loading,
         )
     }
@@ -455,7 +493,7 @@ class ScansViewModel(
     private val figures: Flow<Figures?> = combine(
         columns.choices.map { it.table to it.columns }.distinctUntilChanged(),
         uiState.map {
-            TableAsk(TableKey.of(it.selected, it.list), it.selectedHits, it.results.paged, it.results.sessionMillis)
+            TableAsk(TableKey.of(it.selected, it.list, it.namedId), it.selectedHits, it.results.paged, it.results.sessionMillis)
         }.distinctUntilChanged(),
         (facts?.changes ?: flowOf(0)).onStart { emit(0) },
     ) { (on, words), ask, _ -> (ask to words).takeIf { on && ask.hits.isNotEmpty() } }
@@ -508,8 +546,9 @@ class ScansViewModel(
         // Ask for history for names that have none yet, so a newly chosen index starts
         // filling in while the screen is open rather than only on the next sync.
         viewModelScope.launch {
-            universe.collect { (list, symbols) ->
-                runCatching { candles.warm((if (list == ScanUniverse.ALL) news.watchlistSymbols().keys else symbols).toList(), max = WARM_ON_OPEN) }
+            universe.collect { (list, symbols, named) ->
+                // An own list's are loaded only while the page is shown: [warmListWhileShown].
+                if (named == null) runCatching { candles.warm((if (list == ScanUniverse.ALL) news.watchlistSymbols().keys else symbols).toList(), max = WARM_ON_OPEN) }
             }
         }
         // The market lists come from the quote fetch; make sure one has happened.
@@ -517,6 +556,9 @@ class ScansViewModel(
             runCatching { quotes.refresh(news.pricedSymbols()) }
         }
     }
+
+    /** For the screen to run while it is shown. */
+    suspend fun warmListWhileShown() = warmOwnList(universe) { candles.warm(it, max = WARM_ON_OPEN) }
 
     private suspend fun priceStatus(load: FileLoad, rule: ScanRule?): PriceStatus? {
         val (universe, asked, state, wanted) = load
@@ -563,6 +605,11 @@ class ScansViewModel(
     fun setUniverse(universe: ScanUniverse) {
         visiting.value = null
         preferences.setUniverse(universe)
+    }
+
+    fun setNamedList(list: NamedList) {
+        visiting.value = null
+        preferences.setNamedList(ChosenList(list.id, list.name))
     }
 
     /** Shows [list] in place of the chosen one, or that one again when null. */
@@ -669,8 +716,9 @@ class ScansViewModel(
             zerodha: () -> Boolean,
             unmetered: () -> Boolean,
             columns: ColumnChoices,
+            lists: NamedLists,
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { ScansViewModel(news, quotes, volumes, candles, market, preferences, tracked, facts, events, heldEvents = heldEvents, offline = offline, finishEdits = finishEdits, eventsArrived = eventsArrived, files = files, zerodha = zerodha, unmetered = unmetered, saved = createSavedStateHandle(), columns = columns) }
+            initializer { ScansViewModel(news, quotes, volumes, candles, market, preferences, tracked, facts, events, heldEvents = heldEvents, offline = offline, finishEdits = finishEdits, eventsArrived = eventsArrived, files = files, zerodha = zerodha, unmetered = unmetered, saved = createSavedStateHandle(), columns = columns, lists = lists) }
         }
     }
 }
@@ -686,6 +734,12 @@ data class HitTable(val key: TableKey, val view: TableView?, val problem: String
 /** The scan's hits against close, change and the reader's [words], from what the scan read; no server is asked. */
 suspend fun hitTable(symbols: List<String>, paged: Set<String>, words: List<String>, bars: Map<String, List<Candle>>, facts: FactsRepository, events: PriceEvents?): ScanTable =
     scanTable(symbols, ScanTable.columns(ScanTable.FIXED + words), bars, facts, events, paged)
+
+/** What the phone holds of an own list's stocks; no server is asked. */
+internal suspend fun ownListHeld(stocks: HeldStocks, facts: FactsRepository?) = ScanResults.OwnList(
+    prices = stocks.symbols.count { it in stocks.bars },
+    pages = facts?.pages(stocks.symbols)?.size ?: 0,
+)
 
 /** The id of the chosen scan, kept in [saved]. */
 internal fun chosenScan(saved: SavedStateHandle) = saved.getMutableStateFlow("selected", ScanRule.PRESETS.first().id)

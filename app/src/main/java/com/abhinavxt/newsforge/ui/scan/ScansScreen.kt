@@ -1,5 +1,9 @@
 package com.abhinavxt.newsforge.ui.scan
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.contentDescription
+import com.abhinavxt.newsforge.core.lists.NamedList
 import com.abhinavxt.newsforge.ui.components.AlertHealthLine
 import com.abhinavxt.newsforge.core.scan.Formula
 import androidx.compose.foundation.layout.FlowRow
@@ -98,6 +102,7 @@ fun ScansScreen(
     onSelectRule: (String) -> Unit,
     onExplain: suspend (ScanRule, String) -> List<Formula.Reading>?,
     onSetUniverse: (ScanUniverse) -> Unit,
+    onSetNamedList: (NamedList) -> Unit,
     onAddPipe: (String, List<Scan>, String, ScanSide) -> Unit,
     onUpdatePipe: (String, String, List<Scan>, String, ScanSide) -> Unit,
     onRenamePipe: (String, String) -> Unit,
@@ -201,13 +206,23 @@ fun ScansScreen(
             item(key = "universe") {
                 ChipStrip {
                     for (u in ScanUniverse.entries) {
-                        NfChip(u.label, selected = state.list == u, onClick = { onSetUniverse(u) })
+                        NfChip(u.label, selected = state.namedId == null && state.list == u, onClick = { onSetUniverse(u) })
+                    }
+                    for (own in state.lists) {
+                        val on = own.id == state.namedId
+                        NfChip(
+                            own.name, selected = on, onClick = { onSetNamedList(own) }, count = own.symbols.size,
+                            modifier = Modifier.heightIn(min = 48.dp).semantics { selected = on; contentDescription = "Your list ${own.name}, ${if (own.symbols.size == 1) "1 stock" else "${own.symbols.size} stocks"}" },
+                        )
                     }
                 }
             }
-            if (state.list != state.settings.universe) {
-                item(key = "visiting") { Note("${state.list.label} is shown for the alert you opened. ${state.settings.universe.label} is still your chosen list.") }
+            val visit = state.visiting
+            if (visit != null && (visit != state.settings.universe || state.settings.namedList != null)) {
+                val chosen = state.settings.namedList?.let { own -> state.lists.firstOrNull { it.id == own.id }?.name ?: own.name } ?: state.settings.universe.label
+                item(key = "visiting") { Note("${visit.label} is shown for the alert you opened. $chosen is still your chosen list.") }
             }
+            state.namedNote?.let { item(key = "own-list") { Note(it) } }
             state.prices?.let { item(key = "prices") { PriceLoadNote(it, onLoadRest, onLoadNow) } }
             item(key = "build") {
                 PrimaryButton("Build a scan", { editing = ScanEdit.new() }, Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 6.dp))
@@ -274,7 +289,11 @@ fun ScansScreen(
                             Text("Still loading, so these numbers can change.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                         }
                         noteAtSwitch(rule, alertUse.copy(entry = alerting(rule.id)))?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Chalk500) }
-                        ScanAlertSwitch(rule, state.settings, state.list, state.alert, onSetAlert, onRemoveAlert, onLoadRest, onOpenFeeds)
+                        if (state.namedId == null) {
+                            ScanAlertSwitch(rule, state.settings, state.list, state.alert, onSetAlert, onRemoveAlert, onLoadRest, onOpenFeeds)
+                        } else {
+                            Text("Alerts are set on Followed, an index or all NSE stocks, not on your own lists.", style = MaterialTheme.typography.bodySmall, color = Chalk500)
+                        }
                         FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (rule.custom) {
                                 TonalButton("Edit", { editing = ScanEdit.of(rule) })
