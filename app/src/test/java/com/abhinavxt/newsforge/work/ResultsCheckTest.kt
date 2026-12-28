@@ -53,8 +53,18 @@ class ResultsCheckTest {
 
     @Test
     fun `an unknown figure is left out, never shown as nothing`() {
+        now = now.plusHours(2)
         check(figures(2026, null, 103.0, consolidated = false), figures(2025, 100.0, 100.0, consolidated = false)).run()
         assertEquals(listOf("ABC results filed | ABC Q2: net profit +3% on a year ago (standalone)"), posted)
+    }
+
+    @Test
+    fun `a standalone filing waits for the group's`() {
+        val alone = arrayOf(figures(2026, 50.0, 40.0, consolidated = false), figures(2025, 50.0, 40.0, consolidated = false))
+        check(*alone).run()
+        assertEquals(emptyList<String>(), posted)
+        check(*alone, figures(2026, 108.0, 103.0), figures(2025, 100.0, 100.0)).run()
+        assertEquals(listOf("ABC results filed | ABC Q2: sales +8%, net profit +3% on a year ago"), posted)
     }
 
     @Test

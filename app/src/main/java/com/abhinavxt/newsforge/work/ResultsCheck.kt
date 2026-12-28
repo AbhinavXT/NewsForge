@@ -72,6 +72,8 @@ internal class ResultsCheck(
                 continue
             }
             if (NotificationPolicy.isQuiet(nowMillis, settings)) continue
+            // The group's figures may be minutes behind the company's own, and only one notice goes.
+            if (!now.consolidated && nowMillis - filed < SETTLED_MS) continue
             val yearAgo = repository.book.value[symbol].orEmpty().firstOrNull {
                 it.consolidated == now.consolidated && it.quarterEnd.year == now.quarterEnd.year - 1 && it.quarterEnd.month == now.quarterEnd.month
             }
