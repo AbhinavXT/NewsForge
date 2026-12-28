@@ -26,8 +26,8 @@ class PaperRepository(context: Context, name: String = "paper") {
     fun open(trade: PaperTrade) = write(state.value.first, state.value.second + trade)
 
     @Synchronized
-    fun close(id: Long, shares: Int, price: Double, atMillis: Long) =
-        write(state.value.first, PaperBook.close(state.value.second, id, shares, price, atMillis))
+    fun close(id: Long, shares: Int, price: Double, atMillis: Long, tradeToTrade: Set<String>) =
+        write(state.value.first, PaperBook.close(state.value.second, id, shares, price, atMillis, tradeToTrade))
 
     @Synchronized
     fun update(id: Long, change: (PaperTrade) -> PaperTrade) = write(state.value.first, state.value.second.map { if (it.id == id) change(it) else it })
@@ -38,9 +38,12 @@ class PaperRepository(context: Context, name: String = "paper") {
 
     /** Carries the book to the latest quotes; returns the trades that filled or closed, so each rings once. */
     @Synchronized
-    fun advance(quotes: Map<String, DeskPayload>, nowMillis: Long, shares: Map<String, List<Pair<LocalDate, Double>>>, unasked: Set<String>): List<PaperTrade> {
+    fun advance(
+        quotes: Map<String, DeskPayload>, nowMillis: Long, shares: Map<String, List<Pair<LocalDate, Double>>>, unasked: Set<String>,
+        tradeToTrade: Set<String>,
+    ): List<PaperTrade> {
         val before = state.value.second
-        val after = PaperBook.advance(before, quotes, nowMillis, shares = shares, cash = state.value.first, unasked = unasked)
+        val after = PaperBook.advance(before, quotes, nowMillis, shares = shares, cash = state.value.first, unasked = unasked, tradeToTrade = tradeToTrade)
         if (after == before) return emptyList()
         write(state.value.first, after)
         return before.zip(after).filter { (old, new) -> old.pending != new.pending || old.open != new.open }.map { it.second }

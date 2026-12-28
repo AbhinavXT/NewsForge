@@ -17,7 +17,12 @@ import java.time.OffsetDateTime
 import java.time.format.DateTimeFormatter
 
 /** Something held at Zerodha: a delivery holding, or an open position when [product] is set. */
-data class KitePosition(val symbol: String, val quantity: Int, val averagePrice: Double, val lastPrice: Double, val product: String? = null, val pnl: Double, val exchange: String? = null) {
+data class KitePosition(val symbol: String, val quantity: Int, val averagePrice: Double, val lastPrice: Double, val product: String? = null, val pnl: Double, val exchange: String? = null,
+    /** A position's P&L since the previous close, or since it was opened today; null when Zerodha did not say. */
+    val m2m: Double? = null,
+    /** Units of the underlying in one of [quantity]: 1 for shares, more in currency and commodity contracts. */
+    val multiplier: Double = 1.0,
+) {
     val value: Double get() = quantity * lastPrice
 }
 
@@ -58,10 +63,20 @@ object Kite {
         if (shares == 0) null else KitePosition(o.getString("tradingsymbol"), shares, o.optDouble("average_price", 0.0), o.optDouble("last_price", 0.0), pnl = o.optDouble("pnl", 0.0))
     }
 
-    fun positions(json: String): List<KitePosition> = rows(JSONObject(json).optJSONObject("data")?.optJSONArray("net")).mapNotNull { o ->
-        if (o.optInt("quantity") == 0) null
-        else KitePosition(o.getString("tradingsymbol"), o.getInt("quantity"), o.optDouble("average_price", 0.0), o.optDouble("last_price", 0.0), o.optString("product"), o.optDouble("pnl", 0.0), o.optString("exchange"))
-    }
+    /** The positions still open. */
+    fun positions(json: String): List<KitePosition> = net(json).mapNotNull { o -> if (o.optInt("quantity") == 0) null else position(o) }
+
+    /** The positions closed today: Zerodha keeps them in the list at no shares, with what they made. */
+    fun closedPositions(json: String): List<KitePosition> = net(json).mapNotNull { o -> if (o.has("quantity") && o.optInt("quantity") == 0) position(o) else null }
+
+    // The `net` list, not `day`: `day` holds today's trades alone, so it values a position carried overnight as if opened today.
+    private fun net(json: String): List<JSONObject> = rows(JSONObject(json).optJSONObject("data")?.optJSONArray("net"))
+
+    private fun position(o: JSONObject) = KitePosition(
+        o.getString("tradingsymbol"), o.getInt("quantity"), o.optDouble("average_price", 0.0), o.optDouble("last_price", 0.0),
+        o.optString("product"), o.optDouble("pnl", 0.0), o.optString("exchange"), o.optDouble("m2m").takeIf { !it.isNaN() },
+        o.optDouble("multiplier").takeIf { it > 0 } ?: 1.0,
+    )
 
     fun funds(json: String): List<KiteFund> = rows(JSONObject(json).optJSONArray("data")).map { o ->
         KiteFund(o.optString("fund"), o.optDouble("quantity", 0.0), o.optDouble("average_price", 0.0), o.optDouble("last_price", 0.0))

@@ -784,10 +784,11 @@ internal suspend fun checkPaperTrades(container: AppContainer) {
     if (listOf(repo, scans, strategies).all { it.openSymbols().isEmpty() }) return
     val quotes = container.quoteRepository.quotes().value
     val (shares, unasked) = shareChanges(container, listOf(repo, scans, strategies), quotes)
+    val inBe = container.tradeToTrade(listOf(repo, scans, strategies).flatMapTo(HashSet()) { it.openSymbols() })
     // Silent: the scans' and strategies' own trades are a record to read later, not something to act on.
-    scans.advance(quotes, System.currentTimeMillis(), shares, unasked)
-    strategies.advance(quotes, System.currentTimeMillis(), shares, unasked)
-    for (t in repo.advance(quotes, System.currentTimeMillis(), shares, unasked)) {
+    scans.advance(quotes, System.currentTimeMillis(), shares, unasked, inBe)
+    strategies.advance(quotes, System.currentTimeMillis(), shares, unasked, inBe)
+    for (t in repo.advance(quotes, System.currentTimeMillis(), shares, unasked, inBe)) {
         if (t.open) {
             container.notifier.postSetup(
                 type = com.abhinavxt.newsforge.core.notify.AlertType.PAPER,

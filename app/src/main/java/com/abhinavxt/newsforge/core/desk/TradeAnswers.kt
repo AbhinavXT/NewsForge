@@ -14,6 +14,7 @@ import com.abhinavxt.newsforge.core.plan.PaperBook
 import com.abhinavxt.newsforge.core.plan.PaperOrder
 import com.abhinavxt.newsforge.core.plan.PaperOrders
 import com.abhinavxt.newsforge.core.plan.PaperTrade
+import com.abhinavxt.newsforge.core.plan.TradeToTrade
 import com.abhinavxt.newsforge.core.plan.PlanInputs
 import com.abhinavxt.newsforge.core.plan.PreTrade
 import com.abhinavxt.newsforge.core.plan.StopBasis
@@ -436,11 +437,12 @@ object TradeAnswers {
     /** The paper trade to open, with its cash and price checked as they stand at [now]. */
     fun newTrade(
         startCash: Double, trades: List<PaperTrade>, new: PaperNew, symbol: String, mark: Mark, riskSetting: Double, now: Long,
+        tradeToTrade: Boolean = false,
     ): PaperTrade {
         val session = MarketClock.phase(now) == MarketPhase.OPEN
         // A limit waits for its own price; a market order fills at this one.
         if (session && new.limit == null) checkFresh(symbol, mark, now)
-        val ask = PaperAsk(symbol, new.long, mark.last, new.quantity, new.stop, new.target, new.limit, new.trail, new.intraday)
+        val ask = PaperAsk(symbol, new.long, mark.last, new.quantity, new.stop, new.target, new.limit, new.trail, new.intraday, tradeToTrade = tradeToTrade)
         val cash = PaperBook.stats(startCash, trades, emptyMap()).cash
         // An old close cannot fill a market order, so with no live price it only waits.
         val order = PaperOrders.place(ask, cash, PaperOrders.riskRupees(riskSetting), session && mark.source != "last close", now)
@@ -455,12 +457,15 @@ object TradeAnswers {
     }
 
     /** The trade `paper close` acts on and how many of its shares; a waiting order is cancelled whole. */
-    fun paperExit(trades: List<PaperTrade>, id: Long, quantity: Int?, mark: Mark?, now: Long): Pair<PaperTrade, Int> {
+    fun paperExit(
+        trades: List<PaperTrade>, id: Long, quantity: Int?, mark: Mark?, now: Long, tradeToTrade: Set<String> = emptySet(),
+    ): Pair<PaperTrade, Int> {
         val t = trades.firstOrNull { it.id == id && it.open } ?: throw DeskProblem("That paper trade is already closed.")
         if (t.pending) {
             if (quantity != null) throw DeskProblem("A waiting order is cancelled whole; leave out qty=.")
             return t to t.quantity
         }
+        if (TradeToTrade.locked(t, tradeToTrade, now)) throw DeskProblem("${TradeToTrade.SAME_DAY}.")
         // A part closed by hand is filed as its own trade, with the same opening.
         trades.firstOrNull {
             quantity != null && it.quantity == quantity && it.symbol == t.symbol && it.long == t.long &&
@@ -471,7 +476,7 @@ object TradeAnswers {
         if (MarketClock.phase(now) != MarketPhase.OPEN) throw DeskProblem("The market is shut.")
         if (mark == null || mark.source == "last close") throw DeskProblem("No live price for ${t.symbol}.")
         checkFresh(t.symbol, mark, now)
-        return t to (quantity ?: t.quantity)
+        return TradeToTrade.delivered(t, tradeToTrade, now) to (quantity ?: t.quantity)
     }
 
     fun placed(t: PaperTrade, cashLeft: Double, mark: Mark): DeskAnswer {

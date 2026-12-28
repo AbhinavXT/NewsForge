@@ -19,6 +19,9 @@ internal class SeriesNotes(private val file: File?, private val today: () -> Loc
 
     fun inBe(symbol: String): Boolean = age("$symbol $IN_BE") in 0 until KEEP_DAYS
 
+    /** The day BE was last noted for a stock still taken to be in it. */
+    fun beNotedOn(symbol: String): LocalDate? = notes["$symbol $IN_BE"]?.day?.takeIf { inBe(symbol) }
+
     /** The series of the newest session NSE gave. */
     fun newest(symbol: String, series: String) {
         if (series == NseSeries.BE) notes["$symbol $IN_BE"] = Note(today(), true) else notes.remove("$symbol $IN_BE")
