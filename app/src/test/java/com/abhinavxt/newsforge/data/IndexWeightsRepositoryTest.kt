@@ -16,6 +16,7 @@ class IndexWeightsRepositoryTest {
 
     private val rows = NseJson.rows(javaClass.classLoader!!.getResourceAsStream("nse/indices-data.json")!!.readBytes())
     private val day = 86_400_000L
+    private val hour = 3_600_000L
     private val first = LocalDate.parse("2026-12-28")
     // Noon in India.
     private var now = first.toEpochDay() * day + 23_400_000L
@@ -26,7 +27,7 @@ class IndexWeightsRepositoryTest {
         IndexWeightsRepository({ asked++; answer }, folder.root, { now }, minStocks)
 
     @Test
-    fun oneRequestADayKeptOnDisk() = runBlocking {
+    fun oneReadADayKeptOnDisk() = runBlocking {
         val read = repository().nifty50()!!
         assertEquals(first, read.asOf)
         assertEquals(1.0, read.weights.values.sum(), 1e-9)
@@ -38,14 +39,39 @@ class IndexWeightsRepositoryTest {
     }
 
     @Test
-    fun aFailedReadGivesTheLastWeightsWithTheirDateAndIsNotRepeatedThatDay() = runBlocking {
+    fun aFailedReadGivesTheLastWeightsAndIsTriedHourlyThreeTimesADay() = runBlocking {
         val read = repository().nifty50()!!
         answer = null
         now += day
-        val repository = repository()
-        assertEquals(read, repository.nifty50())
-        assertEquals(read, repository.nifty50())
         assertEquals(read, repository().nifty50())
+        assertEquals(2, asked)
+        now += hour - 1
+        // The wait holds across a restart.
+        assertEquals(read, repository().nifty50())
+        assertEquals(2, asked)
+        now += 1
+        repository().nifty50()
+        now += hour
+        repository().nifty50()
+        assertEquals(4, asked)
+        now += hour
+        assertEquals(read, repository().nifty50())
+        assertEquals(4, asked)
+        now += day
+        repository().nifty50()
+        assertEquals(5, asked)
+    }
+
+    @Test
+    fun aRetryThatWorksIsTheDaysLastRequest() = runBlocking {
+        answer = null
+        val repository = repository()
+        assertNull(repository.nifty50())
+        answer = rows
+        now += hour
+        assertEquals(first, repository.nifty50()!!.asOf)
+        now += 2 * hour
+        repository.nifty50()
         assertEquals(2, asked)
     }
 
@@ -60,15 +86,25 @@ class IndexWeightsRepositoryTest {
     }
 
     @Test
-    fun aThrownReadCountsAsTheDaysRequest() = runBlocking {
+    fun aThrownReadCountsAsATry() = runBlocking {
         val repository = IndexWeightsRepository({ asked++; error("refused") }, folder.root, { now }, 3)
-        assertNull(repository.nifty50())
-        assertNull(repository.nifty50())
-        assertEquals(1, asked)
+        repeat(5) {
+            assertNull(repository.nifty50())
+            now += hour
+        }
+        assertEquals(3, asked)
     }
 
     @Test
-    fun aPartOfTheIndexIsNotKept() = runBlocking {
-        assertNull(repository(minStocks = 45).nifty50())
+    fun aPartOfTheIndexIsNotKeptAndCountsAsATry() = runBlocking {
+        val repository = repository(minStocks = 45)
+        assertNull(repository.nifty50())
+        assertNull(repository.nifty50())
+        assertEquals(1, asked)
+        repeat(5) {
+            now += hour
+            assertNull(repository.nifty50())
+        }
+        assertEquals(3, asked)
     }
 }
