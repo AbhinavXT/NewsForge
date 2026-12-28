@@ -63,6 +63,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.activity.compose.LocalActivity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -209,6 +210,7 @@ fun NewsForgeRoot(
     var quietUntil by rememberSaveable { mutableStateOf(alertPreferences.quietUntil.toSecondOfDay()) }
     var digestEnabled by rememberSaveable { mutableStateOf(alertPreferences.digestEnabled) }
     val context = LocalContext.current
+    val activity = LocalActivity.current
 
     val feedViewModel: FeedViewModel =
         viewModel(
@@ -1403,6 +1405,14 @@ fun NewsForgeRoot(
                             onSelectMode = { mode ->
                                 appearancePreferences.mode = mode
                                 ThemeState.mode = mode
+                            },
+                            textSize = appearancePreferences.textSize,
+                            onSelectTextSize = { size ->
+                                if (size != appearancePreferences.textSize) {
+                                    appearancePreferences.textSize = size
+                                    // MainActivity applies it as it is rebuilt.
+                                    activity?.recreate()
+                                }
                             },
                             swipeStockTabs = appearancePreferences.swipeStockTabs.collectAsStateWithLifecycle().value,
                             onSetSwipeStockTabs = appearancePreferences::setSwipeStockTabs,
