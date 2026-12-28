@@ -28,6 +28,8 @@ data class QuarterFigures(
     val eps: Double?,
     val source: String = ResultFigures.NSE,
     val lender: Boolean = false,
+    /** The filing the figures were read from. */
+    val url: String? = null,
 )
 
 /** One figure beside itself a year before; [growthPct] is null where a percentage would mislead, and [note] says why. */
@@ -117,7 +119,7 @@ object ResultFigures {
 
         val sales = revenue ?: crore("InterestEarned")
         if (sales == null && net == null) return null
-        QuarterFigures(filing.symbol, filing.quarter, filing.consolidated, filing.filedAt, sales, operating, net, eps, lender = lender)
+        QuarterFigures(filing.symbol, filing.quarter, filing.consolidated, filing.filedAt, sales, operating, net, eps, lender = lender, url = filing.url)
     }.getOrNull()
 
     /**
@@ -210,7 +212,7 @@ object ResultFigures {
 
     fun encode(q: QuarterFigures): String = JSONObject().put("s", q.symbol).put("q", q.quarterEnd.toString()).put("c", q.consolidated)
         .put("at", q.filedAt.toString()).putOpt("sales", q.sales).putOpt("op", q.operatingProfit).putOpt("net", q.netProfit)
-        .putOpt("eps", q.eps).put("src", q.source).put("l", q.lender).toString()
+        .putOpt("eps", q.eps).put("src", q.source).put("l", q.lender).putOpt("url", q.url).toString()
 
     /** Null for a line cut short when the app was closed while writing it. */
     fun decode(line: String): QuarterFigures? = runCatching {
@@ -218,7 +220,7 @@ object ResultFigures {
         fun number(k: String) = if (o.has(k)) o.getDouble(k) else null
         QuarterFigures(
             o.getString("s"), LocalDate.parse(o.getString("q")), o.getBoolean("c"), LocalDateTime.parse(o.getString("at")),
-            number("sales"), number("op"), number("net"), number("eps"), o.getString("src"), o.getBoolean("l"),
+            number("sales"), number("op"), number("net"), number("eps"), o.getString("src"), o.getBoolean("l"), if (o.has("url")) o.getString("url") else null,
         )
     }.getOrNull()
 }

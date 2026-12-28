@@ -129,6 +129,8 @@ class ResultFiguresTest {
     fun `survives being written down`() {
         val q = ResultFigures.parse(file("results-hdfcbank-full.xml"), filing("HDFCBANK"))!!
         assertEquals(q, ResultFigures.decode(ResultFigures.encode(q)))
+        assertEquals("https://x/y.xml", ResultFigures.decode(ResultFigures.encode(q))!!.url)
+        assertNull("kept before addresses were", ResultFigures.decode(ResultFigures.encode(q.copy(url = null)))!!.url)
         assertNull(ResultFigures.decode(ResultFigures.encode(q).dropLast(5)))
     }
 }
