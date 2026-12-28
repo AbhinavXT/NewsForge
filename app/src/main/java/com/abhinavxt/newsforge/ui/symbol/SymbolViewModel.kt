@@ -108,6 +108,12 @@ data class SymbolChartState(
      * the first bar of a one-month view, and the reader can scroll back into it.
      */
     val history: List<Candle> = emptyList(),
+    /**
+     * [candles] without the session still running, as stored: what order blocks and the
+     * comparison are read from. Daily and weekly ranges; intraday bars are all of them.
+     * It starts on the same bar as [candles], so an index into it is one into them.
+     */
+    val closed: List<Candle> = emptyList(),
     val rsi: List<Double?> = emptyList(),
     val macd: Indicators.Macd = Indicators.Macd(emptyList(), emptyList(), emptyList()),
     val mfi: List<Double?> = emptyList(),
@@ -448,6 +454,7 @@ class SymbolViewModel(
             }
             val otherBars = other
                 ?.let { candleRepository.series(it, selected.interval) }
+                ?.map { if (selected.interval.isIntraday) it else ChartBars.closed(it, clock()) }
                 ?: flowOf(emptyList())
             combine(
                 chartBase(selected),
@@ -458,14 +465,19 @@ class SymbolViewModel(
                 } else {
                     // Over the whole history the chart draws, unscaled: the chart anchors it
                     // to the first bar on screen, so it stays in view while scrolling.
+                    // A daily comparison stops at the last session both have closed: the other
+                    // stock has no quote here to draw its running one from.
                     val history = base.history.ifEmpty { base.candles }
-                    val line = Comparison.aligned(history, bars)
+                    val intraday = selected.interval.isIntraday
+                    val own = if (intraday) base.candles else Comparison.shared(base.closed, bars)
+                    val compared = if (intraday) history else Comparison.shared(history.take(history.size - base.candles.size + own.size), bars)
+                    val line = Comparison.aligned(compared, bars) + List(history.size - compared.size) { null }
                     base.copy(
                         compare = CompareLine(
                             symbol = other,
                             line = line,
-                            ownPercent = Comparison.changePercent(base.candles),
-                            otherPercent = Comparison.lineChangePercent(line.takeLast(base.candles.size)),
+                            ownPercent = Comparison.changePercent(own),
+                            otherPercent = Comparison.lineChangePercent(line.drop(history.size - base.candles.size)),
                         ),
                     )
                 }
@@ -491,8 +503,12 @@ class SymbolViewModel(
         val today = java.time.Instant.ofEpochMilli(clock()).atZone(MarketClock.ZONE).toLocalDate()
         val history = ChartBars.resample(LongHistory.withToday(read?.bars.orEmpty(), base.history, today), Timeframe.WEEK)
         val shown = history.filter { it.openTimeMillis >= from }
+        val closed = ChartBars.resample(
+            LongHistory.withToday(ChartBars.closed(read?.bars.orEmpty(), clock()), base.closed, today), Timeframe.WEEK,
+        ).filter { it.openTimeMillis >= from }
         return base.copy(
             candles = shown,
+            closed = closed,
             history = history,
             longLoading = loading,
             longNotes = read?.let { listOfNotNull(LongHistory.lateStart(it.bars, firstDay, it.shortfall)) + it.notes.filter { n -> !n.day.isBefore(firstDay) }.map { n -> n.text } }.orEmpty(),
@@ -539,11 +555,14 @@ class SymbolViewModel(
             val live = atClose(quote, dailyBars.filter { MarketClock.isFinalDaily(it.openTimeMillis, now) })
             val bars = if (selected.interval.isIntraday) stored else ChartBars.withQuote(stored, live)
             val windowed = bars.filter { it.openTimeMillis >= now - selected.windowMillis }
+            val closed = (if (selected.interval.isIntraday) stored else ChartBars.closed(stored, now))
+                .filter { it.openTimeMillis >= now - selected.windowMillis }
             val closes = windowed.map { it.close }
             SymbolChartState(
                 range = selected,
                 candles = windowed,
                 history = bars,
+                closed = closed,
                 rsi = Indicators.rsi(closes),
                 macd = Indicators.macd(closes),
                 mfi = Indicators.mfi(windowed),

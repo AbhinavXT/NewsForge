@@ -1,5 +1,8 @@
 package com.abhinavxt.newsforge.core.quote
 
+import com.abhinavxt.newsforge.core.rank.MarketClock
+import java.time.Instant
+
 /**
  * A second company's price, redrawn on the first one's chart.
  *
@@ -28,6 +31,17 @@ object Comparison {
             if (cursor >= 0) sorted[cursor].close else null
         }
     }
+
+    /**
+     * The sessions of the daily [main] that [other] has closed too, so that both per cent
+     * figures end on the same day.
+     */
+    fun shared(main: List<Candle>, other: List<Candle>): List<Candle> {
+        val end = other.maxOfOrNull { it.openTimeMillis }?.let(::dayOf) ?: return emptyList()
+        return main.filter { dayOf(it.openTimeMillis) <= end }
+    }
+
+    private fun dayOf(millis: Long) = Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate()
 
     /** First to last close over [candles], in per cent; null with fewer than two. */
     fun changePercent(candles: List<Candle>): Double? {

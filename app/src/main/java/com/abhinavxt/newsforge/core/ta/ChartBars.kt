@@ -95,25 +95,35 @@ object ChartBars {
     /**
      * Daily [bars] with [quote]'s session as the last one. The exchange's history has no bar for a session
      * still running, so without this a daily chart ends a session behind the price above it.
-     * A quote from a shut day or from before the open is not a session and adds nothing.
+     * A quote from a shut day or from before the open is not a session and adds nothing; that
+     * skips a weekend muhurat session too. A zero open, high or low is the exchange saying
+     * it has none, not a price.
      */
     fun withQuote(bars: List<Candle>, quote: DeskPayload?): List<Candle> {
         val last = quote?.ltp?.takeIf { it > 0 } ?: return bars
         val at = quote.timestampMillis ?: return bars
         val time = Instant.ofEpochMilli(at).atZone(MarketClock.ZONE)
         if (!MarketClock.isTradingDay(time.toLocalDate()) || time.toLocalTime() < MarketClock.OPEN_TIME) return bars
+        val open = quote.dayOpen?.takeIf { it > 0 }
         return withSession(
             bars,
             Candle(
                 openTimeMillis = at,
-                open = quote.dayOpen ?: last,
-                high = maxOf(quote.dayHigh ?: last, last),
-                low = minOf(quote.dayLow ?: last, last),
+                open = open ?: last,
+                high = maxOf(quote.dayHigh ?: last, open ?: last, last),
+                low = minOf(quote.dayLow?.takeIf { it > 0 } ?: last, open ?: last, last),
                 close = last,
                 volume = quote.volume?.toDouble() ?: 0.0,
             ),
         )
     }
+
+    /**
+     * The daily [stored] bars whose session is over, for anything that judges or plans: a bar
+     * still running can make or undo a finding before the day is out.
+     */
+    fun closed(stored: List<Candle>, nowMillis: Long): List<Candle> =
+        stored.filter { MarketClock.isFinalDaily(it.openTimeMillis, nowMillis) }
 
     /**
      * The finished session [quote] describes as the bar after [last], or null when it is not
