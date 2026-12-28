@@ -1,5 +1,9 @@
 package com.abhinavxt.newsforge.work
 
+import com.abhinavxt.newsforge.data.ingest.Retention
+import com.abhinavxt.newsforge.data.WordAlertRepository
+import com.abhinavxt.newsforge.core.notify.WordMatch
+import com.abhinavxt.newsforge.core.notify.WordAlerts
 import com.abhinavxt.newsforge.core.sync.fetchWithin
 import com.abhinavxt.newsforge.core.sync.ringEach
 import com.abhinavxt.newsforge.core.sync.quotePass
@@ -90,7 +94,10 @@ internal suspend fun runWatchTick(container: AppContainer): SyncReport? = tickTu
             syncPositions(container)
         },
         refresh = { tolerate(TAG_TICK, "refresh") { container.repository.refresh() } },
-        stories = { tolerate(TAG_TICK, "alerts") { postStoryAlerts(container) } },
+        stories = {
+            tolerate(TAG_TICK, "alerts") { postStoryAlerts(container) }
+            tolerate(TAG_TICK, "filing words") { ringWordAlerts(container) }
+        },
         preOpen = { tolerate(TAG_TICK, "pre-open") { checkPreOpen(container) } },
         quotes = { syncQuotes(container) },
         board = { scanFollowedBoard(container) },
@@ -1054,6 +1061,49 @@ internal suspend fun postStoryAlerts(container: AppContainer) {
     val posted = container.notifier.post(alerts)
     if (posted.isEmpty()) return
     repository.markNotified(posted.map { it.candidate.clusterId })
+}
+
+internal suspend fun ringWordAlerts(container: AppContainer) {
+    val words = container.wordAlertRepository
+    if (words.matches.value.isEmpty()) return
+    val repository = container.repository
+    ringWordAlerts(
+        words = words,
+        settings = container.alertPreferences.settings(),
+        now = System.currentTimeMillis(),
+        rung = { repository.alreadyNotified(it) },
+        hears = {
+            val mutes = repository.muteRulesNow()
+            val levels = repository.alertLevelsNow()
+            val heard: (WordMatch) -> Boolean = { LiveAlertGate.hears(it.symbol, "${it.symbol}: ${it.subject}", mutes, levels) }
+            heard
+        },
+        post = container.notifier::postWords,
+        mark = repository::markNotified,
+        armedAt = container.alertPreferences.armedAt,
+    )
+}
+
+/** One notification for the filings not yet rung. With Alerts off or in quiet hours they wait. */
+internal suspend fun ringWordAlerts(
+    words: WordAlertRepository,
+    settings: AlertSettings,
+    now: Long,
+    rung: suspend (since: Long) -> Set<String>,
+    hears: suspend () -> (WordMatch) -> Boolean,
+    post: (List<WordMatch>) -> Boolean,
+    mark: suspend (List<String>) -> Unit,
+    armedAt: Long = 0,
+) {
+    if (!LiveAlertGate.open(settings, now)) return
+    words.ringTurn.withLock {
+        val pending = WordAlerts.pending(words.matches.value, words.alerts.value, rung(Retention.notifiedCutoffMillis(now)), now, armedAt)
+        if (pending.isEmpty()) return
+        val (heard, muted) = pending.partition(hears())
+        // A muted stock's is marked as rung, so that lifting the mute does not ring what is old.
+        if (muted.isNotEmpty()) mark(muted.map(WordAlerts::key))
+        if (heard.isNotEmpty() && post(heard)) mark(heard.map(WordAlerts::key))
+    }
 }
 
 /**

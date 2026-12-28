@@ -331,7 +331,7 @@ class AppContainer(context: Context) {
     }
 
     val tradeBooks: com.abhinavxt.newsforge.data.TradeBooks by lazy {
-        com.abhinavxt.newsforge.data.TradeBooks(paperRepository, scanPaperRepository, strategyPaperRepository, tradingPreferences, portfolioRepository, holdingsRepository, chartPreferences, autoTrader, researchNoteRepository, columnChoices, forecastRepository)
+        com.abhinavxt.newsforge.data.TradeBooks(paperRepository, scanPaperRepository, strategyPaperRepository, tradingPreferences, portfolioRepository, holdingsRepository, chartPreferences, autoTrader, researchNoteRepository, columnChoices, forecastRepository, wordAlertRepository)
     }
 
     val holidayRepository: com.abhinavxt.newsforge.data.HolidayRepository by lazy {
@@ -424,7 +424,16 @@ class AppContainer(context: Context) {
             feedPreferences = feedPreferences,
             lexicon = { SymbolLexiconProvider.lexicon(appContext) },
             importance = importanceStore.model(),
+            filingRows = { kind, rows -> wordAlertRepository.read(kind, rows) },
         )
+    }
+
+    /** Words the reader wants to hear of in filings, and the filings that held them. */
+    val wordAlertRepository: com.abhinavxt.newsforge.data.WordAlertRepository by lazy {
+        com.abhinavxt.newsforge.data.WordAlertRepository(appContext) {
+            // Followed by hand or at the broker, and typed-in holdings.
+            repository.watchlistSymbols().keys + holdingsRepository.holdings.value.map { it.symbol }
+        }
     }
 
     /**
