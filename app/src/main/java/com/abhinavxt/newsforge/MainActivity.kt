@@ -38,6 +38,7 @@ class MainActivity : ComponentActivity() {
     private val pendingSymbol = mutableStateOf<String?>(null)
     private val pendingDesk = mutableStateOf(false)
     private val pendingBrief = mutableStateOf(false)
+    private val pendingReview = mutableStateOf(false)
     private val pendingWords = mutableStateOf(false)
     private val pendingLogin = mutableStateOf(false)
     private val pendingScan = mutableStateOf<com.abhinavxt.newsforge.data.ScanAlert?>(null)
@@ -136,6 +137,8 @@ class MainActivity : ComponentActivity() {
                                 onDeskConsumed = { pendingDesk.value = false },
                                 openBrief = pendingBrief.value,
                                 onBriefConsumed = { pendingBrief.value = false },
+                                openReview = pendingReview.value,
+                                onReviewConsumed = { pendingReview.value = false },
                                 openWords = pendingWords.value,
                                 onWordsConsumed = { pendingWords.value = false },
                                 openStoryLink = pendingStoryLink.value,
@@ -209,6 +212,10 @@ class MainActivity : ComponentActivity() {
         if (intent?.getBooleanExtra(EXTRA_OPEN_BRIEF, false) == true) {
             intent.removeExtra(EXTRA_OPEN_BRIEF)
             pendingBrief.value = true
+        }
+        if (intent?.getBooleanExtra(EXTRA_OPEN_REVIEW, false) == true) {
+            intent.removeExtra(EXTRA_OPEN_REVIEW)
+            pendingReview.value = true
         }
         if (intent?.getBooleanExtra(EXTRA_OPEN_WORDS, false) == true) {
             intent.removeExtra(EXTRA_OPEN_WORDS)

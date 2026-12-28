@@ -41,7 +41,8 @@ class WeeklyReviewTest {
         ipos: List<IpoListing> = emptyList(),
         now: Long = sunday,
         since: LocalDate? = null,
-    ) = WeeklyReview.build(now, followed, holdings, bars, events, alerts, meetings, dividends(payouts, unpriced), ipos, since)
+        muted: Set<String> = emptySet(),
+    ) = WeeklyReview.build(now, followed, holdings, bars, events, alerts, meetings, dividends(payouts, unpriced), ipos, since, muted)
 
     private fun dividends(payouts: List<Payout>, unpriced: Map<String, List<LocalDate>>) =
         (payouts.map { it.symbol } + unpriced.keys).distinct().associateWith { symbol ->
@@ -66,6 +67,12 @@ class WeeklyReviewTest {
     }
 
     @Test
+    fun `a muted holding with no price is not named`() {
+        val review = build(holdings = mapOf("X" to 1.0, "Y" to 1.0), bars = mapOf("X" to weekTo(110.0)), muted = setOf("Y"))
+        assertTrue(review.holdings!!.leftOut.isEmpty())
+    }
+
+    @Test
     fun `a weekend reviews the week just gone and a weekday the one before`() {
         assertEquals(day("2026-12-21"), WeeklyReview.weekOf(day("2026-12-26")))
         assertEquals(day("2026-12-21"), WeeklyReview.weekOf(day("2026-12-27")))
@@ -76,6 +83,29 @@ class WeeklyReviewTest {
 
     private fun due(now: String, last: String? = null, settings: AlertSettings = AlertSettings(), on: Boolean = true) =
         WeeklyReview.dueWeek(at(now), last?.let(::day), settings, on)
+
+    @Test
+    fun `no shares held is told apart from none priced`() {
+        assertEquals(false, build(holdings = emptyMap()).hasHoldings)
+        val unpriced = build(holdings = mapOf("X" to 1.0), bars = emptyMap())
+        assertTrue(unpriced.hasHoldings && unpriced.holdings == null)
+        assertTrue(WeeklyReviewJson.decode(WeeklyReviewJson.encode(unpriced))!!.hasHoldings)
+    }
+
+    @Test
+    fun `a saved review is outdated when a later week has finished`() {
+        val review = build(followed = setOf("X"))
+        assertEquals(true, WeeklyReview.outdated(null, sunday, false))
+        assertEquals(false, WeeklyReview.outdated(review, at("2027-01-01T18:00"), true))
+        assertEquals(true, WeeklyReview.outdated(review, at("2027-01-02T09:00"), false))
+    }
+
+    @Test
+    fun `a review built with no stocks is outdated once there is one`() {
+        val empty = build(followed = emptySet(), holdings = emptyMap())
+        assertEquals(false, WeeklyReview.outdated(empty, sunday, false))
+        assertEquals(true, WeeklyReview.outdated(empty, sunday, true))
+    }
 
     @Test
     fun `it is time from Sunday evening until Monday morning`() {

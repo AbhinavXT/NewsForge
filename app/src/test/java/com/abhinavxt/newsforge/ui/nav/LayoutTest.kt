@@ -10,7 +10,7 @@ class LayoutTest {
 
     private val symbol = Detail.Symbol("TATASTEEL")
     private val reader = Detail.Reader("https://example.com/story")
-    private val lists = listOf(Detail.Scans(), Detail.Scans("custom:1"), Detail.Lists(), Detail.Research, Detail.Rankings)
+    private val lists = listOf(Detail.Scans(), Detail.Scans("custom:1"), Detail.Lists(), Detail.Research, Detail.Rankings, Detail.WeeklyReview)
 
     @Test
     fun widthClassesChangeAt600And840() {
@@ -96,5 +96,14 @@ class LayoutTest {
         for (detail in listOf(symbol, reader, Detail.Settings, Detail.Today)) {
             assertTrue("$detail", capsWidth(Tab.DESK, detail))
         }
+    }
+
+    @Test
+    fun returningToAScreenInTheStackDropsWhatWasOpenedOverIt() {
+        val open = NavState(Tab.HOME, mapOf(Tab.CALENDAR to listOf(Detail.WeeklyReview, symbol)))
+        val back = Nav.returnTo(open, Tab.CALENDAR, Detail.WeeklyReview)
+        assertEquals(Tab.CALENDAR, back.tab)
+        assertEquals(listOf(Detail.WeeklyReview), back.stacks[Tab.CALENDAR])
+        assertEquals(back.stacks, Nav.returnTo(NavState(), Tab.CALENDAR, Detail.WeeklyReview).stacks)
     }
 }

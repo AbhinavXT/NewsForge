@@ -49,7 +49,7 @@ internal fun detailOverList(tab: Tab, stack: List<Detail>): Boolean {
     if (!opensBeside(top)) return false
     return when (stack.getOrNull(stack.lastIndex - 1)) {
         null -> tab == Tab.HOME || tab == Tab.NEWS
-        is Detail.Scans, is Detail.Lists, is Detail.Research, is Detail.Rankings -> true
+        is Detail.Scans, is Detail.Lists, is Detail.Research, is Detail.Rankings, is Detail.WeeklyReview -> true
         else -> false
     }
 }
