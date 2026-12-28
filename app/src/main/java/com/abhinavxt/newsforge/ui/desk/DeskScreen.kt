@@ -58,6 +58,12 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.TextButton
 import com.abhinavxt.newsforge.core.desk.DeskSpans
+import com.abhinavxt.newsforge.core.desk.DeskSuggester
+import com.abhinavxt.newsforge.core.desk.acceptSuggestion
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import com.abhinavxt.newsforge.data.desk.DeskJob
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -82,6 +88,7 @@ import com.abhinavxt.newsforge.ui.util.RelativeTime
 @Composable
 fun DeskScreen(
     state: DeskUiState,
+    suggester: DeskSuggester,
     onMarkAllRead: () -> Unit,
     onSend: (String) -> Unit,
     onCancel: (key: String) -> Unit,
@@ -89,7 +96,7 @@ fun DeskScreen(
     onOpenChart: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var command by rememberSaveable { mutableStateOf("") }
+    var command by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
@@ -110,13 +117,13 @@ fun DeskScreen(
             CommandBar(
                 value = command,
                 recent = state.recentCommands,
+                suggester = suggester,
                 // With no header, its button moves down beside the field.
                 onMarkAllRead = onMarkAllRead.takeIf { short },
                 onValueChange = { command = it },
-                onPick = { command = it },
                 onSend = {
-                    onSend(command)
-                    command = ""
+                    onSend(command.text)
+                    command = TextFieldValue()
                     // On a short window the keyboard leaves no room for the answer.
                     if (short) keyboard?.hide()
                     // Typing is asking to see the answer, wherever the list was.
@@ -277,15 +284,19 @@ private fun MessageRow(
 /** A line typed to the app, with the ones used before above it. */
 @Composable
 private fun CommandBar(
-    value: String,
+    value: TextFieldValue,
     recent: List<String>,
-    onValueChange: (String) -> Unit,
-    onPick: (String) -> Unit,
+    suggester: DeskSuggester,
+    onValueChange: (TextFieldValue) -> Unit,
     onSend: () -> Unit,
     /** Set on a short window, which also drops the past commands while the keyboard is up. */
     onMarkAllRead: (() -> Unit)?,
 ) {
     val cramped = onMarkAllRead != null && WindowInsets.isImeVisible
+    val hints = remember(value.text, suggester) { suggester.suggest(value.text) }
+    // They are about the end of the line, so none while the cursor is back inside it.
+    val words = if (value.selection.end == value.text.length) hints.words else emptyList()
+    fun put(line: String) = onValueChange(TextFieldValue(line, TextRange(line.length)))
     Column(
         Modifier
             .fillMaxWidth()
@@ -303,15 +314,38 @@ private fun CommandBar(
     ) {
         // Only while the field is empty: once there is something to send, a row of past
         // commands is competing with the thing being typed.
-        if (recent.isNotEmpty() && value.isEmpty() && !cramped) {
+        if (recent.isNotEmpty() && value.text.isEmpty() && !cramped) {
             ChipStrip {
                 for (line in recent) {
                     NfChip(
                         label = line,
                         selected = false,
                         monospace = true,
-                        onClick = { onPick(line) },
+                        onClick = { put(line) },
                     )
+                }
+            }
+        }
+        // A short window with the keyboard up keeps only the one row of suggestions.
+        hints.command?.takeIf { !cramped }?.let {
+            Column(Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 2.dp)) {
+                Text(it.usage, style = MaterialTheme.typography.labelSmall, fontFamily = Mono, color = MaterialTheme.colorScheme.onSurface)
+                Text(it.help, style = MaterialTheme.typography.labelSmall, color = Chalk500)
+            }
+        }
+        if (words.isNotEmpty()) {
+            // A new set starts from its first chip, wherever the last one was scrolled to.
+            key(words) {
+                ChipStrip {
+                    for (word in words) {
+                        NfChip(
+                            label = word,
+                            selected = false,
+                            monospace = true,
+                            modifier = Modifier.semantics { contentDescription = "Type $word" },
+                            onClick = { put(acceptSuggestion(value.text, word)) },
+                        )
+                    }
                 }
             }
         }
@@ -353,7 +387,7 @@ private fun CommandBar(
             onMarkAllRead?.let {
                 IconCircleButton(icon = R.drawable.ic_done_all, contentDescription = "Mark all read", onClick = it, size = 48.dp)
             }
-            val canSend = value.isNotBlank()
+            val canSend = value.text.isNotBlank()
             IconCircleButton(
                 icon = R.drawable.ic_send,
                 contentDescription = "Send",

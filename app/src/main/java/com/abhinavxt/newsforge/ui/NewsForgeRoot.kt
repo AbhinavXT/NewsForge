@@ -1432,7 +1432,7 @@ fun NewsForgeRoot(
                     val feedsViewModel: FeedManagerViewModel = viewModel(factory = feedsFactory)
                     val feedsState by feedsViewModel.uiState.collectAsStateWithLifecycle()
                     val deskViewModel: DeskViewModel = viewModel(
-                        factory = DeskViewModel.factory(deskRepository, app.deskTerminal, deskPreferences),
+                        factory = DeskViewModel.factory(deskRepository, app.deskTerminal, deskPreferences, app.deskSuggestions),
                     )
                     val deskState by deskViewModel.uiState.collectAsStateWithLifecycle()
                     SettingsScreen(
@@ -1721,12 +1721,15 @@ fun NewsForgeRoot(
 
                     Tab.DESK -> {
                         val deskViewModel: DeskViewModel = viewModel(
-                            factory = DeskViewModel.factory(deskRepository, app.deskTerminal, deskPreferences),
+                            factory = DeskViewModel.factory(deskRepository, app.deskTerminal, deskPreferences, app.deskSuggestions),
                         )
                         val deskState by deskViewModel.uiState.collectAsStateWithLifecycle()
 
+                        val deskSuggester by deskViewModel.suggester.collectAsStateWithLifecycle()
+
                         DeskScreen(
                             state = deskState,
+                            suggester = deskSuggester,
                             onMarkAllRead = deskViewModel::markAllRead,
                             onSend = deskViewModel::send,
                             onCancel = deskViewModel::cancel,

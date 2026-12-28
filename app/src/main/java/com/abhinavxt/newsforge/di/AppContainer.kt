@@ -1,5 +1,12 @@
 package com.abhinavxt.newsforge.di
 
+import com.abhinavxt.newsforge.core.desk.DeskCommand
+import com.abhinavxt.newsforge.core.desk.DeskSuggester
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import com.abhinavxt.newsforge.listen.Narrator
 import android.content.Context
 import com.abhinavxt.newsforge.data.AlertPreferences
@@ -485,6 +492,20 @@ class AppContainer(context: Context) {
     }
 
     val deskTerminal: DeskTerminal by lazy { DeskTerminal(deskRepository, appScope, { deskHandlers }) }
+
+    /** What the Desk tab offers while a line is typed, rebuilt when the followed or held stocks change. */
+    val deskSuggestions: Flow<DeskSuggester> by lazy {
+        flow {
+            val commands = deskHandlers.keys + DeskCommand.HELP
+            val listed = SymbolLexiconProvider.entries(appContext).map { it.symbol }
+            emitAll(
+                combine(repository.watchlistView(), holdingsRepository.holdings) { watched, held ->
+                    val mine = watched.manual.keys + watched.desk.keys + held.map { it.symbol.uppercase() }
+                    DeskSuggester(commands, mine, listed)
+                },
+            )
+        }.flowOn(Dispatchers.IO)
+    }
 
     val repository: NewsRepository by lazy {
         NewsRepository(
