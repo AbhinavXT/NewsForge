@@ -58,8 +58,8 @@ import com.abhinavxt.newsforge.ui.theme.Accent
 import com.abhinavxt.newsforge.ui.theme.Chalk500
 import kotlinx.coroutines.launch
 
-/** The index strip stays at the top, so it is switched but not moved. */
-private val MOVABLE_SECTIONS = HomeLayout.SECTION_IDS - HomeSection.INDICES.id
+/** The index strip stays at the top, so it is switched but not moved. Shortcuts are not drawn yet. */
+private val MOVABLE_SECTIONS = HomeLayout.SECTION_IDS - HomeSection.INDICES.id - HomeSection.PINS.id
 
 private fun sectionLabel(id: String) = when (id) {
     HomeSection.INDICES.id -> "Index prices at the top"

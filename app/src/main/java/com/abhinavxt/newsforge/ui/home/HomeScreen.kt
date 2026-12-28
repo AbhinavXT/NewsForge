@@ -72,6 +72,9 @@ class HomeActions(
     val signIn: () -> Unit,
 )
 
+/** The sections drawn as rows of the page. Shortcuts are not drawn yet. */
+private val IN_PAGE = HomeSection.entries - HomeSection.INDICES - HomeSection.PINS
+
 @Composable
 fun HomeScreen(model: HomeViewModel, actions: HomeActions, modifier: Modifier = Modifier) {
     val layout by model.layout.collectAsStateWithLifecycle()
@@ -117,15 +120,15 @@ fun HomeScreen(model: HomeViewModel, actions: HomeActions, modifier: Modifier = 
                     contentPadding = PaddingValues(bottom = if (chart) 88.dp else 24.dp),
                 ) {
                     if (indicesInPage) item(key = HomeSection.INDICES.id) { LargeIndices(model) }
-                    items(shown.shownSections.filter { it != HomeSection.INDICES }, key = { it.id }) { section ->
+                    items(shown.shownSections.filter { it in IN_PAGE }, key = { it.id }) { section ->
                         when (section) {
                             HomeSection.ACCOUNT -> AccountSection(model, actions.openHoldings, actions.openZerodha, actions.openPaper, actions.signIn)
                             HomeSection.LISTS -> ListsSection(model, shown, actions.openStock, actions.openScans) { customising = true }
                             HomeSection.EVENTS -> EventsSection(model, shown, actions.openStock, actions.openIpo, actions.openIpos, actions.openCalendar) {
-                                val before = shown.shownSections.filter { it != HomeSection.INDICES }.indexOf(HomeSection.EVENTS)
+                                val before = shown.shownSections.filter { it in IN_PAGE }.indexOf(HomeSection.EVENTS)
                                 list.animateScrollToItem(before + if (indicesInPage) 1 else 0)
                             }
-                            HomeSection.INDICES -> Unit
+                            HomeSection.INDICES, HomeSection.PINS -> Unit
                         }
                     }
                     item(key = "customise") {
