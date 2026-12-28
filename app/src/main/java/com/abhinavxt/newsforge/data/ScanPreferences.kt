@@ -50,6 +50,9 @@ data class ScanAlert(val ruleId: String, val list: ScanUniverse)
 /** See [ScanPreferences.trouble]. */
 data class AlertProblem(val kind: AlertTrouble, val session: LocalDate, val times: Int)
 
+/** The reader's own list shown on the Scans page; its name is kept to say which one was deleted. */
+data class ChosenList(val id: String, val name: String)
+
 data class ScanSettings(
     val universe: ScanUniverse = ScanUniverse.FOLLOWED,
     val custom: List<ScanRule> = emptyList(),
@@ -61,6 +64,8 @@ data class ScanSettings(
     val paperTrade: Boolean = false,
     /** May hold a deleted scan's alert, so that Undo brings it back; read [activeAlerts]. */
     val alerts: List<ScanAlert> = emptyList(),
+    /** Shown on the Scans page in place of [universe], which digests and alerts still cover. */
+    val namedList: ChosenList? = null,
 ) {
     /** The scan [id], saved or ready-made; null when it was deleted. */
     fun rule(id: String): ScanRule? = (custom + ScanRule.BUILT_IN + ScanRule.MOVES + ScanRule.SCREENS).firstOrNull { it.id == id }
@@ -96,7 +101,9 @@ class ScanPreferences(private val prefs: SharedPreferences, private val alertSta
 
     fun current(): ScanSettings = state.value
 
-    fun setUniverse(universe: ScanUniverse) = update { it.copy(universe = universe) }
+    fun setUniverse(universe: ScanUniverse) = update { it.copy(universe = universe, namedList = null) }
+
+    fun setNamedList(list: ChosenList) = update { it.copy(namedList = list) }
 
     fun setMorningDigest(enabled: Boolean) = update { it.copy(morningDigest = enabled) }
 
@@ -279,6 +286,8 @@ class ScanPreferences(private val prefs: SharedPreferences, private val alertSta
         state.value = next
         prefs.edit()
             .putString(KEY_UNIVERSE, next.universe.name)
+            .putString(KEY_LIST_ID, next.namedList?.id)
+            .putString(KEY_LIST_NAME, next.namedList?.name)
             .putString(KEY_CUSTOM, ScanEngine.encodeCustom(next.custom))
             .putBoolean(KEY_MORNING, next.morningDigest)
             .putBoolean(KEY_CLOSE, next.closeDigest)
@@ -292,6 +301,7 @@ class ScanPreferences(private val prefs: SharedPreferences, private val alertSta
     private fun read() = ScanSettings(
         universe = ScanUniverse.entries.firstOrNull { it.name == prefs.getString(KEY_UNIVERSE, null) }
             ?: ScanUniverse.FOLLOWED,
+        namedList = prefs.getString(KEY_LIST_ID, null)?.let { ChosenList(it, prefs.getString(KEY_LIST_NAME, null).orEmpty()) },
         custom = ScanEngine.decodeCustom(prefs.getString(KEY_CUSTOM, null)),
         morningDigest = prefs.getBoolean(KEY_MORNING, true),
         closeDigest = prefs.getBoolean(KEY_CLOSE, true),
@@ -322,6 +332,8 @@ class ScanPreferences(private val prefs: SharedPreferences, private val alertSta
         private const val KEY_FORGET = "forget"
         private const val AT = "@"
         private const val KEY_UNIVERSE = "universe"
+        private const val KEY_LIST_ID = "named_list"
+        private const val KEY_LIST_NAME = "named_list_name"
         private const val KEY_CUSTOM = "custom"
         private const val KEY_MORNING = "morning_digest"
         private const val KEY_CLOSE = "close_digest"

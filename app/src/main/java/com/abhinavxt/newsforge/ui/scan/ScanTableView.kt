@@ -85,7 +85,7 @@ fun rememberTableUi(latest: HitTable?, state: ScansUiState, list: LazyListState)
     val across = rememberScrollState()
     val choosing = rememberSaveable { mutableStateOf(false) }
     val why = rememberSaveable { mutableStateOf<String?>(null) }
-    val key = TableKey.of(state.selected, state.list)
+    val key = TableKey.of(state.selected, state.list, state.namedId)
     val ui = remember(list) { TableUi(across, list, choosing, why).also { it.shown = latest?.takeIf { t -> t.key == key } } }
     LaunchedEffect(latest, key) {
         val next = latest?.takeIf { it.key == key }
@@ -107,7 +107,7 @@ fun LazyListScope.scanTableItems(
     onOpenSymbol: (String) -> Unit,
 ) {
     // Checked here too: rows of another list or of conditions since changed go at once.
-    val held = ui.shown?.takeIf { it.key == TableKey.of(state.selected, state.list) }
+    val held = ui.shown?.takeIf { it.key == TableKey.of(state.selected, state.list, state.namedId) }
     val view = held?.view
     if (view == null) {
         item(key = "table-wait") { Line(held?.problem ?: "Reading the figures on the phone…") }

@@ -14,9 +14,9 @@ import kotlin.math.abs
 import kotlin.math.floor
 
 /** What a table is of: rows made under another list or other conditions are not shown. A new name changes neither. */
-data class TableKey(val rule: ScanRule?, val list: ScanUniverse) {
+data class TableKey(val rule: ScanRule?, val list: ScanUniverse, val named: String? = null) {
     companion object {
-        fun of(rule: ScanRule?, list: ScanUniverse) = TableKey(rule?.copy(name = ""), list)
+        fun of(rule: ScanRule?, list: ScanUniverse, named: String? = null) = TableKey(rule?.copy(name = ""), list, named)
     }
 }
 

@@ -14,6 +14,8 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.abhinavxt.newsforge.core.model.CategoryGroup
 import com.abhinavxt.newsforge.core.tag.SymbolEntry
 import com.abhinavxt.newsforge.core.tag.SymbolSearch
+import com.abhinavxt.newsforge.core.lists.NamedList
+import com.abhinavxt.newsforge.data.NamedLists
 import com.abhinavxt.newsforge.data.NewsRepository
 import com.abhinavxt.newsforge.data.tag.SymbolDirectory
 import com.abhinavxt.newsforge.data.NewsRepository.Companion.MIN_SEARCH_CHARS
@@ -76,6 +78,8 @@ sealed interface FeedUiState {
         val deskTiers: Map<String, WatchTier> = emptyMap(),
         /** What the scan digests picked out, as filter chips. Empty until one has run. */
         val screens: Map<String, List<String>> = emptyMap(),
+        /** The reader's own lists, as filter chips. */
+        val lists: List<NamedList> = emptyList(),
         /** Current prices and what they were earlier, for measuring reactions. */
         val prices: PriceBook = PriceBook(),
         val refreshing: Boolean,
@@ -93,6 +97,7 @@ class FeedViewModel(
     private val volumeHistoryRepository: VolumeHistoryRepository,
     private val directory: SymbolDirectory,
     private val savedArticles: SavedArticles,
+    private val namedLists: NamedLists,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
@@ -169,6 +174,7 @@ class FeedViewModel(
         val prices: PriceBook,
         val refreshing: Boolean,
         val error: String?,
+        val lists: List<NamedList> = emptyList(),
     )
 
     private val quotes = combine(
@@ -185,7 +191,7 @@ class FeedViewModel(
         lastError,
     ) { (watched, screens), mutes, prices, isRefreshing, error ->
         Chrome(watched, screens, mutes, prices, isRefreshing, error)
-    }
+    }.combine(namedLists.lists) { chrome, lists -> chrome.copy(lists = lists) }
 
     /**
      * Recomputed whenever the store, the filter or the mode changes.
@@ -218,7 +224,9 @@ class FeedViewModel(
             // The database has already matched the text; re-applying it in memory would
             // discard the rows it found by ticker or outlet, which are the ones the feed
             // could not have surfaced on its own.
-            val narrowing = currentFilter.copy(query = "")
+            // A list deleted since it was chosen no longer narrows.
+            val own = current.lists.firstOrNull { it.id == currentFilter.list }
+            val narrowing = currentFilter.copy(query = "", list = own?.id)
             val unmuted = FeedFiltering.applyMutes(scoped, current.mutes)
             FeedUiState.Ready(
                 stories = FeedFiltering.applyFilter(
@@ -229,9 +237,10 @@ class FeedViewModel(
                         ?.let { current.screens[it] }
                         ?.toSet()
                         .orEmpty(),
+                    own?.symbols.orEmpty().toSet(),
                 ),
                 chipCounts = FeedFiltering.chipCounts(unmuted),
-                filter = currentFilter,
+                filter = currentFilter.copy(list = own?.id),
                 mode = currentMode,
                 watchlist = current.watchlist.symbols,
                 tiers = current.watchlist.effective,
@@ -239,6 +248,7 @@ class FeedViewModel(
                 deskTiers = current.watchlist.desk,
                 prices = current.prices,
                 screens = current.screens,
+                lists = current.lists,
                 refreshing = current.refreshing,
                 lastError = current.error,
                 nowMillis = now,
@@ -314,6 +324,9 @@ class FeedViewModel(
      */
     fun toggleScreen(name: String) =
         filter.update { it.copy(screen = if (it.screen == name) null else name) }
+
+    /** As [toggleScreen], for one of the reader's own lists. */
+    fun toggleList(id: String) = filter.update { it.copy(list = if (it.list == id) null else id) }
 
     fun clearFilters() = filter.update { FeedFilter() }
 
@@ -487,6 +500,7 @@ class FeedViewModel(
             volumeHistoryRepository: VolumeHistoryRepository,
             directory: SymbolDirectory,
             savedArticles: SavedArticles,
+            namedLists: NamedLists,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 FeedViewModel(
@@ -496,6 +510,7 @@ class FeedViewModel(
                     volumeHistoryRepository,
                     directory,
                     savedArticles,
+                    namedLists,
                 )
             }
         }

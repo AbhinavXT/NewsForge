@@ -5,6 +5,10 @@
 
 package com.abhinavxt.newsforge.ui.feed
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.foundation.layout.heightIn
+import com.abhinavxt.newsforge.core.lists.NamedList
 import com.abhinavxt.newsforge.ui.theme.EyebrowStyle
 import com.abhinavxt.newsforge.ui.theme.Mono
 import androidx.compose.runtime.getValue
@@ -118,6 +122,7 @@ fun FeedScreen(
     onToggleUnread: () -> Unit,
     onClearFilters: () -> Unit,
     onToggleScreen: (String) -> Unit,
+    onToggleList: (String) -> Unit,
     onSelectGroup: (CategoryGroup?) -> Unit,
     onOpenSectors: () -> Unit,
     onOpenBoard: () -> Unit,
@@ -265,6 +270,7 @@ fun FeedScreen(
                     selected = ready.filter.screen,
                     onToggle = onToggleScreen,
                 )
+                ListRow(ready.lists, ready.filter.list, onToggleList)
                 FilterRow(
                     counts = ready.chipCounts,
                     filter = ready.filter,
@@ -414,6 +420,7 @@ fun FeedScreen(
                                         refreshing = ready.refreshing,
                                         narrowed = ready.filter.isNarrowed,
                                         onClearFilters = onClearFilters,
+                                        emptyList = ready.lists.firstOrNull { it.id == ready.filter.list && it.symbols.isEmpty() }?.name,
                                         modifier = Modifier.fillParentMaxSize(),
                                     )
                                 }
@@ -824,8 +831,18 @@ private fun EmptyState(
     narrowed: Boolean,
     onClearFilters: () -> Unit,
     modifier: Modifier = Modifier,
+    /** The name of the chosen list when it holds no stock. */
+    emptyList: String? = null,
 ) {
     when {
+        emptyList != null -> EmptyState(
+            icon = R.drawable.ic_search,
+            title = "$emptyList has no stocks yet",
+            body = "Add them under Tools, My lists.",
+            actionLabel = "Clear filters",
+            onAction = onClearFilters,
+            modifier = modifier,
+        )
         refreshing -> EmptyState(
             icon = R.drawable.ic_refresh,
             title = "Fetching feeds…",
@@ -882,6 +899,24 @@ private fun ScreenRow(
                 count = symbols.size,
                 selected = name == selected,
                 onClick = { onToggle(name) },
+            )
+        }
+    }
+}
+
+/** The reader's own lists, as filters. Absent until there is one. */
+@Composable
+private fun ListRow(lists: List<NamedList>, selected: String?, onToggle: (String) -> Unit) {
+    if (lists.isEmpty()) return
+    ChipStrip {
+        for (list in lists) {
+            val on = list.id == selected
+            NfChip(
+                label = "Stocks in ${list.name}",
+                count = list.symbols.size,
+                selected = on,
+                onClick = { onToggle(list.id) },
+                modifier = Modifier.heightIn(min = 48.dp).semantics { this.selected = on },
             )
         }
     }

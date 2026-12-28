@@ -234,6 +234,7 @@ fun SymbolScreen(
                             item(key = "figures") { com.abhinavxt.newsforge.ui.research.OwnFigures(state.symbol, modifier = Modifier.padding(horizontal = ScreenGutter)) }
                             item(key = "score-card") { scoreCard { open(StockTab.SCORE) } }
                             item(key = "note") { noteCard() }
+                            item(key = "lists") { com.abhinavxt.newsforge.ui.lists.AddToList(state.symbol, Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp)) }
                             item(key = "chart") {
                                 NfCard(
                                     modifier = Modifier.padding(horizontal = ScreenGutter, vertical = 6.dp),

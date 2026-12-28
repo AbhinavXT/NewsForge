@@ -42,11 +42,12 @@ class TradeBooksColumnsTest {
         val forecasts = ForecastRepository(phone)
         val words = WordAlertRepository(FakePreferences(), folder.newFolder().resolve("word_matches"), { emptySet() })
         val investors = FollowedInvestors(FakePreferences())
+        val lists = NamedLists(FakePreferences())
         val books = TradeBooks(
             PaperRepository(phone), PaperRepository(phone, "scan"), PaperRepository(phone, "strategy"), TradingPreferences(phone),
             PortfolioRepository(phone), holdings, ChartPreferences(phone), AutoTraderRepository(noTrader, noSources, folder.root),
             ResearchNoteRepository(phone, holdings), columns, forecasts,
-            words, investors,
+            words, investors, lists,
         )
     }
 
@@ -68,6 +69,20 @@ class TradeBooksColumnsTest {
         assertEquals(listOf("Mr Ramesh Damani"), new.investors.names.value)
         assertEquals(1, new.books.followedCount)
         assertEquals(". Followed investors restored: 1", TradeBooks.restoredNote(0, 0, 0, 1))
+    }
+
+    @Test fun `named lists travel in the backup, the phone's list of the same name winning`() {
+        val old = App()
+        old.lists.add(old.lists.create("Banks")!!, "SBIN")
+        old.lists.add(old.lists.create("Metals")!!, "VEDL")
+        val file = BackupJson.encode(emptyList(), "2026-12-28T00:00:00Z", old.books.export())
+        assertEquals(2, org.json.JSONObject(file).getInt(FeedBackup.VERSION_KEY))
+        val new = App()
+        new.lists.add(new.lists.create("banks")!!, "HDFCBANK")
+        assertEquals(0, new.books.restore(BackupJson.books(file)))
+        assertEquals(listOf("banks" to listOf("HDFCBANK"), "Metals" to listOf("VEDL")), new.lists.lists.value.map { it.name to it.symbols })
+        assertEquals(2, new.books.listCount)
+        assertEquals(". Lists restored: 1", TradeBooks.restoredNote(0, 0, lists = 1))
     }
 
     private fun used() = App().apply {

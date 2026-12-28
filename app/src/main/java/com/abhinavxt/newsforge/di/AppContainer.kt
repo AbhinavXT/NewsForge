@@ -331,7 +331,11 @@ class AppContainer(context: Context) {
     }
 
     val tradeBooks: com.abhinavxt.newsforge.data.TradeBooks by lazy {
-        com.abhinavxt.newsforge.data.TradeBooks(paperRepository, scanPaperRepository, strategyPaperRepository, tradingPreferences, portfolioRepository, holdingsRepository, chartPreferences, autoTrader, researchNoteRepository, columnChoices, forecastRepository, wordAlertRepository, followedInvestors)
+        com.abhinavxt.newsforge.data.TradeBooks(paperRepository, scanPaperRepository, strategyPaperRepository, tradingPreferences, portfolioRepository, holdingsRepository, chartPreferences, autoTrader, researchNoteRepository, columnChoices, forecastRepository, wordAlertRepository, followedInvestors, namedLists)
+    }
+
+    val namedLists: com.abhinavxt.newsforge.data.NamedLists by lazy {
+        com.abhinavxt.newsforge.data.NamedLists(appContext)
     }
 
     val followedInvestors: com.abhinavxt.newsforge.data.FollowedInvestors by lazy {
