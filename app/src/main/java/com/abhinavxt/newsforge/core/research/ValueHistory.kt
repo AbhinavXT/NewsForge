@@ -39,6 +39,8 @@ object ValueHistory {
     private const val TOLERANCE = 0.03
     /** How many days before a year ends a bonus can go ex and still be allotted after it. */
     private const val ALLOTMENT_DAYS = 15L
+    /** How many sessions before an ex-date are read to tell whether the long history divided them. */
+    private const val SIZED_BARS = 20
 
     private val LONG_YEAR = Regex(""" (\d+)m$""")
     private val DAY = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
@@ -126,9 +128,15 @@ object ValueHistory {
 
     /**
      * The long history takes out only gaps of [CorporateActions.MIN_GAP] or more, so a small bonus is still in it.
-     * [bonuses] are those whose ex-date has come. One is taken out here when the gap at its ex-date is near its
+     * [bonuses] are those whose ex-date has come. A large fall on a small bonus's ex-date can make a gap the long
+     * history did take out; the volumes before it show that, and it is left alone. Otherwise one is taken out here when the gap at its ex-date is near its
      * size, and left when the gap is near none, as in a history that arrived adjusted; in the middle third between
      * the two it cannot be told. The second value is the first day whose prices can be used.
+     *
+     * Known limits: a 1:10 bonus the source had adjusted, falling about 6 to 9 % on its ex-date, is adjusted again;
+     * a 1:10 bonus late in March with a buyback or issue in the same year can leave earlier years about 10 % off,
+     * as the [TOLERANCE] check guards only the latest year; and a later split in other than whole numbers hides
+     * that the long history had divided out an earlier bonus.
      */
     private fun adjust(sorted: List<Candle>, bonuses: List<Pair<LocalDate, Double>>, demergers: List<LocalDate>): Triple<List<Candle>, LocalDate?, String?> {
         val factors = ArrayList<Pair<Long, Double>>()
@@ -140,7 +148,11 @@ object ValueHistory {
                 note = "Months before ${DAY.format(before)} are left out: $why"
             }
         }
-        for ((ex, factor) in bonuses) {
+        // The ratios the long history divided out after the bonus in hand, which the bars before it carry too.
+        var later = 1.0
+        val newestFirst = bonuses.sortedByDescending { it.first }
+        for ((i, bonus) in newestFirst.withIndex()) {
+            val (ex, factor) = bonus
             val at = sorted.indexOfFirst { !day(it).isBefore(ex) }
             // Every bar is after it.
             if (at == 0) continue
@@ -151,6 +163,14 @@ object ValueHistory {
             }
             if (NseSeries.sessionsBetween(day(sorted[at - 1]), day(sorted[at])) > NseSeries.HOLE) {
                 leaveOut(day(sorted[at]), "prices are missing around a bonus, so it cannot be told whether they allow for it.")
+                continue
+            }
+            val previous = newestFirst.getOrNull(i + 1)?.first
+            val since = if (previous == null) 0 else sorted.indexOfFirst { !day(it).isBefore(previous) }
+            val before = sorted.subList(maxOf(since, at - SIZED_BARS), at)
+            // Divided by the announced ratio here: volumes no longer as traded, and whole once it is taken back.
+            if (!CorporateActions.asSent(before) && CorporateActions.sizedBy(before, factor * later)) {
+                later *= factor
                 continue
             }
             val open = sorted[at].open.takeIf { it > 0 } ?: sorted[at].close

@@ -2,8 +2,11 @@ package com.abhinavxt.newsforge.core.research
 
 import com.abhinavxt.newsforge.core.market.DeliveryDay
 import com.abhinavxt.newsforge.core.portfolio.Dividends
+import com.abhinavxt.newsforge.core.portfolio.PriceAction
+import com.abhinavxt.newsforge.core.portfolio.PriceEvent
 import com.abhinavxt.newsforge.core.portfolio.ShareEvents
 import com.abhinavxt.newsforge.core.quote.Candle
+import com.abhinavxt.newsforge.core.quote.CorporateActions
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -135,6 +138,40 @@ class ValueHistoryTest {
             assertBook(value, 3, around(factor, 2_000.0, 1_990.0))
             assertBook(value, 3, around(factor, 2_000.0 * factor, 2_010.0))
         }
+    }
+
+    /** Two month ends and an ex-date opening [fall] below the adjusted price, as the long history hands them over. */
+    private fun rescaled(factor: Double, fall: Double): ValueRatios {
+        val before = Math.round(2_500.0 * factor * 100) / 100.0
+        val raw = listOf(bar("2026-06-30", before), bar("2026-07-31", before), bar("2026-08-03", 2_500.0, 2_500.0 * (1 - fall)))
+            // Volumes as traded are not round numbers.
+            .mapIndexed { i, b -> b.copy(volume = 1_001.0 + 6 * i) }
+        val events = listOf(PriceEvent("X", LocalDate.of(2026, 8, 3), PriceAction.BONUS, 1 / factor))
+        val bars = CorporateActions.adjust(raw, listed = { _, _ -> events })
+        return ratios(issued(factor), bars, bonusOn("2026-08-03", factor))
+    }
+
+    @Test
+    fun `a small bonus the long history already divided out is not divided out again`() {
+        // 2,500 x 362 x factor / 107,240. Each ex-day fall leaves a gap near the bonus's own size.
+        assertBook(11.25, 3, rescaled(4.0 / 3, 0.20))
+        assertBook(10.55, 3, rescaled(1.25, 0.15))
+        assertBook(10.13, 3, rescaled(1.2, 0.18))
+    }
+
+    @Test
+    fun `an older small bonus is still recognised behind a newer one divided out`() {
+        // Both gaps were divided out, so the oldest volumes carry both factors.
+        val raw = listOf(bar("2026-06-30", 4_444.45), bar("2026-07-01", 3_333.35, 2_666.7), bar("2026-07-31", 3_333.35), bar("2026-08-03", 2_500.0, 2_000.0))
+            .mapIndexed { i, b -> b.copy(volume = 1_001.0 + 6 * i) }
+        val dates = listOf(LocalDate.of(2026, 7, 1), LocalDate.of(2026, 8, 3))
+        val bars = CorporateActions.adjust(raw, listed = { from, to ->
+            dates.filter { it in from..to }.map { PriceEvent("X", it, PriceAction.BONUS, 0.75) }
+        })
+        val events = ShareEvents(emptyList(), emptyList(), bonuses = dates.map { it to 4.0 / 3 })
+        val points = ratios(issued(16.0 / 9), bars, events).priceToBook.points
+        // June: 2,500 x 362 x 16/9 / 107,240 = 15.00.
+        assertEquals(15.0, points.first().value!!, 0.005)
     }
 
     @Test
