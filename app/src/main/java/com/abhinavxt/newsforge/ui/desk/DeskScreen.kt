@@ -111,7 +111,7 @@ fun DeskScreen(
     modifier: Modifier = Modifier,
 ) {
     var command by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
-    // Each chip keeps its own place in the log.
+    // A chip opens its log at the newest row, not where another chip was scrolled to.
     val listState = key(state.filter) { rememberLazyListState() }
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
@@ -197,7 +197,10 @@ fun DeskScreen(
             Column(Modifier.heightIn(max = if (short) 56.dp else 144.dp).verticalScroll(rememberScrollState())) {
                 for (job in state.running) RunningRow(job, onCancel)
             }
-            val chips: @Composable () -> Unit = { Filters(state.filter, onFilter) }
+            // On its side with the keyboard up the chips would be all there is of the log. The chosen one still applies.
+            val typing = short && WindowInsets.isImeVisible
+            // Empty while typing rather than taken out of the list, which would leave it scrolled past them.
+            val chips: @Composable () -> Unit = { if (!typing) Filters(state.filter, onFilter) }
             // On a short window they scroll away with the log, which needs the room.
             if (!short) chips()
             if (state.messages.isEmpty()) {
@@ -295,7 +298,7 @@ private fun MessageRow(
                     color = Chalk500,
                 )
             }
-            if (actions.isNotEmpty()) RowMenu(message, actions, onAction)
+            if (actions.isNotEmpty()) RowMenu(message, RelativeTime.ago(message.atMillis, nowMillis), actions, onAction)
         }
         val link = TextLinkStyles(SpanStyle(color = MaterialTheme.colorScheme.primary))
         fun linked(text: String) = buildAnnotatedString {
@@ -357,13 +360,13 @@ private fun MessageRow(
 
 /** The row's buttons, behind one tap so that the log stays a log. */
 @Composable
-private fun RowMenu(message: DeskMessage, actions: List<DeskAction>, onAction: (DeskAction) -> Unit) {
+private fun RowMenu(message: DeskMessage, age: String, actions: List<DeskAction>, onAction: (DeskAction) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         IconCircleButton(
             icon = R.drawable.ic_more,
-            // Told apart by what the row is about when read out one after another.
-            contentDescription = "Actions for ${DeskActions.stock(message) ?: message.title ?: message.body}",
+            // Told apart when read out one after another: several rows can be about one stock.
+            contentDescription = "Actions for ${DeskActions.stock(message) ?: message.title ?: message.body}, ${message.tag}, $age",
             onClick = { open = true },
             container = Color.Transparent,
             tint = Chalk500,
@@ -383,8 +386,11 @@ private fun RowMenu(message: DeskMessage, actions: List<DeskAction>, onAction: (
                         )
                     },
                     onClick = {
-                        open = false
-                        onAction(action)
+                        // The menu takes taps while it fades out; only the first counts.
+                        if (open) {
+                            open = false
+                            onAction(action)
+                        }
                     },
                 )
             }
