@@ -22,6 +22,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -48,6 +49,9 @@ import com.abhinavxt.newsforge.ui.components.ScreenGutter
 import com.abhinavxt.newsforge.ui.components.ScreenHeader
 import com.abhinavxt.newsforge.ui.theme.Chalk500
 import com.abhinavxt.newsforge.ui.util.Links
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -69,9 +73,19 @@ fun WordAlertsScreen(app: AppContainer, onBack: () -> Unit) {
     var typed by rememberSaveable { mutableStateOf("") }
     var everyStock by rememberSaveable { mutableStateOf(false) }
     var problem by rememberSaveable { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     fun add() {
-        problem = repository.add(typed, everyStock)
-        if (problem == null) typed = ""
+        val word = typed
+        val stocks = everyStock
+        // The save waits for the disk, so it is kept off the main thread.
+        scope.launch {
+            val why = withContext(Dispatchers.IO) { repository.add(word, stocks) }
+            // Done pressed twice: the second finds the field already cleared.
+            if (typed == word) {
+                problem = why
+                if (why == null) typed = ""
+            }
+        }
     }
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -116,7 +130,7 @@ fun WordAlertsScreen(app: AppContainer, onBack: () -> Unit) {
             if (words.isEmpty()) {
                 item(key = "no-words") { Note("None yet. Try a phrase such as “order win” or “resignation of auditor”.") }
             }
-            items(words, key = { "word-${it.phrase}" }) { word -> WordRow(word) { repository.remove(word.phrase) } }
+            items(words, key = { "word-${it.phrase}" }) { word -> WordRow(word) { scope.launch(Dispatchers.IO) { repository.remove(word.phrase) } } }
             item(key = "matches-title") { Heading("Matches") }
             if (matches.isEmpty()) {
                 item(key = "no-matches") { Note("Nothing found yet. A filing shows here after the next sync that reads it.") }
@@ -167,7 +181,8 @@ private fun MatchRow(match: WordMatch, onOpen: () -> Unit) {
             color = Chalk500,
         )
         Text(match.subject, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-        if (match.sentence.isNotEmpty()) Text(match.sentence, style = MaterialTheme.typography.bodySmall)
+        // Where the word was only in the subject, the sentence is the subject.
+        if (match.sentence.isNotEmpty() && match.sentence != match.subject) Text(match.sentence, style = MaterialTheme.typography.bodySmall)
         Text("Open the filing", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
     }
 }

@@ -3,6 +3,8 @@ package com.abhinavxt.newsforge.core.notify
 import com.abhinavxt.newsforge.core.feed.FeedDates
 import com.abhinavxt.newsforge.core.feed.FeedKind
 import com.abhinavxt.newsforge.core.feed.NseFilings
+import com.abhinavxt.newsforge.core.rank.MarketClock
+import java.time.Instant
 import java.util.Locale
 
 /**
@@ -16,12 +18,16 @@ data class WordAlert(
     val everyStock: Boolean,
     val madeAt: Long,
     val read: Set<FeedKind> = emptySet(),
-)
+) {
+    /** The phrase's words, cut once for all the filings it is looked for in. */
+    internal val tokens: List<String> by lazy { WordAlerts.tokens(phrase) }
+}
 
 /**
  * One row of NSE's lists as the words read it.
  *
  * @param filedAt when it was filed, or null where the list does not say.
+ * @param listedFor the day the row is for, such as an ex-date, where it names one.
  */
 data class Filing(
     val id: String,
@@ -30,7 +36,16 @@ data class Filing(
     val text: String,
     val filedAt: Long?,
     val link: String,
+    val listedFor: Long? = null,
 )
+
+/**
+ * What the earlier answers of one of NSE's lists held of rows with no filing time.
+ *
+ * @param ids the rows seen.
+ * @param latest the furthest day any row of the last answer was for.
+ */
+data class Listed(val ids: Set<String>, val latest: Long?)
 
 /**
  * A filing that holds a word.
@@ -72,17 +87,23 @@ object WordAlerts {
 
     fun same(a: String, b: String): Boolean = tokens(a) == tokens(b)
 
-    private fun tokens(text: String): List<String> = TOKEN.findAll(text).map { it.value.lowercase(Locale.US) }.toList()
+    internal fun tokens(text: String): List<String> = TOKEN.findAll(text).map { it.value.lowercase(Locale.US) }.toList()
+
+    /** A string cut into words once, however many phrases are then looked for in it. */
+    private class Cut(text: String) {
+        private val spans = TOKEN.findAll(text).toList()
+        private val words = spans.map { it.value.lowercase(Locale.US) }
+
+        fun find(wanted: List<String>): IntRange? {
+            if (wanted.isEmpty()) return null
+            val start = (0..words.size - wanted.size).firstOrNull { from -> wanted.indices.all { words[from + it] == wanted[it] } }
+                ?: return null
+            return spans[start].range.first..spans[start + wanted.size - 1].range.last
+        }
+    }
 
     /** Where [phrase] stands in [text]: whole words, ignoring case, one after another. Punctuation between them is passed over. */
-    fun find(phrase: String, text: String): IntRange? {
-        val wanted = tokens(phrase)
-        if (wanted.isEmpty()) return null
-        val found = TOKEN.findAll(text).toList()
-        val words = found.map { it.value.lowercase(Locale.US) }
-        val start = (0..words.size - wanted.size).firstOrNull { words.subList(it, it + wanted.size) == wanted } ?: return null
-        return found[start].range.first..found[start + wanted.size - 1].range.last
-    }
+    fun find(phrase: String, text: String): IntRange? = Cut(text).find(tokens(phrase))
 
     /** The sentence of [text] around [at], cut to what a card can hold. */
     fun sentence(text: String, at: IntRange): String {
@@ -111,27 +132,50 @@ object WordAlerts {
             text = row.detail,
             filedAt = FeedDates.parse(filed),
             link = row.attachment.ifEmpty { NseFilings.landingUrl(kind, symbol, row.headline, row.whenText) },
+            listedFor = FeedDates.parse(row.whenText),
         )
+    }
+
+    /**
+     * Whether a row with no filing time is taken for newly announced. NSE's list of corporate actions says
+     * only the ex-date, so a row not seen before may still be old. All of these must hold, and where one
+     * cannot be told the row is listed without ringing:
+     * - an earlier answer of the list is remembered, and the row was in none of them;
+     * - its day is today or later: a day already past was announced before;
+     * - its day is no later than the furthest day in the last answer. A list that is a window by date takes
+     *   in old rows at its far end, and those cannot be told from new ones.
+     *
+     * [match] asks besides that the list had been read since the word was made.
+     */
+    fun isNew(filing: Filing, before: Listed?, now: Long): Boolean {
+        if (before == null || filing.id in before.ids) return false
+        val day = filing.listedFor ?: return false
+        val today = Instant.ofEpochMilli(now).atZone(MarketClock.ZONE).toLocalDate().atStartOfDay(MarketClock.ZONE)
+        return day >= today.toInstant().toEpochMilli() && before.latest != null && day <= before.latest
     }
 
     /**
      * The match of [filing], if a word in [words] is in its subject or text and takes its stock.
      * A word that would ring it is preferred to one that would not.
+     *
+     * @param fresh [isNew]'s answer, used only where the list gives no filing time.
      */
-    fun match(kind: FeedKind, filing: Filing, words: List<WordAlert>, mine: Set<String>, now: Long): WordMatch? {
+    fun match(kind: FeedKind, filing: Filing, words: List<WordAlert>, mine: Set<String>, now: Long, fresh: Boolean = false): WordMatch? {
+        val text by lazy(LazyThreadSafetyMode.NONE) { Cut(filing.text) }
+        val subject by lazy(LazyThreadSafetyMode.NONE) { Cut(filing.subject) }
         var quiet: WordMatch? = null
         for (word in words) {
             if (!word.everyStock && filing.symbol !in mine) continue
-            val inText = find(word.phrase, filing.text)
-            if (inText == null && find(word.phrase, filing.subject) == null) continue
+            val inText = text.find(word.tokens)
+            val inSubject = if (inText == null) subject.find(word.tokens) ?: continue else null
             // Without a filing time, what the first reading of a list holds was there before the word.
-            val ring = filing.filedAt?.let { it >= word.madeAt } ?: (kind in word.read)
+            val ring = filing.filedAt?.let { it >= word.madeAt } ?: (fresh && kind in word.read)
             val match = WordMatch(
                 id = filing.id,
                 phrase = word.phrase,
                 symbol = filing.symbol,
                 subject = filing.subject,
-                sentence = sentence(filing.text, inText ?: 0..0),
+                sentence = if (inText != null) sentence(filing.text, inText) else sentence(filing.subject, inSubject!!),
                 link = filing.link,
                 at = filing.filedAt ?: now,
                 foundAt = now,
@@ -143,10 +187,14 @@ object WordAlerts {
         return quiet
     }
 
-    /** What still waits to ring. [rung] holds the keys already in the notified table. */
-    fun pending(matches: List<WordMatch>, words: List<WordAlert>, rung: Set<String>, now: Long): List<WordMatch> =
+    /**
+     * What still waits to ring. [rung] holds the keys already in the notified table.
+     *
+     * @param armedAt when Alerts were last turned on: what was found before it is only listed.
+     */
+    fun pending(matches: List<WordMatch>, words: List<WordAlert>, rung: Set<String>, now: Long, armedAt: Long = 0): List<WordMatch> =
         matches.filter { match ->
-            match.ring && now - match.foundAt < HELD_MS && key(match) !in rung && words.any { same(it.phrase, match.phrase) }
+            match.ring && match.foundAt >= armedAt && now - match.foundAt < HELD_MS && key(match) !in rung && words.any { same(it.phrase, match.phrase) }
         }.sortedByDescending { it.at }
 
     fun key(match: WordMatch): String = "word:${match.id}"

@@ -1,7 +1,10 @@
 package com.abhinavxt.newsforge.core.notify
 
 import com.abhinavxt.newsforge.core.feed.FeedKind
+import com.abhinavxt.newsforge.core.rank.MarketClock
+import java.time.LocalDate
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -64,7 +67,36 @@ class WordAlertsTest {
     @Test fun `with no filing time the first reading of a list is silent`() {
         val timeless = filing("A buyback", filedAt = null)
         assertEquals(false, match(word("buyback"), timeless)?.ring)
-        assertEquals(true, match(word("buyback").copy(read = setOf(FeedKind.NSE_ANNOUNCEMENT)), timeless)?.ring)
+        val read = word("buyback").copy(read = setOf(FeedKind.NSE_ANNOUNCEMENT))
+        assertEquals(false, match(read, timeless)?.ring)
+        assertEquals(true, WordAlerts.match(FeedKind.NSE_ANNOUNCEMENT, timeless, listOf(read), setOf("TCS"), 5_000, fresh = true)?.ring)
+    }
+
+    @Test fun `a row with no filing time is new only inside what was listed`() {
+        fun day(date: String) = LocalDate.parse(date).atStartOfDay(MarketClock.ZONE).toInstant().toEpochMilli()
+        val now = day("2026-12-28") + 3_600_000
+        val before = Listed(setOf("id-old"), day("2027-01-10"))
+        fun row(date: String?, id: String = "id-new") =
+            Filing(id, "TCS", "Dividend", "", null, "", date?.let(::day))
+        assertTrue(WordAlerts.isNew(row("2027-01-05"), before, now))
+        assertTrue(WordAlerts.isNew(row("2026-12-28"), before, now))
+        assertFalse(WordAlerts.isNew(row("2027-01-05", "id-old"), before, now))
+        assertFalse(WordAlerts.isNew(row("2027-01-11"), before, now))
+        assertFalse(WordAlerts.isNew(row("2026-12-27"), before, now))
+        assertFalse(WordAlerts.isNew(row(null), before, now))
+        assertFalse(WordAlerts.isNew(row("2027-01-05"), null, now))
+        assertFalse(WordAlerts.isNew(row("2027-01-05"), Listed(emptySet(), null), now))
+    }
+
+    @Test fun `a word only in the subject shows the subject`() {
+        val found = match(word("buyback"), filing("The Board met today.", subject = "Buyback of shares"))!!
+        assertEquals("Buyback of shares", found.sentence)
+    }
+
+    @Test fun `words in Devanagari are whole words with their vowel signs`() {
+        assertNotNull(WordAlerts.find("लाभांश घोषित", "कंपनी ने लाभांश घोषित किया।"))
+        assertNull(WordAlerts.find("लाभ", "लाभांश घोषित"))
+        assertEquals("लाभांश", WordAlerts.clean(" लाभांश "))
     }
 
     @Test fun `an ex-date is not taken for the time of filing`() {

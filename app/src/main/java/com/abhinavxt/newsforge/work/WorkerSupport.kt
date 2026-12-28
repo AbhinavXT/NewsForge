@@ -1080,6 +1080,7 @@ internal suspend fun ringWordAlerts(container: AppContainer) {
         },
         post = container.notifier::postWords,
         mark = repository::markNotified,
+        armedAt = container.alertPreferences.armedAt,
     )
 }
 
@@ -1092,14 +1093,17 @@ internal suspend fun ringWordAlerts(
     hears: suspend () -> (WordMatch) -> Boolean,
     post: (List<WordMatch>) -> Boolean,
     mark: suspend (List<String>) -> Unit,
+    armedAt: Long = 0,
 ) {
     if (!LiveAlertGate.open(settings, now)) return
-    val pending = WordAlerts.pending(words.matches.value, words.alerts.value, rung(Retention.notifiedCutoffMillis(now)), now)
-    if (pending.isEmpty()) return
-    val (heard, muted) = pending.partition(hears())
-    // A muted stock's is marked as rung, so that lifting the mute does not ring what is old.
-    if (muted.isNotEmpty()) mark(muted.map(WordAlerts::key))
-    if (heard.isNotEmpty() && post(heard)) mark(heard.map(WordAlerts::key))
+    words.ringTurn.withLock {
+        val pending = WordAlerts.pending(words.matches.value, words.alerts.value, rung(Retention.notifiedCutoffMillis(now)), now, armedAt)
+        if (pending.isEmpty()) return
+        val (heard, muted) = pending.partition(hears())
+        // A muted stock's is marked as rung, so that lifting the mute does not ring what is old.
+        if (muted.isNotEmpty()) mark(muted.map(WordAlerts::key))
+        if (heard.isNotEmpty() && post(heard)) mark(heard.map(WordAlerts::key))
+    }
 }
 
 /**

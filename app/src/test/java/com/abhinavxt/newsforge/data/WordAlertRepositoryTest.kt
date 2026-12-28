@@ -5,7 +5,14 @@ import com.abhinavxt.newsforge.core.notify.AlertSettings
 import com.abhinavxt.newsforge.core.notify.WordAlerts
 import com.abhinavxt.newsforge.core.notify.WordMatch
 import com.abhinavxt.newsforge.work.ringWordAlerts
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -136,6 +143,117 @@ class WordAlertRepositoryTest {
         repository().read(FeedKind.NSE_CORP_ACTION, rows)
         ring(repository())
         assertTrue(posted.isEmpty())
+    }
+
+    private fun action(symbol: String, exDate: String) = mapOf("symbol" to symbol, "subject" to "Dividend", "exDate" to exDate)
+
+    @Test fun `a row with no filing time rings only when new and inside the dates listed`() = runBlocking {
+        val words = repository()
+        words.add("dividend", true)
+        suspend fun sync(vararg rows: Map<String, String?>) {
+            // A new process each time, as between two syncs.
+            repository().read(FeedKind.NSE_CORP_ACTION, rows.toList())
+            ring(repository())
+        }
+        val first = action("A", "05-Jan-2027")
+        val last = action("B", "20-Jan-2027")
+        sync(first, last)
+        // Slid in at the far end of the window.
+        sync(first, last, action("C", "21-Jan-2027"))
+        // Gone from one answer and back again.
+        sync(last)
+        sync(first, last)
+        assertTrue(posted.isEmpty())
+        sync(first, last, action("D", "10-Jan-2027"))
+        assertEquals("D", posted.single().single().symbol)
+    }
+
+    @Test fun `a row seen before the word was made stays silent`() = runBlocking {
+        val words = repository()
+        words.add("buyback", true)
+        val rows = listOf(action("A", "05-Jan-2027"), action("B", "20-Jan-2027"))
+        words.read(FeedKind.NSE_CORP_ACTION, rows)
+        words.add("dividend", true)
+        words.read(FeedKind.NSE_CORP_ACTION, rows)
+        words.read(FeedKind.NSE_CORP_ACTION, rows)
+        ring(words)
+        assertEquals(2, words.matches.value.size)
+        assertTrue(posted.isEmpty())
+    }
+
+    @Test fun `a filing is looked at again only when the words, stocks or text change`() = runBlocking {
+        var looked = 0
+        var mine = setOf("TCS")
+        val words = WordAlertRepository(FakePreferences(stored), folder.root.resolve("word_matches"), { mine }, { now }) { kind, filing, asked, own, at, fresh ->
+            looked++
+            WordAlerts.match(kind, filing, asked, own, at, fresh)
+        }
+        words.add("buyback", false)
+        read(words, row("Nothing."))
+        read(words, row("Nothing."))
+        assertEquals(1, looked)
+        mine = setOf("TCS", "ITC")
+        read(words, row("Nothing."))
+        words.add("merger", false)
+        read(words, row("Nothing."))
+        read(words, row("A merger."))
+        assertEquals(4, looked)
+        assertEquals("merger", words.matches.value.single().phrase)
+    }
+
+    @Test fun `words can be made and removed while a sync is matching`() {
+        val matching = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val words = WordAlertRepository(FakePreferences(stored), folder.root.resolve("word_matches"), { setOf("TCS") }, { now }) { kind, filing, asked, own, at, fresh ->
+            matching.countDown()
+            release.await(30, TimeUnit.SECONDS)
+            WordAlerts.match(kind, filing, asked, own, at, fresh)
+        }
+        words.add("buyback", false)
+        val sync = thread { read(words, row("A buyback and a merger.")) }
+        assertTrue(matching.await(30, TimeUnit.SECONDS))
+        val edits = thread {
+            words.add("merger", false)
+            words.remove("buyback")
+        }
+        edits.join(10_000)
+        val waited = edits.isAlive
+        release.countDown()
+        sync.join(30_000)
+        edits.join(30_000)
+        assertFalse(waited)
+        // The removed word's match is not kept, and the new word has not read the list yet.
+        assertTrue(words.matches.value.isEmpty())
+        assertEquals(listOf("merger" to emptySet<FeedKind>()), words.alerts.value.map { it.phrase to it.read })
+        read(words, row("A buyback and a merger."))
+        assertEquals("merger", words.matches.value.single().phrase)
+    }
+
+    @Test fun `what was found with Alerts off is listed and never rung`() = runBlocking {
+        val words = repository()
+        words.add("buyback", false)
+        read(words, row("A buyback."))
+        val armedAt = now + 60_000
+        now += 120_000
+        ringWordAlerts(words, AlertSettings(), now, { notified }, { { true } }, { posted.add(it) }, { notified.addAll(it) }, armedAt)
+        assertTrue(posted.isEmpty())
+        assertEquals(1, words.matches.value.size)
+    }
+
+    @Test fun `two syncs ringing at once post a filing once`() = runBlocking {
+        val words = repository()
+        words.add("buyback", false)
+        read(words, row("A buyback."))
+        suspend fun sync() = ringWordAlerts(
+            words, AlertSettings(), now,
+            // Both would be past this before either marked, were they not taken in turn.
+            rung = { notified.toSet().also { yield() } },
+            hears = { { true } },
+            post = { posted.add(it) },
+            mark = { notified.addAll(it) },
+        )
+        listOf(launch { sync() }, launch { sync() }).joinAll()
+        assertEquals(1, posted.size)
     }
 
     @Test fun `twenty words at most, none twice`() {

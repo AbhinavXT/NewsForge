@@ -109,6 +109,7 @@ class TradeBooksColumnsTest {
         assertEquals(". 1 trades, holdings, notes, forecasts and chart lines added. Table columns and figures restored", TradeBooks.restoredNote(1, 2))
         assertEquals(". Table columns and figures restored", TradeBooks.restoredNote(0, 1))
         assertEquals("", TradeBooks.restoredNote(0, 0))
+        assertEquals(". Words for filings restored: 2", TradeBooks.restoredNote(0, 0, 2))
     }
 
     @Test fun `the phone's own choice wins a restore`() {

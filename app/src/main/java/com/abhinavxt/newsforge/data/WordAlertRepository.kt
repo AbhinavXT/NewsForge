@@ -3,18 +3,24 @@ package com.abhinavxt.newsforge.data
 import android.content.Context
 import android.content.SharedPreferences
 import com.abhinavxt.newsforge.core.feed.FeedKind
+import com.abhinavxt.newsforge.core.notify.Filing
+import com.abhinavxt.newsforge.core.notify.Listed
 import com.abhinavxt.newsforge.core.notify.WordAlert
 import com.abhinavxt.newsforge.core.notify.WordAlerts
 import com.abhinavxt.newsforge.core.notify.WordMatch
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 
 /**
  * The reader's words for filings and the filings that held them. A word is committed when it is made, and a
- * line that does not read is kept.
+ * line that does not read is kept. Filings are matched outside the lock, so that making or removing a word
+ * never waits for a sync's matching.
  *
  * @param mine the followed and held stocks, asked only when a word is to be looked for.
  */
@@ -23,6 +29,7 @@ class WordAlertRepository(
     private val file: File,
     private val mine: suspend () -> Set<String>,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val matching: (FeedKind, Filing, List<WordAlert>, Set<String>, Long, Boolean) -> WordMatch? = WordAlerts::match,
 ) {
 
     constructor(context: Context, mine: suspend () -> Set<String>) : this(
@@ -53,7 +60,10 @@ class WordAlertRepository(
     /** Newest first, the last [WordAlerts.KEPT_MATCHES]. */
     val matches: StateFlow<List<WordMatch>> = found.asStateFlow()
 
-    /** Null when the word was saved, otherwise why it was not. */
+    /** One ringing at a time, so that two syncs cannot both post a filing before either marks it. */
+    val ringTurn = Mutex()
+
+    /** Null when the word was saved, otherwise why it was not. Writes to disk: call off the main thread. */
     @Synchronized
     fun add(raw: String, everyStock: Boolean): String? {
         val phrase = WordAlerts.clean(raw) ?: return "Type at least ${WordAlerts.MIN_LETTERS} letters."
@@ -62,25 +72,55 @@ class WordAlertRepository(
         return if (write(words.value + WordAlert(phrase, everyStock, clock()))) null else "Could not be saved. Try again."
     }
 
+    /** Writes to disk: call off the main thread. */
     @Synchronized
     fun remove(phrase: String): Boolean = write(words.value.filterNot { it.phrase == phrase })
 
     /** Looks for the words in one of NSE's lists, as it arrived. Asks nothing and does nothing when there is no word. */
     suspend fun read(kind: FeedKind, rows: List<Map<String, String?>>) {
-        if (words.value.isEmpty() || rows.isEmpty()) return
-        val own = if (words.value.all { it.everyStock }) emptySet() else mine()
-        keep(kind, rows, own)
+        val asked = words.value
+        if (asked.isEmpty() || rows.isEmpty()) return
+        val own = if (asked.all { it.everyStock }) emptySet() else mine()
+        withContext(Dispatchers.IO) { look(kind, rows, asked, own) }
     }
 
-    @Synchronized
-    private fun keep(kind: FeedKind, rows: List<Map<String, String?>>, own: Set<String>) {
+    /**
+     * What is kept of one list between syncs.
+     *
+     * @param key of the words and stocks [checked] was looked at with.
+     * @param latest and [seen]: see [Listed].
+     * @param checked rows of the last answer already looked at, each with its text's hash.
+     */
+    private class ListState(val key: Int, val latest: Long?, val seen: Set<String>, val checked: Set<String>)
+
+    private fun look(kind: FeedKind, rows: List<Map<String, String?>>, asked: List<WordAlert>, own: Set<String>) {
         val now = clock()
+        val (before, known) = synchronized(this) { state(kind) to found.value.mapTo(HashSet(dropped)) { it.id } }
+        val key = (asked.map { "${it.phrase}\t${it.everyStock}\t${it.madeAt}" } + own.sorted()).joinToString("\n").hashCode()
+        val checked = before?.takeIf { it.key == key }?.checked.orEmpty()
+        val listed = before?.let { Listed(it.seen, it.latest) }
+        val filings = rows.mapNotNull { WordAlerts.filing(kind, it) }.distinctBy { it.id }
+        val looked = LinkedHashSet<String>()
+        val new = ArrayList<WordMatch>()
+        for (filing in filings) {
+            if (filing.id in known) continue
+            val entry = "${filing.id}:${filing.text.hashCode()}"
+            looked.add(entry)
+            if (entry in checked) continue
+            matching(kind, filing, asked, own, now, WordAlerts.isNew(filing, listed, now))?.let(new::add)
+        }
+        keep(kind, asked, filings, key, looked, new)
+    }
+
+    /** Adds what was found to what has changed meanwhile: a word removed, or another sync's matches. */
+    @Synchronized
+    private fun keep(kind: FeedKind, asked: List<WordAlert>, filings: List<Filing>, key: Int, looked: Set<String>, new: List<WordMatch>) {
+        fun WordAlert.stillThere() = words.value.any { it.phrase == phrase && it.madeAt == madeAt }
+        val still = asked.filter { it.stillThere() }.mapTo(HashSet()) { it.phrase }
         val known = found.value.mapTo(HashSet(dropped)) { it.id }
-        val new = rows.mapNotNull { WordAlerts.filing(kind, it) }
-            .filter { known.add(it.id) }
-            .mapNotNull { WordAlerts.match(kind, it, words.value, own, now) }
-        if (new.isNotEmpty()) {
-            val all = (new + found.value).sortedByDescending { it.at }
+        val added = new.filter { it.phrase in still && it.id !in known }
+        if (added.isNotEmpty()) {
+            val all = (added + found.value).sortedByDescending { it.at }
             val next = all.take(WordAlerts.KEPT_MATCHES)
             if (all.size > next.size) {
                 all.drop(next.size).forEach { dropped.add(it.id) }
@@ -92,8 +132,26 @@ class WordAlertRepository(
                 replace(file, next.joinToString("\n", transform = ::encodeMatch))
             }
         }
-        if (words.value.any { kind !in it.read }) write(words.value.map { it.copy(read = it.read + kind) })
+        val timeless = filings.filter { it.filedAt == null }
+        val seen = LinkedHashSet(state(kind)?.seen.orEmpty())
+        for (filing in timeless) {
+            seen.remove(filing.id)
+            seen.add(filing.id)
+        }
+        while (seen.size > REMEMBERED) seen.remove(seen.first())
+        val latest = timeless.mapNotNull { it.listedFor }.maxOrNull()
+        replace(stateFile(kind), listOf(key.toString(), latest?.toString().orEmpty(), seen.joinToString(" "), looked.joinToString(" ")).joinToString("\n"))
+        val next = words.value.map { if (it.phrase in still) it.copy(read = it.read + kind) else it }
+        if (next != words.value) write(next)
     }
+
+    private fun stateFile(kind: FeedKind) = File(file.path + ".list-" + kind.name)
+
+    private fun state(kind: FeedKind): ListState? = runCatching {
+        val (key, latest, seen, checked) = stateFile(kind).readText().split('\n')
+        fun ids(line: String) = line.split(' ').filterTo(LinkedHashSet()) { it.isNotEmpty() }
+        ListState(key.toInt(), latest.toLongOrNull(), ids(seen), ids(checked))
+    }.getOrNull()
 
     fun export(): String = (words.value.map { encode(it.copy(read = emptySet())) } + unread).joinToString("\n")
 
