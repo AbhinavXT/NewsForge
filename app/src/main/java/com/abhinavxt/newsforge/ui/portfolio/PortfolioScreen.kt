@@ -4,16 +4,12 @@ import com.abhinavxt.newsforge.ui.components.NfPullToRefresh
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
@@ -29,7 +25,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -40,7 +35,6 @@ import com.abhinavxt.newsforge.core.portfolio.Portfolio
 import com.abhinavxt.newsforge.core.portfolio.Risk
 import com.abhinavxt.newsforge.core.portfolio.TaxYear
 import com.abhinavxt.newsforge.core.portfolio.Weight
-import com.abhinavxt.newsforge.core.tag.SeedSymbols
 import com.abhinavxt.newsforge.data.PortfolioIncome
 import com.abhinavxt.newsforge.data.portfolioIncome
 import com.abhinavxt.newsforge.di.AppContainer
@@ -54,7 +48,6 @@ import com.abhinavxt.newsforge.ui.components.StatStrip
 import com.abhinavxt.newsforge.ui.theme.Accent
 import com.abhinavxt.newsforge.ui.theme.CatPolicy
 import com.abhinavxt.newsforge.ui.theme.Chalk500
-import com.abhinavxt.newsforge.ui.theme.Hairline
 import com.abhinavxt.newsforge.ui.theme.NumStyle
 import com.abhinavxt.newsforge.ui.theme.QuoteDown
 import com.abhinavxt.newsforge.ui.theme.QuoteUp
@@ -79,8 +72,6 @@ private data class Xray(
     val niftyXirr: Double?,
     val niftyValue: Double?,
     val stocks: List<Weight>,
-    val sectors: List<Weight>,
-    val effective: Double?,
     val risk: Risk?,
     val years: List<TaxYear>,
     val harvest: List<Harvest>,
@@ -148,6 +139,8 @@ fun PortfolioScreen(app: AppContainer, onOpenSymbol: (String) -> Unit, onBack: (
         }
     }
 
+    val balance = xray?.let { rememberBalance(app, it.held, it.prices, reload) }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -194,9 +187,11 @@ fun PortfolioScreen(app: AppContainer, onOpenSymbol: (String) -> Unit, onBack: (
                             modifier = Modifier.padding(horizontal = ScreenGutter + 2.dp, vertical = 2.dp))
                     }
                 }
-                item(key = "conc-title") { SectionTitle("Concentration") }
-                item(key = "conc") { ConcentrationCard(x, onOpenSymbol) }
                 x.risk?.let { r -> item(key = "risk-title") { SectionTitle("Risk, last year") }; item(key = "risk") { RiskCard(r, x.value) } }
+                balance?.let { b ->
+                    item(key = "balance-title") { SectionTitle("Balance") }
+                    item(key = "balance") { BalanceCard(b, app.balancePreferences::save, onOpenSymbol) }
+                }
                 income?.let { i ->
                     item(key = "income-title") { SectionTitle("Dividends") }
                     item(key = "income") { IncomeCard(i, x.value, x.fromTradebook, onOpenSymbol) }
@@ -265,7 +260,6 @@ private suspend fun compute(app: AppContainer, trades: List<com.abhinavxt.newsfo
         val niftyXirr = niftyValue?.let { Portfolio.xirr(Portfolio.flows(adjusted, it, today)) }
 
         val stockWeights = Portfolio.weights(values)
-        val sectorWeights = Portfolio.weights(values.entries.groupBy { SeedSymbols.SECTORS.sectorOf(it.key)?.label ?: "Other" }.mapValues { e -> e.value.sumOf { it.value } })
         val shares = stockWeights.associate { it.name to it.share }
         val dayOf = { ms: Long -> ms / 86_400_000L }
         val risk = if (symbols.isEmpty()) null else Portfolio.risk(
@@ -277,7 +271,7 @@ private suspend fun compute(app: AppContainer, trades: List<com.abhinavxt.newsfo
         val thisFy = Portfolio.fyLabel(Portfolio.fyOf(today))
         val harvest = Portfolio.harvest(lots, prices.filterValues { it != null }.mapValues { it.value!! }, years.firstOrNull { it.label == thisFy }, today)
         val notes = actions.flatMap { (s, xs) -> xs.map { (d, f) -> "$s ×${if (f % 1.0 == 0.0) f.toInt().toString() else String.format(Locale.US, "%.2f", f)} on $d" } }
-        Xray(invested, value, value - invested, xirr, niftyXirr, niftyValue, stockWeights, sectorWeights, Portfolio.effectivePositions(stockWeights), risk, years, harvest, fromTradebook, missing, notes,
+        Xray(invested, value, value - invested, xirr, niftyXirr, niftyValue, stockWeights, risk, years, harvest, fromTradebook, missing, notes,
             positions.mapValues { (_, p) -> p.first to (p.second / p.first).takeIf { it > 0 } },
             prices.mapNotNull { (s, p) -> p?.let { s to it } }.toMap(), if (fromTradebook) Portfolio.flows(adjusted, value, today) else emptyList())
     }
@@ -306,48 +300,6 @@ private fun ReturnsCard(x: Xray) {
             )
         }
     }
-}
-
-@Composable
-private fun ConcentrationCard(x: Xray, onOpenSymbol: (String) -> Unit) {
-    NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 6.dp)) {
-        val top = x.stocks.firstOrNull()
-        StatStrip(
-            listOfNotNull(
-                Stat("Holdings", x.stocks.size.toString()),
-                x.effective?.let { Stat("Behaves like", String.format(Locale.US, "%.1f equal", it), caption = "positions") },
-                top?.let { Stat("Largest", it.name, caption = String.format(Locale.US, "%.0f%%", it.share * 100), color = if (it.share > 0.25) CatPolicy else null) },
-            ),
-        )
-        Text("Stocks", style = MaterialTheme.typography.labelMedium, color = Chalk500, modifier = Modifier.padding(top = 8.dp))
-        for (w in x.stocks.take(10)) WeightBar(w, onClick = { onOpenSymbol(w.name) })
-        Text("Sectors", style = MaterialTheme.typography.labelMedium, color = Chalk500, modifier = Modifier.padding(top = 8.dp))
-        for (w in x.sectors) WeightBar(w, onClick = null)
-        val heavy = x.sectors.firstOrNull { it.share > 0.4 && it.name != "Other" }
-        if (heavy != null) Text("${heavy.name} is ${String.format(Locale.US, "%.0f", heavy.share * 100)}% of the book: one sector's bad news moves the whole portfolio.", style = MaterialTheme.typography.bodySmall, color = CatPolicy, modifier = Modifier.padding(top = 6.dp))
-    }
-}
-
-@Composable
-private fun WeightBar(w: Weight, onClick: (() -> Unit)?) {
-    val accent = Accent
-    val track = Hairline
-    Row(
-        Modifier.fillMaxWidth().padding(vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        TextButtonOrText(w.name, onClick, Modifier.width(110.dp))
-        Canvas(Modifier.weight(1f).height(8.dp)) {
-            drawRect(track, size = size)
-            drawRect(accent, size = Size((w.share * size.width).toFloat(), size.height))
-        }
-        Text(String.format(Locale.US, "%.1f%%", w.share * 100), style = NumStyle, modifier = Modifier.width(52.dp).padding(start = 6.dp))
-    }
-}
-
-@Composable
-private fun TextButtonOrText(text: String, onClick: (() -> Unit)?, modifier: Modifier) {
-    Text(text, style = MaterialTheme.typography.bodySmall, maxLines = 1, modifier = if (onClick != null) modifier.clickable(onClick = onClick) else modifier)
 }
 
 @Composable
