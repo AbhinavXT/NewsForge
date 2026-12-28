@@ -1052,7 +1052,7 @@ fun NewsForgeRoot(
                                 com.abhinavxt.newsforge.ui.tools.Tool.CHANGES -> Detail.Changes
                                 com.abhinavxt.newsforge.ui.tools.Tool.NOTES -> Detail.Notes
                                 com.abhinavxt.newsforge.ui.tools.Tool.WORDS -> Detail.Words
-                                com.abhinavxt.newsforge.ui.tools.Tool.LISTS -> Detail.Lists
+                                com.abhinavxt.newsforge.ui.tools.Tool.LISTS -> Detail.Lists()
                                 com.abhinavxt.newsforge.ui.tools.Tool.SCORE_CHECK -> Detail.ScoreCheck
                                 com.abhinavxt.newsforge.ui.tools.Tool.BACKTEST -> Detail.Backtest
                                 com.abhinavxt.newsforge.ui.tools.Tool.HOLDINGS -> Detail.Holdings
@@ -1162,6 +1162,7 @@ fun NewsForgeRoot(
                     store = app.namedLists,
                     onOpenSymbol = pushSymbol,
                     onBack = ::leave,
+                    openOn = detail.id,
                 )
 
                 is Detail.Insiders -> {
@@ -1962,7 +1963,7 @@ internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, St
                         is Detail.Changes -> add("${tab.name}:CHANGES:")
                         is Detail.Notes -> add("${tab.name}:NOTES:")
                         is Detail.Words -> add("${tab.name}:WORDS:")
-                        is Detail.Lists -> add("${tab.name}:LISTS:")
+                        is Detail.Lists -> add("${tab.name}:LISTS:${detail.id.orEmpty()}")
                         is Detail.Note -> add("${tab.name}:NOTE:${detail.symbol}")
                         is Detail.Ipos -> add("${tab.name}:IPOS:")
                         // The name may hold anything but a newline; the id goes first.
@@ -2032,7 +2033,7 @@ internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, St
                 "CHANGES" -> Detail.Changes
                 "NOTES" -> Detail.Notes
                 "WORDS" -> Detail.Words
-                "LISTS" -> Detail.Lists
+                "LISTS" -> Detail.Lists(parts[2].ifEmpty { null })
                 "NOTE" -> Detail.Note(parts[2])
                 "IPOS" -> Detail.Ipos
                 "IPO" -> parts[2].substringBefore('|').toIntOrNull()

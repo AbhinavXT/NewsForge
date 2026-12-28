@@ -10,7 +10,7 @@ class LayoutTest {
 
     private val symbol = Detail.Symbol("TATASTEEL")
     private val reader = Detail.Reader("https://example.com/story")
-    private val lists = listOf(Detail.Scans(), Detail.Scans("custom:1"), Detail.Lists, Detail.Research, Detail.Rankings)
+    private val lists = listOf(Detail.Scans(), Detail.Scans("custom:1"), Detail.Lists(), Detail.Research, Detail.Rankings)
 
     @Test
     fun widthClassesChangeAt600And840() {
