@@ -396,7 +396,7 @@ fun NewsForgeRoot(
 
     LaunchedEffect(openReview) {
         if (openReview) {
-            nav = Nav.pushOn(nav, Tab.CALENDAR, Detail.WeeklyReview)
+            nav = Nav.returnTo(nav, Tab.CALENDAR, Detail.WeeklyReview)
             onReviewConsumed()
         }
     }

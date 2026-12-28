@@ -229,6 +229,14 @@ object Nav {
     fun pushOn(state: NavState, tab: Tab, detail: Detail): NavState =
         push(state.copy(tab = tab), detail)
 
+    /** Shows [detail] on [tab]: back to it when it is already in that stack, else pushed. */
+    fun returnTo(state: NavState, tab: Tab, detail: Detail): NavState {
+        val stack = state.stacks[tab].orEmpty()
+        val at = stack.lastIndexOf(detail)
+        return if (at < 0) pushOn(state, tab, detail)
+        else state.copy(tab = tab, stacks = state.stacks + (tab to stack.take(at + 1)))
+    }
+
     /**
      * @return the state after back, or null when there is nothing left to pop — the
      *   caller should then let the system handle it and leave the app, rather than

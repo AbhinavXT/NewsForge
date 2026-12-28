@@ -97,4 +97,13 @@ class LayoutTest {
             assertTrue("$detail", capsWidth(Tab.DESK, detail))
         }
     }
+
+    @Test
+    fun returningToAScreenInTheStackDropsWhatWasOpenedOverIt() {
+        val open = NavState(Tab.HOME, mapOf(Tab.CALENDAR to listOf(Detail.WeeklyReview, symbol)))
+        val back = Nav.returnTo(open, Tab.CALENDAR, Detail.WeeklyReview)
+        assertEquals(Tab.CALENDAR, back.tab)
+        assertEquals(listOf(Detail.WeeklyReview), back.stacks[Tab.CALENDAR])
+        assertEquals(back.stacks, Nav.returnTo(NavState(), Tab.CALENDAR, Detail.WeeklyReview).stacks)
+    }
 }
