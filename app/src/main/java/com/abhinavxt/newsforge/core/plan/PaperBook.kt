@@ -361,7 +361,8 @@ object PaperBook {
         val t = TradeToTrade.delivered(held, tradeToTrade, stamp)
         val locked = TradeToTrade.locked(t, tradeToTrade, stamp)
         val sameDay = istDay(stamp) == istDay(t.openedAtMillis)
-        if (t.intraday && !sameDay) {
+        // A trade-to-trade lot is still locked before the next session opens: never square it off then.
+        if (t.intraday && !sameDay && !locked) {
             // The app slept through the square-off. The previous close is that day's only in the very next session;
             // later, the price now is booked, dated now.
             val missed = q.previousClose?.takeIf { it > 0 && istDay(stamp) == tradingDayFrom(istDay(t.openedAtMillis) + 1) }

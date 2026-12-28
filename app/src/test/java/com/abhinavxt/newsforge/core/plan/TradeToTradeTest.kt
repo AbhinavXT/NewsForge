@@ -85,6 +85,8 @@ class TradeToTradeTest {
     fun `an intraday buy still open the next session is held for delivery`() {
         val intraday = trade.copy(intraday = true)
         assertNull(advance(intraday, quote(101.0, at(8, 15, 25))).exit)
+        // Pre-open quote the next morning: still locked, so no square-off at the buying day's close.
+        assertNull(advance(intraday, quote(101.0, at(9, 9, 10))).exit)
         val carried = advance(intraday, quote(101.0, at(9, 15, 25)))
         assertNull(carried.exit)
         assertFalse(carried.intraday)
