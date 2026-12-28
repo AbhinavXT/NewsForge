@@ -22,7 +22,7 @@ class ResultsCardsTest {
         consolidated: Boolean = true, lender: Boolean = false,
     ) = QuarterFigures(
         "ITC", LocalDate.of(year, 9, 30), consolidated, LocalDateTime.of(year, 10, 30, 18, 0), sales, op, net, eps,
-        lender = lender, url = "u$year$consolidated",
+        lender = lender,
     )
 
     private fun card(vararg quarters: QuarterFigures, days: Long = 2, events: List<PriceEvent> = emptyList()) =
@@ -37,7 +37,6 @@ class ResultsCardsTest {
         assertEquals("Q2 FY27", card.quarter)
         assertEquals("Consolidated", card.basis)
         assertEquals("Filed 30 Oct, 2 days ago", card.filed)
-        assertEquals("u2026true", card.url)
         assertEquals("₹12,345", card.rows[0].now)
         assertEquals("+12%", card.rows[0].change)
         assertEquals("Sales: 12,345 crore rupees, a year ago 11,000 crore rupees, up 12%", card.rows[0].spoken)

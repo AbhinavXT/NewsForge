@@ -16,6 +16,21 @@ class SegmentsTest {
     private fun year(name: String) = listOf(quarter("results-$name.xml"), quarter("results-$name-year-before.xml", sep.minusYears(1)))
 
     @Test
+    fun `takes filings only over https from the exchange`() {
+        fun row(url: String) = mapOf(
+            "symbol" to "TCS", "type" to "Integrated Filing- Financials", "qe_Date" to "30-SEP-2026",
+            "broadcast_Date" to "08-Oct-2026 20:00:00", "consolidated" to "Consolidated", "xbrl" to url,
+        )
+        fun taken(url: String) = Segments.filings(listOf(row(url))).isNotEmpty()
+        assertTrue(taken("https://nsearchives.nseindia.in/corporate/xbrl/a.xml"))
+        assertTrue(taken("https://nsearchives.nseindia.com/corporate/xbrl/a.xml"))
+        assertFalse(taken("http://nsearchives.nseindia.com/a.xml"))
+        assertFalse(taken("https://nseindia.com.example.org/a.xml"))
+        assertFalse(taken("https://evilnseindia.com/a.xml"))
+        assertFalse(taken("https://nseindia.com@example.org/a.xml"))
+    }
+
+    @Test
     fun itcByBusinessAgainstTheYearBefore() {
         val table = Segments.table(year("itc"))!!
         assertFalse(table.regrouped)

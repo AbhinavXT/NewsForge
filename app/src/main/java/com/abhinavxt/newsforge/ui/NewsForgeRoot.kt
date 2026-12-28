@@ -550,8 +550,7 @@ fun NewsForgeRoot(
                                 symbol = detail.symbol,
                                 fundamentals = report?.fundamentals,
                                 forecasts = app.forecastRepository,
-                                onOpenFiling = { Links.open(context, it) },
-                                onOpenDocuments = { nav = Nav.push(nav, Detail.Documents(detail.symbol)) },
+                                onOpenAnnouncements = { nav = Nav.push(nav, Detail.Documents(detail.symbol, announcements = true)) },
                             )
                         },
                         scoreCard = { open -> com.abhinavxt.newsforge.ui.research.ScoreCard(report?.strength?.get(com.abhinavxt.newsforge.core.research.Horizon.SWING), open) },
@@ -871,6 +870,8 @@ fun NewsForgeRoot(
                     symbol = detail.symbol,
                     onBack = { Nav.pop(nav)?.let { nav = it } },
                     onCompany = { toCompany(detail.symbol) },
+                    start = if (detail.announcements) com.abhinavxt.newsforge.core.research.DocumentKind.ANNOUNCEMENT
+                    else com.abhinavxt.newsforge.core.research.DocumentKind.ANNUAL_REPORT,
                 )
 
                 is Detail.Accounts -> com.abhinavxt.newsforge.ui.research.AccountsScreen(

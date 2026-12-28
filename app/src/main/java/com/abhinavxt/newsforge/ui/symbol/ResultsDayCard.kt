@@ -38,8 +38,7 @@ fun ResultsDayCard(
     symbol: String,
     fundamentals: Fundamentals?,
     forecasts: ForecastRepository,
-    onOpenFiling: (String) -> Unit,
-    onOpenDocuments: () -> Unit,
+    onOpenAnnouncements: () -> Unit,
 ) {
     // Read each time, so figures typed on the Company tab show on coming back.
     val draft = forecasts.get(symbol)
@@ -75,9 +74,7 @@ fun ResultsDayCard(
                 )
             }
         }
-        val url = card.url
-        if (url != null) TextButton(onClick = { onOpenFiling(url) }) { Text("Open the filing at NSE") }
-        else TextButton(onClick = onOpenDocuments) { Text("Open filings") }
+        TextButton(onClick = onOpenAnnouncements) { Text("Open announcements") }
     }
 }
 

@@ -24,7 +24,6 @@ data class ResultsCardModel(
     val rows: List<ResultsRow>,
     val notes: List<String>,
     val forecast: List<ForecastCheck>,
-    val url: String?,
 )
 
 object ResultsCards {
@@ -64,7 +63,6 @@ object ResultsCards {
             rows = lines.map { row(it, compared) },
             notes = listOfNotNull("EPS a year ago is adjusted for a split or bonus.".takeIf { lines.any { it.note?.contains(ADJUSTED) == true } }),
             forecast = day.vsForecast,
-            url = now.url,
         )
     }
 
