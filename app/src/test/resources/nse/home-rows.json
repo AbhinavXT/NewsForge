@@ -1,0 +1,108 @@
+{
+ "data": {
+  "data": [
+   {
+    "symbol": "NIFTY 500",
+    "open": 23000,
+    "dayHigh": 23100,
+    "dayLow": 22900,
+    "lastPrice": 23050,
+    "previousClose": 23000,
+    "yearHigh": 24000,
+    "yearLow": 20000,
+    "totalTradedVolume": 100000000
+   },
+   {
+    "symbol": "BULL",
+    "open": 101,
+    "dayHigh": 110,
+    "dayLow": 100,
+    "lastPrice": 109,
+    "previousClose": 100,
+    "pChange": 9.0,
+    "yearHigh": 150,
+    "yearLow": 60,
+    "totalTradedVolume": 1000,
+    "lastUpdateTime": "2026-12-23 13:24:00"
+   },
+   {
+    "symbol": "BEAR",
+    "open": 99,
+    "dayHigh": 100,
+    "dayLow": 90,
+    "lastPrice": 91,
+    "previousClose": 100,
+    "pChange": -9.0,
+    "yearHigh": 200,
+    "yearLow": 89,
+    "totalTradedVolume": 2000,
+    "lastUpdateTime": "2026-12-23 13:24:00"
+   },
+   {
+    "symbol": "GAPUP",
+    "open": 103,
+    "dayHigh": 106,
+    "dayLow": 102,
+    "lastPrice": 104,
+    "previousClose": 100,
+    "pChange": 4.0,
+    "yearHigh": 104.5,
+    "yearLow": 50,
+    "totalTradedVolume": 500,
+    "lastUpdateTime": "2026-12-23 13:24:00"
+   },
+   {
+    "symbol": "BOUNCE",
+    "open": 97,
+    "dayHigh": 98,
+    "dayLow": 95,
+    "lastPrice": 97.5,
+    "previousClose": 100,
+    "pChange": -2.5,
+    "yearHigh": 180,
+    "yearLow": 70,
+    "totalTradedVolume": 9000,
+    "lastUpdateTime": "2026-12-23 13:24:00"
+   },
+   {
+    "symbol": "ATHIGH",
+    "open": 100,
+    "dayHigh": 100,
+    "dayLow": 96,
+    "lastPrice": 97,
+    "previousClose": 100,
+    "pChange": -3.0,
+    "yearHigh": 130,
+    "yearLow": 80,
+    "totalTradedVolume": 0,
+    "lastUpdateTime": "2026-12-23 13:24:00"
+   },
+   {
+    "symbol": "ATLOW",
+    "open": 100,
+    "dayHigh": 104,
+    "dayLow": 100,
+    "lastPrice": 102,
+    "previousClose": 100,
+    "pChange": 2.0,
+    "yearHigh": 160,
+    "yearLow": 99,
+    "totalTradedVolume": 3000,
+    "lastUpdateTime": "2026-12-23 13:24:00"
+   },
+   {
+    "symbol": "UNOPENED",
+    "open": 0,
+    "dayHigh": 0,
+    "dayLow": 0,
+    "lastPrice": 100,
+    "previousClose": 100,
+    "pChange": 0.0,
+    "yearHigh": 0,
+    "yearLow": 0,
+    "totalTradedVolume": 0,
+    "lastUpdateTime": "2026-12-23 13:24:00"
+   }
+  ]
+ }
+}
