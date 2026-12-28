@@ -7,6 +7,7 @@ import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.home.AccountSummary
 import com.abhinavxt.newsforge.core.home.HomeDividends
 import com.abhinavxt.newsforge.core.home.HomeLayout
+import com.abhinavxt.newsforge.core.home.HomePin
 import com.abhinavxt.newsforge.core.home.HomeList
 import com.abhinavxt.newsforge.core.home.HomeListResult
 import com.abhinavxt.newsforge.core.home.HomeLists
@@ -94,6 +95,9 @@ data class HomeListState(
     val listDeleted: Boolean = false,
 )
 
+/** A pinned stock's price; both null until one has arrived. */
+data class HomePinQuote(val last: Double?, val changePercent: Double?)
+
 /**
  * A calendar tab's read. [value] is the last one that worked, null before there is one.
  * [failed]: the newest read did not work and is being tried again.
@@ -171,6 +175,7 @@ suspend fun savedFigures(facts: FactsRepository, rules: List<ScanRule>, symbols:
  * - [layout] from [HomePreferences]; save through that.
  * - [indices]: the header, in the layout's order.
  * - [account]: the account card.
+ * - [pinned]: the pinned stocks' prices.
  * - [list]: one list tab's rows; collect the selected tab alone.
  * - [ipos], [earnings], [economy], [dividends]: the calendar tabs; [economy] has expected dates and no figures.
  * - [refresh]: pull to refresh.
@@ -236,7 +241,8 @@ class HomeRepository(
         emitAll(
             shown(
                 work = {
-                    if (sources.checkLogin()) readAccount(force = false) else priceHeld()
+                    if (sources.checkLogin()) readAccount(force = false)
+                    else priceHeld { sources.holdings.value.map { it.symbol } + sources.paper.first().filter { it.open && !it.pending }.map { it.symbol } }
                 },
                 data = combine(sources.signedIn, sources.account, book, prices, accountError) { signedIn, account, (held, paper), rows, error ->
                     if (paper != null) lastPaper = paper
@@ -252,6 +258,20 @@ class HomeRepository(
                     }
                 },
             ),
+        )
+    }
+
+    /**
+     * Prices of the pinned stocks, from the index rows; one outside them is asked for in the same
+     * turn and at the same spacing as a held stock.
+     */
+    fun pinned(): Flow<Map<String, HomePinQuote>> {
+        val wanted = layout.map { layout -> layout.pins.filterIsInstance<HomePin.Stock>().map { it.symbol } }.distinctUntilChanged()
+        return shown(
+            work = { priceHeld { wanted.first() } },
+            data = combine(wanted, combine(sources.rows, sources.quotes, ::merged)) { symbols, rows ->
+                symbols.associateWith { HomePinQuote(rows[it]?.ltp, rows[it]?.changePercent) }
+            },
         )
     }
 
@@ -487,16 +507,16 @@ class HomeRepository(
     }
 
     /**
-     * Signed out, holdings and paper trades outside the index rows are priced one by one. One quote
+     * Signed out, holdings and paper trades outside the index rows are priced one by one, as pinned
+     * stocks are whether signed in or not. One quote
      * page at most every [HELD_SPACING_MS] however many ticks and collectors ask, which is never
      * more than twelve in five minutes and never a burst; a read that fails has had its turn.
      */
-    private suspend fun priceHeld() {
+    private suspend fun priceHeld(symbols: suspend () -> List<String>) {
         readRows()
         val rows = sources.rows.value
         if (rows.isEmpty()) return
-        val wanted = (sources.holdings.value.map { it.symbol } + sources.paper.first().filter { it.open && !it.pending }.map { it.symbol })
-            .distinct().filter { it !in rows }
+        val wanted = symbols().distinct().filter { it !in rows }
         heldTurn.withLock {
             val now = clock()
             if (heldAt?.let { now - it < HELD_SPACING_MS } == true) return@withLock

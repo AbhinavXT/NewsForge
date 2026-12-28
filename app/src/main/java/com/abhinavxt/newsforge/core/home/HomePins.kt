@@ -67,6 +67,15 @@ object HomePins {
     fun stock(raw: String): HomePin.Stock? =
         raw.trim().uppercase(Locale.US).takeIf(SYMBOL::matches)?.let { HomePin.Stock(it) }
 
+    /** What [pin] is called; null for a scan or list that is gone, or a pin this build cannot read. */
+    fun name(pin: HomePin, scanName: (String) -> String?, listName: (String) -> String?): String? = when (pin) {
+        is HomePin.Screen -> pin.screen.label
+        is HomePin.Scan -> scanName(pin.ruleId)
+        is HomePin.NamedList -> listName(pin.listId)
+        is HomePin.Stock -> pin.symbol
+        is HomePin.Unknown -> null
+    }
+
     /** The pins this build can draw, in order. */
     fun shown(pins: List<HomePin>): List<HomePin> = pins.filter { it !is HomePin.Unknown }
 

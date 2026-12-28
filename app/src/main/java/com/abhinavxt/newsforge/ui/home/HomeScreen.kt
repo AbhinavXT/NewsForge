@@ -53,6 +53,8 @@ import com.abhinavxt.newsforge.ui.components.NfPullToRefresh
 import com.abhinavxt.newsforge.ui.components.ScreenGutter
 import com.abhinavxt.newsforge.ui.components.formatMove
 import com.abhinavxt.newsforge.ui.components.moveColor
+import com.abhinavxt.newsforge.ui.nav.Detail
+import com.abhinavxt.newsforge.ui.nav.Tab
 import com.abhinavxt.newsforge.ui.theme.Chalk500
 import com.abhinavxt.newsforge.ui.theme.NumStyle
 import java.util.Locale
@@ -69,14 +71,16 @@ class HomeActions(
     val openCalendar: () -> Unit,
     val openScans: () -> Unit,
     val openChart: (String) -> Unit,
+    val openPin: (Detail) -> Unit,
+    val openTab: (Tab) -> Unit,
     val signIn: () -> Unit,
 )
 
-/** The sections drawn as rows of the page. Shortcuts are not drawn yet. */
-private val IN_PAGE = HomeSection.entries - HomeSection.INDICES - HomeSection.PINS
+/** The sections drawn as rows of the page. */
+private val IN_PAGE = HomeSection.entries - HomeSection.INDICES
 
 @Composable
-fun HomeScreen(model: HomeViewModel, actions: HomeActions, modifier: Modifier = Modifier) {
+fun HomeScreen(model: HomeViewModel, names: PinNames, actions: HomeActions, modifier: Modifier = Modifier) {
     val layout by model.layout.collectAsStateWithLifecycle()
     val refreshing by model.refreshing.collectAsStateWithLifecycle()
     val message by model.message.collectAsStateWithLifecycle()
@@ -128,7 +132,13 @@ fun HomeScreen(model: HomeViewModel, actions: HomeActions, modifier: Modifier = 
                                 val before = shown.shownSections.filter { it in IN_PAGE }.indexOf(HomeSection.EVENTS)
                                 list.animateScrollToItem(before + if (indicesInPage) 1 else 0)
                             }
-                            HomeSection.INDICES, HomeSection.PINS -> Unit
+                            HomeSection.PINS -> PinnedSection(model, shown, names) { target ->
+                                when (target) {
+                                    is PinTarget.Open -> actions.openPin(target.detail)
+                                    is PinTarget.Switch -> actions.openTab(target.tab)
+                                }
+                            }
+                            HomeSection.INDICES -> Unit
                         }
                     }
                     item(key = "customise") {
@@ -152,8 +162,7 @@ fun HomeScreen(model: HomeViewModel, actions: HomeActions, modifier: Modifier = 
     }
 
     if (customising && shown != null) {
-        val named by model.named.collectAsStateWithLifecycle()
-        CustomiseHomeSheet(shown, named, model::update, model::reset) { customising = false }
+        CustomiseHomeSheet(shown, names, model::update, model::reset) { customising = false }
     }
 }
 

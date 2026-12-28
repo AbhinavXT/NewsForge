@@ -1607,6 +1607,8 @@ fun NewsForgeRoot(
                         onOpenScans = { open(Detail.Scans()) },
                         onOpenChart = { open(Detail.Chart(it)) },
                         onSignIn = logInToZerodha,
+                        onOpenPin = { open(it) },
+                        onOpenTab = { nav = Nav.selectTab(nav, it) },
                     )
 
                     Tab.NEWS -> FeedScreen(

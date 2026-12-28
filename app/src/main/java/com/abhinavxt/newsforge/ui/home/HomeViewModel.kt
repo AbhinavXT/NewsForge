@@ -15,6 +15,7 @@ import com.abhinavxt.newsforge.core.lists.NamedList
 import com.abhinavxt.newsforge.data.HomeAccount
 import com.abhinavxt.newsforge.data.HomeIndex
 import com.abhinavxt.newsforge.data.HomeListState
+import com.abhinavxt.newsforge.data.HomePinQuote
 import com.abhinavxt.newsforge.data.HomePreferences
 import com.abhinavxt.newsforge.data.HomeRead
 import com.abhinavxt.newsforge.data.HomeRepository
@@ -78,6 +79,8 @@ class HomeViewModel(
     val named: StateFlow<List<NamedList>> = named.catch { }.held(emptyList())
     val indices: StateFlow<List<HomeIndex>> = repository.indices().held(emptyList())
     val account: StateFlow<HomeAccount?> = repository.account().held<HomeAccount?>(null)
+
+    val pinned: StateFlow<Map<String, HomePinQuote>> = repository.pinned().held(emptyMap())
 
     /** May still be of the tab just left; the screen compares [HomeListState.list]. */
     val list: StateFlow<HomeListState?> = selectedList.flatMapLatest { chosen ->

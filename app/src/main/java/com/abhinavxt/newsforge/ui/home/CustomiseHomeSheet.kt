@@ -29,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,9 +48,9 @@ import com.abhinavxt.newsforge.core.home.HomeEvent
 import com.abhinavxt.newsforge.core.home.HomeItem
 import com.abhinavxt.newsforge.core.home.HomeLayout
 import com.abhinavxt.newsforge.core.home.HomeList
+import com.abhinavxt.newsforge.core.home.HomePins
 import com.abhinavxt.newsforge.core.home.HomeSection
 import com.abhinavxt.newsforge.core.home.HomeUniverse
-import com.abhinavxt.newsforge.core.lists.NamedList
 import com.abhinavxt.newsforge.data.HomePreferences
 import com.abhinavxt.newsforge.ui.components.NfBottomSheet
 import com.abhinavxt.newsforge.ui.components.Pill
@@ -58,11 +59,12 @@ import com.abhinavxt.newsforge.ui.theme.Accent
 import com.abhinavxt.newsforge.ui.theme.Chalk500
 import kotlinx.coroutines.launch
 
-/** The index strip stays at the top, so it is switched but not moved. Shortcuts are not drawn yet. */
-private val MOVABLE_SECTIONS = HomeLayout.SECTION_IDS - HomeSection.INDICES.id - HomeSection.PINS.id
+/** The index strip stays at the top, so it is switched but not moved. */
+private val MOVABLE_SECTIONS = HomeLayout.SECTION_IDS - HomeSection.INDICES.id
 
 private fun sectionLabel(id: String) = when (id) {
     HomeSection.INDICES.id -> "Index prices at the top"
+    HomeSection.PINS.id -> "Pinned shortcuts"
     HomeSection.ACCOUNT.id -> "Account"
     HomeSection.LISTS.id -> "Stock lists"
     else -> "Calendars"
@@ -79,12 +81,14 @@ private fun eventLabel(id: String) = when (id) {
 @Composable
 fun CustomiseHomeSheet(
     layout: HomeLayout,
-    named: List<NamedList>,
+    names: PinNames,
     onChange: ((HomeLayout) -> HomeLayout) -> Unit,
     onReset: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     var confirming by remember { mutableStateOf(false) }
+    var adding by rememberSaveable { mutableStateOf(false) }
+    val named = names.lists
     NfBottomSheet(onDismiss) {
         LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(start = 20.dp, end = 12.dp, bottom = 32.dp)) {
             item(key = "title") {
@@ -98,6 +102,28 @@ fun CustomiseHomeSheet(
                 })
             }
             ordered("s", layout.sections, MOVABLE_SECTIONS, ::sectionLabel) { change -> onChange { it.copy(sections = change(it.sections)) } }
+
+            item(key = "h-pins") { Heading("Pinned shortcuts") }
+            val pins = HomePins.shown(layout.pins)
+            items(pins, key = { "p-" + it.key }) { pin ->
+                val name = names.of(pin) ?: goneLabel(pin)
+                val at = pins.indexOf(pin)
+                Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                    MoveButton("Move $name up", up = true, enabled = at > 0) { onChange { it.copy(pins = HomePins.move(it.pins, pin.key, true)) } }
+                    MoveButton("Move $name down", up = false, enabled = at < pins.lastIndex) { onChange { it.copy(pins = HomePins.move(it.pins, pin.key, false)) } }
+                    IconButton(onClick = { onChange { it.copy(pins = HomePins.unpin(it.pins, pin.key)) } }, modifier = Modifier.size(48.dp)) {
+                        Icon(painterResource(R.drawable.ic_close), contentDescription = "Remove $name from Home", modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
+            item(key = "add-pin") {
+                val full = pins.size >= HomePins.MAX_PINS
+                Column {
+                    OutlinedButton(onClick = { adding = true }, enabled = !full, modifier = Modifier.heightIn(min = 48.dp)) { Text("Add shortcut") }
+                    if (full) Text("Home holds at most ${HomePins.MAX_PINS} shortcuts. Remove one to add another.", style = MaterialTheme.typography.labelMedium, color = Chalk500)
+                }
+            }
 
             item(key = "h-lists") { Heading("Stock list tabs") }
             ordered("l", layout.lists, HomePreferences.LIST_IDS, { HomeList.byId(it)?.label ?: it }, layout.newIds) { change ->
@@ -146,11 +172,14 @@ fun CustomiseHomeSheet(
             }
         }
     }
+    if (adding) {
+        PinPicker(layout.pins, names, onPick = { pin -> adding = false; onChange { it.copy(pins = HomePins.pin(it.pins, pin)) } }) { adding = false }
+    }
     if (confirming) {
         AlertDialog(
             onDismissRequest = { confirming = false },
             title = { Text("Reset the home page?") },
-            text = { Text("Sections, tabs, their order and your other home page choices go back to how they started.") },
+            text = { Text("Sections, tabs, their order and your other home page choices go back to how they started. Your pinned shortcuts are cleared.") },
             confirmButton = { TextButton(onClick = { confirming = false; onReset() }) { Text("Reset") } },
             dismissButton = { TextButton(onClick = { confirming = false }) { Text("Cancel") } },
         )
