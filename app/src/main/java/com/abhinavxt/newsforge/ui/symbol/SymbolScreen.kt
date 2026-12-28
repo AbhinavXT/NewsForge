@@ -422,8 +422,13 @@ private fun PriceBar(state: SymbolUiState, price: PriceSummary?) {
     val quote = state.quote
     val last = quote?.ltp ?: price?.last ?: return
     val change = quote?.changePercent ?: price?.changePercent
-    Row(Modifier.fillMaxWidth().padding(horizontal = ScreenGutter + 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
+    // The age drops below the price when both do not fit, rather than squeeze the move off the screen.
+    FlowRow(
+        Modifier.fillMaxWidth().padding(horizontal = ScreenGutter + 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column {
             // Stacked at large fonts, where one line has no room for both.
             FlowRow(itemVerticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("₹${formatPrice(last)}", style = com.abhinavxt.newsforge.ui.theme.PriceStyle, fontWeight = FontWeight.Bold)
