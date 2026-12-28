@@ -148,6 +148,7 @@ fun SymbolScreen(
     riskRupees: Double = 0.0,
     maxCapital: Double = 0.0,
     onLogTrade: ((com.abhinavxt.newsforge.core.plan.TradePlan, String, Set<com.abhinavxt.newsforge.core.plan.PreTrade>) -> Unit)? = null,
+    onPaperPlan: (com.abhinavxt.newsforge.core.plan.PaperPrefill) -> Unit = {},
     preTradeFacts: suspend () -> com.abhinavxt.newsforge.core.plan.PreTrade.Companion.Facts = { com.abhinavxt.newsforge.core.plan.PreTrade.Companion.Facts() },
     companyName: String? = null,
     /** Whether a swipe left or right changes the tab, as well as a tap. */
@@ -289,6 +290,7 @@ fun SymbolScreen(
                                     riskRupees = riskRupees,
                                     maxCapital = maxCapital,
                                     onLog = onLogTrade,
+                                    onPaper = onPaperPlan,
                                     facts = preTradeFacts,
                                     zerodhaCost = zerodhaCost,
                                 )

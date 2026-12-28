@@ -598,6 +598,7 @@ fun NewsForgeRoot(
                                 )
                             )
                         },
+                        onPaperPlan = { open(Detail.Paper(detail.symbol, it)) },
                         companyName = symbolMeta?.companyName,
                         startTab = detail.tab ?: symbolViewModel.openTab,
                         onTab = { symbolViewModel.openTab = it },
@@ -1422,6 +1423,7 @@ fun NewsForgeRoot(
                     onOpenSymbol = { open(Detail.Symbol(it)) },
                     onBack = { Nav.pop(nav)?.let { nav = it } },
                     startSymbol = detail.symbol,
+                    startPlan = detail.plan,
                 )
 
                 is Detail.Holdings -> HoldingsRoute(pushSymbol, onBack = { Nav.pop(nav)?.let { nav = it } })
@@ -2041,7 +2043,7 @@ internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, St
                         is Detail.MaterialUsers -> add("${tab.name}:MATERIAL:${detail.material}")
                         is Detail.Peers -> add("${tab.name}:PEERS:${detail.symbol}")
                         is Detail.Replay -> add("${tab.name}:REPLAY:")
-                        is Detail.Paper -> add("${tab.name}:PAPER:${detail.symbol.orEmpty()}")
+                        is Detail.Paper -> add("${tab.name}:PAPER:${detail.plan?.encode() ?: detail.symbol.orEmpty()}")
                         is Detail.AutoTrader -> add("${tab.name}:AUTO_TRADER:")
                     }
                 }
@@ -2111,7 +2113,8 @@ internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, St
                 "MATERIAL" -> Detail.MaterialUsers(parts[2])
                 "PEERS" -> Detail.Peers(parts[2])
                 "REPLAY" -> Detail.Replay
-                "PAPER" -> Detail.Paper(parts[2].ifBlank { null })
+                "PAPER" -> com.abhinavxt.newsforge.core.plan.PaperPrefill.decode(parts[2])?.let { Detail.Paper(it.symbol, it) }
+                    ?: Detail.Paper(parts[2].ifBlank { null })
                 "AUTO_TRADER" -> Detail.AutoTrader
                 else -> continue
             }

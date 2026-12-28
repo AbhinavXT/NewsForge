@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.abhinavxt.newsforge.core.market.BuyerWarning
+import com.abhinavxt.newsforge.core.plan.PaperPrefill
 import com.abhinavxt.newsforge.core.plan.PlanInputs
 import com.abhinavxt.newsforge.core.plan.PreTrade
 import com.abhinavxt.newsforge.core.plan.StopBasis
@@ -61,7 +62,8 @@ data class PlannerLevels(
 
 /**
  * Size a long from where it would be wrong: entry, stop, the rupees at risk, and out come
- * the quantity and the 1R–3R targets. "Log" puts it in the journal under a setup name.
+ * the quantity and the 1R–3R targets. "Log to journal" records a trade really placed, under a
+ * setup name; "Paper trade this plan" carries it to the paper book.
  */
 @Composable
 fun TradePlannerCard(
@@ -70,6 +72,7 @@ fun TradePlannerCard(
     riskRupees: Double,
     maxCapital: Double,
     onLog: (plan: TradePlan, setup: String, flags: Set<PreTrade>) -> Unit,
+    onPaper: (PaperPrefill) -> Unit,
     /** What the checklist needs to know; asked for once a plan is on screen. */
     facts: suspend () -> PreTrade.Companion.Facts = { PreTrade.Companion.Facts() },
     /** What Zerodha would need for an order: money free now, then the cost by product. Null when not logged in. */
@@ -235,13 +238,20 @@ fun TradePlannerCard(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                TextButton(
-                    onClick = {
-                        onLog(plan, setup.trim(), warnings.keys)
-                        logged = true
-                    },
-                    enabled = plan.quantity > 0,
-                ) { Text(if (logged) "Logged — log again" else "Log this trade") }
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(
+                        onClick = {
+                            onLog(plan, setup.trim(), warnings.keys)
+                            logged = true
+                        },
+                        enabled = plan.quantity > 0,
+                    ) { Text(if (logged) "Logged. Log again" else "Log to journal") }
+                    TextButton(
+                        onClick = { onPaper(PaperPrefill.from(symbol, plan, targetText.toDoubleOrNull(), setup.trim())) },
+                        enabled = plan.quantity > 0,
+                    ) { Text("Paper trade this plan") }
+                }
+                Text("The journal is for trades you have really placed.", style = MaterialTheme.typography.labelSmall, color = Chalk500)
             }
         }
     }

@@ -44,6 +44,7 @@ import com.abhinavxt.newsforge.core.plan.JournalAnalytics
 import com.abhinavxt.newsforge.core.plan.PaperAsk
 import com.abhinavxt.newsforge.core.plan.PaperOrder
 import com.abhinavxt.newsforge.core.plan.PaperOrders
+import com.abhinavxt.newsforge.core.plan.PaperPrefill
 import com.abhinavxt.newsforge.core.plan.PaperBook
 import com.abhinavxt.newsforge.core.plan.TradeToTrade
 import com.abhinavxt.newsforge.core.plan.PaperStats
@@ -93,7 +94,7 @@ private enum class Shelf(val label: String) { MINE("Mine"), SCANS("Scans"), STRA
  * money at risk, and keeps the score in rupees and in R.
  */
 @Composable
-fun PaperScreen(app: AppContainer, onOpenSymbol: (String) -> Unit, onBack: () -> Unit, startSymbol: String? = null) {
+fun PaperScreen(app: AppContainer, onOpenSymbol: (String) -> Unit, onBack: () -> Unit, startSymbol: String? = null, startPlan: PaperPrefill? = null) {
     var shelf by rememberSaveable { mutableStateOf(Shelf.MINE) }
     val scans = shelf == Shelf.SCANS
     val mine = shelf == Shelf.MINE
@@ -104,6 +105,8 @@ fun PaperScreen(app: AppContainer, onOpenSymbol: (String) -> Unit, onBack: () ->
     val scope = rememberCoroutineScope()
     var adding by rememberSaveable { mutableStateOf(startSymbol != null) }
     var resetting by rememberSaveable { mutableStateOf(false) }
+    // The planner's values fill the first dialog only; once it is shut they are spent.
+    var planned by rememberSaveable { mutableStateOf(startPlan != null) }
     val (startCash, trades) = book
     val prices: Map<String, Double> = remember(quotes, snapshots) {
         quotes.mapNotNull { (k, v) -> v.ltp?.let { k to it } }.toMap() + snapshots.mapValues { it.value.ltp }
@@ -268,10 +271,12 @@ fun PaperScreen(app: AppContainer, onOpenSymbol: (String) -> Unit, onBack: () ->
             app = app,
             cash = stats.cash,
             startSymbol = startSymbol,
-            onDismiss = { adding = false },
+            plan = startPlan.takeIf { planned },
+            onDismiss = { adding = false; planned = false },
             onOpen = { trade ->
                 app.paperRepository.open(trade)
                 adding = false
+                planned = false
                 scope.launch { runCatching { app.marketDataRepository.symbolQuote(trade.symbol) } }
             },
         )
@@ -494,21 +499,25 @@ private fun EditDialog(t: PaperTrade, last: Double?, onDismiss: () -> Unit, onSa
 }
 
 @Composable
-private fun NewTradeDialog(app: AppContainer, cash: Double, startSymbol: String?, onDismiss: () -> Unit, onOpen: (PaperTrade) -> Unit) {
+private fun NewTradeDialog(
+    app: AppContainer, cash: Double, startSymbol: String?, plan: PaperPrefill?, onDismiss: () -> Unit, onOpen: (PaperTrade) -> Unit,
+) {
     val scope = rememberCoroutineScope()
     var symbol by rememberSaveable { mutableStateOf(startSymbol.orEmpty()) }
-    var long by rememberSaveable { mutableStateOf(true) }
+    var long by rememberSaveable { mutableStateOf(plan?.long ?: true) }
     var limitOrder by rememberSaveable { mutableStateOf(false) }
-    var intraday by rememberSaveable { mutableStateOf(false) }
+    var intraday by rememberSaveable { mutableStateOf(plan?.intraday ?: false) }
     // The live price, with the symbol it belongs to: a price must never open another stock.
     var quoted by rememberSaveable { mutableStateOf("") }
     var ltp by rememberSaveable { mutableStateOf<Double?>(null) }
     var limit by rememberSaveable { mutableStateOf("") }
-    var stop by rememberSaveable { mutableStateOf("") }
-    var target by rememberSaveable { mutableStateOf("") }
+    var stop by rememberSaveable { mutableStateOf(plan?.let { PaperPrefill.field(it.stop) }.orEmpty()) }
+    var target by rememberSaveable { mutableStateOf(plan?.target?.let(PaperPrefill::field).orEmpty()) }
     var trail by rememberSaveable { mutableStateOf("") }
-    var qty by rememberSaveable { mutableStateOf("") }
-    var setup by rememberSaveable { mutableStateOf("") }
+    var qty by rememberSaveable { mutableStateOf(plan?.quantity?.toString().orEmpty()) }
+    var setup by rememberSaveable { mutableStateOf(plan?.setup?.take(40).orEmpty()) }
+    // False once another stock is looked up: the plan's numbers are not for it.
+    var fromPlan by rememberSaveable { mutableStateOf(plan != null) }
     var status by remember { mutableStateOf<String?>(null) }
     val risk = app.tradingPreferences.current()
     fun setLevels(price: Double) {
@@ -540,10 +549,23 @@ private fun NewTradeDialog(app: AppContainer, cash: Double, startSymbol: String?
             if (now == null) {
                 status = "No live price for $s. Check the symbol."
             } else {
-                if (quoted != s || (stop.isBlank() && target.isBlank())) setLevels(now)
+                val planned = plan?.takeIf { fromPlan && it.symbol == s }
+                if (planned == null) {
+                    if (fromPlan) {
+                        fromPlan = false
+                        qty = ""
+                        setup = ""
+                        limitOrder = false
+                    }
+                    if (quoted != s || (stop.isBlank() && target.isBlank())) setLevels(now)
+                    limit = String.format(Locale.US, "%.2f", now)
+                } else if (limit.isBlank()) {
+                    // The first price decides how the plan's entry is asked for; later ones leave it be.
+                    limitOrder = planned.needsLimit(now)
+                    limit = PaperPrefill.field(if (limitOrder) planned.entry else now)
+                }
                 quoted = s
                 ltp = now
-                limit = String.format(Locale.US, "%.2f", now)
                 status = null
             }
         }
@@ -598,21 +620,22 @@ private fun NewTradeDialog(app: AppContainer, cash: Double, startSymbol: String?
                 OutlinedTextField(setup, { setup = it.take(40) }, label = { Text("Setup (optional)") }, singleLine = true)
                 if (e != null && q > 0) {
                     Text(
-                        "Uses ${PaperBook.rupees(q * e)} of ${PaperBook.rupees(cash)} cash" + (st?.let { " · risks ${PaperBook.rupees(kotlin.math.abs(e - it) * q)}" } ?: "") +
-                            if (q * e > cash) ". Not enough cash." else "",
+                        "Uses ${PaperBook.rupees(q * e)} of ${PaperBook.rupees(cash)} cash" + st?.let { " · risks ${PaperBook.rupees(kotlin.math.abs(e - it) * q)}" }.orEmpty(),
                         style = MaterialTheme.typography.labelSmall, color = if (q * e > cash) QuoteDown else Chalk500,
                     )
                 }
+                val atOnce = price?.let { last -> e?.takeIf { limitOrder }?.let { PaperPrefill.atOnce(long, it, last, live) } }
                 Text(
-                    when {
+                    atOnce?.let { it + if (intraday) " Squares off at 3:20 pm." else "" } ?: (when {
                         limitOrder -> "Waits until the price trades through your limit, not just touches it."
                         live -> "Fills now, with 0.05% slippage."
                         else -> "The market is shut, so this fills at the next open."
-                    } + if (intraday) " Squares off at 3:20 pm." else "",
+                    } + if (intraday) " Squares off at 3:20 pm." else ""),
                     style = MaterialTheme.typography.labelSmall, color = Chalk500,
                 )
-                if (inBe == true && price != null && (intraday || !long)) {
-                    Text("${TradeToTrade.DELIVERY_ONLY}.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                // Why the rules refuse it, so the button is not dead without a reason.
+                (order(0) as? PaperOrder.Bad)?.let {
+                    Text(it.why, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
                 status?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Accent) }
             }
