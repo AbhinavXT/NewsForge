@@ -151,16 +151,16 @@ object SourceGate {
             if (!s.wanted) continue
             val filing = if (s.story.feedKind.isNse) 1 else 0
             for (symbol in subjects) {
-                if (symbol !in a.symbols || !rings(s, a, symbol)) continue
+                if (symbol !in a.symbols || !rings(s, a, symbol, before)) continue
                 rang[filing]++
-                if (symbol in b.symbols && rings(s, b, symbol)) continue
+                if (symbol in b.symbols && rings(s, b, symbol, after)) continue
                 silenced[filing]++
                 val why = if (symbol !in b.symbols) "stock dropped" else "${a.category} now ${b.category}"
                 fail(if (filing == 1) "wanted filing alerts lost" else "wanted Holding alerts lost", s, "$symbol, $why")
             }
-            if (rings(s, a, null)) {
+            if (rings(s, a, null, before)) {
                 marketRang++
-                if (!rings(s, b, null)) {
+                if (!rings(s, b, null, after)) {
                     marketLost++
                     fail("wanted market-wide alerts lost", s, "${a.category} now ${b.category}")
                 }
@@ -202,10 +202,11 @@ object SourceGate {
      * Whether the story would ring 15 minutes after publication with [holding] the only stock followed, or
      * none for a market-wide alert: no quiet hours, cap or grouping.
      */
-    private fun rings(s: Labelled, got: Intake, holding: String?): Boolean {
+    private fun rings(s: Labelled, got: Intake, holding: String?, rules: IntakeRules): Boolean {
         val row = s.story
         val candidate = AlertCandidate(
             row.id, row.id, row.title, row.link, row.sourceName, got.category, row.tier, row.publishedAt, got.symbols,
+            named = SymbolRenames.current(rules.headlineSubjects(row)),
         )
         return NotificationPolicy.select(
             listOf(candidate),

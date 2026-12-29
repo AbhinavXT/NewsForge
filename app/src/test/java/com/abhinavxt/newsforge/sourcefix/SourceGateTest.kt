@@ -84,6 +84,18 @@ class SourceGateTest {
         assertEquals(text, Triple("rang 1", "lost 1", true), figures[9])
     }
 
+    @Test
+    fun `an incident at a held stock still counts as rung`() {
+        val title = "Infosys hit by cyberattack, services suspended"
+        val pool = mapOf(
+            "01" to PoolStory("01", "invented", FeedKind.RSS, title, "SEBI sought a report.", "Invented Times", Category.OTHER, SourceTier.WIRE, NOON, "https://x.test/01"),
+        )
+        val labels = listOf("header", "01\tRSS\t$title\tSEBI issued a penalty order.\tINFY=S\tOTHER\tyes\t")
+        val holding = SourceGate.run(Labelled.parse(labels, pool), OldRules(companies), NewRules(companies)).limits[7]
+        assertEquals("rang 1", holding.old)
+        assertEquals("lost 0 of 1 (0.0%)", holding.new)
+    }
+
     private companion object {
         /** Noon in India on a Tuesday. */
         const val NOON = 1_798_525_800_000L
