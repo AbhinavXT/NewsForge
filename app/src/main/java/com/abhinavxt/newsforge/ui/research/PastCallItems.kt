@@ -13,11 +13,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.abhinavxt.newsforge.core.rank.MarketClock
+import com.abhinavxt.newsforge.core.research.CountedFrom
 import com.abhinavxt.newsforge.core.research.FiveSessions
 import com.abhinavxt.newsforge.core.research.NextSession
 import com.abhinavxt.newsforge.core.research.PastCall
 import com.abhinavxt.newsforge.core.research.PredictionReview
 import com.abhinavxt.newsforge.core.research.RestOfDay
+import com.abhinavxt.newsforge.core.research.ScoreLedger
+import com.abhinavxt.newsforge.core.research.ScoreMark
 import com.abhinavxt.newsforge.core.research.Verdict
 import com.abhinavxt.newsforge.ui.components.NfCard
 import com.abhinavxt.newsforge.ui.components.ScreenGutter
@@ -25,11 +29,13 @@ import com.abhinavxt.newsforge.ui.components.SectionTitle
 import com.abhinavxt.newsforge.ui.theme.Chalk500
 import com.abhinavxt.newsforge.ui.theme.QuoteDown
 import com.abhinavxt.newsforge.ui.theme.QuoteUp
+import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private const val PAST_SHOWN = 3
+private val PAST_TIME = DateTimeFormatter.ofPattern("HH:mm", Locale.US)
 private val PAST_DATE = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.US)
 
 /** This stock's kept scores and what it did after each: right, wrong or not known yet. */
@@ -62,7 +68,7 @@ internal fun LazyListScope.pastCallItems(
         )
     }
     val shown = if (report.allPastCalls) calls else calls.take(PAST_SHOWN)
-    items(shown, key = { "past:" + it.mark.day }) { PastCallCard(it) }
+    items(shown, key = { "past:${it.mark.day}:${it.mark.givenAtMillis}" }) { PastCallCard(it) }
     if (calls.size > PAST_SHOWN) {
         item("past-more") {
             TextButton(onToggleAll, Modifier.padding(horizontal = ScreenGutter)) {
@@ -89,8 +95,13 @@ private fun PastNote(text: String) {
 private fun PastCallCard(c: PastCall) {
     NfCard(Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 3.dp)) {
         val day = runCatching { LocalDate.parse(c.mark.day).format(PAST_DATE) }.getOrDefault(c.mark.day)
-        Text("$day · ${c.mark.verdict.label} ${c.mark.score}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-        val rest = c.rest?.let(::restLine)
+        val given = givenWords(c.mark)?.let { " · $it" }.orEmpty()
+        Text("$day · ${c.mark.verdict.label} ${c.mark.score}$given", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        val countedFrom = (c.five as? FiveSessions.Judged)?.call?.countedFrom ?: c.countedFrom
+        countedFrom?.let { PastLine("Counts ${it.text}", Chalk500) }
+        // Within the five sessions' own move when those start at the score, so it says so.
+        val inside = countedFrom != null && countedFrom != CountedFrom.DAY_CLOSE && (c.rest is RestOfDay.FromScore || c.rest is RestOfDay.WholeDay)
+        val rest = c.rest?.let(::restLine)?.let { if (inside) "$it: part of the five sessions" else it }
         // Against the call, it goes beside the verdict in the move's own colour.
         val restColor = when {
             !c.restAgainst -> null
@@ -113,7 +124,7 @@ private fun PastCallCard(c: PastCall) {
             is FiveSessions.Judged -> {
                 val call = five.call
                 PastLine(
-                    "Five sessions %+.1f%% %s, %+.1f pts against the Nifty".format(Locale.US, call.movePercent, since, call.excessPercent),
+                    "Five sessions %+.1f%%, %+.1f pts against the Nifty".format(Locale.US, call.movePercent, call.excessPercent),
                 )
                 if (five.dayMissing) PastLine(DAY_MISSING, Chalk500)
                 if (rest != null && restColor != null) PastLine(rest, restColor)
@@ -134,7 +145,7 @@ private fun PastCallCard(c: PastCall) {
             }
             is FiveSessions.Pending -> PastLine("Judged after ${PredictionReview.SESSIONS} sessions: ${five.done} done", Chalk500)
             is FiveSessions.NoNifty -> {
-                PastLine("Five sessions %+.1f%% %s".format(Locale.US, five.movePercent, since))
+                PastLine("Five sessions %+.1f%%".format(Locale.US, five.movePercent))
                 if (five.dayMissing) PastLine(DAY_MISSING, Chalk500)
                 PastLine("Not judged: Nifty closes missing", Chalk500)
             }
@@ -143,6 +154,16 @@ private fun PastCallCard(c: PastCall) {
             FiveSessions.NoPrices -> PastLine("Five sessions: no daily prices", Chalk500)
         }
         if (rest != null && restColor != null && c.five !is FiveSessions.Judged) PastLine(rest, restColor)
+    }
+}
+
+/** Tells a day's two scores apart; nothing for an older mark that does not say. */
+private fun givenWords(m: ScoreMark): String? {
+    val close = runCatching { MarketClock.closeMillis(LocalDate.parse(m.day)) }.getOrNull() ?: return null
+    return when {
+        ScoreLedger.givenBeforeClose(m) -> "given at " + Instant.ofEpochMilli(m.givenAtMillis).atZone(MarketClock.ZONE).format(PAST_TIME)
+        m.swept || m.givenAtMillis > 0 || m.pricedAtMillis >= close -> "after the close"
+        else -> null
     }
 }
 

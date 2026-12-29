@@ -65,6 +65,8 @@ class StrengthRepository(
     private val research: ResearchRepository? = null,
     private val holdings: HoldingsRepository? = null,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** The Nifty as Zerodha last gave it, if it has been read. */
+    private val brokerNifty: () -> HomeIndex? = { null },
 ) {
     private val prefs = context.applicationContext.getSharedPreferences("score_ledger", Context.MODE_PRIVATE)
     private val ledgerLock = Mutex()
@@ -335,28 +337,44 @@ class StrengthRepository(
     /** The band of each of [symbols] as last scored on this phone; a stock never scored is left out. Nothing is asked for. */
     suspend fun bands(symbols: List<String>): Map<String, Verdict> = withContext(Dispatchers.IO) {
         ResearchHome.bands(
-            marks().map { Triple(it.symbol, it.day, it.verdict) } +
+            ScoreLedger.lastOfDay(marks()).map { Triple(it.symbol, it.day, it.verdict) } +
                 (latestSnapshots().values + marketState.value).map { Triple(it.symbol, it.day, it.verdict) },
             symbols,
             ResearchHome.oldestFresh(LocalDate.parse(ScoreLedger.dayOf(clock()))),
         )
     }
 
-    /** One stock's kept scores, oldest first. */
-    fun history(symbol: String): List<ScoreMark> = marks().filter { it.symbol.equals(symbol, ignoreCase = true) }.sortedBy { it.day }
+    /** One stock's kept scores, one a day, oldest first. */
+    fun history(symbol: String): List<ScoreMark> = ScoreLedger.lastOfDay(marksOf(symbol))
+
+    private fun marksOf(symbol: String) = marks().filter { it.symbol.equals(symbol, ignoreCase = true) }
 
     // ---- Ledger -------------------------------------------------------------------------
 
     suspend fun record(scores: List<Pair<BuyStrength, Double?>>, afterClose: Boolean = false) = withContext(Dispatchers.IO) {
         val day = ScoreLedger.dayOf(clock())
+        // The last index read, if any: nothing is asked for here.
+        val indices = market.headline.value
+        val level = indices.indices.firstOrNull { it.name.equals("NIFTY 50", true) }?.last
+        val broker = brokerNifty()
+        // Signed in to Zerodha the exchange's index may not be read at all, and Zerodha's is held instead.
+        val reads = listOfNotNull(level to indices.atMillis, broker?.let { it.last to it.atMillis })
         val fresh = scores.mapNotNull { (s, price) ->
-            price?.takeIf { it > 0 }?.let { ScoreMark(s.symbol, day, s.score, s.verdict, it, StrengthSnapshot.of(s, day).pillars, s.complete, pricedAtMillis = s.pricedAtMillis) }
+            price?.takeIf { it > 0 }?.let {
+                ScoreMark(
+                    s.symbol, day, s.score, s.verdict, it, StrengthSnapshot.of(s, day).pillars, s.complete,
+                    pricedAtMillis = s.pricedAtMillis,
+                    nifty = ScoreLedger.niftyBeside(s.pricedAtMillis, reads),
+                    // Every caller but the after-close runs is a screen showing the score.
+                    givenAtMillis = if (afterClose) 0 else clock(),
+                )
+            }
         }
         if (fresh.isEmpty()) return@withContext
         ledgerLock.withLock {
             val merged = ScoreLedger.record(marks(), fresh, afterClose)
             // The reasons behind the marks just written: the alert snapshots are scored without filings, so may not match.
-            val written = merged.filter { it.day == day }.associate { it.symbol to it.score }
+            val written = ScoreLedger.lastOfDay(merged.filter { it.day == day }).associate { it.symbol to it.score }
             val reasons = StrengthChanges.decode(prefs.getString(RECORDED, null)) +
                 scores.filter { written[it.first.symbol] == it.first.score }.associate { it.first.symbol to StrengthSnapshot.of(it.first, day) }
             prefs.edit().putString(KEY, ScoreLedger.encode(merged)).putString(RECORDED, StrengthChanges.encode(reasons.values)).apply()
@@ -416,7 +434,7 @@ class StrengthRepository(
      * [review] reads. Nothing is asked for when no score is kept.
      */
     suspend fun pastCalls(symbol: String): PastCalls = withContext(Dispatchers.IO) {
-        val own = history(symbol)
+        val own = marksOf(symbol)
         if (own.isEmpty()) return@withContext PastCalls(emptyList())
         val bars = guard { candles.dailyBars(symbol) }.orEmpty()
         val nifty = niftyCloses()

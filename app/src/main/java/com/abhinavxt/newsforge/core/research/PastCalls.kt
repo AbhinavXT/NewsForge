@@ -3,11 +3,10 @@ package com.abhinavxt.newsforge.core.research
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import java.time.LocalDate
-import kotlin.math.abs
 
 /**
- * What was left of the day a score was given on. Nothing is judged on it: it is the move the
- * reader saw, which the sessions counted from that day's close leave out.
+ * What was left of the day a score was given on: the move the reader saw. A verdict counted from the
+ * price when scored includes it; one counted from that day's close leaves it out.
  */
 sealed interface RestOfDay {
     /** From [price], kept when scored, to that day's close. */
@@ -53,10 +52,12 @@ data class PastCall(
     val five: FiveSessions,
     /** Null for a score given after the close, or on a day with no session. */
     val rest: RestOfDay? = null,
-    /** [rest] went against the call by enough that the row must not read as a plain success. */
+    /** [rest] went against the call by enough, and outside the verdict, that the row must not read as a plain success. */
     val restAgainst: Boolean = false,
-    /** Whether [next] and [five] are counted from the close of the mark's own day. */
+    /** Whether [next] is counted from the close of the mark's own day. */
     val fromOwnClose: Boolean = true,
+    /** Where the five sessions are counted from; null while the bars cannot say. */
+    val countedFrom: CountedFrom? = null,
 )
 
 /** One stock's kept scores beside what the stock did, newest first. */
@@ -71,12 +72,6 @@ data class PastCalls(
     companion object {
         /** A mark's base close may be this far back: a weekend with holidays beside it. */
         private const val BASE_DAYS = 5L
-
-        /** A score given before the open carries the close before it, give or take this much. */
-        private const val SAME_PRICE_PERCENT = 1.0
-
-        /** Kept prices have two decimals, the bars may carry more. */
-        private const val ROUNDING = 0.01
 
         /**
          * Every mark in [marks] (one stock's), overlapping or not. Verdicts are
@@ -93,7 +88,8 @@ data class PastCalls(
             val series = bars.filter { MarketClock.isFinalDaily(it.openTimeMillis, nowMillis) }
             val days = series.map { PredictionReview.dayOf(it.openTimeMillis) }
             val held = days.toSet()
-            val indexDays = nifty.mapTo(HashSet()) { PredictionReview.dayOf(it.first) }
+            val index = nifty.associate { PredictionReview.dayOf(it.first) to it.second }
+            val indexDays = index.keys
             val indexFirst = indexDays.minOrNull()
             val indexLast = indexDays.maxOrNull()
             // A weekday the holiday list misses: neither the stock nor the Nifty has it, and the Nifty goes on.
@@ -101,11 +97,19 @@ data class PastCalls(
                 !(d !in held && d !in indexDays && indexFirst != null && indexLast != null && d > indexFirst && d < indexLast)
             // Whether the bars reach the last finished session: if not, a gap at the end is a wait.
             val current = days.isNotEmpty() && days.last() >= MarketClock.lastFinal(nowMillis).first
-            val calls = marks.filter { it.verdict != Verdict.UNKNOWN }.sortedByDescending { it.day }.mapNotNull { mark ->
+            // Newest first: on a day with two, the one given before the close is the older.
+            val newest = compareByDescending<ScoreMark> { it.day }.thenBy { ScoreLedger.givenBeforeClose(it) }
+            val calls = marks.filter { it.verdict != Verdict.UNKNOWN && !it.later }.sortedWith(newest).mapNotNull { mark ->
                 val day = runCatching { LocalDate.parse(mark.day) }.getOrNull() ?: return@mapNotNull null
                 val dayOver = MarketClock.isFinalDaily(MarketClock.closeMillis(day), nowMillis)
                 val rest = restOfDay(mark, day, dayOver, series, days, ::trades)
-                val against = against(mark.verdict, rest)
+                val start = PredictionReview.startOf(mark, day, series, days, index)
+                // Until the day's own bar is in, only a score from before the bell is sure of its start.
+                val countedFrom = start?.from?.takeIf {
+                    day in held || !trades(day) || (PredictionReview.takenAt(mark) ?: Long.MAX_VALUE) < MarketClock.openMillis(day)
+                }
+                // Any start but the day's close takes in the rest of that day.
+                val against = (countedFrom == null || countedFrom == CountedFrom.DAY_CLOSE) && against(mark.verdict, rest)
                 val from = days.indexOfLast { it <= day }
                 if (from < 0 || days[from] < day.minusDays(BASE_DAYS)) {
                     val late = days.isNotEmpty() && from == days.lastIndex && !current
@@ -113,13 +117,15 @@ data class PastCalls(
                         mark,
                         if (late) NextSession.NotInYet else NextSession.NoPrices,
                         if (late) FiveSessions.NotInYet else FiveSessions.NoPrices,
-                        rest, against,
+                        rest, against, countedFrom = countedFrom,
                     )
                 }
                 val base = series[from]
                 // Sessions the calendar says are over, to tell a wait from a gap in the bars.
-                val over = sessionsOver(day, nowMillis, ::trades)
-                val done = series.lastIndex - from
+                // The mark's own day is the first of the five when the count starts before its close.
+                val own = if (start?.early == true) 1 else 0
+                val over = sessionsOver(day, nowMillis, ::trades) + own
+                val done = series.lastIndex - from + own
                 // The mark's own day, or for a shut one the session before it.
                 val baseHeld = !dayOver || days[from] >= tradingDay(day, -1, ::trades)
 
@@ -140,11 +146,11 @@ data class PastCalls(
                         else -> FiveSessions.Pending(done)
                     }
                 } else {
-                    val to = from + PredictionReview.SESSIONS
+                    val to = from + PredictionReview.SESSIONS - own
                     val judged = PredictionReview.judge(
                         listOf(mark), mapOf(mark.symbol to series), nifty, mapOf(mark.symbol to stories), nowMillis,
                     ).singleOrNull()
-                    val moved = PredictionReview.percent(base.close, series[to].close)
+                    val moved = PredictionReview.percent(start?.price, series[to].close)
                     val dayMissing = generateSequence(days[from].plusDays(1)) { it.plusDays(1) }.takeWhile { it <= days[to] }
                         .any { trades(it) && it !in held }
                     when {
@@ -153,7 +159,7 @@ data class PastCalls(
                         else -> FiveSessions.NoPrices
                     }
                 }
-                PastCall(mark, nextSession, five, rest, against, fromOwnClose = days[from] == day || !dayOver)
+                PastCall(mark, nextSession, five, rest, against, fromOwnClose = days[from] == day || !dayOver, countedFrom = countedFrom)
             }
             return PastCalls(
                 calls,
@@ -163,7 +169,6 @@ data class PastCalls(
             )
         }
 
-        /** A change of scale as small as a 1:20 bonus on a flat day can still pass for the same scale. */
         private fun restOfDay(
             mark: ScoreMark, day: LocalDate, dayOver: Boolean, series: List<Candle>, days: List<LocalDate>,
             trades: (LocalDate) -> Boolean,
@@ -182,9 +187,7 @@ data class PastCalls(
             }
             val bar = series[at]
             val before = series.getOrNull(at - 1)?.takeIf { days[at - 1] >= tradingDay(day.minusDays(1), -1, trades) }
-            val sameScale = mark.price in (bar.low - ROUNDING)..(bar.high + ROUNDING) ||
-                before != null && PredictionReview.percent(before.close, mark.price)?.let { abs(it) <= SAME_PRICE_PERCENT } == true
-            if (sameScale) return PredictionReview.percent(mark.price, bar.close)?.let { RestOfDay.FromScore(it, mark.price) }
+            if (ScoreLedger.onScale(mark.price, bar, before)) return PredictionReview.percent(mark.price, bar.close)?.let { RestOfDay.FromScore(it, mark.price) }
             return PredictionReview.percent(before?.close, bar.close)?.let { RestOfDay.WholeDay(it) } ?: RestOfDay.Missing
         }
 
