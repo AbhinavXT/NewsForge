@@ -47,13 +47,32 @@ class MinorStoriesTest {
     }
 
     @Test
-    fun `another company's name does not fold an event, a figure or a broker's call`() = assertKept(
+    fun `another company's event or figure is a passing mention too`() = assertMinor(
         "Infosys bags order for radar software",
         "Infosys to acquire a stake in a radar maker",
         "Infosys says margins may widen 3%",
-        "Infosys wins Rs 40 crore work",
+        "Shares of Infosys: firm wins Rs 40 crore work",
+    )
+
+    @Test
+    fun `a name the app does not know standing first keeps the story`() = assertKept(
+        "Zentrix beats Infosys to radar work worth Rs 40 crore",
+        "Zentrix bags order, Infosys loses out",
         "Jefferies says buy Infosys",
     )
+
+    @Test
+    fun `this company in the headline keeps another company's story`() = assertKept(
+        "Infosys and BEL sign a pact for radar software",
+        "Infosys wins Rs 40 crore work from BEL",
+    )
+
+    @Test
+    fun `a company of this one's house is not a passing mention`() {
+        fun of(title: String, symbol: String) = MinorStories.isMinor(story(title), symbol, LEXICON)
+        assertFalse(of("SBI Card profit rises 3%", "SBIN"))
+        assertTrue(of("Infosys profit rises 3%", "SBIN"))
+    }
 
     @Test
     fun `a line that tells only of a small price move is minor`() = assertMinor(
@@ -81,6 +100,41 @@ class MinorStoriesTest {
         "BEL stock locked in lower circuit",
         "Stocks to watch: BEL after 6% rally",
     )
+
+    @Test
+    fun `a percentage of five or more keeps a price line wherever it stands`() {
+        assertKept("BEL shares down Rs 45, 5.6%", "BEL shares rise over 2 days by 12%")
+        assertMinor("BEL shares down Rs 45, 4.6%", "BEL shares rise over 2 days by 2%")
+    }
+
+    @Test
+    fun `a label over this company's own news does not fold it`() {
+        assertKept(
+            "Stocks in focus today: Bharat Electronics Q2 results beat estimates",
+            "Trade setup: BEL gets SEBI show cause notice",
+            "BEL share price live: regulator halts new accounts",
+        )
+        assertMinor(
+            "Stocks in focus today: BEL shares rise",
+            "Trade setup: BEL and Infosys",
+            "BEL share price live: stock slips in early trade",
+            "BEL Share Price - Live NSE quote",
+            "BEL Financials: Income Statement and Cash Flow",
+        )
+    }
+
+    @Test
+    fun `news after a price label needs no mark before it`() {
+        assertKept("BEL share price today falls as govt ends its monopoly", "Stocks in focus today BEL wins export nod")
+        assertMinor("BEL share price today falls in early trade", "BEL share price live updates", "BEL recruitment for trainee engineers")
+    }
+
+    @Test
+    fun `a story shown as General is not folded for that`() {
+        val line = "BEL shares rise 2%"
+        assertFalse(minor(story(line, category = Category.ORDER_WIN)))
+        assertTrue(minor(story(line, category = Category.OTHER)))
+    }
 
     @Test
     fun `a forecast return is not a move`() = assertMinor("Stocks to buy: BEL, Infosys with up to 20% returns")

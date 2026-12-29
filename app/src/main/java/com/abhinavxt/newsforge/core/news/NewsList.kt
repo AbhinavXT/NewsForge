@@ -34,7 +34,8 @@ class NewsList(private val symbol: String) {
     /** One entry per stored story, without reading anything: what is shown while [grouped] is first at work. */
     fun ungrouped(versions: List<NewsVersion>): List<NewsEvent> = versions.distinctBy { it.id }
         .groupBy { it.clusterId ?: it.id }.values
-        .map { members ->
+        .map { stored ->
+            val members = stored.map { it.asShown() }
             val (filings, reports) = members.sortedWith(compareBy(nullsLast()) { it.at }).partition { it.feedKind.isNse }
             val headline = members.firstOrNull { it.id == it.clusterId } ?: members.first()
             val dated = members.mapNotNull { it.at }

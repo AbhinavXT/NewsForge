@@ -266,7 +266,7 @@ private fun PickRow(event: NewsEvent, move: DayMove?, onOpen: (NewsVersion) -> U
 
 @Composable
 private fun MoveText(move: DayMove) {
-    val words = if (move.soFar) "so far today" else "that day"
+    val words = move.words
     // To one decimal, as shown, so a move that reads as nothing is not called a rise.
     val size = String.format(Locale.US, "%.1f", abs(move.percent))
     val spoken = when {

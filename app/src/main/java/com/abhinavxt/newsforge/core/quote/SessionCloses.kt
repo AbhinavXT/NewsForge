@@ -15,10 +15,16 @@ internal class SessionCloses(dailyBars: List<Candle>, zone: ZoneId) {
      * Null without a bar on both sides.
      */
     fun move(session: LocalDate, sessions: Int = 1): Double? {
-        val base = bars.getOrNull(dates.indexOfLast { it < session })?.close?.takeIf { it > 0 } ?: return null
+        val base = baseBefore(session) ?: return null
         val day = dates.indexOfFirst { it >= session }
         if (day < 0) return null
         val close = bars.getOrNull(day + sessions - 1)?.close ?: return null
         return (close - base) / base * 100.0
     }
+
+    /** The last close before [session]. */
+    fun baseBefore(session: LocalDate): Double? = bars.getOrNull(dates.indexOfLast { it < session })?.close?.takeIf { it > 0 }
+
+    /** The close of [day] itself; no other day's stands in for a missing bar. */
+    fun closeOn(day: LocalDate): Double? = bars.getOrNull(dates.indexOfLast { it == day })?.close?.takeIf { it > 0 }
 }
