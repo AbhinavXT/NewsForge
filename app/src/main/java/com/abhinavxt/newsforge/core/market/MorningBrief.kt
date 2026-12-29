@@ -6,7 +6,7 @@ import com.abhinavxt.newsforge.core.model.Category
 import com.abhinavxt.newsforge.core.model.CategoryGroup
 import com.abhinavxt.newsforge.core.research.StrengthSnapshot
 import com.abhinavxt.newsforge.core.scan.FallStory
-import com.abhinavxt.newsforge.core.tag.HeadlineKind
+import com.abhinavxt.newsforge.core.tag.Categorizer
 import com.abhinavxt.newsforge.core.tag.Tone
 import com.abhinavxt.newsforge.core.tag.Tones
 import java.time.LocalDate
@@ -115,7 +115,7 @@ object MorningBriefs {
      */
     fun effects(f: FocusStock, bounce: Double?, links: String?): List<String> = listOfNotNull(
         f.stories.firstOrNull()?.let { mechanism(it.title, it.category, it.tone) }
-            ?: f.why?.firstNotNullOfOrNull { w -> HeadlineKind.of(w.title, null, namesCompany = true).let { mechanism(w.title, it, Tones.of(w.title, it)) } },
+            ?: f.why?.firstNotNullOfOrNull { w -> Categorizer.categorize(w.title).let { mechanism(w.title, it, Tones.of(w.title, it)) } },
         f.event?.takeIf { it.type == EventType.RESULTS }
             ?.let { "Results can gap the price either way, and a stop does not protect against a gap. Decide the size before, not after." },
         f.change?.let { move ->

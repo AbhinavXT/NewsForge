@@ -42,6 +42,20 @@ class SourceChangeReportTest {
         report.alerts.forEach { (name, a) -> println("$name: ${a.before} → ${a.after}, lost ${a.lost.size}, gained ${a.gained.size}") }
     }
 
+    @Test
+    fun `every stored story keeps the kind the old rules gave it`() {
+        val dir = System.getenv("NEWS_SAMPLE_DIR")
+        assumeTrue(dir != null && File(dir, "pool.tsv").isFile && File(dir, "tag-equity.csv").isFile)
+        val rows = PoolStory.load(File(dir!!, "pool.tsv"), onlyOpenHalf = true)
+        val companies = File(dir, "tag-equity.csv").readText()
+        val old = OldRules(companies)
+        val new = NewRules(companies)
+        assertTrue(rows.isNotEmpty())
+        val changed = rows.count { old.tag(it).category != new.tag(it).category }
+        println("Kinds: ${rows.size} stories, $changed changed")
+        assertEquals(0, changed)
+    }
+
     private fun assertUnchanged(report: ChangeReport) {
         report.alerts.forEach { (name, a) ->
             assertEquals("$name lost", emptyList<AlertChange>(), a.lost)

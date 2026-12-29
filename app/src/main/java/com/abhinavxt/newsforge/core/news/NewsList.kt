@@ -1,7 +1,7 @@
 package com.abhinavxt.newsforge.core.news
 
 import com.abhinavxt.newsforge.core.model.Category
-import com.abhinavxt.newsforge.core.tag.HeadlineKind
+import com.abhinavxt.newsforge.core.tag.Categorizer
 import com.abhinavxt.newsforge.core.tag.SymbolLexicon
 import java.util.IdentityHashMap
 import java.util.Locale
@@ -81,7 +81,7 @@ class NewsList(private val symbol: String) {
         val story = v.copy(
             named = named,
             tags = if (web) named else v.tags,
-            category = if (web) HeadlineKind.of(v.title, null, named.isNotEmpty()) else v.category,
+            category = if (web) Categorizer.categorize(v.title) else v.category,
         )
         return Read(v, story, EventFacts.of(story, symbol, lexicon), MinorStories.isMinor(story, symbol, lexicon))
     }

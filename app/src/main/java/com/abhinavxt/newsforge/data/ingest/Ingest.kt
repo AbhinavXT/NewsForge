@@ -4,7 +4,7 @@ import com.abhinavxt.newsforge.core.dedupe.Headline
 import com.abhinavxt.newsforge.core.dedupe.UrlCanonicalizer
 import com.abhinavxt.newsforge.core.model.FeedSource
 import com.abhinavxt.newsforge.core.model.ParsedItem
-import com.abhinavxt.newsforge.core.tag.HeadlineKind
+import com.abhinavxt.newsforge.core.tag.Categorizer
 import com.abhinavxt.newsforge.core.tag.SeedSymbols
 import com.abhinavxt.newsforge.core.tag.SectorMap
 import com.abhinavxt.newsforge.core.tag.StoryStocks
@@ -61,9 +61,10 @@ object Ingest {
             // Prefer the outlet named inside the entry over the feed we happened to poll:
             // for a Google News query feed the latter is meaningless to a reader.
             sourceName = item.sourceName?.takeIf { it.isNotBlank() } ?: feed.name,
+            // The item's own hint outranks the text rules, which outrank the feed's.
             // An exchange filing says what it is; a headline has to be read.
             category = item.categoryHint
-                ?: HeadlineKind.of(item.title, feed.categoryHint, lexicon.match(item.title).isNotEmpty()),
+                ?: Categorizer.categorize(item.title, item.summary, feed.categoryHint),
             tier = feed.tier,
             feedKind = feed.kind,
             publishedAt = published,

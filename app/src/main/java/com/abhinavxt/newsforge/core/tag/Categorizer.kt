@@ -16,7 +16,6 @@ import java.util.Locale
  * want: "SEBI probes company that won order" is a regulatory story, not an order win.
  */
 object Categorizer {
-    // A story's kind is for [HeadlineKind] to say; [categorize] applies these rules unfiltered.
 
     /** A named rule, exposed so tests and a future settings screen can enumerate them. */
     data class Rule(val category: Category, val pattern: Regex)

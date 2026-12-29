@@ -3,6 +3,7 @@ package com.abhinavxt.newsforge.sourcefix
 import com.abhinavxt.newsforge.core.feed.FeedKind
 import com.abhinavxt.newsforge.core.model.Category
 import com.abhinavxt.newsforge.core.model.SourceTier
+import com.abhinavxt.newsforge.sourcefix.old.OldCategorizer
 import org.junit.Assert.assertEquals
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -34,6 +35,11 @@ class SourceGateTest {
     private val companies = "SYMBOL,NAME OF COMPANY, SERIES\nRETAIL,JHS Svendgaard Retail Ventures Limited,EQ\n"
 
     private class Row(val id: String, val title: String, val labels: String, val summary: String = "-", val kind: FeedKind = FeedKind.RSS, val stored: Category = Category.OTHER, val tier: SourceTier = SourceTier.WIRE)
+
+    /** Rules that take a kind from the headline alone, so that the invented set has kinds and alerts to lose. */
+    private class HeadlineKinds(csv: String, private val rules: NewRules = NewRules(csv)) : IntakeRules by rules {
+        override fun tag(s: PoolStory) = rules.tag(s).copy(category = s.filingKind ?: OldCategorizer.categorize(s.title, null))
+    }
 
     /** Labels: stocks, kinds, wanted. */
     private val rows = listOf(
@@ -68,7 +74,7 @@ class SourceGateTest {
         }
         val labels = listOf("id\tfeedKind\ttitle\tsummary\tstocks\tkinds\tholder_would_want\tnote") +
             rows.map { "${it.id}\t${it.kind}\t${it.title}\t${it.summary}\t${it.labels}\t" }
-        val result = SourceGate.run(Labelled.parse(labels, pool), OldRules(companies), NewRules(companies))
+        val result = SourceGate.run(Labelled.parse(labels, pool), OldRules(companies), HeadlineKinds(companies))
         val text = result.text(rows.size)
         val figures = result.limits.map { Triple(it.old, it.new, it.pass) }
 
@@ -91,7 +97,7 @@ class SourceGateTest {
             "01" to PoolStory("01", "invented", FeedKind.RSS, title, "SEBI sought a report.", "Invented Times", Category.OTHER, SourceTier.WIRE, NOON, "https://x.test/01"),
         )
         val labels = listOf("header", "01\tRSS\t$title\tSEBI issued a penalty order.\tINFY=S\tOTHER\tyes\t")
-        val holding = SourceGate.run(Labelled.parse(labels, pool), OldRules(companies), NewRules(companies)).limits[7]
+        val holding = SourceGate.run(Labelled.parse(labels, pool), OldRules(companies), HeadlineKinds(companies)).limits[7]
         assertEquals("rang 1", holding.old)
         assertEquals("lost 0 of 1 (0.0%)", holding.new)
     }
