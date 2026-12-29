@@ -44,8 +44,13 @@ data class PoolStory(
          * fetchedAt, symbols, link. With [onlyOpenHalf], ids starting 8 to f are left unread: they are the
          * sealed half that the check set was drawn from.
          */
-        fun load(file: File, onlyOpenHalf: Boolean): List<PoolStory> = file.useLines { lines ->
-            lines.filter { it.isNotEmpty() && (!onlyOpenHalf || it[0] in '0'..'7') }
+        fun load(file: File, onlyOpenHalf: Boolean): List<PoolStory> = load(file) { !onlyOpenHalf || it[0] in '0'..'7' }
+
+        /** Only the rows of these [ids]; no other is read past its id. */
+        fun load(file: File, ids: Set<String>): List<PoolStory> = load(file) { it in ids }
+
+        private fun load(file: File, wanted: (String) -> Boolean): List<PoolStory> = file.useLines { lines ->
+            lines.filter { it.isNotEmpty() && wanted(it.substringBefore('\t')) }
                 .map { it.split("\t") }
                 .filter { it.size >= 13 && it[9].toLongOrNull() != null }
                 .map { c ->

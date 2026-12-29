@@ -21,9 +21,10 @@ data class Labelled(
 ) {
     companion object {
         /** `set-a-labels.tsv`: a header, then id, feedKind, title, summary, stocks, kinds, holder_would_want, note. */
-        fun parse(labels: List<String>, pool: Map<String, PoolStory>): List<Labelled> = labels.drop(1).filter { it.isNotBlank() }.map { line ->
+        fun parse(labels: List<String>, pool: Map<String, PoolStory>): List<Labelled> = labels.withIndex().drop(1).filter { it.value.isNotBlank() }.map { (at, line) ->
             val c = line.split("\t")
-            val row = requireNotNull(pool[c[0]]) { "${c[0]} is not in the pool" }
+            // By its line, not its id: a set that is still unread may be the one at fault.
+            val row = requireNotNull(pool[c[0]]) { "The story on line ${at + 1} is not in the pool" }
             Labelled(
                 story = row.copy(feedKind = FeedKind.valueOf(c[1].trim()), title = c[2], summary = c[3].takeIf { it.isNotBlank() && it != "-" }),
                 stocks = c[4].split(",").map { it.trim() }.filter { it.isNotEmpty() && it != "-" }.associate {
@@ -39,14 +40,20 @@ data class Labelled(
 /** One row of the acceptance table. */
 data class Limit(val name: String, val old: String, val new: String, val pass: Boolean)
 
-class GateResult(val limits: List<Limit>, val failing: Map<String, List<String>>, val found: List<String>) {
-    fun text(stories: Int): String {
+/** A figure reported beside the limits, with none of its own. */
+data class Figure(val name: String, val old: String, val new: String)
+
+class GateResult(val limits: List<Limit>, val figures: List<Figure>, val failing: Map<String, List<String>>, val found: List<String>) {
+    /** With [totalsOnly], counts alone: no headline, story id or stock, so that the set stays unread. */
+    fun text(stories: Int, totalsOnly: Boolean = false): String {
         val out = ArrayList<String>()
         out += "$stories stories"
         out += "| Limit | Old rules | New rules | |"
         out += "| --- | --- | --- | --- |"
         limits.forEach { out += "| ${it.name} | ${it.old} | ${it.new} | ${if (it.pass) "PASS" else "FAIL"} |" }
+        figures.forEach { out += "| ${it.name} (no limit) | ${it.old} | ${it.new} | |" }
         out += "True subjects newly found (no limit): ${found.size}"
+        if (totalsOnly) return out.joinToString("\n", postfix = "\n")
         (failing + ("newly found" to found)).forEach { (name, list) ->
             out += ""
             out += "## $name (${list.size})"
@@ -104,6 +111,8 @@ object SourceGate {
         var newWrong = 0
         var rightSpecific = 0
         var toGeneral = 0
+        val holding = Rung()
+        val watching = Rung()
         val rang = intArrayOf(0, 0)
         val silenced = intArrayOf(0, 0)
         var marketRang = 0
@@ -148,6 +157,16 @@ object SourceGate {
                     }
                 }
             }
+            for ((tier, count) in listOf(WatchTier.HOLDING to holding, WatchTier.WATCHING to watching)) {
+                val was = a.symbols.distinct().filter { rings(s, a, it, before, tier) }
+                val now = b.symbols.distinct().filter { rings(s, b, it, after, tier) }
+                val own = if (s.wanted) subjects else emptySet()
+                count.add(was, now, own, isFiling = s.story.feedKind.isNse)
+                if (tier == WatchTier.HOLDING) (now - own).forEach { fail("unwanted Holding alerts", s, "$it, ${b.category}") }
+                if (tier == WatchTier.WATCHING && !s.story.feedKind.isNse) {
+                    (was.filter { it in own } - now.toSet()).forEach { fail("wanted Watching alerts lost", s, "$it, ${b.category}") }
+                }
+            }
             if (!s.wanted) continue
             val filing = if (s.story.feedKind.isNse) 1 else 0
             for (symbol in subjects) {
@@ -184,7 +203,36 @@ object SourceGate {
             Limit("Wanted filing alerts lost, none", "rang ${rang[1]}", "lost ${silenced[1]}", silenced[1] == 0),
             Limit("Wanted market-wide alerts lost, at most 2", "rang $marketRang", "lost $marketLost", marketLost <= 2),
         )
-        return GateResult(limits, failing, found)
+        val figures = listOf(
+            Figure("Unwanted Holding alerts", "${holding.oldUnwanted}", "${holding.newUnwanted}"),
+            Figure("Wanted Holding alerts rung", "${holding.oldWanted}", "${holding.newWanted}"),
+            Figure("Wanted Watching alerts lost, filings apart", "rang ${watching.had}", "lost ${Rate(watching.lost, watching.had)}"),
+            Figure("Unwanted Watching alerts", "${watching.oldUnwanted}", "${watching.newUnwanted}"),
+            Figure("Wanted Watching alerts rung", "${watching.oldWanted}", "${watching.newWanted}"),
+        )
+        return GateResult(limits, figures, failing, found)
+    }
+
+    /** Alerts at one tier over every tag, wanted when the story is and the stock is its subject. */
+    private class Rung {
+        var oldWanted = 0
+        var newWanted = 0
+        var oldUnwanted = 0
+        var newUnwanted = 0
+
+        /** Wanted ones the old rules rang, filings apart, and those of them now silent. */
+        var had = 0
+        var lost = 0
+
+        fun add(was: List<String>, now: List<String>, own: Set<String>, isFiling: Boolean) {
+            oldWanted += was.count { it in own }
+            newWanted += now.count { it in own }
+            oldUnwanted += was.count { it !in own }
+            newUnwanted += now.count { it !in own }
+            if (isFiling) return
+            had += was.count { it in own }
+            lost += was.count { it in own && it !in now }
+        }
     }
 
     /**
@@ -199,10 +247,10 @@ object SourceGate {
     )
 
     /**
-     * Whether the story would ring 15 minutes after publication with [holding] the only stock followed, or
+     * Whether the story would ring 15 minutes after publication with [stock] the only one followed, at [tier], or
      * none for a market-wide alert: no quiet hours, cap or grouping.
      */
-    private fun rings(s: Labelled, got: Intake, holding: String?, rules: IntakeRules): Boolean {
+    private fun rings(s: Labelled, got: Intake, stock: String?, rules: IntakeRules, tier: WatchTier = WatchTier.HOLDING): Boolean {
         val row = s.story
         val candidate = AlertCandidate(
             row.id, row.id, row.title, row.link, row.sourceName, got.category, row.tier, row.publishedAt, got.symbols,
@@ -211,7 +259,7 @@ object SourceGate {
         )
         return NotificationPolicy.select(
             listOf(candidate),
-            holding?.let { mapOf(it to WatchTier.HOLDING) }.orEmpty(),
+            stock?.let { mapOf(it to tier) }.orEmpty(),
             emptySet(),
             AlertSettings(quietFrom = LocalTime.MIDNIGHT, quietUntil = LocalTime.MIDNIGHT),
             row.publishedAt + 15 * 60_000L,
