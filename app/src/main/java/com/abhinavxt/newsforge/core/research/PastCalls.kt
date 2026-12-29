@@ -99,17 +99,17 @@ data class PastCalls(
             val current = days.isNotEmpty() && days.last() >= MarketClock.lastFinal(nowMillis).first
             // Newest first: on a day with two, the one given before the close is the older.
             val newest = compareByDescending<ScoreMark> { it.day }.thenBy { ScoreLedger.givenBeforeClose(it) }
-            val calls = marks.filter { it.verdict != Verdict.UNKNOWN }.sortedWith(newest).mapNotNull { mark ->
+            val calls = marks.filter { it.verdict != Verdict.UNKNOWN && !it.later }.sortedWith(newest).mapNotNull { mark ->
                 val day = runCatching { LocalDate.parse(mark.day) }.getOrNull() ?: return@mapNotNull null
                 val dayOver = MarketClock.isFinalDaily(MarketClock.closeMillis(day), nowMillis)
                 val rest = restOfDay(mark, day, dayOver, series, days, ::trades)
                 val start = PredictionReview.startOf(mark, day, series, days, index)
                 // Until the day's own bar is in, only a score from before the bell is sure of its start.
                 val countedFrom = start?.from?.takeIf {
-                    day in held || !trades(day) ||
-                        it == CountedFrom.SCORE && (PredictionReview.takenAt(mark) ?: Long.MAX_VALUE) < MarketClock.openMillis(day)
+                    day in held || !trades(day) || (PredictionReview.takenAt(mark) ?: Long.MAX_VALUE) < MarketClock.openMillis(day)
                 }
-                val against = countedFrom != CountedFrom.SCORE && against(mark.verdict, rest)
+                // Any start but the day's close takes in the rest of that day.
+                val against = (countedFrom == null || countedFrom == CountedFrom.DAY_CLOSE) && against(mark.verdict, rest)
                 val from = days.indexOfLast { it <= day }
                 if (from < 0 || days[from] < day.minusDays(BASE_DAYS)) {
                     val late = days.isNotEmpty() && from == days.lastIndex && !current
@@ -122,8 +122,10 @@ data class PastCalls(
                 }
                 val base = series[from]
                 // Sessions the calendar says are over, to tell a wait from a gap in the bars.
-                val over = sessionsOver(day, nowMillis, ::trades)
-                val done = series.lastIndex - from
+                // The mark's own day is the first of the five when the count starts before its close.
+                val own = if (start?.early == true) 1 else 0
+                val over = sessionsOver(day, nowMillis, ::trades) + own
+                val done = series.lastIndex - from + own
                 // The mark's own day, or for a shut one the session before it.
                 val baseHeld = !dayOver || days[from] >= tradingDay(day, -1, ::trades)
 
@@ -144,7 +146,7 @@ data class PastCalls(
                         else -> FiveSessions.Pending(done)
                     }
                 } else {
-                    val to = from + PredictionReview.SESSIONS
+                    val to = from + PredictionReview.SESSIONS - own
                     val judged = PredictionReview.judge(
                         listOf(mark), mapOf(mark.symbol to series), nifty, mapOf(mark.symbol to stories), nowMillis,
                     ).singleOrNull()

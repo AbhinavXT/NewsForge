@@ -100,7 +100,7 @@ private fun PastCallCard(c: PastCall) {
         val countedFrom = (c.five as? FiveSessions.Judged)?.call?.countedFrom ?: c.countedFrom
         countedFrom?.let { PastLine("Counts ${it.text}", Chalk500) }
         // Within the five sessions' own move when those start at the score, so it says so.
-        val inside = countedFrom == CountedFrom.SCORE && (c.rest is RestOfDay.FromScore || c.rest is RestOfDay.WholeDay)
+        val inside = countedFrom != null && countedFrom != CountedFrom.DAY_CLOSE && (c.rest is RestOfDay.FromScore || c.rest is RestOfDay.WholeDay)
         val rest = c.rest?.let(::restLine)?.let { if (inside) "$it: part of the five sessions" else it }
         // Against the call, it goes beside the verdict in the move's own colour.
         val restColor = when {

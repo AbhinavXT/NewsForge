@@ -59,7 +59,7 @@ object Lessons {
                 "Each rule gives −1 to +1 with a plain reason. Missing data counts as neutral, not against the stock, and the coverage figure says how much was there.",
                 "Red flags multiply the score down (never below half) and some cap it: a stock under surveillance cannot score above 40, however good its chart.",
                 "Bands: 70+ strong, 58–69 favourable, 43–57 neutral, 31–42 weak, 30 or less avoid.",
-                "Each score is judged against the Nifty five sessions on, both counted from the moment it was given, or from that day's close where that is not known. The judged record can move the pillars' weights a little.",
+                "Each score is judged against the Nifty over five sessions, both counted from the moment it was given, or from that day's close where that is not known. The judged record can move the pillars' weights a little.",
                 "It is a screen, not a forecast. Use Score check to see whether its bands have actually beaten the average on the stocks you look at.",
             ),
             "On a stock's report, tap any pillar to see its rules.",

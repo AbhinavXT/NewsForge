@@ -455,6 +455,9 @@ class HomeRepository(
         return problem ?: UPDATE_FAILED.takeIf { !rowsRead }
     }
 
+    /** [name] as Zerodha last gave it, with when that was; nothing is asked for. */
+    fun brokerIndex(name: String): HomeIndex? = kiteIndices.value[name]
+
     private suspend fun readIndices(names: List<String>, force: Boolean) = indicesTurn.withLock {
         val now = clock()
         val none = kiteIndices.value.isEmpty() && sources.headline.value.indices.isEmpty()

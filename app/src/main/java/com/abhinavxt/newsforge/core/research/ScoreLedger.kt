@@ -27,6 +27,8 @@ data class ScoreMark(
     val nifty: Double? = null,
     /** When the reader was given this score; 0 on the after-close run's and on older marks. */
     val givenAtMillis: Long = 0,
+    /** A newer score before the close than the day's first: shown as the latest, never judged or counted. */
+    val later: Boolean = false,
 )
 
 /** How marks in one verdict band did afterwards. */
@@ -55,7 +57,8 @@ data class LedgerReport(
  *
  * The honest test of any score is forward returns by band: if "Strong" names do not beat
  * the average of everything scored, the score is decoration. A stock keeps up to two marks a
- * day: the first the reader was given before the close, and the latest besides. The newest [MAX_MARKS] kept, encoded one per line so a corrupt line costs only itself.
+ * day: the first the reader was given before the close, which is the one judged, and the latest
+ * besides. The newest [MAX_MARKS] kept, encoded one per line so a corrupt line costs only itself.
  */
 object ScoreLedger {
 
@@ -72,6 +75,7 @@ object ScoreLedger {
             m.pricedAtMillis.takeIf { it > 0 }?.let { "at=$it" },
             m.nifty?.let { String.format(Locale.US, "nifty=%.2f", it) },
             m.givenAtMillis.takeIf { it > 0 }?.let { "seen=$it" },
+            "later".takeIf { m.later },
         ).joinToString(",").let { if (it.isEmpty()) "" else "|$it" }
     }
 
@@ -93,6 +97,7 @@ object ScoreLedger {
             pricedAtMillis = value("at")?.toLongOrNull() ?: 0L,
             nifty = value("nifty")?.toDoubleOrNull()?.takeIf { it > 0 },
             givenAtMillis = value("seen")?.toLongOrNull() ?: 0L,
+            later = "later" in flags,
         )
     }.toList()
 
@@ -104,6 +109,10 @@ object ScoreLedger {
 
     /** How far apart a price and the Nifty's level may be taken and still describe one moment. */
     private const val NIFTY_APART_MS = 5L * 60 * 1000
+
+    /** The Nifty beside a price taken at [pricedAt], from the nearest in time of the [reads] held: level to read time. */
+    fun niftyBeside(pricedAt: Long, reads: List<Pair<Double?, Long>>): Double? =
+        reads.sortedBy { abs(pricedAt - it.second) }.firstNotNullOfOrNull { niftyBeside(pricedAt, it.first, it.second) }
 
     /** The Nifty's [level], read at [levelAt], if it belongs beside a price taken at [pricedAt]. */
     fun niftyBeside(pricedAt: Long, level: Double?, levelAt: Long): Double? {
@@ -127,7 +136,7 @@ object ScoreLedger {
     fun dayOf(millis: Long): String = Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate().toString()
 
     /** Whether the reader was given [mark] before the close of its day: the one a later score leaves alone. */
-    fun givenBeforeClose(mark: ScoreMark): Boolean = !mark.swept && mark.givenAtMillis > 0 &&
+    fun givenBeforeClose(mark: ScoreMark): Boolean = !mark.swept && !mark.later && mark.givenAtMillis > 0 &&
         mark.givenAtMillis < MarketClock.closeMillis(LocalDate.parse(mark.day))
 
     /** By day, and within one the score given before the close first: the order they were given in. */
@@ -139,31 +148,44 @@ object ScoreLedger {
 
     /** One mark per stock and day, the first given: what a day counts as when it may count once. */
     fun firstOfDay(marks: List<ScoreMark>): List<ScoreMark> =
-        marks.sortedWith(GIVEN_ORDER).distinctBy { it.symbol to it.day }
+        marks.filter { !it.later }.sortedWith(GIVEN_ORDER).distinctBy { it.symbol to it.day }
 
     /**
      * Adds [fresh]. A stock's day holds two places. The first score given before the close keeps its
      * own, giving way only to a complete one when it was partial. Every other mark shares the second,
-     * where the newest wins, except a partial one over a complete one. [afterClose] is the sweep on the
-     * day's final prices, which takes the second place whatever is in it; after it no mark priced
-     * before the close gets in there, complete or not.
+     * where the newest wins, except a partial one over a complete one; a newer score before the close
+     * goes there marked [ScoreMark.later]. [afterClose] is the sweep on the day's final prices, which
+     * takes the second place whatever is in it; after it no mark priced before the close gets in
+     * there, complete or not.
      */
     fun record(existing: List<ScoreMark>, fresh: List<ScoreMark>, afterClose: Boolean = false): List<ScoreMark> {
         if (fresh.isEmpty()) return existing
         fun place(m: ScoreMark) = Triple(m.symbol, m.day, givenBeforeClose(m))
         val held = existing.associateBy(::place)
+        // A second place whose newer score is no newer than a first one just replaced.
+        val stale = HashSet<Triple<String, String, Boolean>>()
         val added = fresh.mapNotNull { m ->
             if (afterClose) return@mapNotNull m.copy(swept = true)
-            val old = held[place(m)]
+            val second = held[Triple(m.symbol, m.day, false)]
+            var next = m
+            if (givenBeforeClose(m)) {
+                val first = held[place(m)]
+                if (first == null) return@mapNotNull m
+                if (m.complete && !first.complete) {
+                    if (second?.later == true) stale += Triple(m.symbol, m.day, false)
+                    return@mapNotNull m
+                }
+                if (!m.complete && first.complete) return@mapNotNull null
+                next = m.copy(later = true)
+            }
             when {
-                givenBeforeClose(m) -> m.takeIf { old == null || m.complete && !old.complete }
-                !m.complete && old?.complete == true -> null
-                old?.swept != true -> m
-                m.pricedAtMillis >= MarketClock.closeMillis(LocalDate.parse(m.day)) -> m.copy(swept = true)
+                !next.complete && second?.complete == true -> null
+                second?.swept != true -> next
+                next.pricedAtMillis >= MarketClock.closeMillis(LocalDate.parse(next.day)) -> next.copy(swept = true)
                 else -> null
             }
         }
-        val places = added.map(::place).toSet()
+        val places = added.map(::place).toSet() + stale
         return (existing.filterNot { place(it) in places } + added)
             .sortedWith(GIVEN_ORDER)
             .takeLast(MAX_MARKS)

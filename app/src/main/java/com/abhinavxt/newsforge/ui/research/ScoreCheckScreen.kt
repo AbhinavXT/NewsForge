@@ -245,8 +245,9 @@ private fun CallsCard(r: PredictionReport) {
         }
         Text(
             "Strong and Favourable should beat the Nifty over five sessions, Weak and Avoid should trail it. Within 1 point is too close to call. " +
-                "Each counts from the price when the score was given, the stock and the Nifty from the same moment (before the open, that is the close before). " +
-                "After the close, or where that price or the Nifty's level then is not known or no longer matches, both count from that day's close.",
+                "A score given before the close counts from then, the stock and the Nifty from the same moment, and that day is the first of the five sessions. " +
+                "Before the open it counts from the close before. After the close, or where the price or the Nifty's level then is not known, " +
+                "both count from that day's close over the next five.",
             style = MaterialTheme.typography.bodySmall,
             color = Chalk500,
             modifier = Modifier.padding(top = 4.dp),

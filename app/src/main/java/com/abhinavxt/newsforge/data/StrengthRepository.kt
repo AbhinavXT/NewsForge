@@ -65,6 +65,8 @@ class StrengthRepository(
     private val research: ResearchRepository? = null,
     private val holdings: HoldingsRepository? = null,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** The Nifty as Zerodha last gave it, if it has been read. */
+    private val brokerNifty: () -> HomeIndex? = { null },
 ) {
     private val prefs = context.applicationContext.getSharedPreferences("score_ledger", Context.MODE_PRIVATE)
     private val ledgerLock = Mutex()
@@ -354,12 +356,15 @@ class StrengthRepository(
         // The last index read, if any: nothing is asked for here.
         val indices = market.headline.value
         val level = indices.indices.firstOrNull { it.name.equals("NIFTY 50", true) }?.last
+        val broker = brokerNifty()
+        // Signed in to Zerodha the exchange's index may not be read at all, and Zerodha's is held instead.
+        val reads = listOfNotNull(level to indices.atMillis, broker?.let { it.last to it.atMillis })
         val fresh = scores.mapNotNull { (s, price) ->
             price?.takeIf { it > 0 }?.let {
                 ScoreMark(
                     s.symbol, day, s.score, s.verdict, it, StrengthSnapshot.of(s, day).pillars, s.complete,
                     pricedAtMillis = s.pricedAtMillis,
-                    nifty = ScoreLedger.niftyBeside(s.pricedAtMillis, level, indices.atMillis),
+                    nifty = ScoreLedger.niftyBeside(s.pricedAtMillis, reads),
                     // Every caller but the after-close runs is a screen showing the score.
                     givenAtMillis = if (afterClose) 0 else clock(),
                 )

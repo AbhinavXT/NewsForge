@@ -47,7 +47,7 @@ class ScoreStartTest {
 
     private fun percent(from: Double, to: Double) = (to / from - 1) * 100
 
-    private fun assertFrom(call: JudgedCall, from: CountedFrom, price: Double, level: Double, end: Int = 6, endPrice: Double = 404.0) {
+    private fun assertFrom(call: JudgedCall, from: CountedFrom, price: Double, level: Double, end: Int = 5, endPrice: Double = 400.0) {
         assertEquals(from, call.countedFrom)
         assertEquals(percent(price, endPrice), call.movePercent, 1e-9)
         assertEquals(percent(price, endPrice) - percent(level, nifty[end].second), call.excessPercent, 1e-9)
@@ -60,15 +60,15 @@ class ScoreStartTest {
         assertEquals(false, early.correct)
         // The same mark without its time, as older ones are, starts after the fall.
         val old = judge(mark())
-        assertFrom(old, CountedFrom.DAY_CLOSE, 387.28, 25_100.0)
+        assertFrom(old, CountedFrom.DAY_CLOSE, 387.28, 25_100.0, end = 6, endPrice = 404.0)
         assertEquals(true, old.correct)
     }
 
     @Test
     fun afterCloseScoresCountFromThatDaysClose() {
-        assertFrom(judge(mark(at = millis(tuesday, 15, 30), price = 387.28)), CountedFrom.DAY_CLOSE, 387.28, 25_100.0)
+        assertFrom(judge(mark(at = millis(tuesday, 15, 30), price = 387.28)), CountedFrom.DAY_CLOSE, 387.28, 25_100.0, end = 6, endPrice = 404.0)
         val swept = mark(at = millis(tuesday, 8, 30), price = 387.28, swept = true)
-        assertFrom(judge(swept), CountedFrom.DAY_CLOSE, 387.28, 25_100.0)
+        assertFrom(judge(swept), CountedFrom.DAY_CLOSE, 387.28, 25_100.0, end = 6, endPrice = 404.0)
     }
 
     @Test
@@ -76,14 +76,15 @@ class ScoreStartTest {
         val at = millis(tuesday, 10, 15)
         assertFrom(judge(mark(at, price = 400.0, level = 25_300.0)), CountedFrom.SCORE, 400.0, 25_300.0)
         // No Nifty level, or a price the bars no longer hold: both from the day's close.
-        assertFrom(judge(mark(at, price = 400.0)), CountedFrom.DAY_CLOSE, 387.28, 25_100.0)
-        assertFrom(judge(mark(at, price = 4000.0, level = 25_300.0)), CountedFrom.DAY_CLOSE, 387.28, 25_100.0)
+        assertFrom(judge(mark(at, price = 400.0)), CountedFrom.DAY_CLOSE, 387.28, 25_100.0, end = 6, endPrice = 404.0)
+        assertFrom(judge(mark(at, price = 4000.0, level = 25_300.0)), CountedFrom.DAY_CLOSE, 387.28, 25_100.0, end = 6, endPrice = 404.0)
     }
 
     @Test
-    fun aPriceOffTheLastCloseBeforeTheOpenFallsBackToTheDaysClose() {
-        // A split since: kept at 4120, the bars restated to a tenth.
-        assertFrom(judge(mark(millis(tuesday, 8, 30), price = 4120.0)), CountedFrom.DAY_CLOSE, 387.28, 25_100.0)
+    fun aPriceOffTheLastCloseBeforeTheOpenStillStartsThere() {
+        // A split since, or a pre-open price: the last close is the start either way.
+        assertFrom(judge(mark(millis(tuesday, 8, 30), price = 4120.0)), CountedFrom.CLOSE_BEFORE, 412.0, 25_000.0)
+        assertFrom(judge(mark(millis(tuesday, 9, 10), price = 395.0)), CountedFrom.CLOSE_BEFORE, 412.0, 25_000.0)
         // A hole where the session before should be.
         val day = weekdays[2]
         val holed = judge(mark(millis(day, 8, 30), price = 412.0, day = day), fall - fall[1])
@@ -225,10 +226,10 @@ class ScoreStartTest {
 
     @Test
     fun aLaterScoreTheSameDayDoesNotReplaceTheFirstUnlessItWasPartial() {
-        assertEquals(listOf(64), record(shown(8, 30) to false, shown(11, score = 50) to false).map { it.score })
+        assertEquals(listOf(64, 50), record(shown(8, 30) to false, shown(11, score = 50) to false).map { it.score })
         val full = record(shown(8, 30) to false, shown(11, score = 50, complete = true) to false)
         assertEquals(listOf(50), full.map { it.score })
-        assertEquals(full, ScoreLedger.record(full, listOf(shown(12, score = 70, complete = true))))
+        assertEquals(listOf(50, 70), ScoreLedger.record(full, listOf(shown(12, score = 70, complete = true))).map { it.score })
         assertEquals(full, ScoreLedger.record(full, listOf(shown(12, score = 70))))
     }
 
@@ -267,5 +268,102 @@ class ScoreStartTest {
     @Test
     fun aPriceFromTheBarsCountsFromTheTimeItWasGiven() {
         assertEquals(CountedFrom.SCORE, judged(listOf(shown(8, 30).copy(pricedAtMillis = 0))).single().countedFrom)
+    }
+
+    // ---- The latest score before the close -----------------------------------------------
+
+    @Test
+    fun aNewerScoreBeforeTheCloseIsShownButNeverJudged() {
+        val kept = record(shown(8, 30) to false, shown(11, score = 50) to false, shown(14, score = 35) to false)
+        assertEquals(listOf(64 to false, 35 to true), kept.map { it.score to it.later })
+        assertEquals(kept, ScoreLedger.decode(ScoreLedger.encode(kept)))
+        assertEquals(listOf(35), ScoreLedger.lastOfDay(kept).map { it.score })
+        assertEquals(listOf(64), judged(kept).map { it.mark.score })
+        assertEquals(listOf(64), PastCalls.of(kept, fall, nifty, emptyList(), later).calls.map { it.mark.score })
+        assertEquals(1, ScoreLedger.report(kept, mapOf("ABC" to fall)).all.marks)
+        // Not even where the first one cannot be judged.
+        assertTrue(judged(kept.filter { it.later }).isEmpty())
+        // The sweep takes its place, and so does a score opened after the close.
+        assertEquals(listOf(64, 40), ScoreLedger.record(kept, listOf(swept()), afterClose = true).map { it.score })
+        assertEquals(listOf(64 to false, 55 to false), ScoreLedger.record(kept, listOf(shown(16, score = 55))).map { it.score to it.later })
+        // A complete first score replaces a partial one and what came after that.
+        val partial = kept.map { it.copy(complete = false) }
+        assertEquals(listOf(70), ScoreLedger.record(partial, listOf(shown(15, score = 70, complete = true))).map { it.score })
+    }
+
+    // ---- Which marks a stock's windows go to ---------------------------------------------
+
+    private val long = generateSequence(monday.minusDays(3)) { it.plusDays(1) }
+        .filter { it.dayOfWeek != DayOfWeek.SATURDAY && it.dayOfWeek != DayOfWeek.SUNDAY }.take(45).toList()
+
+    /** How many given and swept marks are judged, of [marks] on the sessions of [long] after its first. */
+    private fun counts(marks: List<ScoreMark>): Pair<Int, Int> {
+        val bars = series(List(long.size) { 100.0 }, long)
+        val index = long.map { millis(it) to 25_000.0 }
+        val calls = PredictionReview.judge(marks, mapOf("ABC" to bars), index, emptyMap(), millis(long.last(), 18))
+        return calls.count { ScoreLedger.givenBeforeClose(it.mark) } to calls.count { !ScoreLedger.givenBeforeClose(it.mark) }
+    }
+
+    private fun morning(d: LocalDate) = shown(8, 30, day = d).copy(price = 100.0)
+    private fun evening(d: LocalDate) = swept(day = d).copy(price = 100.0, pricedAtMillis = millis(d, 18))
+
+    @Test
+    fun givenScoresAreNotCrowdedOutByTheSweeps() {
+        val month = long.subList(1, 31)
+        // What main held: the sweep's mark alone, or the morning's counted from the close.
+        assertEquals(0 to 6, counts(month.map(::evening)))
+        assertEquals(6 to 1, counts(month.map(::morning) + month.map(::evening)))
+        val fifth = month.filterIndexed { i, _ -> i % 5 == 0 }
+        assertEquals(6 to 1, counts(fifth.map(::morning) + month.map(::evening)))
+        // Every fifth morning but starting late in the week: the sweeps before it fill up to it.
+        val midweek = month.filterIndexed { i, _ -> i % 5 == 2 }
+        assertEquals(6, counts(midweek.map(::morning) + month.map(::evening)).first)
+    }
+
+    @Test
+    fun aMondayMorningScoreRunsFridayToFridayAndTheNextStartsAfresh() {
+        val mondays = long.filter { it.dayOfWeek == DayOfWeek.MONDAY }.take(7)
+        assertEquals(7 to 0, counts(mondays.map(::morning)))
+        val closes = List(14) { 100.0 + it }
+        val call = judge(mark(millis(weekdays[5], 8, 30), price = 104.0, day = weekdays[5]), series(closes))
+        assertEquals(percent(104.0, 109.0), call.movePercent, 1e-9)
+    }
+
+    @Test
+    fun aMissingNiftyCloseBeforeFallsBackToTheDaysClose() {
+        val call = judge(mark(millis(tuesday, 8, 30)), index = nifty.drop(1))
+        assertFrom(call, CountedFrom.DAY_CLOSE, 387.28, 25_100.0, end = 6, endPrice = 404.0)
+    }
+
+    @Test
+    fun aCallFromTheDaysCloseDoesNotTakeNoonNewsAsLater() {
+        val stories = listOf(StoryFact(millis(tuesday, 13), "SEBI penalty on ABC", Category.REGULATORY))
+        // Given at noon with no Nifty level.
+        assertNull(judge(shown(12).copy(nifty = null), stories = stories).headline)
+    }
+
+    @Test
+    fun aScoreGivenAfterTheCloseCountsFromItThoughPricedBefore() {
+        val late = mark(millis(tuesday, 15, 28), price = 387.5, level = 25_100.0).copy(givenAtMillis = millis(tuesday, 15, 31))
+        assertEquals(CountedFrom.DAY_CLOSE, judge(late).countedFrom)
+    }
+
+    @Test
+    fun theNearestNiftyReadHeldIsTheOneKept() {
+        val at = millis(tuesday, 11)
+        assertEquals(2.0, ScoreLedger.niftyBeside(at, listOf(1.0 to at - 3_600_000, 2.0 to at - 60_000))!!, 0.0)
+        assertEquals(1.0, ScoreLedger.niftyBeside(at, listOf(1.0 to at - 120_000, null to at))!!, 0.0)
+        assertNull(ScoreLedger.niftyBeside(at, listOf(1.0 to at - 3_600_000)))
+    }
+
+    @Test
+    fun theWaitingCountTakesTheDayOfAnEarlyScoreAsTheFirst() {
+        fun five(m: ScoreMark, sessions: Int) = PastCalls.of(
+            listOf(m), fall.take(sessions), nifty, emptyList(), millis(weekdays[sessions - 1], 18),
+        ).calls.single().five
+        assertEquals(FiveSessions.Pending(1), five(shown(8, 30), 2))
+        assertEquals(FiveSessions.Pending(0), five(mark(), 2))
+        assertTrue(five(shown(8, 30), 6) is FiveSessions.Judged)
+        assertEquals(FiveSessions.Pending(4), five(mark(), 6))
     }
 }

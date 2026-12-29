@@ -266,6 +266,7 @@ class AppContainer(context: Context) {
         com.abhinavxt.newsforge.data.StrengthRepository(
             appContext, marketDataRepository, quoteRepository, candleRepository, repository, marketExtrasRepository,
             researchRepository, holdingsRepository,
+            brokerNifty = { homeRepository.brokerIndex("NIFTY 50") },
         )
     }
 
