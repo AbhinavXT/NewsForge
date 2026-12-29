@@ -18,14 +18,26 @@ internal object WordTickers {
     }
 
     /** "FY23 ITC claims", "GST ITC refund": the input tax credit, not the company. "ITC claims a lead" is the company. */
-    fun isTaxCredit(text: String, start: Int, end: Int): Boolean =
-        CREDIT_AFTER.containsMatchIn(text.substring(end)) || TAX_BEFORE.containsMatchIn(text.substring(0, start))
+    fun isTaxCredit(text: String, start: Int, end: Int): Boolean {
+        val before = text.substring(0, start)
+        val after = text.substring(end)
+        if (TAX_BEFORE.containsMatchIn(before)) return true
+        return CREDIT_AFTER.containsMatchIn(after) && !(OPENS_CLAUSE.containsMatchIn(before) && PAYS.containsMatchIn(after))
+    }
 
     private val CREDIT_AFTER = Regex(
         "^\\s+(?:credits?(?!\\s+ratings?\\b)|refunds?|reversals?|mismatch|(?:wrongly )?availed|" +
             "claims?(?=\\s*(?:$|[,.;:|)–—-])|\\s+(?:of|worth|under|by|denied|rejected|blocked)\\b))\\b",
         RegexOption.IGNORE_CASE,
     )
+
+    /** "ITC refunds Rs 200 crore to customers": the company pays. Exporters and taxpayers get tax back. */
+    private val PAYS = Regex(
+        "^\\s+(?:refunds|credits)\\s+(?:(?:rs\\.?|inr|₹)\\s?[\\d,.]+[^,;:]{0,30}?\\s+to\\s+(?!(?:\\w+\\s+)?(?:exporters|taxpayers|assessees|firms|businesses|traders)\\b)|" +
+            "(?:\\w+\\s+)?(?:customers|consumers|buyers|shoppers|guests|employees|staff|farmers|dealers|distributors|shareholders|investors)\\b)",
+        RegexOption.IGNORE_CASE,
+    )
+    private val OPENS_CLAUSE = Regex("(?:^|[:;,|–—]|\\s-)\\s*$")
     private val TAX_BEFORE = Regex("\\b(?:GST|input tax(?: credit)?)\\s*\\(?$", RegexOption.IGNORE_CASE)
 
     private const val METRIC = "(?:EPS|P/E|PE|revenue|sales|EBITDA|EBIT|earnings|profit|margins?|basis|ROE|ROCE|" +

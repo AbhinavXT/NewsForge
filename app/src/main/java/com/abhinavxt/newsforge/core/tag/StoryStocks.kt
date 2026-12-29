@@ -52,6 +52,18 @@ object StoryStocks {
         return if (found.isEmpty() && spans.isEmpty() && !isMarket && inSummary.size >= LISTED) inSummary else found
     }
 
+    /**
+     * The stocks the headline itself is of: those it names in full, and those it calls by a short name that the
+     * [summary] settles ("Reliance", "Info Edge"). A company only the summary mentions is not among them.
+     */
+    fun inHeadline(title: String, summary: String?, lexicon: SymbolLexicon): List<String> {
+        val spans = lexicon.spans(title)
+        val named = spans.filterNot { isBystander(title, it) }.map { it.symbol }
+        val text = summary?.take(SUMMARY_CHARS)
+        if (text.isNullOrBlank()) return named.distinct()
+        return (named + fuller(title, spans, lexicon.match(text, inSummary = true), lexicon)).distinct()
+    }
+
     /** A filing is its company's, whatever else it names, and however odd the ticker is as a word. */
     private fun filer(title: String, lexicon: SymbolLexicon): String? =
         title.substringBefore(" — ").trim().takeIf { lexicon.knows(it) }
@@ -121,7 +133,8 @@ internal object BrokerOrLender {
         val after = title.substring(span.end)
         val arm = BROKING_ARM.find(after)
         if (arm != null && (ADVISES.containsMatchIn(after.substring(arm.range.last + 1)) || ATTRIBUTED.containsMatchIn(before))) return true
-        return RECOMMENDS.containsMatchIn(after) || LENDS.containsMatchIn(after) || BORROWED_FROM.containsMatchIn(before)
+        return RECOMMENDS.containsMatchIn(after) || LENDS.containsMatchIn(after) ||
+            (BORROWED_FROM.containsMatchIn(before) && !ACTED_AGAINST.containsMatchIn(before))
     }
 
     private fun regex(pattern: String) = Regex(pattern, RegexOption.IGNORE_CASE)
@@ -138,4 +151,12 @@ internal object BrokerOrLender {
         "^(?:['’]s)?\\s+(?:(?:(?:a|rs\\.?|inr|₹|\\$)\\s?)?(?:[\\d,.]+\\s?(?:crore|cr|lakh|billion|million|bn|mn)?\\s+)?loans? to|lends?\\b[^,;:]{0,30}?\\bto)\\s+(?-i:[A-Z][a-z])",
     )
     private val BORROWED_FROM = regex("(?<!\\b(?:home|car|auto|personal|education|gold) )\\b(?:loans?|funding|financing|credit line|debt)\\b[^,;:]{0,30}?\\bfrom\\s+(?:the\\s+)?$")
+
+    /** "RBI orders Rs 100 crore fine on loans from": an authority acts on the loans, and no borrower is named. */
+    private val ACTED_AGAINST = regex(
+        "^\\W*(?:rbi|reserve bank(?: of india)?|sebi|ed|cbi|sfio|cci|regulator|govt|government|(?:supreme |high )?court|tribunal)\\s+(?:to\\s+)?(?:\\w+\\s+){0,2}?" +
+            "(?:(?:rs\\.?|inr|₹)\\s?[\\d,.]+\\s?(?:crore|cr|lakh|million|mn|billion|bn)?\\s+)?(?:fine[sd]?|penalt(?:y|ies)|prob(?:es?|ing)|curbs?|ban|crackdown|investigation|fraud|irregularities|lapses)\\s+" +
+            "(?:on|over|into|in|for|against)\\s+(?:(?:some|certain|its|bad|unsecured|retail|corporate|home|car|auto|gold|personal|education|digital|small|illegal|fraudulent)\\s+){0,2}" +
+            "(?:loans?|funding|financing|credit line|debt)\\s+from\\s+(?:the\\s+)?$",
+    )
 }

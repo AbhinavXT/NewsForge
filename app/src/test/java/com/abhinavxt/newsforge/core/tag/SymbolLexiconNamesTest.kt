@@ -95,6 +95,10 @@ class SymbolLexiconNamesTest {
             "Cipla gets notice on ITC credit reversal",
             "Cipla told to pay back GST ITC",
             "Officers block ITC claims of 200 firms",
+            "Govt clears ITC refunds Rs 200 crore to customers of exporters",
+            "ITC refunds Rs 200 crore to exporters",
+            "ITC refunds of Rs 200 crore stuck",
+            "GST: officers allow GST ITC refunds to customers",
         )) {
             tags(if ("Cipla" in text) "CIPLA" else "", text)
         }
@@ -104,6 +108,10 @@ class SymbolLexiconNamesTest {
             "GST hike hits ITC",
             "GST on cigarettes: ITC shares tumble",
             "ITC credit rating reaffirmed",
+            "ITC refunds Rs 200 crore to customers",
+            "After recall, ITC refunds customers",
+            "Recall: ITC refunds ₹20 crore to buyers",
+            "ITC credits farmers for growth",
         )) {
             tags("ITC", text)
         }

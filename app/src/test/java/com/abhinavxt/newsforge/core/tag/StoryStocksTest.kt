@@ -152,4 +152,24 @@ class StoryStocksTest {
         assertStocks("This smallcap company bags a big order", far)
         assertStocks("This smallcap company bags a big order", far.takeLast(100), "ZENTRIX")
     }
+
+    @Test
+    fun `an authority acting on a bank's loans makes the bank the subject`() {
+        assertStocks("RBI orders Rs 100 crore fine on loans from Yes Bank", null, "YESBANK")
+        assertStocks("SEBI launches probe into loans from Yes Bank", null, "YESBANK")
+        assertStocks("CBI probes fraud in home loans from Yes Bank", null, "YESBANK")
+        assertStocks("SEBI fines Zentrix Mills over loans from Yes Bank", null, "ZENTRIX")
+        assertStocks("Zentrix Mills faces fine on loans from Yes Bank", null, "ZENTRIX")
+        assertStocks("RBI eases rules as firms seek loans from Yes Bank", null)
+    }
+
+    @Test
+    fun `the headline's own stocks take short names from the summary and no asides`() {
+        fun inHeadline(title: String, summary: String?) = StoryStocks.inHeadline(title, summary, lexicon)
+        val summary = "Reliance Industries said its servers were hit. Infosys is its vendor."
+        assertEquals(listOf("RELIANCE"), inHeadline("Reliance hit by ransomware attack", summary))
+        assertEquals(emptyList<String>(), inHeadline("Reliance hit by ransomware attack", null))
+        assertEquals(emptyList<String>(), inHeadline("Retailer hit by ransomware attack", summary))
+        assertEquals(listOf("QUORVA"), inHeadline("Quorva Foods hit by ransomware attack", summary))
+    }
 }
