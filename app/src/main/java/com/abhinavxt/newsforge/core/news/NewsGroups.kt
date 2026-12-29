@@ -118,6 +118,7 @@ object NewsGroups {
 
     /** Not the question mark: "X to buy Y?" says less than "X to buy Y". */
     private const val END_MARKS = "$START_MARKS।$DIVIDERS"
+    private val ARTICLE = Regex("^https?://[^/?#]+(?:/[^?#]|/?\\?.)")
     private const val COPY_MS = 24L * 60 * 60 * 1000
     private const val WINDOW_MS = 72L * 60 * 60 * 1000
     private const val RESULTS_WINDOW_MS = EarningsHistory.SAME_EVENT_DAYS * 24L * 60 * 60 * 1000
@@ -361,10 +362,10 @@ object NewsGroups {
      */
     private fun withoutCopies(versions: List<NewsVersion>): List<NewsVersion> {
         val stored = versions.filter { it.clusterId != null }
-        val links = stored.mapTo(HashSet()) { UrlCanonicalizer.canonicalize(it.link) }
+        val links = stored.mapNotNullTo(HashSet()) { articleLink(it) }
         val told = stored.groupBy { it.source.lowercase(Locale.US) to bareTitle(it) }
         fun copy(web: NewsVersion): Boolean {
-            if (UrlCanonicalizer.canonicalize(web.link) in links) return true
+            if (articleLink(web) in links) return true
             val title = bareTitle(web)
             val at = web.at
             if (title.isEmpty() || at == null) return false
@@ -372,6 +373,9 @@ object NewsGroups {
         }
         return versions.filter { it.clusterId != null || !copy(it) }
     }
+
+    /** Null for no link and for an outlet's front page, which many stories share. */
+    private fun articleLink(v: NewsVersion): String? = UrlCanonicalizer.canonicalize(v.link).takeIf { ARTICLE.containsMatchIn(it) }
 
     /** Its title but for case, spacing, the marks at its ends and the outlet's name after it. Every word and digit counts. */
     private fun bareTitle(v: NewsVersion): String {

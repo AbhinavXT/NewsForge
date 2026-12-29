@@ -261,9 +261,9 @@ internal object PeopleAndDeals {
     private const val MORE = "(?:rais|hik|increas|boost|lift)(?:es?|ed|s|ing)?(?!\\s+(?:up to\\s+)?(?:rs\\b|inr\\b|₹|\\$|funds?\\b|capital\\b|money\\b))"
     private const val LESS = "(?:cut|cutting|trim|par|lower|reduc|dilut)(?:s|es?|ed|med|ing|ming)?"
     private const val OF_ALL = "[^,;:|?!]{0,20}(?:%|per ?cent)\\s+(?:in|of)\\b"
-    private val TRADE = listOf("buy", "bought", "acqui", "purchas", "pick", "take", "took", "stake", "sell", "sold", "sale", "divest", "offload", "exit")
+    private val TRADE = listOf("buy", "bought", "acqui", "purchas", "invest", "pick", "take", "took", "stake", "sell", "sold", "sale", "divest", "offload", "exit")
     private val BUYS = regex(
-        "\\b(?:buy(?:s|ing)?(?![\\s-]?back)|bought|acqui(?:re[sd]?|ring|sitions?)|purchas(?:e[sd]?|ing)|pick(?:s|ed|ing)? up|tak(?:es?|ing)[\\s-]?over|took over|" +
+        "\\b(?:buy(?:s|ing)?(?![\\s-]?back)|bought|acqui(?:re[sd]?|ring|sitions?)|purchas(?:e[sd]?|ing)|pick(?:s|ed|ing)? up|invest(?:s|ed|ing)?(?=[^;:|?!]{0,40}\\bin\\b)|tak(?:es?|ing)[\\s-]?over|took over|" +
             "(?:$MORE|takes?|taking|took|pick(?:s|ed|ing)?)\\b(?=[^,;:|?!]{0,40}\\bstake\\b))\\b",
     )
     private val SELLS = regex(

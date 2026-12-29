@@ -40,6 +40,13 @@ class NewsGroupsReviewTest {
             assertEquals(web, 1, kept("BEL to cut jobs", web))
         }
         assertEquals(1, kept("BEL to cut jobs", "Job cuts at BEL", webLink = "https://www.a.in/1?utm_source=x"))
+        for (link in listOf("", "https://a.in", "https://www.a.in/", "https://a.in/?utm_source=x")) {
+            val events = group(
+                story("BEL to cut jobs", NOON, id = "s", cluster = "s", link = link),
+                story("BEL opens Pune plant", NOON + HOUR, id = "w", link = link),
+            )
+            assertEquals(link, 2, events.sumOf { it.versions.size })
+        }
     }
 
     @Test
@@ -90,6 +97,8 @@ class NewsGroupsReviewTest {
             "BEL sells 1% stake in Astra to KKR" to "BEL sells 1% stake in Astra to Carlyle",
             "1% stake in BEL bought by KKR" to "ADIA picks up 1% stake in BEL",
             "Qatar Investment Authority buys 1% stake in BEL" to "Abu Dhabi Investment Authority buys 1% stake in BEL",
+            "KKR invests Rs 5,000 crore in BEL, picks 1% stake" to "ADIA invests Rs 5,000 crore in BEL, picks 1% stake",
+            "KKR to invest Rs 5,000 crore in BEL" to "ADIA to invest Rs 5,000 crore in BEL",
             "Promoters sell 1% stake in BEL" to "KKR sells 1% stake in BEL",
             "KKR Buys 1% Stake In BEL For Rs 500 Crore" to "ADIA Buys 1% Stake In BEL For Rs 500 Crore",
             "BEL wins Rs 500 crore Navy contract for 20 radars" to "BEL wins Rs 500 crore Army contract for 20 radars",
@@ -100,6 +109,7 @@ class NewsGroupsReviewTest {
             "BEL",
             "KKR buys 1% stake in BEL" to "US fund KKR picks up 1% stake in BEL",
             "1% stake in BEL bought by KKR" to "KKR buys 1% stake in BEL",
+            "KKR invests Rs 5,000 crore in BEL, picks 1% stake" to "KKR to invest Rs 5,000 crore in BEL for 1% stake",
             "Abu Dhabi Investment Authority buys 1% stake in BEL" to "ADIA picks up 1% stake in BEL",
             "BEL wins Rs 500 crore Navy contract for 20 radars" to "Indian Navy picks BEL for 20 radars in Rs 500 crore order",
         )
