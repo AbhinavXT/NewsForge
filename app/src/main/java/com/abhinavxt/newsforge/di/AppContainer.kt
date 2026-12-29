@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.di
 
+import com.abhinavxt.newsforge.core.desk.AskSetup
 import com.abhinavxt.newsforge.core.desk.DeskCommand
 import com.abhinavxt.newsforge.core.desk.DeskSuggester
 import kotlinx.coroutines.flow.Flow
@@ -11,6 +12,7 @@ import com.abhinavxt.newsforge.listen.Narrator
 import android.content.Context
 import com.abhinavxt.newsforge.data.AlertPreferences
 import com.abhinavxt.newsforge.data.AppearancePreferences
+import com.abhinavxt.newsforge.data.AssistantService
 import com.abhinavxt.newsforge.data.DeskPreferences
 import com.abhinavxt.newsforge.data.DeskRepository
 import com.abhinavxt.newsforge.data.FeedPreferences
@@ -504,6 +506,17 @@ class AppContainer(context: Context) {
     }
 
     val deskTerminal: DeskTerminal by lazy { DeskTerminal(deskRepository, appScope, { deskHandlers }) }
+
+    /** Which way Ask is set up, for the Desk tab's button. The key itself goes no further than this. */
+    val deskAskSetup: Flow<AskSetup> by lazy {
+        flow {
+            emitAll(
+                combine(assistantRepository.model, assistantRepository.apiKey) { model, key ->
+                    AskSetup.of(claude = model.service == AssistantService.CLAUDE, hasKey = key.isNotBlank())
+                },
+            )
+        }
+    }
 
     /** What the Desk tab offers while a line is typed, rebuilt when the followed or held stocks change. */
     val deskSuggestions: Flow<DeskSuggester> by lazy {

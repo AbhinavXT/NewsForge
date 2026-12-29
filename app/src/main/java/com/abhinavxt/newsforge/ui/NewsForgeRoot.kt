@@ -207,6 +207,8 @@ fun NewsForgeRoot(
     onScreenConsumed: () -> Unit = {},
 ) {
     var nav by rememberSaveable(stateSaver = NavSaver) { mutableStateOf(NavState()) }
+    // A question typed on the Desk tab, on its way to the Ask page's field.
+    var askDraft by rememberSaveable { mutableStateOf<String?>(null) }
     // What each screen had saved (scroll, search text), kept while it is covered by another.
     val screenStates = rememberSaveableStateHolder()
     val composedScreens = remember { mutableSetOf<String>() }
@@ -1268,6 +1270,8 @@ fun NewsForgeRoot(
                         state = askState,
                         vm = askViewModel,
                         onBack = { Nav.pop(nav)?.let { nav = it } },
+                        draft = askDraft,
+                        onDraftTaken = { askDraft = null },
                     )
                 }
 
@@ -1451,7 +1455,7 @@ fun NewsForgeRoot(
                     val feedsViewModel: FeedManagerViewModel = viewModel(factory = feedsFactory)
                     val feedsState by feedsViewModel.uiState.collectAsStateWithLifecycle()
                     val deskViewModel: DeskViewModel = viewModel(
-                        factory = DeskViewModel.factory(deskRepository, app.deskTerminal, deskPreferences, app.deskSuggestions, { app.deskShortcuts }, app.deskScheduling),
+                        factory = DeskViewModel.factory(deskRepository, app.deskTerminal, deskPreferences, app.deskSuggestions, { app.deskShortcuts }, app.deskScheduling, app.deskAskSetup),
                     )
                     val deskState by deskViewModel.uiState.collectAsStateWithLifecycle()
                     SettingsScreen(
@@ -1740,7 +1744,7 @@ fun NewsForgeRoot(
 
                     Tab.DESK -> {
                         val deskViewModel: DeskViewModel = viewModel(
-                            factory = DeskViewModel.factory(deskRepository, app.deskTerminal, deskPreferences, app.deskSuggestions, { app.deskShortcuts }, app.deskScheduling),
+                            factory = DeskViewModel.factory(deskRepository, app.deskTerminal, deskPreferences, app.deskSuggestions, { app.deskShortcuts }, app.deskScheduling, app.deskAskSetup),
                         )
                         val deskState by deskViewModel.uiState.collectAsStateWithLifecycle()
 
@@ -1773,6 +1777,10 @@ fun NewsForgeRoot(
                             onChangeSchedule = deskViewModel::changeSchedule,
                             onSwitchSchedule = deskViewModel::switchSchedule,
                             onRemoveSchedule = deskViewModel::removeSchedule,
+                            onAsk = {
+                                askDraft = it
+                                open(Detail.Ask)
+                            },
                         )
                     }
 

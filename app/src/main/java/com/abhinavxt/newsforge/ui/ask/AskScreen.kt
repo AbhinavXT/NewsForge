@@ -4,12 +4,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -27,11 +30,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -41,6 +49,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.abhinavxt.newsforge.R
 import com.abhinavxt.newsforge.core.assist.AskContext
+import com.abhinavxt.newsforge.core.assist.AskField
 import com.abhinavxt.newsforge.core.research.Technicals
 import com.abhinavxt.newsforge.core.scan.EventGaps
 import com.abhinavxt.newsforge.core.scan.IndicatorAlerts
@@ -58,6 +67,7 @@ import com.abhinavxt.newsforge.ui.components.ScreenHeader
 import com.abhinavxt.newsforge.ui.components.SwitchRow
 import com.abhinavxt.newsforge.ui.theme.Chalk500
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -71,6 +81,8 @@ data class AskUiState(
     val turns: List<ChatTurn> = emptyList(),
     val thinking: Boolean = false,
     val error: String? = null,
+    /** A question that did not get through, waiting to go back into the field. */
+    val unsent: String? = null,
     val hasKey: Boolean = false,
     val model: AssistantModel = AssistantModel.OPUS,
     /** Whether Gemini may see what the reader holds. */
@@ -120,14 +132,14 @@ class AskViewModel(private val app: AppContainer, private val clock: () -> Long 
 
     fun newChat() {
         data = null
-        state.update { it.copy(turns = emptyList(), error = null, dataSize = 0) }
+        state.update { it.copy(turns = emptyList(), error = null, unsent = null, dataSize = 0) }
     }
 
     fun ask(question: String) {
         val q = question.trim()
         if (q.isEmpty() || state.value.thinking) return
         val turns = state.value.turns + ChatTurn(true, q)
-        state.update { it.copy(turns = turns, thinking = true, error = null) }
+        state.update { it.copy(turns = turns, thinking = true, error = null, unsent = null) }
         viewModelScope.launch {
             try {
                 val base = data ?: app.assistantRepository.maySendHoldings.let { may -> snapshot(may).also { dataHasHoldings = may } }.also {
@@ -139,14 +151,22 @@ class AskViewModel(private val app: AppContainer, private val clock: () -> Long 
                 val history = if (detail.isEmpty()) turns else turns.dropLast(1) + ChatTurn(true, "$q\n\n$detail")
                 when (val answer = app.assistantRepository.ask(history, base, dataHasHoldings) { detailOf(it, fetch = true) }) {
                     is AssistantAnswer.Ok -> state.update { it.copy(turns = it.turns + ChatTurn(false, answer.text), thinking = false) }
-                    is AssistantAnswer.Failed -> state.update { it.copy(turns = it.turns.dropLast(1), thinking = false, error = answer.message) }
+                    is AssistantAnswer.Failed -> failed(q, answer.message)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                state.update { it.copy(turns = it.turns.dropLast(1), thinking = false, error = e.message ?: "Something went wrong.") }
+                failed(q, e.message ?: "Something went wrong.")
             }
         }
+    }
+
+    private fun failed(question: String, why: String) {
+        state.update { it.copy(turns = it.turns.dropLast(1), thinking = false, error = why, unsent = question) }
+    }
+
+    fun unsentTaken() {
+        state.update { it.copy(unsent = null) }
     }
 
     private suspend fun <T> guard(block: suspend () -> T?): T? = try {
@@ -308,21 +328,59 @@ class AskViewModel(private val app: AppContainer, private val clock: () -> Long 
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun AskScreen(state: AskUiState, vm: AskViewModel, onBack: () -> Unit, modifier: Modifier = Modifier) {
+fun AskScreen(
+    state: AskUiState,
+    vm: AskViewModel,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    /** A question to put in the field, not to send. */
+    draft: String? = null,
+    onDraftTaken: () -> Unit = {},
+) {
     var input by rememberSaveable { mutableStateOf("") }
-    var keyText by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(draft) {
+        if (draft != null) {
+            input = draft
+            onDraftTaken()
+        }
+    }
+    // Not saveable: a key that was typed and not saved stays out of the saved state.
+    var keyText by remember { mutableStateOf("") }
+    LaunchedEffect(state.unsent) {
+        state.unsent?.let {
+            input = AskField.failed(input, it)
+            vm.unsentTaken()
+        }
+    }
+    // The second tap of a double tap on the way here must not press anything on this page.
+    var settled by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(OPENING_MILLIS)
+        settled = true
+    }
+    // With little height the line about the charge scrolls with the page, not above the field.
+    val short = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } < SHORT_WINDOW
+    val charged = state.model.service == AssistantService.CLAUDE && state.hasKey
     var settings by rememberSaveable { mutableStateOf(false) }
     val list = rememberLazyListState()
     LaunchedEffect(state.turns.size, state.thinking) {
-        val count = state.turns.size + (if (state.thinking) 1 else 0) + 1
-        if (count > 1) list.animateScrollToItem(count - 1)
+        val said = state.turns.size + (if (state.thinking) 1 else 0)
+        // The set-up item stands above them, and on a short window the line about the charge.
+        val above = if (charged && short) 2 else 1
+        if (said > 0) list.animateScrollToItem(above + said - 1)
     }
     Scaffold(
-        modifier = modifier.fillMaxSize().imePadding(),
+        modifier = modifier.fillMaxSize().imePadding().pointerInput(settled) {
+            if (!settled) awaitPointerEventScope {
+                while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+            }
+        },
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            ScreenHeader(
+            // A phone on its side with the keyboard up has room for the field and no more.
+            if (!(short && WindowInsets.isImeVisible)) ScreenHeader(
                 title = "Ask NewsForge",
                 subtitle = if (state.dataSize > 0) "Reading ${state.dataSize / 1000}k characters of your data" else if (state.seesHoldings) "Answers from your market, holdings and news" else "Answers from the market, news and stocks you follow",
                 onBack = onBack,
@@ -333,31 +391,36 @@ fun AskScreen(state: AskUiState, vm: AskViewModel, onBack: () -> Unit, modifier:
             )
         },
         bottomBar = {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    placeholder = { Text("Ask about your stocks, the market, the news…") },
-                    modifier = Modifier.weight(1f),
-                    maxLines = 4,
-                    enabled = state.hasKey,
-                )
-                IconCircleButton(
-                    R.drawable.ic_send, "Send",
-                    onClick = {
-                        vm.ask(input)
-                        input = ""
-                    },
-                    enabled = state.hasKey && input.isNotBlank() && !state.thinking,
-                    modifier = Modifier.padding(start = 8.dp),
-                )
+            Column {
+                if (charged && !short) ChargeLine(Modifier.padding(top = 6.dp))
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = input,
+                        onValueChange = { input = it },
+                        placeholder = { Text("Ask about your stocks, the market, the news…") },
+                        modifier = Modifier.weight(1f),
+                        maxLines = 4,
+                        enabled = state.hasKey,
+                    )
+                    IconCircleButton(
+                        R.drawable.ic_send, "Send",
+                        onClick = {
+                            val sent = AskField.send(input)
+                            input = sent.field
+                            sent.question?.let(vm::ask)
+                        },
+                        enabled = state.hasKey && input.isNotBlank() && !state.thinking,
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
+                }
             }
         },
     ) { padding ->
         LazyColumn(Modifier.padding(padding).fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 12.dp)) {
+            if (charged && short) item(key = "charge") { ChargeLine(Modifier.padding(vertical = 4.dp)) }
             item(key = "setup") {
                 if (!state.hasKey || settings) {
                     NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 6.dp)) {
@@ -394,12 +457,13 @@ fun AskScreen(state: AskUiState, vm: AskViewModel, onBack: () -> Unit, modifier:
                     }
                 }
             }
-            if (state.turns.isEmpty() && state.hasKey) {
+            val offered = AskField.offered(input, if (state.seesHoldings) AskContext.SUGGESTIONS else AskContext.WITHOUT_HOLDINGS)
+            if (state.turns.isEmpty() && state.hasKey && offered.isNotEmpty()) {
                 item(key = "suggest") {
                     Column(Modifier.padding(horizontal = ScreenGutter, vertical = 8.dp)) {
                         Text("Try", style = MaterialTheme.typography.labelMedium, color = Chalk500)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
-                            for (s in if (state.seesHoldings) AskContext.SUGGESTIONS else AskContext.WITHOUT_HOLDINGS) NfChip(s, selected = false, onClick = { vm.ask(s) })
+                            for (s in offered) NfChip(s, selected = false, onClick = { input = AskField.suggestion(input, s) })
                         }
                     }
                 }
@@ -429,6 +493,22 @@ fun AskScreen(state: AskUiState, vm: AskViewModel, onBack: () -> Unit, modifier:
         }
     }
 }
+
+@Composable
+private fun ChargeLine(modifier: Modifier = Modifier) {
+    Text(
+        "Each question is charged to your Claude key and sends your holdings and app data to Anthropic.",
+        style = MaterialTheme.typography.labelSmall,
+        color = Chalk500,
+        modifier = modifier.padding(horizontal = ScreenGutter),
+    )
+}
+
+/** Longer than a double tap. */
+private const val OPENING_MILLIS = 600L
+
+/** Below this a window is a phone on its side; portrait is well over it. */
+private val SHORT_WINDOW = 480.dp
 
 @Composable
 private fun Bubble(turn: ChatTurn) {

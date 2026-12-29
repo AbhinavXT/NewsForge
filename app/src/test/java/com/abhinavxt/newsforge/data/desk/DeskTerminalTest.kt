@@ -72,6 +72,17 @@ class DeskTerminalTest {
     }
 
     @Test
+    fun `plain English is offered to Ask, a typo is corrected, and help says how to ask`() {
+        val plain = "That is not a command. Type `help` for the list, or ask it in Ask NewsForge."
+        assertEquals(plain, ask("why is BEL falling"))
+        assertEquals(plain, ask("ask find cheap bank stocks"))
+        assertEquals("Unknown command \"prcie\". Did you mean `price`? Type `help` for the list.", ask("prcie BEL"))
+        assertEquals("Unknown command \"bel\". Type `help` for the list.", ask("bel"))
+        assertTrue(ask("which stocks rose today").contains("Did you mean `follow`?"))
+        assertTrue(ask("help").endsWith("\nFor a question in plain English, start with `ask`."))
+    }
+
+    @Test
     fun `a handler's own words are shown, any other error is general and names no argument`() {
         handlers[DeskCommand.PRICE] = { throw DeskProblem("Which stock?") }
         assertEquals("Which stock?", ask("price"))
