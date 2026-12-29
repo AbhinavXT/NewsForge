@@ -19,7 +19,7 @@ internal object NewsWords {
         // Getting, saying, planning and raising.
         addAll(words("bag bagged win won secure secured receive received get got clinch clinche awarded award assign give grab land"))
         addAll(words("announce announced report reported say tell told source banker plan planned eye set seek look aim mull consider"))
-        addAll(words("approve approved board clear raise raised raising fund tap issue via market re enter return gap hiatus year month week day indian"))
+        addAll(words("approve approved board clear raise raised raising fund tap issue via market return gap hiatus year month week day indian"))
         addAll(words("order deal worth value firm psu navratna maharatna major giant lender detail full key fact did now big its their"))
         addAll(words("appoint appointed name named call called off nse bse"))
         // Stance, compared on its own.

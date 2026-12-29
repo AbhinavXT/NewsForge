@@ -5,6 +5,7 @@ import com.abhinavxt.newsforge.core.dedupe.Headline
 import com.abhinavxt.newsforge.core.feed.FeedKind
 import com.abhinavxt.newsforge.core.model.Category
 import com.abhinavxt.newsforge.core.quote.TargetPrices
+import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.tag.SeedSymbols
 import com.abhinavxt.newsforge.core.tag.SymbolLexicon
 import java.time.LocalDate
@@ -19,7 +20,23 @@ data class Money(val currency: Currency, val low: Double, val high: Double = low
 data class Period(val quarter: Int, val fy: Int?)
 
 /** Who an order came from: its telling words, and its initials with "of" and "and" left out or kept. */
-data class Customer(val words: Set<String>, val initials: Set<String>)
+data class Customer(val words: Set<String>, val initials: Set<String>) {
+
+    /** One name within the other, or one written as the other's initials. Sharing a word is not enough: two railways do. */
+    fun same(o: Customer): Boolean =
+        words.intersect(COMPASS) == o.words.intersect(COMPASS) && (words.containsAll(o.words) || o.words.containsAll(words) ||
+            initials.any { it in o.words } || o.initials.any { it in words })
+
+    companion object {
+        /** Western Railway is not South Western Railway. */
+        private val COMPASS = setOf("north", "south", "east", "west", "northern", "southern", "eastern", "western", "central")
+
+        fun of(words: List<String>) = Customer(words.toSet(), if (words.size > 1) setOf(words.joinToString("") { it.take(1) }) else emptySet())
+    }
+}
+
+/** [sure]: surely a buyer, as the Navy or NTPC is; "Tejas order" may name what is bought. */
+data class Orderer(val who: Customer, val sure: Boolean)
 
 enum class Stance { DENIED, OFF, DONE, AGAIN, NONE }
 
@@ -35,6 +52,7 @@ enum class Happening(pattern: String) {
     THEFT("\\b(?:robb\\w+|loot\\w*|heist|theft|stolen)\\b"),
     RESIGNATION("\\b(?:resign\\w*|steps? down|quits?)\\b"),
     APPOINTMENT("\\b(?:re-?)?appoint\\w*\\b"),
+    LOAN("\\b(?:loans?(?![\\s-]+(?:rates?|growth|book|demand|fraud))|borrowings?|credit (?:line|facilit\\w+)|working capital)\\b"),
     // Tied to the start: tried at every letter, the look-aheads took half of all the time.
     ORDER("^(?=.*\\b(?:bag\\w*|w[io]ns?|winning|secur\\w+|receiv\\w+|award\\w*|clinch\\w*|gets?|got|suppl\\w+|worth|after|from|on|for|\\d+)\\b)" +
         "(?!.*\\b(?:court|tribunal|arbitration|nclt|nclat|itat)\\b).*\\b(?:orders?|contracts?)\\b"),
@@ -47,6 +65,9 @@ enum class Happening(pattern: String) {
     ;
 
     private val regex = Regex(pattern, RegexOption.IGNORE_CASE)
+
+    /** Two in a few days at one company are told apart by where, which part of it and how bad. */
+    val incident: Boolean get() = this == CYBER || this == OUTAGE || this == ACCIDENT || this == THEFT
 
     /** Whether [word] is only the name of this kind of thing. */
     fun says(word: String): Boolean = regex.containsMatchIn(word)
@@ -71,6 +92,8 @@ data class Facts(
     val period: Period?,
     val days: Set<String>,
     val customer: Customer?,
+    /** Whose order it is, where no "from" says so: "Navy contract", "Army picks". */
+    val orderers: List<Orderer>,
     val stance: Stance,
     val numbers: Set<String>,
     val percents: Set<Double>,
@@ -81,6 +104,12 @@ data class Facts(
     /** What was ordered, issued or repriced: radars, infrastructure (bonds). */
     val item: Set<String>,
     val places: Set<String>,
+    /** The plant, office, system or arm an incident struck. */
+    val sites: Set<String>,
+    /** How many an accident killed and hurt. */
+    val toll: Map<String, Int>,
+    /** Which of several: the first tranche, the third order. */
+    val ordinals: Set<String>,
     val authorities: Set<String>,
     /** How far along it is, or what came after it: planned, challenged, restored. */
     val stage: Set<String>,
@@ -93,6 +122,11 @@ data class Facts(
     /** Who takes, keeps or leaves a post. */
     val changes: List<PostChange>,
     val deal: Deal?,
+    val trade: Trade,
+    /** Set when the story is one of the share price, not of an event that moved it. */
+    val price: PriceMove?,
+    /** Speaks of the company's profit, sales or quarter. */
+    val onResults: Boolean,
     /** What a story of a share price gives as the reason. */
     val cause: Set<String>,
     val payout: Payout?,
@@ -121,6 +155,9 @@ data class Facts(
     /** The first amount in each currency. */
     val lead: Map<Currency, Money> = money.groupBy { it.currency }.mapValues { it.value.first() }
 }
+
+/** [ways]: true for up. [session]: the trading day it was on, when the story is dated. */
+data class PriceMove(val ways: Set<Boolean>, val session: LocalDate?)
 
 /** Reads from a story what decides whether it and another tell of one event. */
 object EventFacts {
@@ -151,13 +188,14 @@ object EventFacts {
         val anyPercent = '%' in text || text.contains("cent", ignoreCase = true)
         val past = if (anyPercent) PAST_MOVE.findAll(text).map { it.range }.toList() else emptyList()
         val now = blank(text, past)
-        val moveRanges = if (anyPercent) MOVE.findAll(now).map { it.range }.toList() else emptyList()
+        val spans = lexicon.spans(text)
+        val names = spans.map { it.start until it.end }
+        val marked = mark(now, names)
+        val moveRanges = if (anyPercent) MOVE.findAll(marked).map { it.range }.toList() else emptyList()
         val percents = PERCENT.findAll(now).toList()
         val (ofPrice, ofEvent) = percents.partition { p -> moveRanges.any { p.range.first in it } }
         val spells = SPELL.findAll(noPeriods).map { it.range }.toList()
         val bare = blank(noPeriods, amountRanges + dates.map { it.first } + PERCENT.findAll(text).map { it.range } + spells + past)
-        val spans = lexicon.spans(text)
-        val names = spans.map { it.start until it.end }
         val plain = blank(noPeriods, names + amountRanges + dates.map { it.first })
         val words = tokens(plain).map { NewsWords.SAME[it] ?: it }.toSet() - NewsWords.FILLER
         val counted = NUMBER_WORD.findAll(bare).map { (NUMBER_WORDS.indexOf(it.value.lowercase(Locale.US)) + 2).toString() }
@@ -172,6 +210,10 @@ object EventFacts {
         // No list has every town: a name right after "in" or "at" is one.
         if (!filing) SOMEWHERE.findAll(unnamed).filterNot { month(it.groupValues[1]) > 0 }.flatMap { tokens(it.groupValues[1]) }.filterNotTo(places) { saysLittle(it) || it.any(Char::isDigit) }
 
+        val price = if (filing) null else priceMove(marked, v.at)
+        val onResults = ON_RESULTS.containsMatchIn(text)
+        val incident = happening?.incident == true
+
         return Facts(
             category = v.category,
             named = named,
@@ -180,7 +222,9 @@ object EventFacts {
             period = periods.firstOrNull()?.second,
             days = dates.flatMapTo(HashSet()) { it.second },
             customer = customer(blank(noPeriods, dates.map { it.first })),
-            stance = STANCES.firstOrNull { it.second.containsMatchIn(noPeriods) }?.first ?: Stance.NONE,
+            // A filing's "does not fall within related party transactions" denies nothing.
+            stance = if (!filing && NEGATED.containsMatchIn(text)) Stance.DENIED else if (incident && ONCE_MORE.containsMatchIn(text)) Stance.AGAIN else STANCES.firstOrNull { it.second.containsMatchIn(noPeriods) }?.first ?: Stance.NONE,
+            orderers = if (filing || happening != Happening.ORDER) emptyList() else orderers(blank(bare, spans.filter { it.symbol == named.first() }.map { it.start until it.end })),
             numbers = (NUMBER.findAll(bare).map { it.value.replace(",", "") }.filterNot { YEAR.matches(it) } + counted).toSet(),
             percents = ofEvent.flatMapTo(HashSet()) { listOfNotNull(value(it), rangeStart(now, it)) },
             moves = ofPrice.mapNotNullTo(HashSet()) { value(it) },
@@ -188,6 +232,9 @@ object EventFacts {
             counts = counts,
             item = item(unnamed, counts, happening),
             places = places,
+            sites = if (incident && !filing) sites(mark(text, names), names, text) else emptySet(),
+            toll = if (happening == Happening.ACCIDENT) toll(text) else emptyMap(),
+            ordinals = ordinals(noPeriods),
             authorities = words.filterTo(HashSet()) { it in NewsWords.AUTHORITIES },
             stage = STAGES.filter { (name, regex) -> (name != "planned" || happening == Happening.FUNDS) && regex.containsMatchIn(text) }
                 .mapTo(HashSet()) { it.first },
@@ -196,6 +243,9 @@ object EventFacts {
             others = OTHERS.containsMatchIn(text),
             changes = if (filing) emptyList() else PeopleAndDeals.changes(text, names),
             deal = if (filing) null else PeopleAndDeals.deal(text, spans, symbol),
+            trade = if (filing) Trade.NONE else PeopleAndDeals.trade(text, spans),
+            price = price,
+            onResults = onResults,
             cause = if (filing) emptySet() else PeopleAndDeals.cause(unnamed, names),
             payout = if (happening != Happening.PAYOUT) null else Payout(found(PAID_OUT, text), found(PAYOUT_TYPE, text)),
             advice = ADVICE.containsMatchIn(text),
@@ -211,7 +261,8 @@ object EventFacts {
             },
             headline = tokens(text).toSet(),
             filing = filing,
-            report = ResultHeadlines.isReport(title, detail),
+            // "Stock jumps 4% as Q3 profit beats" tells of the stock.
+            report = ResultHeadlines.isReport(title, detail) && !(price != null && onResults),
             alone = v.feedKind == FeedKind.NSE_BOARD_MEETING || v.feedKind == FeedKind.NSE_CORP_ACTION ||
                 (!filing && (isReferencePage(title) || isBrokerCall(title, v.category))),
         )
@@ -243,6 +294,60 @@ object EventFacts {
     }.toList()
 
     private fun saysLittle(word: String) = NewsWords.isGeneral(word) || word in NewsWords.FILLER || word in NewsWords.PLACES
+
+    /** Read only when the headline opens with the move; "wins order, shares up 4%" is about the order. */
+    private fun priceMove(marked: String, at: Long?): PriceMove? {
+        val m = PRICE_MOVE.find(marked) ?: return null
+        val before = marked.substring(0, m.range.first)
+        if (WORD.findAll(before).count() > 4 || Happening.of(before) != null) return null
+        // "Q3 results: stock jumps" is of the stock, "Q3 profit up 8%, stock jumps" of the profit.
+        if (ON_RESULTS.containsMatchIn(before) && (OUTCOMES.any { it.containsMatchIn(before) } || amounts(before).isNotEmpty())) return null
+        val ways = buildSet {
+            if (ROSE.containsMatchIn(m.value)) add(true)
+            if (FELL.containsMatchIn(m.value)) add(false)
+        }
+        return PriceMove(ways, at?.let(MarketClock::lastSession))
+    }
+
+    private fun orderers(text: String): List<Orderer> {
+        val titleCase = WORD.findAll(text).map { it.value }.filter { it.length >= 4 }.toList().let { all -> all.count { it[0].isUpperCase() } * 10 > all.size * 7 }
+        val before = NAMED_ORDER.findAll(text).mapNotNull { m ->
+            val name = m.groupValues[1]
+            // In a title all in capitals, or for "EPC order", only a known buyer or an acronym is a name.
+            val sure = BUYERS.containsMatchIn(name) || WORD.findAll(name).any { it.value.length >= 3 && it.value.all(Char::isUpperCase) && it.value.lowercase(Locale.US) !in TECHNICAL }
+            if (titleCase && !sure) null else name to sure
+        }
+        return (before + GIVES_ORDER.findAll(text).map { it.groupValues[1] to true }).mapNotNull { (name, sure) ->
+            WORD.findAll(name).flatMap { tokens(it.value) }.filterNot { saysLittle(it) || it in TECHNICAL }.toList().takeIf { it.isNotEmpty() }?.let { Orderer(Customer.of(it), sure) }
+        }.toList()
+    }
+
+    private fun sites(marked: String, names: List<IntRange>, text: String): Set<String> {
+        val found = HashSet<String>()
+        for (m in SITE.findAll(marked)) {
+            val noun = m.groupValues[2].lowercase(Locale.US)
+            // "Its systems" and "its servers" are one thing told two ways; the payroll system is a place of its own.
+            if (!SYSTEM.matches(noun)) found += SITE_NOUNS.firstOrNull { it.second.matches(noun) }?.first ?: noun.removeSuffix("s")
+            tokens(m.groupValues[1]).filterNotTo(found) { saysLittle(it) || it in NUMBER_WORDS || it.all(Char::isDigit) }
+        }
+        // "Acme Europe hit by": a part of the company with its own name.
+        names.mapNotNull { NEXT_NAME.find(text.substring(it.last + 1))?.groupValues?.get(1)?.lowercase(Locale.US) }
+            .filterTo(found) { it in NewsWords.PLACES || it in REGIONS }
+        return found
+    }
+
+    private fun toll(text: String): Map<String, Int> {
+        fun read(patterns: List<Regex>) = patterns.firstNotNullOfOrNull { it.find(text) }?.groupValues?.get(1)?.lowercase(Locale.US)
+            ?.let { it.toIntOrNull() ?: if (it == "one") 1 else NUMBER_WORDS.indexOf(it) + 2 }
+        return buildMap {
+            (read(KILLED) ?: 0.takeIf { UNHURT.containsMatchIn(text) })?.let { put("killed", it) }
+            (read(HURT) ?: 0.takeIf { UNHURT.containsMatchIn(text) })?.let { put("hurt", it) }
+        }
+    }
+
+    private fun ordinals(text: String): Set<String> =
+        (NTH.findAll(text).map { it.value } + WHICH_PART.findAll(text).map { m -> m.groupValues.drop(1).first { it.isNotEmpty() } })
+            .mapTo(HashSet()) { word -> word.lowercase(Locale.US).let { w -> SAME_ORDINAL.firstOrNull { w in it }?.first() ?: w } }
 
     /** The words between "for" and what follows, and those right before "order", "bond" and the like. Before an order, capitals name the customer. */
     private fun item(text: String, counts: List<Count>, happening: Happening?): Set<String> {
@@ -388,10 +493,13 @@ object EventFacts {
         return null
     }
 
-    private fun blank(text: String, ranges: List<IntRange>): String {
+    /** [text] with each company's name as one run of bars, so that a pattern can ask for "a company". */
+    private fun mark(text: String, names: List<IntRange>) = blank(text, names, '¦')
+
+    private fun blank(text: String, ranges: List<IntRange>, with: Char = ' '): String {
         if (ranges.isEmpty()) return text
         val chars = text.toCharArray()
-        for (range in ranges) for (i in range) chars[i] = ' '
+        for (range in ranges) for (i in range) chars[i] = with
         return String(chars)
     }
 
@@ -445,20 +553,22 @@ object EventFacts {
                 "\\blos(?:es?|t|ing)\\b.{0,40}\\b(?:order|contract|bid|deal)\\b",
         ),
         Stance.DONE to regex("\\b(?:complet(?:es|ed|ion)|conclud\\w+)\\b"),
-        Stance.AGAIN to regex("\\b(?:(?:another|second|third)(?!(?:[\\s-]+[\\w-]+){0,2}[\\s-]+term\\b)|2nd|3rd|[4-9]th|fourth|fifth|fresh(?=.*\\b(?:orders?|contracts?|deals?|bonds?|funds?|attacks?|incidents?|bids?|penalty)\\b)|repeat order)\\b"),
+        Stance.AGAIN to regex("\\b(?:(?:another|second|third)(?!(?:[\\s-]+[\\w-]+){0,2}[\\s-]+term\\b)|2nd|3rd|[4-9]th|fourth|fifth|fresh(?=.*\\b(?:orders?|contracts?|deals?|bonds?|funds?|attacks?|incidents?|bids?|penalty|loans?|fire|blaze|blast|accident|outage|glitch|breach)\\b)|repeat order)\\b"),
     )
 
+    private val NEGATED = regex("\\bnot\\b(?!\\s+(?:only|just)\\b)|n['’]t\\b|\\b(?:never|cannot)\\b")
+    private val ONCE_MORE = regex("\\b(?:again|once more|twice|repeat(?:ed)?|new\\s+(?:[\\w-]+\\s+)?(?:attack|cyber\\s?attack|incident|breach|outage|glitch|fire|blaze|blast|accident|theft|robbery))\\b")
     private val CITATION = regex(
         "\\b(?:regulations?|reg\\.|sections?|clauses?)\\s*\\d+[a-z]?(?:\\(\\w+\\))*(?:\\s*(?:,|and|&|read with)\\s*\\d+[a-z]?(?:\\(\\w+\\))*)*|" +
             "\\bsebi\\s*\\((?:listing|lodr)[^)]*\\)",
     )
     private val ROSE = regex(
-        "(?<![-\\w])(?<!sets? )(?:up(?!-| to\\b)|rises?|rising|rose|gain(?:s|ed)?|jump(?:s|ed)?|surg(?:es?|ed)|climb(?:s|ed)?|" +
-            "rall(?:y|ies|ied)|soar(?:s|ed)?|zoom(?:s|ed)?|advanc(?:es|ed)|higher|increas(?:es?|ed)|hik(?:es?|ed)|rais(?:es?|ed)|beats?|upgrad\\w+)\\b",
+        "(?<![-\\w])(?<!sets? )(?:up(?!-| to\\b)|rises?|rising|rose|gain(?:s|ed)?|jump(?:s|ed)?|surg(?:es?|ed)|climb(?:s|ed)?|recover(?:s|ed|ing)?|rebound(?:s|ed|ing)?|bounc(?:es?|ed|ing)|spik(?:es?|ed|ing)|in (?:the )?green|" +
+            "(?:gain|jump|surg|climb|rally|soar|zoom|advanc)ing|rall(?:y|ies|ied)|soar(?:s|ed)?|zoom(?:s|ed)?|advanc(?:es|ed)|higher|increas(?:es?|ed)|hik(?:es?|ed)|rais(?:es?|ed)|beats?|upgrad\\w+)\\b",
     )
     private val FELL = regex(
-        "(?<![-\\w])(?:down(?!-)|falls?|falling|fell|drop(?:s|ped)?|slip(?:s|ped)?|slid(?:es?)?|declin(?:es?|ed)|slump(?:s|ed)?|" +
-            "plung(?:es?|ed)|tumbl(?:es?|ed)|shed(?:s)?|tank(?:s|ed)|crash(?:es|ed)?|lower(?:s|ed)?|cuts?|miss(?:es|ed)?(?! out)|downgrad\\w+)\\b",
+        "(?<![-\\w])(?:down(?!-)|in (?:the )?red|dip(?:s|ped|ping)?|s[ia]nk(?:s|ing)?|nosediv(?:es?|ed|ing)|(?:dropp|slipp|slid|declin|slump|plung|tumbl|tank|crash)ing|falls?|falling|fell|drop(?:s|ped)?|slip(?:s|ped)?|slid(?:es?)?|declin(?:es?|ed)|slump(?:s|ed)?|" +
+            "plung(?:es?|ed)|tumbl(?:es?|ed)|shed(?:s)?|tank(?:s|ed)?|crash(?:es|ed)?|lower(?:s|ed)?|cuts?|miss(?:es|ed)?(?! out)|downgrad\\w+)\\b",
     )
     private val FORWARD = regex(
         "\\b(?:preview|expect(?:ed|s)? to|expected|likely|seen|(?-i:may)|might|could|will|ahead of|tomorrow|next week|due|" +
@@ -471,16 +581,26 @@ object EventFacts {
         "ebitda" to regex("\\bebitda\\b"),
         "margin" to regex("\\bmargins?\\b"),
     )
+    private val OUTCOMES = listOf(ROSE, FELL, VERDICT)
     private const val PERIODS = "(?:day|week|month|year|session)s?"
     private const val SOME = "(?:\\d+|a|one|two|three|four|five|six|seven|eight|nine|ten)"
 
     /** "In 10 days", "in two weeks". */
     private val SPELL = regex("\\b(?:in|over|for|within)\\s+(?:the\\s+)?(?:(?:last|past)\\s+)?$SOME[\\s-]+$PERIODS\\b")
     private const val MOVED = "(?:rise|rose|gain|jump|surge|climb|rall(?:y|ie)|soar|zoom|advance|up|fall|fell|drop|slip|slid|slide|decline|slump|plunge|tank|crash|" +
-        "down|lower|higher|tumble|shed|lose|dip|sink|add)(?:s|d|ed)?"
+        "down|lower|higher|tumble|shed|lose|dip|sink|sank|add|recover|rebound|bounce|spike|nosedive|" +
+        "ris(?=ing)|surg(?=ing)|slid(?=ing)|declin(?=ing)|plung(?=ing)|tumbl(?=ing)|dipp(?=ing)|dropp(?=ing)|slipp(?=ing)|rebound(?=ing))(?:s|d|ed|ped|ing)?"
 
     /** "Shares fall nearly 5%". */
-    private val MOVE = regex("\\b(?:shares?|stocks?|scrip)\\b[^,;:|?%]{0,30}?\\b$MOVED\\b[^,;:|?%\\d]{0,20}$NUM\\s?(?:%|per ?cent\\b)")
+    private const val PRICED = "\\b(?:shares?|stocks?|scrip)\\b[^,;:|?%]{0,30}?"
+    private const val OF_A_STAKE = "(?!\\s+(?:stake|holding|equity|interest)\\b)"
+    private val MOVE = regex("(?:$PRICED|¦\\s+)\\b$MOVED\\b[^,;:|?%\\d]{0,20}$NUM\\s?(?:%|per ?cent\\b)$OF_A_STAKE")
+
+    /** The same without a figure; right after the name, "falls on" is of the price and "adds a unit" is not. */
+    private val PRICE_MOVE = regex(
+        "$PRICED\\b$MOVED\\b|¦\\s+$MOVED\\b(?=[^,;:|?%\\d]{0,20}$NUM\\s?(?:%|per ?cent\\b)$OF_A_STAKE|\\s+(?:on|after|as|amid|in|(?:mon|tues|wednes|thurs|fri)day)\\b)",
+    )
+    private val ON_RESULTS = regex("\\b(?:results?|profits?|earnings|revenues?|q[1-4](?:\\s?fy\\s?\\d+)?|pat|ebitda|margins?|quarter(?:ly)?)\\b")
     private val PAST_MOVE = regex(
         "\\b$MOVED\\b[^,;:|?%\\d]{0,20}$NUM\\s?(?:%|per ?cent\\b)\\s+(?:in\\s+(?:20\\d\\d|(?:the\\s+)?(?:(?:last|past)\\s+)?$SOME[\\s-]+$PERIODS)|this (?:year|month)|so far)\\b",
     )
@@ -500,6 +620,50 @@ object EventFacts {
     private val PAYOUT_TYPE = regex("\\b(?:interim|final|special)\\b")
     private val SCOPE = regex("\\b(?:overseas|foreign|abroad|insurer|subsidiary|subsidiaries)\\b")
     private val ADVICE = regex("\\b(?:precautions?|tips?|how to|should know|things to|explained|explainer)\\b")
+    private val BUYERS = regex("\\b(?:navy|army|air force|coast guard|railways?|metro|ministry)\\b")
+
+    /** Capitals before an order that say what is ordered. */
+    private val TECHNICAL = "epc led ev bess amc hvdc mw gw kv it ai ups scada gis ltd psu pvc lng lpg opc mdo ham bot om ro us uk".split(' ').toSet()
+    // One space, as an amount left out leaves many.
+    private val NAMED_ORDER = Regex("((?:\\b[A-Z][\\w&.-]*\\s){1,4})(?i:orders?|contracts?)\\b")
+    private val GIVES_ORDER = Regex("((?:\\b[A-Z][\\w&.-]*\\s+){1,4})(?i:picks|awards|places|selects|chooses|hands)\\b")
+
+    private val SITE_NOUNS = listOf(
+        "unit" to regex("plants?|factor(?:y|ies)|units?|works|mills?|facilit(?:y|ies)|arm|subsidiary|division"),
+        "warehouse" to regex("warehouses?|godowns?"),
+        "mine" to regex("mines?|collier(?:y|ies)"),
+        "refinery" to regex("refiner(?:y|ies)"),
+        "branch" to regex("branch(?:es)?"),
+        "office" to regex("offices?|headquarters"),
+    )
+    private val SITE = regex(
+        "(?:\\b(?:at|in|of|near|inside|on|hits?|the|a|an|its)|¦(?:['’]s)?)\\s+((?:[\\w.-]+\\s+){0,3}?)(plants?|factor(?:y|ies)|units?|works|mills?|facilit(?:y|ies)|arm|" +
+            "subsidiary|division|warehouses?|godowns?|hospitals?|mines?|collier(?:y|ies)|refiner(?:y|ies)|furnace|workshops?|depots?|yards?|sheds?|substations?|" +
+            "terminals?|towers?|branch(?:es)?|offices?|headquarters|canteens?|hostels?|showrooms?|stores?|trains?|bus|ship|tanker|rig|pipeline|apps?|website|portal|" +
+            "data cent(?:re|er)s?|colony|systems?|servers?|networks?|databases?)\\b",
+    )
+    private val SYSTEM = regex("systems?|servers?|networks?|databases?")
+    private val REGIONS = setOf("us", "uk", "europe", "asia", "americas", "overseas")
+    private const val HOW_MANY = "(\\d{1,4}|one|two|three|four|five|six|seven|eight|nine|ten)"
+    private const val PEOPLE = "\\s+(?:(?!(?:and|killed|dead|injured|hurt)\\b)[a-z][a-z-]*\\s+){0,3}?"
+    private const val AT_LEAST = "\\s+(?:at least |nearly |over |about )?"
+    private val KILLED = listOf(
+        regex("\\b$HOW_MANY$PEOPLE(?:killed|dead|die[sd]?)\\b"), regex("\\b(?:kills?|killed|killing|claims?|claimed)$AT_LEAST$HOW_MANY\\b"), regex("\\btoll\\b\\D{0,15}\\b$HOW_MANY\\b"),
+    )
+    private val HURT = listOf(
+        regex("\\b$HOW_MANY$PEOPLE(?:injured|hurt|wounded|hospitali[sz]ed)\\b"), regex("\\b(?:injur(?:es?|ed|ing)|hurts?|wound(?:s|ed))$AT_LEAST$HOW_MANY\\b"),
+    )
+    private val UNHURT = regex("\\bno (?:casualt(?:y|ies)|injur(?:y|ies)|one (?:hurt|injured))\\b")
+
+    private const val NTH_WORD = "second|2nd|third|3rd|fourth|4th|fifth|5th|sixth|6th|seventh|7th|eighth|8th|ninth|9th"
+    private val NTH = regex("\\b(?:$NTH_WORD)\\b(?![\\s-]+(?:half|part(?:y|ies)|largest|biggest)\\b)")
+    private const val PORTION = "(?:tranche|instal?ment|phase|batch|lot|round|leg|stage|part)"
+    private val WHICH_PART = regex("\\b(first|1st|initial|final|last|remaining)\\s+(?:[\\w-]+\\s+){0,2}?$PORTION\\b|\\b$PORTION[\\s-](\\d{1,2}|i{1,3}|iv|v)\\b")
+    private val SAME_ORDINAL = listOf(
+        listOf("1", "first", "1st", "initial", "i"), listOf("2", "second", "2nd", "ii"), listOf("3", "third", "3rd", "iii"), listOf("4", "fourth", "4th", "iv"),
+        listOf("5", "fifth", "5th", "v"), listOf("6", "sixth", "6th"), listOf("7", "seventh", "7th"), listOf("8", "eighth", "8th"), listOf("9", "ninth", "9th"),
+        listOf("final", "last", "remaining"),
+    )
     private val STAGES = listOf(
         "planned" to regex("\\b(?:to (?:raise|tap|issue|sell|float|launch|re-?enter)|eye(?:s|ing)?|plan(?:s|ning)?|set to|consider\\w*|may|mull\\w*|seeks?|propos\\w+)\\b"),
         "contested" to regex("\\b(?:challeng\\w+|appeal\\w*|contest\\w*|sues?|lawsuit|petition|court|tribunal)\\b"),
@@ -513,7 +677,7 @@ object EventFacts {
         ),
         "passed" to regex("\\b(?:pass(?:es|ed)|enact(?:s|ed)|notif(?:ies|ied))\\b"),
         "restored" to regex("\\b(?:restor(?:es|ed)|resum(?:e|es|ed)|back online|recover(?:s|ed))\\b"),
-        "delivered" to regex("\\b(?:deliver(?:s|ed)|commission(?:s|ed)|flag(?:s|ged)? off|roll(?:s|ed)? out|begins?|starts?|repa(?:ys|id)|redeem\\w*)\\b"),
+        "delivered" to regex("\\b(?:deliver(?:s|ed|ing)|(?:hands?|handed|handing) over|induct(?:s|ed|ion)|dispatch(?:es|ed)|ship(?:s|ped)|supplied|(?:receives?|takes?) delivery|commission(?:s|ed)|flag(?:s|ged)? off|roll(?:s|ed)? out|begins?|starts?|repa(?:ys|id)|redeem\\w*)\\b"),
     )
     private val CAPITALS = Regex("\\b[A-Z]{2,}\\b")
     private val NEXT_NAME = Regex("^(?:['’]s)?\\s+([A-Z][A-Za-z]+)")

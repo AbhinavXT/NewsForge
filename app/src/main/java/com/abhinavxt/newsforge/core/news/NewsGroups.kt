@@ -51,6 +51,21 @@ internal enum class Against {
     ALONE, STANCE, COMPANY, ROUND_UP, PERIOD, DAY, DIRECTION, PERCENT, AMOUNT, CUSTOMER, NUMBER, OUTLOOK, UNIT,
     ITEM, PLACE, AUTHORITY, STAGE, POST, DEAL, PAYOUT,
 
+    /** Two kinds of happening, such as an order and a loan. */
+    HAPPENING,
+
+    /** An incident at another plant or part of the company. */
+    SITE,
+
+    /** The first tranche and the last. */
+    PART,
+
+    /** Moves of the share price on two trading days, or in two directions. */
+    SESSION,
+
+    /** The results, and what they did to the share price. */
+    PRICE,
+
     /** Figures of different things, or how far the share price moved. */
     FIGURE,
 
@@ -83,6 +98,9 @@ internal enum class Evidence {
     /** Two moves of the share price put down to the same thing. */
     CAUSE,
 
+    /** Two reports of one day's move of the share price, giving the same reason or none. */
+    MOVE,
+
     /** The same percentage and three telling words, such as one limit in one bill. */
     PERCENT_WORDS, KIND_AMOUNT, AMOUNT_WORDS, KIND_ITEM
 }
@@ -94,9 +112,12 @@ internal enum class Evidence {
  */
 object NewsGroups {
 
-    /** Western Railway is not South Western Railway. */
-    private val COMPASS = setOf("north", "south", "east", "west", "northern", "southern", "eastern", "western", "central")
+    private val SPACES = Regex("[\\s\\p{Z}]+")
+    private const val DIVIDERS = "-–—|"
+    private const val START_MARKS = " .,;:!…\"'“”‘’"
 
+    /** Not the question mark: "X to buy Y?" says less than "X to buy Y". */
+    private const val END_MARKS = "$START_MARKS।$DIVIDERS"
     private const val COPY_MS = 24L * 60 * 60 * 1000
     private const val WINDOW_MS = 72L * 60 * 60 * 1000
     private const val RESULTS_WINDOW_MS = EarningsHistory.SAME_EVENT_DAYS * 24L * 60 * 60 * 1000
@@ -116,7 +137,7 @@ object NewsGroups {
         // Reading a story is most of the work, so each is read once.
         val read = IdentityHashMap<NewsVersion, Facts>()
         val facts = { v: NewsVersion -> read.getOrPut(v) { EventFacts.of(v, symbol, lexicon) } }
-        val items = withoutCopies(versions, facts)
+        val items = withoutCopies(versions)
             .sortedWith(compareBy<NewsVersion, Long?>(nullsLast()) { it.at }.thenBy { it.link }.thenBy { it.id })
             .map { Item(it, facts(it), isMinor(it)) }
         val groups = ArrayList<MutableList<Item>>()
@@ -190,23 +211,39 @@ object NewsGroups {
         if (!otherMeasures && a.lead.any { (currency, money) -> b.lead[currency]?.let { !overlaps(money, it) } == true }) {
             found += Against.AMOUNT
         }
-        if (a.customer != null && b.customer != null && !same(a.customer, b.customer)) found += Against.CUSTOMER
-        if (disjoint(a.moves, b.moves)) found += Against.FIGURE
+        if (a.customer != null && b.customer != null && !a.customer.same(b.customer)) found += Against.CUSTOMER
+        if (strangers(a.orderers.map { it.who }, b.orderers.map { it.who }) || strangers(a.orderers.sure(), listOfNotNull(b.customer)) ||
+            strangers(b.orderers.sure(), listOfNotNull(a.customer))
+        ) {
+            found += Against.CUSTOMER
+        }
+        if (a.moves.isNotEmpty() && b.moves.isNotEmpty() && a.moves.none { x -> b.moves.any { near(x, it) } }) found += Against.FIGURE
         if (disjoint(a.numbers, b.numbers)) found += if (countOtherThings(a, b)) Against.FIGURE else Against.NUMBER
         if (!within(a.item, b.item)) found += Against.ITEM
         if (a.changes.isNotEmpty() && b.changes.isNotEmpty() && a.changes.none { x -> b.changes.any { x.fits(it) } }) found += Against.POST
         if (a.deal != null && b.deal != null && a.deal.differs(b.deal)) found += Against.DEAL
+        if (a.trade.differs(b.trade)) found += Against.DEAL
+        if (disjoint(a.ordinals, b.ordinals)) found += Against.PART
+        if (!within(a.sites, b.sites)) found += Against.SITE
+        if (a.toll.any { (who, n) -> b.toll[who]?.let { it != n } == true }) found += Against.NUMBER
+        if (a.price != null && b.price != null && (disjoint(a.price.ways, b.price.ways) || (a.price.session != null && b.price.session != null && a.price.session != b.price.session))) {
+            found += Against.SESSION
+        }
+        if (a.onResults && b.onResults && (a.price == null) != (b.price == null)) found += Against.PRICE
         if (a.payout != null && b.payout != null && (disjoint(a.payout.of, b.payout.of) || disjoint(a.payout.type, b.payout.type))) {
             found += Against.PAYOUT
         }
-        if (disjoint(a.places, b.places)) found += Against.PLACE
+        if (!within(a.places, b.places)) found += Against.PLACE
         if (disjoint(a.authorities, b.authorities)) found += Against.AUTHORITY
-        if (a.happening == b.happening && a.stage != b.stage) found += Against.STAGE
+        val otherKinds = a.happening != b.happening
+        if (otherKinds && a.happening != null && b.happening != null) found += Against.HAPPENING
+        // Only a bond's story is read for a plan, so beside another kind that says nothing.
+        if (if (otherKinds) a.stage - "planned" != b.stage - "planned" else a.stage != b.stage) found += Against.STAGE
         if ((a.report || b.report) && a.forward != b.forward) found += Against.OUTLOOK
         if (results && !a.filing && !b.filing && a.units != b.units) found += Against.UNIT
         // Results are worded every which way, and are matched by company and quarter instead.
         // One customer written two ways is not a difference.
-        val customer = if (a.customer != null && b.customer != null && same(a.customer, b.customer)) {
+        val customer = if (a.customer != null && b.customer != null && a.customer.same(b.customer)) {
             a.customer.words + a.customer.initials + b.customer.words + b.customer.initials
         } else {
             emptySet()
@@ -216,6 +253,8 @@ object NewsGroups {
         if (!results && !within(left, right)) found += Against.TELLING
         return found
     }
+
+    private fun List<Orderer>.sure() = filter { it.sure }.map { it.who }
 
     private fun countOtherThings(a: Facts, b: Facts) =
         a.counts.size >= a.numbers.size && b.counts.size >= b.numbers.size && a.counts.none { x -> b.counts.any { y -> x.of.any { it in y.of } } }
@@ -235,6 +274,7 @@ object NewsGroups {
                 Similarity.containment(a.words, b.words) >= 0.60 && Similarity.jaccard(a.words, b.words) >= 0.40 -> Evidence.WORDS
             a.report && b.report && a.outcome && b.outcome && !a.forward && !b.forward -> Evidence.RESULTS
             agree(a, b) != null -> agree(a, b)
+            sameMove(a, b) -> Evidence.MOVE
             amount && (sameKind(x, a, y, b) || sameHappening(a, b)) -> Evidence.KIND_AMOUNT
             amount && shared >= 3 -> Evidence.AMOUNT_WORDS
             !filings && sameHappening(a, b) && a.item.isNotEmpty() && a.item == b.item -> Evidence.KIND_ITEM
@@ -242,7 +282,10 @@ object NewsGroups {
         }
     }
 
-    private fun sameHappening(a: Facts, b: Facts) = a.happening != null && a.happening == b.happening
+    private fun sameMove(a: Facts, b: Facts) = a.price?.session != null && b.price?.session != null && a.saysWho && b.saysWho &&
+        a.moves.any { x -> b.moves.any { near(x, it) } } && a.cause == b.cause && a.telling == b.telling && a.onResults == b.onResults && a.happening == b.happening
+
+    private fun sameHappening(a: Facts, b: Facts) = a.happening != null && a.happening != Happening.LOAN && a.happening == b.happening
 
     /** Agreement strong enough to outweigh different wording. Results are matched by company and quarter instead. */
     private fun agree(a: Facts, b: Facts): Evidence? = when {
@@ -252,6 +295,7 @@ object NewsGroups {
         a.changes.any { x -> b.changes.any { x.matches(it) } } -> Evidence.POST
         a.deal != null && b.deal != null && a.deal.matches(b.deal) -> Evidence.DEAL
         a.payout != null && b.payout != null && (sameAmount(a, b) || a.days.any { it in b.days }) -> Evidence.PAYOUT
+        a.price != null && b.price != null && a.onResults && b.onResults && a.saysWho && b.saysWho && within(a.cause, b.cause) -> Evidence.CAUSE
         a.cause.size >= 2 && b.cause.size >= 2 && within(a.cause, b.cause) -> Evidence.CAUSE
         a.percents.any { it in b.percents } && a.telling.count { it in b.telling }.let { it >= 3 && it * 2 >= minOf(a.telling.size, b.telling.size) } -> Evidence.PERCENT_WORDS
         else -> null
@@ -272,6 +316,7 @@ object NewsGroups {
         if (figures == 0) return 0
         var others = 0
         if (mentions(a.customer, b) || mentions(b.customer, a)) others++
+        if (a.trade.agrees(b.trade)) others++
         if (a.period != null && a.period == b.period) others++
         if (a.named.toSet().intersect(b.named.toSet()).size >= 2) others++
         if (a.places.any { it in b.places }) others++
@@ -282,7 +327,7 @@ object NewsGroups {
 
     /** [customer] is the other story's too, wherever in the headline it stands. */
     private fun mentions(customer: Customer?, b: Facts) = customer != null &&
-        (b.customer?.let { same(customer, it) } == true || b.words.containsAll(customer.words) || customer.initials.any { it in b.words })
+        (b.customer?.let { customer.same(it) } == true || b.words.containsAll(customer.words) || customer.initials.any { it in b.words })
 
     /** Two incidents of one kind at one company within the window are one, unless told as another or a later step. */
     private fun incident(a: Facts, b: Facts): Boolean {
@@ -307,33 +352,35 @@ object NewsGroups {
 
     private fun overlaps(a: Money, b: Money) = (a.low <= b.high && b.low <= a.high) || close(a.high, b.low) || close(b.high, a.low)
 
-    /** One name within the other, or one written as the other's initials. Sharing a word is not enough: two railways do. */
-    private fun same(a: Customer, b: Customer) =
-        a.words.intersect(COMPASS) == b.words.intersect(COMPASS) && (a.words.containsAll(b.words) || b.words.containsAll(a.words) ||
-            a.initials.any { it in b.words } || b.initials.any { it in a.words })
+    /** "Nearly 5%" and "4.8%". */
+    private fun near(a: Double, b: Double) = abs(a - b) <= 0.15 * maxOf(a, b) && abs(a - b) <= 0.5
 
     /**
-     * Drops a web story that is the same article as a stored one: the same link, or the same outlet telling it
-     * in the same words within a day. Anything short of that stays, as nothing may be hidden.
+     * Drops a web story that is the same article as a stored one: the same link, or the same outlet with
+     * the same title within a day. Anything short of that stays, as nothing may be hidden.
      */
-    private fun withoutCopies(versions: List<NewsVersion>, facts: (NewsVersion) -> Facts): List<NewsVersion> {
+    private fun withoutCopies(versions: List<NewsVersion>): List<NewsVersion> {
         val stored = versions.filter { it.clusterId != null }
         val links = stored.mapTo(HashSet()) { UrlCanonicalizer.canonicalize(it.link) }
-        val told = stored.groupBy { it.source.lowercase(Locale.US) to EventFacts.tokens(it.title).toSet() }
+        val told = stored.groupBy { it.source.lowercase(Locale.US) to bareTitle(it) }
         fun copy(web: NewsVersion): Boolean {
             if (UrlCanonicalizer.canonicalize(web.link) in links) return true
-            val words = EventFacts.tokens(web.title).toSet()
+            val title = bareTitle(web)
             val at = web.at
-            if (words.isEmpty() || at == null) return false
-            return told[web.source.lowercase(Locale.US) to words].orEmpty().any { kept ->
-                kept.at != null && abs(kept.at - at) <= COPY_MS &&
-                    facts(web).let { a ->
-                        val b = facts(kept)
-                        !moved(a, b) && !disjoint(a.percents, b.percents)
-                    }
-            }
+            if (title.isEmpty() || at == null) return false
+            return told[web.source.lowercase(Locale.US) to title].orEmpty().any { it.at != null && abs(it.at - at) <= COPY_MS }
         }
         return versions.filter { it.clusterId != null || !copy(it) }
+    }
+
+    /** Its title but for case, spacing, the marks at its ends and the outlet's name after it. Every word and digit counts. */
+    private fun bareTitle(v: NewsVersion): String {
+        fun tidy(s: String) = s.lowercase(Locale.US).replace(SPACES, " ").trimStart { it in START_MARKS }.trimEnd { it in END_MARKS }
+        val title = tidy(v.title)
+        val outlet = tidy(v.source)
+        val rest = title.removeSuffix(outlet)
+        // Only after a dash or bar is it the outlet's name and not a word of the headline.
+        return if (outlet.isNotEmpty() && rest != title && rest.trimEnd().lastOrNull()?.let { it in DIVIDERS } == true) tidy(rest) else title
     }
 
     private fun event(group: List<Item>): NewsEvent {
