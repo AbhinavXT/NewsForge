@@ -65,8 +65,15 @@ class NewsSampleTest {
         /** Stories folded away though not labelled minor. */
         val wrong = ArrayList<String>()
 
-        /** Of [wrong], company events, results, filings and broker calls, by category or what they state: the limit is none. */
+        /**
+         * Of [wrong], company events, results, filings and broker calls of this company, by category or what they
+         * state: the limit is none. One whose headline names only other companies is not this one's.
+         */
         var wrongEvents = 0
+
+        /** Entries of an event or results chip by kind, and those of them left out as another company's. */
+        var chipKinds = 0
+        val leaving = ArrayList<String>()
 
         /** Stories labelled minor and still in the list. */
         val left = ArrayList<String>()
@@ -75,6 +82,10 @@ class NewsSampleTest {
             entries += events.size
             for (e in events) {
                 if (e.minor) folded++
+                if (!e.minor && (e.kind.isCompanyEvent || e.kind == Category.RESULTS)) {
+                    chipKinds++
+                    if (!e.about) leaving += "$symbol ${e.kind}: ${e.versions.joinToString(" // ") { it.title.take(110) }}"
+                }
                 for (v in e.versions) {
                     val label = byId.getValue(v.id)
                     if (label.minor) minorStories++
@@ -84,7 +95,8 @@ class NewsSampleTest {
                         wrong += line
                         val telling = v.feedKind.isNse || label.broker || v.category.isCompanyEvent || v.category == Category.RESULTS ||
                             Happening.of(v.title) != null || EventFacts.money(v.title).isNotEmpty()
-                        if (telling) wrongEvents++
+                        val ours = v.feedKind.isNse || v.named.isEmpty() || symbol in v.named
+                        if (telling && ours) wrongEvents++
                     }
                     if (!e.minor && label.minor) left += line
                 }
@@ -92,7 +104,7 @@ class NewsSampleTest {
         }
 
         override fun toString() = "entries=$entries folded=$folded leftInList=${entries - folded} " +
-            "foldedButNotMinor=${wrong.size} ofThemEvents=$wrongEvents minorStories=$minorStories minorNotFolded=${left.size} minorCallsFolded=$minorCalls"
+            "foldedButNotMinor=${wrong.size} ofThemEvents=$wrongEvents minorStories=$minorStories minorNotFolded=${left.size} minorCallsFolded=$minorCalls chipEntries=$chipKinds leaveChips=${leaving.size}"
     }
 
     @Test
@@ -197,6 +209,7 @@ class NewsSampleTest {
         folding.forEach { (half, f) ->
             println("$half folding: $f")
             f.wrong.forEach { println("$half FOLDED $it") }
+            f.leaving.forEach { println("$half LEAVES $it") }
             f.left.forEach { println("$half LEFT $it") }
         }
         File(dir, if (only == null) "result.txt" else "result-$only.txt").writeText(figures.entries.joinToString("\n") { "${it.key}: ${it.value}" } + "\n\n" + detail)

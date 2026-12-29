@@ -23,7 +23,7 @@ object MinorStories {
         val title = v.title
         if (CIRCUIT.containsMatchIn(title) || bigMove(title)) return false
         if ((isReference(title) || isRoundUp(v)) && !tellsOfThis(v, symbol, lexicon)) return true
-        if (isPassing(v, symbol)) return true
+        if (AboutStock.isPassing(title, symbol, lexicon)) return true
         // Both kinds: a story is not price talk only because the headline does not bear out what it is filed as.
         return v.category == Category.OTHER && displayKind(v) == Category.OTHER && isPriceOnly(title, lexicon)
     }
@@ -47,15 +47,6 @@ object MinorStories {
         for (pattern in LABELS) rest = pattern.replace(rest, " ")
         return !isTalk(rest, lexicon, PRICE_WORDS + PAGE_WORDS)
     }
-
-    /**
-     * Names another company and not this one, and states nothing. The page's company often goes by a name the
-     * list does not know (initials, a brand, a subsidiary), so a story with an event, a figure or a broker's call
-     * may well be its own.
-     */
-    private fun isPassing(v: NewsVersion, symbol: String) = v.named.isNotEmpty() && symbol !in v.named &&
-        Happening.of(v.title) == null && !STATED_PERCENT.containsMatchIn(v.title) && EventFacts.money(v.title).isEmpty() &&
-        !EventFacts.isBrokerCall(v.title, v.category)
 
     private fun isReference(title: String) = EventFacts.isReferencePage(title) || REFERENCE.containsMatchIn(title)
 

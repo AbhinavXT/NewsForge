@@ -47,13 +47,32 @@ class MinorStoriesTest {
     }
 
     @Test
-    fun `another company's name does not fold an event, a figure or a broker's call`() = assertKept(
+    fun `another company's event or figure is a passing mention too`() = assertMinor(
         "Infosys bags order for radar software",
         "Infosys to acquire a stake in a radar maker",
         "Infosys says margins may widen 3%",
-        "Infosys wins Rs 40 crore work",
+        "Shares of Infosys: firm wins Rs 40 crore work",
+    )
+
+    @Test
+    fun `a name the app does not know standing first keeps the story`() = assertKept(
+        "Zentrix beats Infosys to radar work worth Rs 40 crore",
+        "Zentrix bags order, Infosys loses out",
         "Jefferies says buy Infosys",
     )
+
+    @Test
+    fun `this company in the headline keeps another company's story`() = assertKept(
+        "Infosys and BEL sign a pact for radar software",
+        "Infosys wins Rs 40 crore work from BEL",
+    )
+
+    @Test
+    fun `a company of this one's house is not a passing mention`() {
+        fun of(title: String, symbol: String) = MinorStories.isMinor(story(title), symbol, LEXICON)
+        assertFalse(of("SBI Card profit rises 3%", "SBIN"))
+        assertTrue(of("Infosys profit rises 3%", "SBIN"))
+    }
 
     @Test
     fun `a line that tells only of a small price move is minor`() = assertMinor(

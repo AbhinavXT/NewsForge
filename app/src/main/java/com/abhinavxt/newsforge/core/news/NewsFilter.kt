@@ -10,7 +10,7 @@ internal val Category.isCompanyEvent: Boolean get() = group == CategoryGroup.MOV
 internal val NewsEvent.isBrokerCall: Boolean
     get() = versions.any { !it.feedKind.isNse && it.named.size < 4 && EventFacts.isBrokerCall(it.title, it.category) }
 
-/** The chips above a stock's news. Only [ALL] shows minor entries. */
+/** The chips above a stock's news. Only [ALL] shows minor entries, and it shows every entry. */
 enum class NewsFilter(
     val label: String,
     /** What an empty list says there is none of. */
@@ -23,8 +23,9 @@ enum class NewsFilter(
     FILINGS("Filings", "filings");
 
     fun shows(e: NewsEvent): Boolean = this == ALL || !e.minor && when (this) {
-        EVENTS -> e.kind.isCompanyEvent
-        RESULTS -> e.kind == Category.RESULTS
+        // The two that read as the company's own doings hold nothing of another's.
+        EVENTS -> e.about && e.kind.isCompanyEvent
+        RESULTS -> e.about && e.kind == Category.RESULTS
         BROKERS -> e.isBrokerCall
         // A calendar notice comes from the exchange too.
         else -> e.filings > 0 || e.versions.any { it.feedKind.isNse }

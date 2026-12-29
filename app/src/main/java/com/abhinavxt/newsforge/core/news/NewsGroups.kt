@@ -42,6 +42,8 @@ data class NewsEvent(
     val sites: Int,
     val filings: Int,
     val minor: Boolean,
+    /** Of the page's company, not one that only mentions it: see [AboutStock]. */
+    val about: Boolean = true,
 ) {
     val key: String get() = headline.id
 }
@@ -410,6 +412,7 @@ object NewsGroups {
             sites = reports.map { it.v.source.lowercase(Locale.US) }.distinct().size,
             filings = filings.size,
             minor = group.all { it.minor },
+            about = AboutStock.entry(group.map { it.facts.about }),
         )
     }
 }
