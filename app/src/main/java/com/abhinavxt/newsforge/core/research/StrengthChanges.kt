@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.core.research
 
+import com.abhinavxt.newsforge.core.tag.SymbolRenames
 import java.util.Locale
 
 /** One stock's buy strength on one day, pillar by pillar, kept to compare with the next. */
@@ -121,7 +122,7 @@ object StrengthChanges {
         ).joinToString("|")
     }
 
-    fun decode(raw: String?): Map<String, StrengthSnapshot> = raw.orEmpty().lineSequence().mapNotNull { line ->
+    fun decode(raw: String?): Map<String, StrengthSnapshot> = SymbolRenames.unshadowed(raw.orEmpty().lineSequence().mapNotNull { line ->
         val f = line.split('|')
         if (f.size != 7) return@mapNotNull null
         val verdict = runCatching { Verdict.valueOf(f[3]) }.getOrNull() ?: return@mapNotNull null
@@ -130,8 +131,8 @@ object StrengthChanges {
             val p = runCatching { Pillar.valueOf(k) }.getOrNull() ?: return@mapNotNull null
             v.toIntOrNull()?.let { p to it }
         }.toMap()
-        StrengthSnapshot(f[0], f[1], f[2].toIntOrNull() ?: return@mapNotNull null, verdict, pillars, f[5].ifEmpty { null }, f[6].ifEmpty { null })
-    }.associateBy { it.symbol }
+        SymbolRenames.isOld(f[0]) to StrengthSnapshot(SymbolRenames.current(f[0]), f[1], f[2].toIntOrNull() ?: return@mapNotNull null, verdict, pillars, f[5].ifEmpty { null }, f[6].ifEmpty { null })
+    }.toList()) { it.symbol }.associateBy { it.symbol }
 
     private fun clean(s: String?): String = s.orEmpty().replace('|', '/').replace('\n', ' ')
 

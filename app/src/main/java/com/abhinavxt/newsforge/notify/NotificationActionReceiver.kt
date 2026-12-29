@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.notify
 
+import com.abhinavxt.newsforge.core.tag.SymbolRenames
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -82,8 +83,9 @@ class NotificationActionReceiver : BroadcastReceiver() {
         val repository = app.container.repository
         return when (action) {
             AlertAction.WATCH -> {
+                // A notification posted before an update may name a share by its old symbol.
                 val symbol = intent.getStringExtra(EXTRA_SYMBOL)?.takeIf { it.isNotBlank() }
-                    ?: return null
+                    ?.let(SymbolRenames::current) ?: return null
                 // The default tier, not a guess at exposure. Following a name from a
                 // headline says you want to hear about it, not that you own it, and
                 // overstating that would make it interrupt you more loudly than asked.

@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.data.desk
 
+import com.abhinavxt.newsforge.core.tag.SymbolRenames
 import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.desk.DeskProblem
 import com.abhinavxt.newsforge.core.desk.lastClose
@@ -21,6 +22,9 @@ class DeskLookup(private val app: AppContainer) {
     /** Exact ticker or exact alias; else [DeskProblem] with up to three suggestions. */
     suspend fun symbol(word: String?, usage: String): SymbolEntry {
         if (word.isNullOrBlank()) throw DeskProblem("Which stock? $usage")
+        // A pinned or scheduled command may still name a share by its old symbol.
+        val now = SymbolRenames.current(word.uppercase())
+        if (now != word.uppercase()) return symbol(now, usage)
         val found = app.symbolDirectory.search(word, SEARCHED)
         exact(word, found)?.let { return it }
         val ticker = word.uppercase()

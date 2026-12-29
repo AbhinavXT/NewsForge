@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.core.research
 
+import com.abhinavxt.newsforge.core.tag.SymbolRenames
 import org.json.JSONObject
 import java.time.YearMonth
 import java.util.Locale
@@ -29,7 +30,7 @@ data class ForecastDraft(
         fun decode(line: String): ForecastDraft? = runCatching {
             val o = JSONObject(line)
             fun text(k: String) = if (o.has(k)) o.getString(k) else null
-            ForecastDraft(o.getString("s").also { require(it.isNotBlank()) }, text("g"), text("m"), text("p"), if (o.has("y")) o.getInt("y") else null, o.optLong("at"),
+            ForecastDraft(SymbolRenames.current(o.getString("s").also { require(it.isNotBlank()) }), text("g"), text("m"), text("p"), if (o.has("y")) o.getInt("y") else null, o.optLong("at"),
                 if (o.has("l")) o.getBoolean("l") else null)
         }.getOrNull()
     }

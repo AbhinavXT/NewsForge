@@ -1,5 +1,7 @@
 [versions]
 orgJson = "20250517"
+# The version Room's compiler already uses.
+sqliteJdbc = "3.41.2.2"
 agp = "9.3.2"
 coreKtx = "1.19.0"
 junit = "4.13.2"
@@ -24,6 +26,8 @@ coil = "3.3.0"  # 3.4+ needs Kotlin 2.3+; this project is on 2.2
 # The real org.json for unit tests: android.jar's copy is a stub that throws.
 org-json = { group = "org.json", name = "json", version.ref = "orgJson" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
+# A real SQLite for unit tests of hand-written SQL.
+sqlite-jdbc = { group = "org.xerial", name = "sqlite-jdbc", version.ref = "sqliteJdbc" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-junit = { group = "androidx.test.ext", name = "junit", version.ref = "junitVersion" }
 androidx-espresso-core = { group = "androidx.test.espresso", name = "espresso-core", version.ref = "espressoCore" }

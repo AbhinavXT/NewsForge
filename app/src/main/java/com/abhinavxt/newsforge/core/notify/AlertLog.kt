@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.core.notify
 
+import com.abhinavxt.newsforge.core.tag.SymbolRenames
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -29,7 +30,7 @@ object AlertLog {
     fun decode(line: String): LoggedAlert? = runCatching {
         val o = JSONObject(line)
         val s = o.getJSONArray("s")
-        LoggedAlert(o.getLong("at"), AlertType.valueOf(o.getString("k")), (0 until s.length()).map(s::getString), o.getString("t"))
+        LoggedAlert(o.getLong("at"), AlertType.valueOf(o.getString("k")), SymbolRenames.current((0 until s.length()).map(s::getString)), o.getString("t"))
     }.getOrNull()
 
     /** Those no older than [KEEP_DAYS], and of them no more than the newest [MAX_ENTRIES]. */

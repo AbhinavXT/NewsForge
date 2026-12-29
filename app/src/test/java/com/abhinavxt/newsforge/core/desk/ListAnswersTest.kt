@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.core.desk
 
+import com.abhinavxt.newsforge.core.quote.PriceAlerts
 import com.abhinavxt.newsforge.core.mute.MuteKind
 import com.abhinavxt.newsforge.core.mute.MuteRule
 import com.abhinavxt.newsforge.core.notify.WatchTier
@@ -241,5 +242,13 @@ class ListAnswersTest {
         val text = ListAnswers.unfollow("BEL", WatchTier.LEVERAGED, false, true, 0).text
         assertTrue(text, "no longer alerted" in text && "stays watched" !in text && "as Watching" in text)
         assertEquals("You hold BEL but do not follow it. Nothing was changed.", ListAnswers.unfollow("BEL", null, false, true, 0).text)
+    }
+
+    @Test
+    fun aPausedAlertIsListedAsPausedAndNotAsRung() {
+        val paused = ListAnswers.listedPrice(PriceAlertRule(1, "TMPV", PriceAlertKind.BELOW, 800.0), false, paused = true)
+        val text = ListAnswers.alerts(listOf(paused), null).text
+        assertTrue(text, text.startsWith("0 armed, 1 paused\n"))
+        assertTrue(text, text.endsWith(PriceAlerts.PAUSED))
     }
 }

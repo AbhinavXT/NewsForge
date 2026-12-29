@@ -204,7 +204,7 @@ fun SymbolScreen(
                     )
                 },
                 actions = {
-                    val armed = priceAlerts.any { it.triggeredAt == null }
+                    val armed = priceAlerts.any { it.armed }
                     IconCircleButton(
                         icon = R.drawable.ic_ipo,
                         contentDescription = if (armed) "Alerts, price alert set" else "Alerts",

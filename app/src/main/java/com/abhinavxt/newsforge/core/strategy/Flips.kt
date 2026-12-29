@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.core.strategy
 
+import com.abhinavxt.newsforge.core.tag.SymbolRenames
 import com.abhinavxt.newsforge.core.quote.Candle
 
 /** A strategy with its settings, checked every evening. */
@@ -52,6 +53,14 @@ data class Flip(val symbol: String, val watched: Watched, val buy: Boolean, val 
 
         fun encode(states: Map<String, Boolean>): String = states.entries.joinToString("\n") { "${it.key}\t${if (it.value) 1 else 0}" }
 
-        fun decode(raw: String?): Map<String, Boolean> = raw.orEmpty().lineSequence().filter { '\t' in it }.associate { it.substringBefore('\t') to (it.substringAfter('\t') == "1") }
+        /** By "symbol|strategy"; where a share is there under both its names, the new one's state is kept. */
+        fun decode(raw: String?): Map<String, Boolean> = SymbolRenames.unshadowed(
+            raw.orEmpty().lineSequence().filter { '\t' in it }.map {
+                val key = it.substringBefore('\t')
+                val symbol = key.substringBefore('|')
+                val now = SymbolRenames.current(symbol) + key.substring(symbol.length)
+                SymbolRenames.isOld(symbol) to (now to (it.substringAfter('\t') == "1"))
+            }.toList(),
+        ) { it.first }.toMap()
     }
 }

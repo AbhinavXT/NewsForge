@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.data.db
 
+import com.abhinavxt.newsforge.data.SplitAlerts
 import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
@@ -431,6 +432,8 @@ abstract class NewsForgeDatabase : RoomDatabase() {
                        override fun onOpen(db: SupportSQLiteDatabase) {
                         super.onOpen(db)
                         db.execSQL("PRAGMA foreign_keys=ON")
+                        // Here, so that no worker or screen reads the old symbols first.
+                        RenamedSymbols.runSafely(OpenRenameDb(db), SplitAlerts(context)::add)
                     }
                 })
                 // Downgrades only. Upgrades used to fall back too, on the theory that the

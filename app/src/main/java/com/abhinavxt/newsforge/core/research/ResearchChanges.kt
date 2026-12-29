@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.core.research
 
+import com.abhinavxt.newsforge.core.tag.SymbolRenames
 import com.abhinavxt.newsforge.core.portfolio.PriceAction
 import com.abhinavxt.newsforge.core.portfolio.PriceEvent
 import com.abhinavxt.newsforge.core.rank.MarketClock
@@ -211,11 +212,18 @@ object ResearchChanges {
 
     fun encode(c: ResearchChange): String = JSONObject().put("s", c.symbol).put("k", c.kind.name).put("t", c.text).put("at", c.seenAtMillis).toString()
 
+    /** The memories on [lines], one a stock; one kept under a share's new name wins over its old name's. */
+    fun memories(lines: List<String>): Map<String, StockMemory> = SymbolRenames.unshadowed(
+        lines.mapNotNull { line -> memory(line)?.let { (it.symbol != storedSymbol(line)) to it } },
+    ) { it.symbol }.associateBy { it.symbol }
+
+    private fun storedSymbol(line: String): String = JSONObject(line).getString("m")
+
     /** Null for a line that is not a memory, or is damaged. */
     fun memory(line: String): StockMemory? = runCatching {
         val o = JSONObject(line)
         StockMemory(
-            o.getString("m"), o.getLong("at"), o.getBoolean("c"),
+            SymbolRenames.current(o.getString("m")), o.getLong("at"), o.getBoolean("c"),
             o.optString("r").ifEmpty { null }, o.optString("p").ifEmpty { null }, o.optString("h").ifEmpty { null }?.let(LocalDate::parse),
             o.getInt("s"), o.getDouble("sp"), o.getDouble("sv"), o.optString("sd").ifEmpty { null }?.let(LocalDate::parse), o.optLong("f"),
         )
@@ -223,7 +231,7 @@ object ResearchChanges {
 
     fun change(line: String): ResearchChange? = runCatching {
         val o = JSONObject(line)
-        ResearchChange(o.getString("s"), ChangeKind.valueOf(o.getString("k")), o.getString("t"), o.getLong("at"))
+        ResearchChange(SymbolRenames.current(o.getString("s")), ChangeKind.valueOf(o.getString("k")), o.getString("t"), o.getLong("at"))
     }.getOrNull()
 
     private fun crore(x: Double): String {

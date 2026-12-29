@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.core.scan
 
+import com.abhinavxt.newsforge.core.tag.SymbolRenames
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import java.time.Instant
@@ -67,18 +68,18 @@ object SignalTracker {
         listOf(it.symbol, it.ruleId, it.ruleName.replace('|', '/'), it.side.name, it.day, it.entry).joinToString("|")
     }
 
-    fun decode(raw: String?): List<TrackedSignal> = raw.orEmpty().lineSequence().mapNotNull { line ->
+    fun decode(raw: String?): List<TrackedSignal> = SymbolRenames.unshadowed(raw.orEmpty().lineSequence().mapNotNull { line ->
         val f = line.split('|')
         if (f.size != 6) return@mapNotNull null
-        TrackedSignal(
-            symbol = f[0],
+        SymbolRenames.isOld(f[0]) to TrackedSignal(
+            symbol = SymbolRenames.current(f[0]),
             ruleId = f[1],
             ruleName = f[2],
             side = ScanSide.entries.firstOrNull { it.name == f[3] } ?: ScanSide.NEUTRAL,
             day = f[4].toLongOrNull() ?: return@mapNotNull null,
             entry = f[5].toDoubleOrNull() ?: return@mapNotNull null,
         )
-    }.toList()
+    }.toList()) { Triple(it.symbol, it.ruleId, it.day) }
 
     fun fromHit(hit: ScanHit, day: LocalDate) = TrackedSignal(
         symbol = hit.symbol,

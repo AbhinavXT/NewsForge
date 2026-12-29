@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.core.auto
 
+import com.abhinavxt.newsforge.core.tag.SymbolRenames
 import com.abhinavxt.newsforge.core.plan.PaperBook
 import com.abhinavxt.newsforge.core.plan.PaperTrade
 import com.abhinavxt.newsforge.core.strategy.Strategy
@@ -168,7 +169,7 @@ data class AutoState(
         private fun trade(money: Double, line: String): PaperTrade {
             val t = PaperBook.decode(line).second.single()
             val written = PaperBook.encode(money, listOf(t)).lines()[1].split('|')
-            require(line.split('|').take(written.size) == written)
+            require(line.split('|').mapIndexed { i, field -> if (i == 1) SymbolRenames.current(field) else field }.take(written.size) == written)
             require(t.quantity > 0 && listOfNotNull(t.entry, t.exit, t.stop, t.firstStop).all { it.isFinite() && it > 0 })
             val closed = t.exit != null
             require(closed == (t.closedAtMillis != null) && closed == (t.exitReason != null) && !(closed && t.pending))
@@ -182,6 +183,8 @@ data class AutoState(
             val records = lines.filter { '=' in it }.map { it.substringBefore('=') to it.substringAfter('=') }
             fun all(key: String) = records.filter { it.first == key }.map { it.second.split('|') }
             fun one(key: String) = records.first { it.first == key }.second
+            fun <V> bySymbol(key: String, read: (List<String>) -> Pair<String, V>): Map<String, V> =
+                SymbolRenames.current(all(key).associate(read))
 
             /** Null for a strategy this version does not know, which it therefore must not trade. */
             fun judged(p: List<String>): Judged? {
@@ -208,7 +211,7 @@ data class AutoState(
             require(abs(realised - trades.filter { !it.open }.sumOf { it.realised ?: 0.0 }) < 0.01)
             AutoState(
                 settings = settings,
-                symbols = one("symbols").split('|').filter { it.isNotEmpty() },
+                symbols = SymbolRenames.current(one("symbols").split('|').filter { it.isNotEmpty() }),
                 report = all("report").firstOrNull()?.let { r ->
                     LearnReport(r[0].toLong(), r[1].toLong(), all("verdict").mapNotNull(::judged), r[2].toInt())
                 },
@@ -221,22 +224,22 @@ data class AutoState(
                 // A pause this version cannot name is still a pause.
                 pause = one("pause").takeIf { it.isNotEmpty() }?.let { name -> Pause.entries.firstOrNull { it.name == name } ?: Pause.READER },
                 dropped = all("drop").mapNotNull { d -> Strategy.entries.firstOrNull { it.name == d[0] }?.let { it to d[1].toLong() } }.toMap(),
-                closes = all("close").associate { c ->
+                closes = bySymbol("close") { c ->
                     require(c.size >= 3 && c.size % 2 == 1)
                     c[0] to c.drop(1).chunked(2) { it[0].toLong() to finite(it[1]).also { close -> require(close > 0) } }
                 },
                 log = all("log").map { it[0].toLong() to it[1] },
-                job = all("job").firstOrNull()?.let { j -> LearnJob(j[0].toLong(), j[1].toLong(), j.drop(2).filter { it.isNotEmpty() }, stopped = records.any { it.first == "stopped" }) },
+                job = all("job").firstOrNull()?.let { j -> LearnJob(j[0].toLong(), j[1].toLong(), SymbolRenames.current(j.drop(2).filter { it.isNotEmpty() }), stopped = records.any { it.first == "stopped" }) },
                 asked = all("asked").firstOrNull()?.let { a ->
                     val wait = all("wait").firstOrNull()
                     Asked(
-                        a[0].toLong(), a.drop(1).filter { it.isNotEmpty() }.toSet(), all("unanswered").firstOrNull().orEmpty().filter { it.isNotEmpty() }.toSet(),
+                        a[0].toLong(), SymbolRenames.current(a.drop(1).filter { it.isNotEmpty() }).toSet(), SymbolRenames.current(all("unanswered").firstOrNull().orEmpty().filter { it.isNotEmpty() }).toSet(),
                         wait?.get(0)?.toInt() ?: 0, wait?.get(1)?.toLong() ?: 0,
                     )
                 },
-                verified = all("verified").firstOrNull().orEmpty().filter { it.isNotEmpty() }.toSet(),
-                factors = all("factor").associate { f -> f[0] to f.drop(1).chunked(2) { it[0].toLong() to finite(it[1]).also { n -> require(n > 0) } } },
-                traded = all("traded").associate { t ->
+                verified = SymbolRenames.current(all("verified").firstOrNull().orEmpty().filter { it.isNotEmpty() }).toSet(),
+                factors = bySymbol("factor") { f -> f[0] to f.drop(1).chunked(2) { it[0].toLong() to finite(it[1]).also { n -> require(n > 0) } } },
+                traded = bySymbol("traded") { t ->
                     require(t.size % 3 == 1)
                     t[0] to t.drop(1).chunked(3).associate { it[0].toLong() to (it[1].toLong() to finite(it[2]).also { close -> require(close > 0) }) }
                 },

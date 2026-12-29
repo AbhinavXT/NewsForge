@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.core.research
 
+import com.abhinavxt.newsforge.core.tag.SymbolRenames
 import com.abhinavxt.newsforge.core.quote.PriceAlertKind
 import com.abhinavxt.newsforge.core.quote.PriceAlertRule
 import com.abhinavxt.newsforge.core.quote.PriceAlerts
@@ -256,7 +257,7 @@ object ResearchNotes {
         val o = JSONObject(line)
         fun long(key: String) = if (o.has(key)) o.getLong(key) else null
         ResearchNote(
-            symbol = o.getString("symbol").also { require(it.isNotBlank()) },
+            symbol = SymbolRenames.current(o.getString("symbol").also { require(it.isNotBlank()) }),
             why = o.optString("why"), exitIf = o.optString("exit"),
             target = if (o.has("target")) o.getDouble("target") else null, alertId = long("alert"),
             condition = o.optString("condition"), checked = long("checked"), happened = long("happened"),
@@ -264,6 +265,42 @@ object ResearchNotes {
             cannot = o.optString("cannot"), tried = long("tried"), detail = o.optString("detail"), from = long("from"), saved = long("saved"),
         ).also { require(it.cannot.isEmpty() || it.tried != null) }
     }.getOrNull()
+
+    /**
+     * The notes on [lines], one a stock, and the lines that do not read. A share noted under both its
+     * names keeps the new name's note, with the old one's words and whatever it says differently.
+     */
+    fun decodeAll(lines: List<String>): Pair<List<ResearchNote>, List<String>> {
+        val read = lines.map { it to decode(it) }
+        val notes = read.mapNotNull { (line, note) -> note?.let { storedUnderOld(line) to it } }
+        val one = notes.groupBy { it.second.symbol }.values.map { same ->
+            val (old, new) = same.partition { it.first }
+            val kept = new.firstOrNull()?.second ?: return@map old.first().second
+            old.firstOrNull()?.let { merged(kept, it.second) } ?: kept
+        }
+        return one to read.filter { it.second == null }.map { it.first }
+    }
+
+    private fun storedUnderOld(line: String): Boolean =
+        runCatching { SymbolRenames.isOld(JSONObject(line).getString("symbol")) }.getOrDefault(false)
+
+    private fun merged(new: ResearchNote, old: ResearchNote): ResearchNote {
+        // What can be watched only once is the new note's; the old one's is put in words beside it.
+        val target = old.target?.takeIf { new.target != null && it != new.target }?.let { "Old symbol's target: ${plain(it)}" }
+        val condition = old.condition.takeIf { it.isNotEmpty() && new.condition.isNotEmpty() && it != new.condition }
+            ?.let { "Old symbol's watch: ${words(it)}" }
+        val base = if (new.condition.isEmpty() && old.condition.isNotEmpty()) {
+            old.copy(symbol = new.symbol, target = new.target, alertId = new.alertId)
+        } else {
+            new
+        }
+        return base.copy(
+            why = listOfNotNull(old.why, target, condition).fold(new.why, ::join),
+            exitIf = join(new.exitIf, old.exitIf),
+            target = new.target ?: old.target,
+            alertId = if (new.target != null) new.alertId else old.alertId,
+        )
+    }
 
     fun encodeDeleted(n: ResearchNote, draft: NoteDraft?, at: Long): String = JSONObject()
         .put("note", encode(n)).putOpt("draft", draft?.let(::encodeDraft)).put("at", at).toString()

@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.core.portfolio
 
+import com.abhinavxt.newsforge.core.tag.SymbolRenames
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
@@ -84,7 +85,7 @@ object Portfolio {
             val f = split(line)
             fun at(i: Int) = f.getOrNull(i)?.trim()?.trim('"').orEmpty()
             if (segment != null && at(segment).isNotEmpty() && !at(segment).equals("EQ", true)) return@mapNotNull null
-            val s = at(sym).uppercase(Locale.US).replace(SERIES_SUFFIX, "").trim().takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val s = at(sym).uppercase(Locale.US).replace(SERIES_SUFFIX, "").trim().takeIf { it.isNotEmpty() }?.let(SymbolRenames::current) ?: return@mapNotNull null
             val d = parseDate(at(date)) ?: return@mapNotNull null
             val t = at(type).lowercase(Locale.US)
             val buy = when {
@@ -337,7 +338,7 @@ object Portfolio {
         val p = line.split('|')
         if (p.size != 5) return@mapNotNull null
         Trade(
-            p[0], runCatching { LocalDate.parse(p[1]) }.getOrNull() ?: return@mapNotNull null, p[2] == "B",
+            SymbolRenames.current(p[0]), runCatching { LocalDate.parse(p[1]) }.getOrNull() ?: return@mapNotNull null, p[2] == "B",
             p[3].toDoubleOrNull() ?: return@mapNotNull null, p[4].toDoubleOrNull() ?: return@mapNotNull null,
         )
     }.toList()

@@ -217,7 +217,7 @@ fun NoteScreen(app: AppContainer, symbol: String, onOpenSymbol: (String) -> Unit
         if (alert == null || alert.triggeredAt != null) return@run
         val rule = alert.rule
         if (app.priceAlertRepository.alertsFor(symbol).first().any { it.rule.kind == rule.kind && it.rule.threshold == rule.threshold }) return@run
-        val id = app.priceAlertRepository.add(symbol, rule.kind, rule.threshold)
+        val id = app.priceAlertRepository.add(symbol, rule.kind, rule.threshold, alert.checkLevel)
         if (notes.note(symbol).target == rule.threshold) notes.setAlert(symbol, id)
     }
 
@@ -290,6 +290,7 @@ fun NoteScreen(app: AppContainer, symbol: String, onOpenSymbol: (String) -> Unit
                         TextButton(onClick = { problem = null; run { setAlert(target) } }) { Text("Set price alert") }
                     }
                     linked.triggeredAt != null -> Text("The price alert for ${PriceAlerts.rupees(target)} has rung.", style = MaterialTheme.typography.bodySmall)
+                    linked.paused -> Text("${PriceAlerts.PAUSED} Re-arm it on the stock's page.", style = MaterialTheme.typography.bodySmall)
                     else -> Text("Price alert set: ${linked.rule.kind.label.lowercase()} ${PriceAlerts.rupees(target)}", style = MaterialTheme.typography.bodySmall)
                 }
             }

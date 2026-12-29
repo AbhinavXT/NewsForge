@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.core.scan
 
+import com.abhinavxt.newsforge.core.tag.SymbolRenames
 import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.quote.CandleInterval
@@ -364,7 +365,7 @@ object IndicatorAlerts {
         val p = line.split('\t')
         if (p.size < 6 || p[0].isBlank() || p[1].isBlank() || p[3].isBlank()) return@mapNotNull null
         IndicatorAlert(
-            id = p[0], symbol = p[1], label = p[2].ifBlank { p[3] }, formula = p[3],
+            id = p[0], symbol = SymbolRenames.current(p[1]), label = p[2].ifBlank { p[3] }, formula = p[3],
             repeat = p[4] == "true", armed = p[5] == "true",
             lastHeld = p.getOrNull(6)?.toBooleanStrictOrNull(),
             lastFiredMillis = p.getOrNull(7)?.toLongOrNull(),
