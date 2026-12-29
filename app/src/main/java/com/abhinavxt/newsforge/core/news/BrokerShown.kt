@@ -36,8 +36,11 @@ data class BrokerShown(val view: BrokerView, val price: Double?, val noRange: No
     /** "Targets ₹980 to ₹1,300, middle ₹1,150 (+6% from now)"; null without a range. */
     fun rangeLine(): String? = view.consensus?.let { c ->
         val gap = price?.takeIf { it > 0 }?.let { " (${String.format(Locale.US, "%+.0f%%", (c.median / it - 1) * 100)} from now)" }.orEmpty()
-        "Targets ${money(c.low)} to ${money(c.high)}, middle ${money(c.median)}$gap"
+        "Targets ${money(c.low)} to ${money(c.high)}, ${middle(c.median)}$gap"
     }
+
+    /** "from 3 targets", what the range counts; null without a range. */
+    fun countedWords(): String? = view.consensus?.let { "from ${it.count} targets" }
 
     /** "4 buy · 1 hold · 1 sell"; null when no call says which. */
     fun ratingLine(): String? = Rating.entries
@@ -55,6 +58,10 @@ data class BrokerShown(val view: BrokerView, val price: Double?, val noRange: No
 
     /** Stands with the figures wherever they are shown. */
     fun incompleteLine(): String? = "Some web headlines are missing, so this may be incomplete.".takeIf { incomplete }
+
+    /** What decides the card's rows and the lines in them. A new price or percentage changes none of it. */
+    fun outline(): List<Any?> = listOf(view.consensus != null, countLine(), ratingLine(), noRangeLine(), incompleteLine()) +
+        (view.calls + view.earlier + view.older).map { c -> listOf(c.broker, c.target, c.leftOut != null, c.versions.map { it.id }) }
 
     /** "Citi · Buy · ₹1,300 · 19 Dec". */
     fun callLine(call: BrokerCall, nowMillis: Long): String {
@@ -76,6 +83,7 @@ data class BrokerShown(val view: BrokerView, val price: Double?, val noRange: No
          * @param web the web list of the stock's page; null while not answered.
          * @param found stories searched for by their targets, every one of them; null while not answered.
          * @param exDates ex-dates of the stock's splits and bonuses; null while not known.
+         * @param stale a search was refused, and the copy standing in for it is old.
          */
         fun of(
             symbol: String,
@@ -86,6 +94,7 @@ data class BrokerShown(val view: BrokerView, val price: Double?, val noRange: No
             lastPrice: Double?,
             exDates: List<LocalDate>?,
             nowMillis: Long,
+            stale: Boolean = false,
         ): BrokerShown {
             val missing = when {
                 exDates == null -> NoRange.DATES
@@ -96,8 +105,11 @@ data class BrokerShown(val view: BrokerView, val price: Double?, val noRange: No
                 stored + web.orEmpty() + found.orEmpty(), symbol.trim().uppercase(), nowMillis,
                 lexicon = lexicon, lastPrice = lastPrice.takeIf { missing == null }, exDates = exDates.orEmpty(),
             )
-            return BrokerShown(view, lastPrice, missing, incomplete = web == null || found == null)
+            return BrokerShown(view, lastPrice, missing, incomplete = web == null || found == null || stale)
         }
+
+        /** "middle ₹1,150", as every screen words it. */
+        fun middle(value: Double): String = "middle ${money(value)}"
 
         /** Whole rupees without paise, so a target reads the same everywhere. */
         fun money(value: Double): String = "₹" + String.format(Locale.US, if (value % 1.0 == 0.0) "%,.0f" else "%,.2f", value)
@@ -114,6 +126,9 @@ data class BrokerShown(val view: BrokerView, val price: Double?, val noRange: No
     }
 }
 
+/** A last close older than this is no price to hold a target against, on the page or in Desk. */
+private const val PRICE_LOOKBACK_MS = 14L * 24 * 60 * 60 * 1000
+
 /**
  * The price the broker range is held against: a quote from the running or last session, at its close once that
  * is in, else the last close held. Null when there is neither.
@@ -122,8 +137,9 @@ data class BrokerShown(val view: BrokerView, val price: Double?, val noRange: No
  */
 fun brokerPrice(quote: DeskPayload?, finalDaily: List<Candle>, nowMillis: Long): Double? {
     fun day(millis: Long) = Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate()
-    val closed = atClose(quote, finalDaily)
+    val recent = finalDaily.filter { nowMillis - it.openTimeMillis <= PRICE_LOOKBACK_MS }
+    val closed = atClose(quote, recent)
     val session = day(if (MarketClock.phase(nowMillis) == MarketPhase.OPEN) nowMillis else MarketClock.lastCloseMillis(nowMillis))
     val at = closed?.timestampMillis
-    return closed?.ltp?.takeIf { at != null && day(at) >= session } ?: lastClose(finalDaily, nowMillis)?.first
+    return closed?.ltp?.takeIf { at != null && day(at) >= session } ?: lastClose(recent, nowMillis)?.first
 }

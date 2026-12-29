@@ -320,6 +320,9 @@ object BrokerCalls {
                 val (own, brokers) = BrokerHouses.mentions(title).partition { symbol in BrokerHouses.symbols(it.name) || symbol in lexicon.match(title.substring(it.range)) }
                 val spans = lexicon.spans(blank(title, (own + brokers).map { it.range })) + own.map { SymbolSpan(it.range.first, it.range.last + 1, symbol) }
                 if (spans.none { it.symbol == symbol } || spans.map { it.symbol }.distinct().size >= ROUND_UP) return null
+                // "Motilal Oswal: Buy, target Rs 900" on its own page is as likely the house speaking of
+                // another share, so there someone else must be named.
+                if (brokers.isEmpty() && own.any { symbol in BrokerHouses.symbols(it.name) } && spans.all { it.symbol == symbol }) return null
 
                 val words = ArrayList<Word>()
                 var sideFigure = false

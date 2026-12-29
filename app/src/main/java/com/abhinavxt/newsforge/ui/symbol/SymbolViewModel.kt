@@ -14,6 +14,7 @@ import com.abhinavxt.newsforge.core.news.brokerPrice
 import com.abhinavxt.newsforge.data.asVersion
 import com.abhinavxt.newsforge.data.restating
 import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.drop
 import com.abhinavxt.newsforge.core.calendar.ResultHeadlines
 import com.abhinavxt.newsforge.core.calendar.UpcomingEvent
 import com.abhinavxt.newsforge.core.notify.CompanyAlertLevel
@@ -228,6 +229,8 @@ class SymbolViewModel(
     private val longChart: suspend () -> LongHistory.Chart? = { null },
     /** Whether [longChart] is reading the whole history from NSE. */
     private val longReadingWhole: kotlinx.coroutines.flow.Flow<Boolean> = flowOf(false),
+    /** Goes up as a newer list of ex-dates is held. */
+    private val eventsWritten: kotlinx.coroutines.flow.Flow<Int> = flowOf(0),
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
@@ -388,13 +391,17 @@ class SymbolViewModel(
         val now = clock()
         BrokerShown.of(
             symbol, stored, web.news?.map { it.asVersion() }, web.targets?.map { it.asVersion() }, lexicon(),
-            brokerPrice(quote, daily, now), events?.restating(symbol), now,
+            brokerPrice(quote, daily, now), events?.restating(symbol), now, stale = web.stale(now),
         )
     }
         .conflate()
         .flowOn(Dispatchers.Default)
         .map<BrokerShown, BrokerShown?> { it }
-        .onStart { emit(null) }
+        .onStart {
+            emit(null)
+            // Each time the page is shown; the repository asks the web only when its copy has aged.
+            viewModelScope.launch { runCatching { searchTargets() } }
+        }
         .distinctUntilChanged()
         .catch { emit(null) }
 
@@ -687,8 +694,11 @@ class SymbolViewModel(
         // Asked for on open rather than on first draw, so the bars are there by the time
         // the reader wants the chart.
         requestHistory(ChartRange.Default.interval)
-        viewModelScope.launch { runCatching { searchTargets() } }
-        viewModelScope.launch { runCatching { foundEvents.value = listEvents() } }
+        viewModelScope.launch { runCatching { listEvents()?.let { foundEvents.value = it } } }
+        // A list that arrives later, asked for by anyone, is taken too.
+        viewModelScope.launch {
+            eventsWritten.drop(1).collect { runCatching { heldEvents()?.let { foundEvents.value = it } } }
+        }
         // The exchange's full quote while the screen is open: VWAP, book and delivery
         // without the desk. Every half minute in the session, once otherwise.
         viewModelScope.launch {
@@ -936,6 +946,7 @@ class SymbolViewModel(
                     events = events,
                     results = app.resultsRepository,
                     heldEvents = { app.priceEventRepository.held() },
+                    eventsWritten = app.priceEventRepository.written,
                     listEvents = listEvents,
                     longChart = {
                         val today = java.time.LocalDate.now(MarketClock.ZONE)

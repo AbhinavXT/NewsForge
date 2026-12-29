@@ -44,7 +44,9 @@ class BrokerShownTest {
     @Test
     fun `the card, the strip and the Desk answer give the same figures`() {
         val shown = shown()
-        // The strip draws the consensus itself.
+        // The strip draws the consensus and takes these words.
+        assertEquals("from 3 targets", shown.countedWords())
+        assertEquals("middle ₹1,100", BrokerShown.middle(shown.view.consensus!!.median))
         val consensus = shown.view.consensus!!
         assertEquals(listOf(980.0, 1300.0, 1100.0), listOf(consensus.low, consensus.high, consensus.median))
         assertEquals(3, consensus.count)
@@ -52,7 +54,7 @@ class BrokerShownTest {
         assertEquals("1 buy · 1 hold", shown.ratingLine())
         assertEquals("5 in the last 4 months", shown.countLine())
         val desk = CompanyAnswers.targets("SBIN", shown, "NSE").lines()
-        assertEquals("SBIN broker targets: middle ₹1,100, from ₹980 to ₹1,300, 3 notes.", desk[0])
+        assertEquals("SBIN broker targets: ₹980 to ₹1,300, middle ₹1,100, from 3 targets.", desk[0])
         assertEquals("1 buy · 1 hold", desk[1])
         assertEquals("The middle is +10.00% from ₹1,000 (NSE).", desk[2])
         assertNull(shown.noRangeLine())
@@ -154,5 +156,20 @@ class BrokerShownTest {
         assertEquals(900.0, brokerPrice(null, bars, open))
         assertNull(brokerPrice(quote(700.0, open - 5 * DAY), emptyList(), open))
         assertEquals(960.0, brokerPrice(quote(950.0, open), bars + bar("2026-12-29", 960.0), open + 8 * HOUR))
+    }
+
+    @Test
+    fun `a new price leaves the card's outline, a new call or a missing line changes it`() {
+        assertEquals(shown().outline(), shown(price = 1001.0).outline())
+        assertTrue(shown().outline() != shown(stored = versions + stored("UBS keeps Buy on SBI, target price Rs 1,150", 1)).outline())
+        assertTrue(shown().outline() != shown(web = null).outline())
+    }
+
+    @Test
+    fun `a close over two weeks old is no price`() {
+        val at = Instant.parse("2026-12-29T05:30:00Z").toEpochMilli()
+        fun bar(daysAgo: Long) = Candle(at - daysAgo * DAY, 900.0, 900.0, 900.0, 900.0, 1.0)
+        assertEquals(900.0, brokerPrice(null, listOf(bar(13)), at))
+        assertNull(brokerPrice(null, listOf(bar(15)), at))
     }
 }

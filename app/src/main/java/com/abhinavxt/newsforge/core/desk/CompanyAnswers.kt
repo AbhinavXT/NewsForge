@@ -251,7 +251,7 @@ object CompanyAnswers {
         val head = if (c == null) {
             "$symbol broker calls: ${shown.countLine()}."
         } else {
-            "$symbol broker targets: middle ${BrokerShown.money(c.median)}, from ${BrokerShown.money(c.low)} to ${BrokerShown.money(c.high)}, ${c.count} notes."
+            "$symbol broker targets: ${BrokerShown.money(c.low)} to ${BrokerShown.money(c.high)}, ${BrokerShown.middle(c.median)}, ${shown.countedWords()}."
         }
         val last = shown.price?.takeIf { c != null }
         return (

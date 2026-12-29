@@ -93,4 +93,16 @@ class NewsRowsTest {
         // Calls found only by searching still have their card.
         assertEquals(listOf("filters", "brokers"), newsRows(NewsState.of(emptyList(), NewsFilter.ALL, emptyList(), now, card), false).map { it.key })
     }
+
+    @Test
+    fun `the reader's place is left alone when only the price moves`() {
+        val call = BrokerCall("Citi", Rating.BUY, null, now, events[0].versions)
+        val view = BrokerView(listOf(call), emptyList(), emptyList(), emptyList(), null)
+        fun at(price: Double, shownView: BrokerView = view) = NewsState.of(events, NewsFilter.ALL, emptyList(), now, BrokerShown(shownView, price, null))
+        val before = at(100.0)
+        val after = at(101.0).copy(events = before.events)
+        assertEquals(false, rowsAboveChanged(before, after))
+        val more = at(101.0, view.copy(calls = listOf(call, call.copy(broker = "UBS")))).copy(events = before.events)
+        assertEquals(true, rowsAboveChanged(before, more))
+    }
 }

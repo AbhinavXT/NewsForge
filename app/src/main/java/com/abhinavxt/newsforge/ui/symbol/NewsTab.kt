@@ -93,9 +93,11 @@ internal fun KeepNewsPlace(list: LazyListState, news: NewsState, rows: List<News
     Snapshot.withoutReadObservation {
         if (before != null && before !== news) {
             val atTop = list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0
-            if (atTop || before.filter != news.filter) {
+            val chipChanged = before.filter != news.filter
+            // Asking for a place stops a scroll under way, so a new price alone asks for none.
+            if (chipChanged || (atTop && rowsAboveChanged(before, news))) {
                 list.requestScrollToItem(0)
-            } else if (before.events !== news.events || before.picks != news.picks || before.brokers != news.brokers) {
+            } else if (rowsAboveChanged(before, news)) {
                 val shown = list.layoutInfo.visibleItemsInfo.mapNotNull { item -> (item.key as? String)?.let { RowPlace(it, item.offset) } }
                 val top = shown.firstOrNull()?.key
                 // A reader on What matters stays on it, which Compose does by itself.

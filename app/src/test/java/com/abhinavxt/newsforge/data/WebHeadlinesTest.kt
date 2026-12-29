@@ -5,6 +5,8 @@ import com.abhinavxt.newsforge.core.news.BrokerShown
 import com.abhinavxt.newsforge.core.tag.SeedSymbols
 import com.abhinavxt.newsforge.data.net.FeedFetcher
 import com.abhinavxt.newsforge.data.tag.SymbolDirectory
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -58,7 +60,7 @@ class WebHeadlinesTest {
         val held = repository.webHeadlines.value["SBIN"]
         return BrokerShown.of(
             "SBIN", emptyList(), held?.news?.map { it.asVersion() }, held?.targets?.map { it.asVersion() },
-            SeedSymbols.LEXICON, 1000.0, emptyList(), now,
+            SeedSymbols.LEXICON, 1000.0, emptyList(), now, stale = held?.stale(now) == true,
         )
     }
 
@@ -73,7 +75,7 @@ class WebHeadlinesTest {
         assertEquals(listOf(900.0, 1100.0), shown.view.consensus!!.let { listOf(it.low, it.high) })
         assertTrue(shown.rangeLine()!!.startsWith("Targets ₹900 to ₹1,100"))
         val desk = CompanyAnswers.targets("SBIN", shown, null)
-        assertTrue(desk, "from ₹900 to ₹1,100" in desk && line in desk.lines())
+        assertTrue(desk, "₹900 to ₹1,100" in desk && line in desk.lines())
 
         list = listOf("SBI opens a branch")
         repository.webNews("SBIN", "State Bank of India")
@@ -96,7 +98,8 @@ class WebHeadlinesTest {
         list = null
         assertEquals(1, repository.targetNews("SBIN", null)!!.size)
         assertEquals(1, repository.webNews("SBIN", null).size)
-        assertEquals(first, repository.webHeadlines.value)
+        val after = repository.webHeadlines.value.getValue("SBIN")
+        assertEquals(first.getValue("SBIN").copy(newsRefused = true, targetsRefused = true), after)
 
         targets = listOf("Citi cuts SBI target to Rs 900")
         repository.targetNews("SBIN", null)
@@ -109,4 +112,42 @@ class WebHeadlinesTest {
         targets = emptyList()
         assertEquals(0, repository.targetNews("SBIN", null)!!.size)
     }
+
+    @Test
+    fun `after a refusal a copy over a day old is said to be incomplete`() = runBlocking {
+        targets = listOf("Citi raises SBI target to Rs 1,100")
+        list = listOf("SBI opens a branch")
+        repository.targetNews("SBIN", null)
+        repository.webNews("SBIN", null)
+        targets = null
+        now += 3_600_000L
+        repository.targetNews("SBIN", null)
+        assertNull("an hour old is still current", shown().incompleteLine())
+        now += 24 * 3_600_000L
+        repository.targetNews("SBIN", null)
+        assertTrue(shown().incompleteLine() != null)
+        targets = emptyList()
+        repository.targetNews("SBIN", null)
+        assertNull(shown().incompleteLine())
+    }
+
+    @Test
+    fun `the oldest stock goes when thirty are held`() = runBlocking {
+        targets = emptyList()
+        for (i in 0..30) repository.targetNews("S$i", null)
+        assertEquals((1..30).map { "S$it" }, repository.webHeadlines.value.keys.toList())
+    }
+
+    @Test
+    fun `two callers at once send one request, answered or refused`() = runBlocking {
+        for (answer in listOf(null, listOf("Citi raises SBI target to Rs 1,100"))) {
+            targets = answer
+            list = answer
+            asked = 0
+            listOf(async { repository.targetNews("SBIN", null) }, async { repository.targetNews("SBIN", null) }).awaitAll()
+            listOf(async { repository.webNews("SBIN", null) }, async { repository.webNews("SBIN", null) }).awaitAll()
+            assertEquals(2, asked)
+        }
+    }
 }
+

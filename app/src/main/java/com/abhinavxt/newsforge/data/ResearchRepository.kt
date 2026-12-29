@@ -49,7 +49,24 @@ data class WebStory(
  * Failures are quiet: a missing source drops its section from the report.
  */
 /** Web stories held on one stock; each list is null until its search has answered once. */
-data class WebHeadlines(val news: List<WebStory>? = null, val targets: List<WebStory>? = null)
+data class WebHeadlines(
+    val news: List<WebStory>? = null,
+    val targets: List<WebStory>? = null,
+    /** When each search last answered. */
+    val newsAt: Long = 0,
+    val targetsAt: Long = 0,
+    /** The last request of each was refused. */
+    val newsRefused: Boolean = false,
+    val targetsRefused: Boolean = false,
+) {
+    /** A search was refused, and what stands in its place is over a day old. */
+    fun stale(now: Long): Boolean =
+        (newsRefused && now - newsAt > STALE_MS) || (targetsRefused && now - targetsAt > STALE_MS)
+
+    private companion object {
+        const val STALE_MS = 24L * 60 * 60 * 1000
+    }
+}
 
 class ResearchRepository(
     private val fetcher: FeedFetcher,
@@ -178,30 +195,69 @@ class ResearchRepository(
     /** The last fortnight's coverage of a company on Google News, newest first. */
     suspend fun webNews(symbol: String, name: String?): List<WebStory> = withContext(Dispatchers.IO) {
         val key = symbol.trim().uppercase()
-        news[key]?.let { (at, stories) -> if (clock() - at < NEWS_MAX_AGE_MS) return@withContext stories }
-        val company = name?.let(::shortName)?.takeIf { it.isNotBlank() }
-        val query = if (company != null) "\"$company\" OR \"$key\" share" else "\"$key\" NSE share"
-        val stories = googleNews("$query when:14d")
-        if (!stories.isNullOrEmpty()) news[key] = clock() to stories
-        hold(key) { it.copy(news = kept(stories, it.news)) }.news.orEmpty()
+        oneAtATime("n:$key", { held.value[key]?.news.orEmpty() }) {
+            news[key]?.let { (at, stories) ->
+                if (clock() - at < NEWS_MAX_AGE_MS) {
+                    if (held.value[key]?.news == null) hold(key) { it.copy(news = stories, newsAt = at) }
+                    return@oneAtATime stories
+                }
+            }
+            val company = name?.let(::shortName)?.takeIf { it.isNotBlank() }
+            val query = if (company != null) "\"$company\" OR \"$key\" share" else "\"$key\" NSE share"
+            val stories = googleNews("$query when:14d")
+            if (!stories.isNullOrEmpty()) news[key] = clock() to stories
+            hold(key) {
+                if (stories == null) it.copy(newsRefused = true)
+                else it.copy(news = kept(stories, it.news), newsAt = clock(), newsRefused = false)
+            }.news.orEmpty()
+        }
     }
-
-    private fun hold(key: String, change: (WebHeadlines) -> WebHeadlines): WebHeadlines =
-        held.updateAndGet { it + (key to change(it[key] ?: WebHeadlines())) }.getValue(key)
-
-    /** A refused or empty answer never replaces stories already held. */
-    private fun kept(answer: List<WebStory>?, before: List<WebStory>?) = if (answer.isNullOrEmpty()) before ?: answer else answer
 
     /**
      * Headlines of the last four months that speak of a target on [symbol], beyond the feeds the app reads.
-     * Every one of them, with a figure or not; null when the search has never answered.
+     * Every one of them, with a figure or not; null when the search has never answered. Asks only when what
+     * is held is older than [NEWS_MAX_AGE_MS].
      */
-    suspend fun targetNews(symbol: String, name: String?): List<WebStory>? {
+    suspend fun targetNews(symbol: String, name: String?): List<WebStory>? = withContext(Dispatchers.IO) {
         val key = symbol.trim().uppercase()
-        val company = name?.let(::shortName)?.takeIf { it.isNotBlank() } ?: key
-        val stories = askNews("\"$company\" (\"target price\" OR \"price target\") when:120d", MAX_TARGET_STORIES)
-        return hold(key) { it.copy(targets = kept(stories, it.targets)) }.targets
+        oneAtATime("t:$key", { held.value[key]?.targets }) {
+            held.value[key]?.let { if (it.targets != null && clock() - it.targetsAt < NEWS_MAX_AGE_MS) return@oneAtATime it.targets }
+            val company = name?.let(::shortName)?.takeIf { it.isNotBlank() } ?: key
+            val stories = googleNews("\"$company\" (\"target price\" OR \"price target\") when:120d", MAX_TARGET_STORIES)
+            hold(key) {
+                if (stories == null) it.copy(targetsRefused = true)
+                else it.copy(targets = kept(stories, it.targets), targetsAt = clock(), targetsRefused = false)
+            }.targets
+        }
     }
+
+    /** One search's requests: a caller who had to wait takes what the one before got, refusal and all. */
+    private class Flight {
+        val lock = Mutex()
+
+        @Volatile
+        var done = 0
+    }
+
+    private val flights = ConcurrentHashMap<String, Flight>()
+
+    private suspend fun <T> oneAtATime(search: String, answered: () -> T, ask: suspend () -> T): T {
+        val flight = flights.getOrPut(search) { Flight() }
+        val seen = flight.done
+        return flight.lock.withLock { if (flight.done != seen) answered() else ask().also { flight.done++ } }
+    }
+
+    /** The stock written to goes to the end; past [KEPT_STOCKS] the first goes. */
+    private fun hold(key: String, change: (WebHeadlines) -> WebHeadlines): WebHeadlines =
+        held.updateAndGet { all ->
+            val next = LinkedHashMap(all)
+            next[key] = change(next.remove(key) ?: WebHeadlines())
+            while (next.size > KEPT_STOCKS) next.remove(next.keys.first())
+            next
+        }.getValue(key)
+
+    /** An empty answer never replaces stories already held. */
+    private fun kept(answer: List<WebStory>, before: List<WebStory>?) = if (answer.isEmpty()) before ?: answer else answer
 
     /** Every industry Screener sorts companies into. */
     suspend fun industries(): List<Industry> = withContext(Dispatchers.IO) { marketPage("market", Industries.URL)?.let(Industries::parse).orEmpty() }
@@ -228,13 +284,11 @@ class ResearchRepository(
      * Any Google News search, newest first, cached like [webNews] under the query itself.
      * The IPO screens use it for the market's IPO coverage and for one issuer's.
      */
-    suspend fun searchNews(query: String, limit: Int = MAX_STORIES): List<WebStory> = askNews(query, limit).orEmpty()
-
-    private suspend fun askNews(query: String, limit: Int): List<WebStory>? = withContext(Dispatchers.IO) {
+    suspend fun searchNews(query: String, limit: Int = MAX_STORIES): List<WebStory> = withContext(Dispatchers.IO) {
         val key = "q:$query"
         news[key]?.let { (at, stories) -> if (clock() - at < NEWS_MAX_AGE_MS) return@withContext stories.take(limit) }
-        val stories = googleNews(query, limit)
-        if (!stories.isNullOrEmpty()) news[key] = clock() to stories
+        val stories = googleNews(query, limit).orEmpty()
+        if (stories.isNotEmpty()) news[key] = clock() to stories
         stories
     }
 
@@ -308,6 +362,8 @@ class ResearchRepository(
         const val SCREENER_GAP_MS = 1_500L
         const val MAX_STORIES = 15
         const val MAX_TARGET_STORIES = 60
+        /** Stocks whose web headlines are held at once. */
+        const val KEPT_STOCKS = 30
 
         /** "State Bank of India Ltd." → "State Bank of India", which is how papers write it. */
         internal fun shortName(name: String): String =

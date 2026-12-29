@@ -37,6 +37,10 @@ data class NewsState(
     }
 }
 
+/** Whether anything that takes room in or above the list changed; the reader's place is kept only then. */
+internal fun rowsAboveChanged(before: NewsState, news: NewsState): Boolean =
+    before.events !== news.events || before.picks != news.picks || before.card?.outline() != news.card?.outline()
+
 /** A row of the News tab. [key] holds the reader's place, so it names one row in any list. */
 sealed class NewsRow(val key: String) {
     data object Filters : NewsRow("filters")

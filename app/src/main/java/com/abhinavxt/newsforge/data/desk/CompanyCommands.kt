@@ -153,6 +153,7 @@ class CompanyCommands(private val app: AppContainer) {
         val shown = BrokerShown.of(
             s, stored, web?.news?.map { it.asVersion() }, web?.targets?.map { it.asVersion() }, app.lexicon(),
             brokerPrice(app.quoteRepository.quotes().value[s], daily, now), events?.restating(s), now,
+            stale = web?.stale(now) == true,
         )
         val from = seen?.second.takeIf { seen?.first == shown.price }
         return say(CompanyAnswers.targets(s, shown, from), listOf(s))

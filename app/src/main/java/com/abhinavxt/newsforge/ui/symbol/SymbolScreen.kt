@@ -624,7 +624,7 @@ private fun ChartSection(
         // bars at all the exchange's own figures still fill it in, and a screen that can
         // show something useful should not lead with an apology.
         chart.yearRange?.let { RangeBar("52-week range", it) }
-        brokers?.view?.consensus?.let { TargetStrip(it, brokers.price, brokers.incompleteLine()) }
+        brokers?.view?.consensus?.let { TargetStrip(it, brokers) }
 
         if (chart.candles.isEmpty() && !chart.range.weekly) {
             // Said once, plainly. The desk is the only source of bars, and a reader whose
@@ -715,7 +715,8 @@ private fun RangeChips(selected: ChartRange, onSetRange: (ChartRange) -> Unit) {
 private val NOTE_DAY = java.time.format.DateTimeFormatter.ofPattern("d MMM", java.util.Locale.US).withZone(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE)
 
 @Composable
-private fun TargetStrip(consensus: TargetConsensus, last: Double?, incomplete: String?) {
+private fun TargetStrip(consensus: TargetConsensus, brokers: BrokerShown) {
+    val last = brokers.price
     val context = LocalContext.current
     var open by rememberSaveable { mutableStateOf(false) }
     val gap = last?.takeIf { it > 0 }?.let { (consensus.median - it) / it * 100.0 }
@@ -727,8 +728,7 @@ private fun TargetStrip(consensus: TargetConsensus, last: Double?, incomplete: S
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Broker targets · ${consensus.count} note" +
-                    if (consensus.count == 1) "" else "s",
+                text = "Broker targets · ${brokers.countedWords()}",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -744,7 +744,7 @@ private fun TargetStrip(consensus: TargetConsensus, last: Double?, incomplete: S
         }
         Text(
             text = "${BrokerShown.money(consensus.low)} – ${BrokerShown.money(consensus.high)} " +
-                "· median ${BrokerShown.money(consensus.median)}",
+                "· ${BrokerShown.middle(consensus.median)}",
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.padding(top = 2.dp),
         )
@@ -755,8 +755,8 @@ private fun TargetStrip(consensus: TargetConsensus, last: Double?, incomplete: S
             style = MaterialTheme.typography.labelSmall,
             color = Chalk500,
         )
-        incomplete?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Chalk500) }
-        TextButton(onClick = { open = !open }) { Text(if (open) "Hide the notes" else "See the notes") }
+        brokers.incompleteLine()?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Chalk500) }
+        TextButton(onClick = { open = !open }) { Text(if (open) "Hide the targets" else "See the targets") }
         if (open) for (note in consensus.notes) {
             Column(Modifier.fillMaxWidth().clickable(role = Role.Button, enabled = note.link.isNotEmpty()) { Links.open(context, note.link) }.padding(vertical = 8.dp)) {
                 Text(

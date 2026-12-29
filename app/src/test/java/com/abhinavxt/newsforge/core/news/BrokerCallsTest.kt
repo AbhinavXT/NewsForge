@@ -504,4 +504,12 @@ class BrokerCallsTest {
         assertEquals(2, calls("Buy SBI, says analyst").size)
         assertEquals(2, calls("Buy SBI; target of Rs 1050: Unheard House", 20).size)
     }
+
+    @Test
+    fun `a house's own page needs someone else named to give a call`() {
+        assertEquals(emptyList<String>(), read("Motilal Oswal: Buy, target price Rs 900", "MOTILALOFS"))
+        assertEquals(emptyList<String>(), read("Anand Rathi: Buy, target price Rs 900", "ANANDRATHI"))
+        assertEquals(listOf("Citi/BUY/900"), read("Citi keeps Buy on Motilal Oswal, target Rs 900", "MOTILALOFS"))
+        assertEquals(listOf("Citi/BUY/900"), read("Anand Rathi: Citi keeps Buy, target Rs 900", "ANANDRATHI"))
+    }
 }
