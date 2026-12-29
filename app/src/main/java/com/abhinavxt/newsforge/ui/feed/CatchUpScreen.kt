@@ -450,7 +450,7 @@ private fun StoryContext(
             RankExplainer(article, nowMillis)
         }
 
-        prices.reactionFor(article)?.let { reaction ->
+        prices.reactionFor(article, nowMillis)?.let { reaction ->
             ReactionBanner(reaction, article.publishedAt, nowMillis)
             Sparkline(
                 samples = prices.samples[reaction.symbol].orEmpty(),

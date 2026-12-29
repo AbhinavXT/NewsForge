@@ -13,6 +13,7 @@ import com.abhinavxt.newsforge.core.lists.NamedList
 import com.abhinavxt.newsforge.ui.theme.EyebrowStyle
 import com.abhinavxt.newsforge.ui.theme.Mono
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.setValue
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -119,6 +120,9 @@ fun FeedScreen(
     onSelectSector: (Sector?) -> Unit,
     onMute: (MuteRule) -> Unit,
     onQueryChange: (String) -> Unit,
+    search: FeedSearch,
+    onOpenSearch: () -> Unit,
+    onCloseSearch: () -> Unit,
     onToggleSaved: () -> Unit,
     onToggleUnread: () -> Unit,
     onClearFilters: () -> Unit,
@@ -150,10 +154,8 @@ fun FeedScreen(
     modifier: Modifier = Modifier,
 ) {
     val ready = state as? FeedUiState.Ready
-    // Saveable, like the query it reveals. The query lives in the view model and survives
-    // a rotation on its own, so a non-saveable flag here meant the field vanished while
-    // its filter stayed applied — a narrowed feed with nothing on screen explaining why.
-    var searching by rememberSaveable { mutableStateOf(false) }
+    // From the view model, like the query it reveals: the two must not part company.
+    val searching = search.open
     var expanded by rememberSaveable { mutableStateOf(listOf<String>()) }
     // Held as an id, not as a row. A snapshot goes stale the moment the sheet acts on it:
     // starring a story wrote to the database, the list updated underneath, and the sheet
@@ -168,6 +170,20 @@ fun FeedScreen(
     }
     val listState = rememberLazyListState()
     val arrivals = rememberArrivals(ready, listState)
+    // Companies arrive above the stories, and a list holds its place by the row on top, so
+    // a new search has to go back up or they land out of sight. Saved, so that coming back
+    // to the same results does not move them.
+    val results = ready?.let { r ->
+        val query = r.filter.query.trim()
+        if (query.isEmpty() && symbolMatches.isEmpty()) "" else "$query|${symbolMatches.joinToString { it.symbol }}"
+    }
+    var scrolledFor by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(results) {
+        if (results != null && results != scrolledFor) {
+            listState.scrollToItem(0)
+            scrolledFor = results
+        }
+    }
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     // Unread in what is on screen, in the order it is ranked: what catch-up walks through.
@@ -197,10 +213,7 @@ fun FeedScreen(
                     IconCircleButton(
                         icon = if (searching) R.drawable.ic_close else R.drawable.ic_search,
                         contentDescription = if (searching) "Close search" else "Search",
-                        onClick = {
-                            searching = !searching
-                            if (!searching) onQueryChange("")
-                        },
+                        onClick = if (searching) onCloseSearch else onOpenSearch,
                         tint = if (searching) {
                             MaterialTheme.colorScheme.onPrimary
                         } else {
@@ -251,10 +264,13 @@ fun FeedScreen(
                     enter = expandVertically() + fadeIn(),
                     exit = shrinkVertically() + fadeOut(),
                 ) {
-                    SearchField(
-                        query = ready.filter.query,
-                        onQueryChange = onQueryChange,
-                    )
+                    // Keyed so that nothing saved by a closed field comes back in the next.
+                    key(search.session) {
+                        SearchField(
+                            query = ready.filter.query,
+                            onQueryChange = onQueryChange,
+                        )
+                    }
                 }
                 ready.filter.sector?.let { sector ->
                     ActiveFilterBanner(
@@ -1004,8 +1020,8 @@ private fun CompanyRow(entry: SymbolEntry, onClick: () -> Unit) {
  * icon both empty the query from elsewhere and the box has to follow. But only changes
  * that did not originate here: the view model echoes each keystroke back, and adopting
  * those would be the original bug again, one step removed. Type "abc" quickly and the
- * echo of "a" would arrive while the box holds "abc" and truncate it. So the last value
- * sent out is remembered, and anything matching it is this field hearing itself.
+ * echo of "a" would arrive while the box holds "abc" and truncate it. So the values sent
+ * out are remembered ([TypedEchoes]), and one coming back is this field hearing itself.
  */
 @Composable
 internal fun SearchField(
@@ -1015,12 +1031,9 @@ internal fun SearchField(
     autoFocus: Boolean = true,
 ) {
     var text by rememberSaveable { mutableStateOf(query) }
-    var lastSent by rememberSaveable { mutableStateOf(query) }
+    val echoes = remember { TypedEchoes() }
     LaunchedEffect(query) {
-        if (query != lastSent) {
-            text = query
-            lastSent = query
-        }
+        if (echoes.isForeign(query)) text = query
     }
     val focus = remember { FocusRequester() }
     // Opening search is a request to type; making the reader tap the field a second time
@@ -1033,7 +1046,7 @@ internal fun SearchField(
     }
     val update: (String) -> Unit = {
         text = it
-        lastSent = it
+        echoes.sent(it)
         onQueryChange(it)
     }
     OutlinedTextField(

@@ -448,7 +448,7 @@ private fun MarketStrip(
             }
         }
         val story = context.story
-        story?.let { prices.reactionFor(it) }?.let { reaction ->
+        story?.let { prices.reactionFor(it, nowMillis) }?.let { reaction ->
             val rising = reaction.percent >= 0
             Text(
                 text = when (reaction.basis) {
@@ -459,6 +459,8 @@ private fun MarketStrip(
                     ReactionBasis.PREVIOUS_CLOSE ->
                         "${reaction.symbol} ${StoryPresentation.changeLabel(reaction.percent)} " +
                             "on the previous close"
+                    ReactionBasis.TODAY ->
+                        "${reaction.symbol} ${StoryPresentation.changeLabel(reaction.percent)} today"
                 },
                 style = MaterialTheme.typography.labelMedium,
                 color = if (rising) QuoteUp else QuoteDown,

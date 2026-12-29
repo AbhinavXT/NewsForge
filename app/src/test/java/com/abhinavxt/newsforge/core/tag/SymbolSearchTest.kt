@@ -53,6 +53,17 @@ class SymbolSearchTest {
         assertTrue(results.indexOf("TATAMOTORS") < results.indexOf("TATAMTRDVR"))
     }
 
+    /** A whole group shares the word; the company whose ticker it is must still lead. */
+    @Test
+    fun theGroupNameFindsItsFlagshipFirst() {
+        val group = listOf(
+            SymbolEntry("RPOWER", "Reliance Power"),
+            SymbolEntry("RELINFRA", "Reliance Infrastructure"),
+        )
+        val results = SymbolSearch.search(group + SeedSymbols.ENTRIES, "Reliance")
+        assertEquals("RELIANCE", results.first().symbol)
+    }
+
     @Test
     fun aliasesAreSearchable() {
         assertTrue("RELIANCE" in symbols("ril"))

@@ -1,5 +1,9 @@
 package com.abhinavxt.newsforge.core.quote
 
+import com.abhinavxt.newsforge.core.rank.MarketClock
+import com.abhinavxt.newsforge.core.rank.MarketPhase
+import java.time.Instant
+
 /** One remembered price, at one moment. */
 data class PriceSample(val symbol: String, val atMillis: Long, val price: Double)
 
@@ -23,6 +27,12 @@ enum class ReactionBasis {
 
     /** Story predates anything sampled today, so measured from the previous close. */
     PREVIOUS_CLOSE,
+
+    /**
+     * The same figure as [PREVIOUS_CLOSE], for a story published in the session still
+     * trading: nothing has closed since it broke, so it is only today's move.
+     */
+    TODAY,
 }
 
 /**
@@ -66,6 +76,7 @@ object PriceReaction {
      * @param publishedAt when the story was published.
      * @param lastPrice the current price.
      * @param previousClose used when the story predates everything sampled.
+     * @param nowMillis the reading clock, which decides how a previous-close figure is named.
      */
     fun of(
         symbol: String,
@@ -73,6 +84,7 @@ object PriceReaction {
         publishedAt: Long,
         lastPrice: Double?,
         previousClose: Double? = null,
+        nowMillis: Long? = null,
     ): Reaction? {
         val last = lastPrice ?: return null
 
@@ -90,7 +102,19 @@ object PriceReaction {
         // The previous close is the honest fallback and is labelled as such rather than
         // being passed off as a reaction to this headline.
         val base = previousClose?.takeIf { it > 0.0 } ?: return null
-        return reaction(symbol, base, last, publishedAt, ReactionBasis.PREVIOUS_CLOSE)
+        val basis = if (nowMillis != null && inTradingSession(publishedAt, nowMillis)) {
+            ReactionBasis.TODAY
+        } else {
+            ReactionBasis.PREVIOUS_CLOSE
+        }
+        return reaction(symbol, base, last, publishedAt, basis)
+    }
+
+    /** Whether the market is open and [publishedAt] falls in the session now trading. */
+    fun inTradingSession(publishedAt: Long, nowMillis: Long): Boolean {
+        if (MarketClock.phase(nowMillis) != MarketPhase.OPEN) return false
+        val today = Instant.ofEpochMilli(nowMillis).atZone(MarketClock.ZONE).toLocalDate()
+        return publishedAt >= MarketClock.openMillis(today)
     }
 
     private fun reaction(
