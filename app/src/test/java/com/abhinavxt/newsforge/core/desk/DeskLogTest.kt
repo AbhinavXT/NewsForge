@@ -39,4 +39,11 @@ class DeskLogTest {
         assertEquals(listOf("BEL"), view.messages.last().symbols)
         assertEquals("BEL", view.messages.last().chart)
     }
+
+    @Test
+    fun `a scheduled line the app was killed on says so`() {
+        val question = DeskMessage(questionId("5"), DeskTag.SCHEDULED.label, null, "market", 5)
+        val view = deskView(listOf(question), emptySet(), emptyMap(), startedAt = 10)
+        assertEquals("The app closed before this finished. Send it again.", view.lost[question.id])
+    }
 }

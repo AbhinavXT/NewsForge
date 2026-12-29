@@ -52,7 +52,9 @@ class DeskScheduleWorker(context: Context, params: WorkerParameters) : Coroutine
                 note = { key, title, body -> container.deskRepository.add(listOf(DeskNotice(key, DeskTag.SCHEDULED, title, body))) },
                 quiet = { NotificationPolicy.isQuiet(System.currentTimeMillis(), container.alertPreferences.settings()) },
                 notify = { title, text, reminder -> container.notifier.postScheduled(id, title, text, reminder) },
-                queue = { schedule, due -> DeskScheduler.enqueue(applicationContext, schedule.id, due, ExistingWorkPolicy.APPEND_OR_REPLACE) },
+                queue = { schedule, due -> DeskScheduler.enqueue(applicationContext, schedule.id, due, ExistingWorkPolicy.KEEP) },
+                // Replacing cancels this very run, which has nothing left to do.
+                again = { schedule, due -> DeskScheduler.enqueue(applicationContext, schedule.id, due, ExistingWorkPolicy.REPLACE) },
                 warn = { Log.w("DeskSchedule", it) },
             ),
         )
@@ -71,7 +73,10 @@ internal class DeskRunSteps(
     val note: suspend (key: String, title: String, body: String) -> Unit,
     val quiet: () -> Boolean,
     val notify: (title: String, text: String?, reminder: Boolean) -> Unit,
+    /** Queues the run due then, unless it is queued already. */
     val queue: (DeskSchedule, Long) -> Unit,
+    /** Queues the run now under way once more, in its own place. */
+    val again: (DeskSchedule, Long) -> Unit,
     val warn: (String) -> Unit,
 )
 
@@ -80,11 +85,29 @@ private const val EARLY_MILLIS = 60_000L
 
 internal suspend fun deskScheduledRun(id: String, dueMillis: Long, steps: DeskRunSteps) {
     val schedule = steps.schedule(id)?.takeIf { it.on } ?: return
+    val now = steps.now()
+    // Queued before the time was changed: see that the right one is waiting, and do nothing else.
+    if (DeskSchedules.minuteOf(dueMillis) != schedule.minuteOfDay) {
+        if (DeskSchedules.valid(schedule)) steps.queue(schedule, DeskSchedules.nextRun(schedule.minuteOfDay, now))
+        return
+    }
     // Woken well early, as after a clock change: wait for the moment itself.
-    if (dueMillis - steps.now() > EARLY_MILLIS) return steps.queue(schedule, dueMillis)
+    if (dueMillis - now > EARLY_MILLIS) return steps.again(schedule, dueMillis)
     try {
-        // A run already filed, repeated because the process died, only queues the next.
-        if (steps.done(id) != dueMillis) runDue(schedule, dueMillis, steps)
+        val done = steps.done(id)
+        // Filed already, this one or a later one: a repeat only queues the next.
+        if (done == null || done != dueMillis && done !in dueMillis..now) {
+            val newest = DeskSchedules.newest(schedule.minuteOfDay, dueMillis, now)
+            if (newest == dueMillis) {
+                runDue(schedule, dueMillis, steps)
+            } else {
+                // Today's is still in time. Its own work runs it, so it cannot be run twice.
+                if (DeskSchedules.due(dueMillis, now) == DeskSchedules.Due.LATE) {
+                    steps.note(key(id, dueMillis), schedule.line.trim(), late(dueMillis, now))
+                }
+                steps.queue(schedule, newest)
+            }
+        }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Throwable) {
@@ -97,8 +120,13 @@ internal suspend fun deskScheduledRun(id: String, dueMillis: Long, steps: DeskRu
     steps.queue(current, DeskSchedules.nextRun(current.minuteOfDay, maxOf(steps.now(), dueMillis)))
 }
 
+private fun key(id: String, dueMillis: Long) = "scheduled#$id#$dueMillis"
+
+private fun late(dueMillis: Long, now: Long) =
+    "Not run: due ${moment(dueMillis, now)}, but it could not start until ${moment(now, dueMillis)}."
+
 private suspend fun runDue(schedule: DeskSchedule, dueMillis: Long, steps: DeskRunSteps) {
-    val key = "scheduled#${schedule.id}#$dueMillis"
+    val key = key(schedule.id, dueMillis)
     val line = schedule.line.trim()
     val now = steps.now()
     suspend fun note(body: String) {
@@ -110,7 +138,7 @@ private suspend fun runDue(schedule: DeskSchedule, dueMillis: Long, steps: DeskR
     val run = DeskCommands.parse(line) as? DeskLine.Run ?: return
     when (DeskSchedules.due(dueMillis, now)) {
         DeskSchedules.Due.SHUT -> Unit
-        DeskSchedules.Due.LATE -> note("Not run: due ${moment(dueMillis, now)}, but it could not start until ${moment(now, dueMillis)}.")
+        DeskSchedules.Due.LATE -> note(late(dueMillis, now))
         DeskSchedules.Due.RUN -> if (run.private) {
             note("Due at ${moment(dueMillis, now)}. Not read in the background, so that no amounts are kept. Run it to see them.")
             if (!steps.quiet()) steps.notify(run.command.word, null, true)
@@ -136,7 +164,10 @@ private fun moment(millis: Long, other: Long): String {
     return time.format(if (time.toLocalDate() == at(other).toLocalDate()) clockTime else dayAndTime)
 }
 
-/** One unique work per schedule, so that an edit to one leaves a run of another alone. */
+/**
+ * One unique work for each schedule and due moment, never a chain: queueing the same run twice, as
+ * after a process death, then changes nothing, and each run's delay is counted from now.
+ */
 object DeskScheduler {
     internal const val ID = "id"
     internal const val DUE = "due"
@@ -151,27 +182,27 @@ object DeskScheduler {
 
     /** After an add or an edit. */
     fun set(context: Context, schedule: DeskSchedule) {
+        remove(context, schedule.id)
         if (schedule.on && DeskSchedules.valid(schedule)) {
             enqueue(context, schedule.id, next(schedule), ExistingWorkPolicy.REPLACE)
-        } else {
-            remove(context, schedule.id)
         }
     }
 
     fun remove(context: Context, id: String) {
-        WorkManager.getInstance(context).cancelUniqueWork(name(id))
+        WorkManager.getInstance(context).cancelAllWorkByTag(tag(id))
     }
 
     private fun next(schedule: DeskSchedule) = DeskSchedules.nextRun(schedule.minuteOfDay, System.currentTimeMillis())
 
-    private fun name(id: String) = "newsforge-desk-$id"
+    private fun tag(id: String) = "newsforge-desk-$id"
 
     internal fun enqueue(context: Context, id: String, dueMillis: Long, policy: ExistingWorkPolicy) {
         val request = OneTimeWorkRequestBuilder<DeskScheduleWorker>()
             .setInitialDelay(maxOf(0, dueMillis - System.currentTimeMillis()), TimeUnit.MILLISECONDS)
             .setInputData(workDataOf(ID to id, DUE to dueMillis))
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .addTag(tag(id))
             .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(name(id), policy, request)
+        WorkManager.getInstance(context).enqueueUniqueWork("${tag(id)}-$dueMillis", policy, request)
     }
 }

@@ -40,6 +40,14 @@ class DeskScheduleRunTest {
     private val notes = ArrayList<Pair<String, String>>()
     private val notices = ArrayList<Triple<String, String?, Boolean>>()
     private val queued = ArrayList<Long>()
+    private val repeated = ArrayList<Long>()
+
+    /** As WorkManager holds them: one unique work for each due moment. */
+    private val waiting = LinkedHashMap<Long, Any>()
+    private fun keep(at: Long) {
+        queued += at
+        waiting.getOrPut(at) { Any() }
+    }
 
     private fun fire(dueMillis: Long = due) = runBlocking {
         deskScheduledRun(
@@ -54,7 +62,8 @@ class DeskScheduleRunTest {
                 note = { _, title, body -> notes += title to body },
                 quiet = { quiet },
                 notify = { title, text, reminder -> notices += Triple(title, text, reminder) },
-                queue = { _, at -> queued += at },
+                queue = { _, at -> keep(at) },
+                again = { _, at -> repeated += at; waiting[at] = Any() },
                 warn = {},
             ),
         )
@@ -63,7 +72,7 @@ class DeskScheduleRunTest {
     @Test fun `an ordinary command runs, is told, and queues tomorrow`() {
         fire()
         assertEquals(listOf("preopen"), ran)
-        assertEquals(listOf(Triple("preopen", "BEL +2%", false)), notices)
+        assertEquals(listOf(Triple("preopen", null, false)), notices)
         assertEquals(listOf(tomorrow), queued)
     }
 
@@ -73,6 +82,78 @@ class DeskScheduleRunTest {
         assertEquals(1, ran.size)
         assertEquals(1, notices.size)
         assertEquals(listOf(tomorrow, tomorrow), queued)
+    }
+
+    /** Runs the earliest waiting work at its time, or now if that has passed. A death leaves it to be repeated. */
+    private fun next(dies: Boolean = false) {
+        val at = waiting.keys.min()
+        val work = waiting.getValue(at)
+        now = maxOf(now, at)
+        fire(at)
+        if (!dies && waiting[at] === work) waiting.remove(at)
+    }
+
+    @Test fun `repeated runs never add a second link or lose a day`() {
+        schedule = schedule!!.copy(line = "market")
+        keep(due)
+        val days = listOf("2026-12-29", "2026-12-30", "2026-12-31", "2027-01-01", "2027-01-05", "2027-01-06")
+        val times = ArrayList<Long>()
+        for (day in days) {
+            // Dies after queueing the next and before the work is marked finished, then is repeated.
+            next(dies = true)
+            times += now
+            next()
+            assertEquals(day, 1, waiting.size)
+        }
+        assertEquals(days.map { at("${it}T09:10") }, times)
+        assertEquals(days.size, ran.size)
+        assertEquals(emptyList<Any>(), notes)
+    }
+
+    @Test fun `an old time queued after an edit is dropped and the new one kept`() {
+        schedule = schedule!!.copy(line = "market")
+        answer = {
+            // Edited while running: the edit queues the new time.
+            schedule = schedule!!.copy(minuteOfDay = 600)
+            waiting.clear()
+            keep(at("2026-12-29T10:00"))
+            DeskAnswer("x")
+        }
+        keep(due)
+        next()
+        // The append that lands just after the edit, at the old time.
+        keep(tomorrow)
+        answer = { DeskAnswer("x") }
+        val times = ArrayList<Long>()
+        repeat(12) {
+            val before = ran.size
+            next()
+            if (ran.size > before) times += now
+        }
+        val days = listOf("2026-12-29", "2026-12-30", "2026-12-31", "2027-01-01", "2027-01-05")
+        assertEquals(days.map { at("${it}T10:00") }, times.take(5))
+        assertEquals(1, waiting.size)
+        assertEquals(emptyList<Any>(), notes)
+    }
+
+    @Test fun `offline from one morning into the next runs the newer one, once`() {
+        schedule = schedule!!.copy(line = "market")
+        keep(due)
+        // The next day's is queued too, as by an app start that morning.
+        keep(tomorrow)
+        now = at("2026-12-30T09:15")
+        next()
+        next()
+        assertEquals(listOf("market"), ran)
+        assertEquals(listOf("market" to "Not run: due 09:10 on 29 Dec, but it could not start until 09:15 on 30 Dec."), notes)
+        assertEquals(listOf(at("2026-12-31T09:10")), waiting.keys.toList())
+    }
+
+    @Test fun `a late one whose successor already ran says nothing`() {
+        done["a"] = tomorrow
+        now = tomorrow + 60_000
+        fire()
+        assertEquals(emptyList<Any>(), ran + notes + notices)
     }
 
     @Test fun `a time moved to later the same day runs again`() {
@@ -177,8 +258,8 @@ class DeskScheduleRunTest {
         now = due - 30 * 60_000
         fire()
         assertEquals(emptyList<String>(), ran)
-        assertEquals(listOf(due), queued)
-        queued.clear()
+        assertEquals(listOf(due), repeated)
+        assertEquals(emptyList<Long>(), queued)
         now = due
         fire()
         now = due - 30_000

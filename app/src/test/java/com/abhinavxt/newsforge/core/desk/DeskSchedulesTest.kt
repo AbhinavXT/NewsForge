@@ -63,12 +63,36 @@ class DeskSchedulesTest {
         assertEquals(Due.SHUT, DeskSchedules.due(at("2027-01-02T09:10"), at("2027-01-05T09:10")))
     }
 
-    @Test fun `the shade gets an ordinary answer, and nothing of trades or private ones`() {
-        fun shade(line: String, private: Boolean = false) =
-            DeskSchedules.shadeText(DeskCommands.parse(line) as DeskLine.Run, DeskAnswer("12 lakh", private = private))
-        assertEquals("12 lakh", shade("preopen"))
-        for (line in listOf("journal", "auto", "size BEL entry=1 sl=2", "portfolio", "sips")) assertNull(line, shade(line))
-        assertNull(shade("preopen", private = true))
+    private fun shade(line: String, private: Boolean = false) =
+        DeskSchedules.shadeText(DeskCommands.parse(line) as DeskLine.Run, DeskAnswer("text", private = private))
+
+    @Test fun `only the listed commands put their text in the shade`() {
+        val shown = "price levels ind conf chart val fund pe segments holders investor targets score news search ob board " +
+            "wf heatmap mc market movers sectors flows options holidays ipo health mutes help"
+        assertEquals(shown.split(" ").toSet(), DeskCommand.entries.map { it.word }.filter { shade(it) != null }.toSet())
+        assertNull(shade("price BEL", private = true))
+    }
+
+    @Test fun `answers for the reader's own stocks are shown only for a named one`() {
+        val named = listOf("results", "div", "insider", "deliv", "signals", "calendar")
+        for (word in named) {
+            assertNull(word, shade(word))
+            assertEquals(word, "text", shade("$word BEL"))
+        }
+        assertNull(shade("results latest"))
+        for (line in listOf("exit BEL", "brief BEL", "preopen", "compare supertrend", "scan breakout", "query rsi(14) > 70", "alerts BEL", "journal", "size BEL entry=1 sl=2", "batch x held")) {
+            assertNull(line, shade(line))
+        }
+    }
+
+    @Test fun `a late run gives way only to one due within the last hour`() {
+        val tuesday = at("2026-12-29T09:10")
+        fun newest(now: String) = DeskSchedules.newest(550, tuesday, at(now))
+        assertEquals(at("2026-12-30T09:10"), newest("2026-12-30T09:15"))
+        assertEquals(at("2026-12-30T09:10"), newest("2026-12-30T10:10"))
+        assertEquals(tuesday, newest("2026-12-30T10:11"))
+        assertEquals(tuesday, newest("2026-12-30T09:09"))
+        assertEquals(tuesday, newest("2026-12-29T09:30"))
     }
 
     @Test fun `a list takes only what may run, once, to the limit`() {

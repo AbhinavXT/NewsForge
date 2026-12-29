@@ -79,9 +79,32 @@ object DeskSchedules {
         else -> Due.RUN
     }
 
+    /** The newest due moment to run for a run that was due at [dueMillis]: a later one, if one fell within the last hour. */
+    fun newest(minuteOfDay: Int, dueMillis: Long, nowMillis: Long): Long =
+        nextRun(minuteOfDay, nowMillis - LATE_MILLIS - 1).takeIf { it > dueMillis && it <= nowMillis } ?: dueMillis
+
+    fun minuteOf(millis: Long): Int =
+        Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).let { it.hour * 60 + it.minute }
+
+    /**
+     * Whose text may be put in a notification. An answer that can name the reader's trades, holdings,
+     * followed stocks or alerts is not here, and neither is a command until someone adds it.
+     */
+    private val shown: Set<DeskCommand> = setOf(
+        PRICE, LEVELS, IND, CONF, CHART, VAL, FUND, PE, SEGMENTS, HOLDERS, INVESTOR, TARGETS, SCORE, NEWS, SEARCH,
+        OB, BOARD, WF, HEATMAP, MC, MARKET, MOVERS, SECTORS, FLOWS, OPTIONS, HOLIDAYS, IPO, HEALTH, MUTES, HELP,
+    )
+
+    /** These answer for the reader's own stocks when none is named, and only for the named one otherwise. */
+    private val shownForAStock: Set<DeskCommand> = setOf(RESULTS, DIV, INSIDER, DELIV, SIGNALS, CALENDAR)
+
     /** Text for the shade; null = say only that it was answered. */
-    fun shadeText(line: DeskLine.Run, answer: DeskAnswer): String? =
-        answer.text.takeUnless { line.private || answer.private || line.command.topic == DeskTopic.TRADES }
+    fun shadeText(line: DeskLine.Run, answer: DeskAnswer): String? {
+        val stock = line.args.firstOrNull()
+        val public = line.command in shown ||
+            line.command in shownForAStock && stock != null && !stock.equals("latest", ignoreCase = true)
+        return answer.text.takeIf { public && !line.private && !answer.private }
+    }
 
     private fun day(millis: Long): LocalDate = Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate()
 }
