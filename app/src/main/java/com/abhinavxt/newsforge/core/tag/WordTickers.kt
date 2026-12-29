@@ -17,6 +17,17 @@ internal object WordTickers {
         return METRIC_AFTER.containsMatchIn(after) && !(start == 0 && MOVES.containsMatchIn(after))
     }
 
+    /** "FY23 ITC claims", "GST ITC refund": the input tax credit, not the company. "ITC claims a lead" is the company. */
+    fun isTaxCredit(text: String, start: Int, end: Int): Boolean =
+        CREDIT_AFTER.containsMatchIn(text.substring(end)) || TAX_BEFORE.containsMatchIn(text.substring(0, start))
+
+    private val CREDIT_AFTER = Regex(
+        "^\\s+(?:credits?(?!\\s+ratings?\\b)|refunds?|reversals?|mismatch|(?:wrongly )?availed|" +
+            "claims?(?=\\s*(?:$|[,.;:|)–—-])|\\s+(?:of|worth|under|by|denied|rejected|blocked)\\b))\\b",
+        RegexOption.IGNORE_CASE,
+    )
+    private val TAX_BEFORE = Regex("\\b(?:GST|input tax(?: credit)?)\\s*\\(?$", RegexOption.IGNORE_CASE)
+
     private const val METRIC = "(?:EPS|P/E|PE|revenue|sales|EBITDA|EBIT|earnings|profit|margins?|basis|ROE|ROCE|" +
         "FCF|free cash flow|net (?:income|profit|sales)|dividend|yield)"
 

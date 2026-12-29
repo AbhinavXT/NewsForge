@@ -107,6 +107,17 @@ class StoryStocksTest {
     }
 
     @Test
+    fun `a headline of no company over a summary that lists three takes them`() {
+        val three = "Infosys, Zentrix Mills and Quorva Foods reported today."
+        assertStocks("Results season: who beat the street", three, "INFY", "ZENTRIX", "QUORVA")
+        assertStocks("Results season: who beat the street", "Infosys and Zentrix Mills reported today.")
+        assertStocks("Tata Power beats the street", three, "TATAPOWER")
+        assertStocks("Nifty in results season", three)
+        // The broker is no subject, and is still a company the headline names.
+        assertStocks("Yes Bank recommends buying on dips", three)
+    }
+
+    @Test
     fun `one unnamed company is the first the summary names`() {
         val summary = "Zentrix Mills said on Monday it beat Quorva Foods to it."
         assertStocks("This smallcap company bags a big order", summary, "ZENTRIX")

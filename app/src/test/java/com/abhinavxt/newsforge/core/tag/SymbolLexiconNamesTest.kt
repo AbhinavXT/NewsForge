@@ -22,6 +22,17 @@ class SymbolLexiconNamesTest {
             listed("PREMIER", "Premier Energies"),
             listed("ELEVATE", "Elevate Campuses"),
             listed("TRENTIUM", "Trentium"),
+            listed("ALEMBICLTD", "Alembic"),
+            listed("APLLTD", "Alembic Pharmaceuticals"),
+            listed("QUORVALAB", "Quorva Laboratories"),
+            listed("QUORVATEC", "Quorva Technologies"),
+            listed("QUORVATE", "Quorva Technology"),
+            listed("ZENPHARMA", "Zentrix Pharma"),
+            listed("ZENTRIXPH", "Zentrix Pharmaceuticals"),
+            listed("SUPREMEIND", "Supreme Industries"),
+            listed("SUPREME", "Supreme Holdings & Hospitality (India)"),
+            listed("RAYMOND", "Raymond"),
+            listed("SCHNEIDER", "Schneider Electric Infrastructure"),
         ),
     )
 
@@ -54,6 +65,56 @@ class SymbolLexiconNamesTest {
         tags("SBIN", "Japan's lender ties up with SBI")
         tags("BANKINDIA", "BOI cuts lending rate")
         tags("", "The boi said nothing")
+    }
+
+    @Test
+    fun `a name shortened as headlines do is the company's unless another owns it`() {
+        tags("APLLTD", "Alembic Pharma gets US FDA nod")
+        tags("ALEMBICLTD", "Alembic shares gain")
+        tags("QUORVALAB", "Quorva Labs opens a plant")
+        // Two companies come to the first, and the second is a company's own name.
+        tags("", "Quorva Tech opens a plant")
+        tags("ZENPHARMA", "Zentrix Pharma opens a plant")
+        tags("ZENTRIXPH", "Zentrix Pharmaceuticals opens a plant")
+    }
+
+    @Test
+    fun `the Supreme Court is no company`() {
+        tags("", "Supreme Court stays the levy")
+        tags("", "SUPREME COURT STAYS THE LEVY")
+        tags("INFY", "Supreme Court rules for Infosys")
+        tags("SUPREMEIND", "Supreme Industries moves court")
+        tags("SUPREME", "Supreme shares gain after court order")
+    }
+
+    @Test
+    fun `ITC beside tax words is the tax credit`() {
+        for (text in listOf(
+            "Cipla faces Rs 73 crore GST demand for FY23 ITC claims",
+            "Exporters wait for ITC refund",
+            "Cipla gets notice on ITC credit reversal",
+            "Cipla told to pay back GST ITC",
+            "Officers block ITC claims of 200 firms",
+        )) {
+            tags(if ("Cipla" in text) "CIPLA" else "", text)
+        }
+        for (text in listOf(
+            "ITC claims a lead in snacks",
+            "ITC shares fall on GST hike",
+            "GST hike hits ITC",
+            "GST on cigarettes: ITC shares tumble",
+            "ITC credit rating reaffirmed",
+        )) {
+            tags("ITC", text)
+        }
+    }
+
+    @Test
+    fun `foreign firms that share a first word are nobody`() {
+        tags("", "Raymond James raises its target on the bank")
+        tags("RAYMOND", "Raymond shares gain")
+        tags("", "Schneider National buys a trucking firm")
+        tags("SCHNEIDER", "Schneider Electric Infrastructure wins order")
     }
 
     @Test

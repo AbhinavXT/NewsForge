@@ -14,6 +14,9 @@ object StoryStocks {
     /** How far into the summary an open list's names are taken from. */
     private const val LIST_CHARS = 300
 
+    /** How many companies make a summary a list. */
+    private const val LISTED = 3
+
     fun of(title: String, summary: String?, feedKind: FeedKind, lexicon: SymbolLexicon): List<String> {
         if (feedKind.isNse) return listOfNotNull(filer(title, lexicon))
 
@@ -43,7 +46,10 @@ object StoryStocks {
         } else {
             emptyList()
         }
-        return (named + shortened + unnamed + list).distinct()
+        val found = (named + shortened + unnamed + list).distinct()
+        // A headline of no company and no market, over a summary that lists some: they are what it is about.
+        // Two may be only a deal's parties or an aside.
+        return if (found.isEmpty() && spans.isEmpty() && !isMarket && inSummary.size >= LISTED) inSummary else found
     }
 
     /** A filing is its company's, whatever else it names, and however odd the ticker is as a word. */

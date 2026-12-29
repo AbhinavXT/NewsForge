@@ -96,6 +96,7 @@ class SymbolLexicon(entries: List<SymbolEntry>) {
         if (TataMotors.PASSENGER in symbols && TataMotors.COMMERCIAL in symbols) {
             for (name in TataMotors.SHARED_NAMES) table[tokenize(name).joinToString(" ")] = SHARED
         }
+        table.putAll(CompanyNames.shortened(names, table))
         if ("BANKINDIA" in symbols) table.putIfAbsent("boi", "BANKINDIA")
         for (name in CompanyNames.NOBODYS) table.putIfAbsent(tokenize(name).joinToString(" "), NOBODY)
         table.putAll(CompanyNames.starts(names, table) { it in WordTickers.CAPITALS_ONLY })
@@ -195,6 +196,8 @@ class SymbolLexicon(entries: List<SymbolEntry>) {
         if (raw.none { it.isUpperCase() } && raw.any { it.isLetter() } && text.any { it.isUpperCase() }) return true
         if (symbol == "LTM" && raw == "LTM") return WordTickers.isTwelveMonths(text, token.start, token.end)
         if (symbol == "SBIN" && raw == "SBI" && JAPANS.containsMatchIn(text.substring(0, token.start))) return true
+        if (token.word == "supreme" && tokens.getOrNull(i + 1)?.word == "court") return true
+        if (symbol == "ITC" && raw == "ITC" && WordTickers.isTaxCredit(text, token.start, token.end)) return true
         if (raw.none { it.isLowerCase() }) return false
         return token.word in WordTickers.CAPITALS_ONLY || (inSummary && isPartOfAnotherName(text, tokens, i))
     }

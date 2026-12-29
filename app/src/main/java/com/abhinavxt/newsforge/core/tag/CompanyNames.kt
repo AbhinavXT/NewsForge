@@ -53,11 +53,29 @@ internal object CompanyNames {
     }
 
     /**
+     * Names as headlines shorten them, "Alembic Pharma" for Alembic Pharmaceuticals. One that another company
+     * owns, or that two companies come to, is left out.
+     */
+    fun shortened(names: List<Name>, table: Map<String, String>): Map<String, String> = names
+        .filter { name -> name.tokens.size > 1 && name.tokens.any { it in SHORT_FORMS } }
+        .groupBy({ name -> name.tokens.joinToString(" ") { SHORT_FORMS[it] ?: it } }, { it.symbol })
+        .filter { (short, symbols) -> short !in table && symbols.distinct().size == 1 }
+        .mapValues { it.value.first() }
+
+    private val SHORT_FORMS = mapOf(
+        "pharmaceuticals" to "pharma", "pharmaceutical" to "pharma", "laboratories" to "labs",
+        "infrastructure" to "infra", "infrastructures" to "infra", "infraprojects" to "infra",
+        "technologies" to "tech", "technology" to "tech", "chemicals" to "chem", "engineering" to "engg",
+        "international" to "intl",
+    )
+
+    /**
      * Phrases that would match a listed company and are not it: unlisted arms and namesakes of a listed
      * name, and the central bank, whose name reads as Bank of India's once "of" is dropped.
      */
     val NOBODYS = listOf(
         "SBI Securities", "SBI Capital", "SBI Caps", "SBI Mutual Fund", "SBI MF", "SBI Research",
         "SBI General", "SBI Holdings", "LIC Mutual Fund", "LIC MF", "Reserve Bank of India",
+        "Raymond James", "Schneider National",
     )
 }
