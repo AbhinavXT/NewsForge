@@ -97,6 +97,7 @@ class TradeBooksColumnsTest {
         assertEquals(listOf("news", "help", "portfolio"), new.shortcuts.state.value.pins)
         assertEquals(3, new.books.pinCount)
         assertEquals(". Pinned commands restored: 1", TradeBooks.restoredNote(0, 0, pins = 1))
+        assertEquals(". Scheduled commands restored, and set to run: 2", TradeBooks.restoredNote(0, 0, schedules = 2))
     }
 
     @Test fun `a backup from before the pins restores and leaves them alone`() {

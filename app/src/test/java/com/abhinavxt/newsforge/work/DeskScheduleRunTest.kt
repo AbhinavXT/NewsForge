@@ -37,6 +37,7 @@ class DeskScheduleRunTest {
     private var answer: suspend (String) -> DeskAnswer? = { DeskAnswer("BEL +2%") }
 
     private val ran = ArrayList<String>()
+    private lateinit var whenStopped: () -> DeskAnswer?
     private val notes = ArrayList<Pair<String, String>>()
     private val notices = ArrayList<Triple<String, String?, Boolean>>()
     private val queued = ArrayList<Long>()
@@ -58,7 +59,7 @@ class DeskScheduleRunTest {
                 now = { now },
                 done = done::get,
                 markDone = { id, at -> done[id] = at },
-                run = { ran += it; answer(it) },
+                run = { line, stopped -> ran += line; whenStopped = stopped; answer(line) },
                 note = { _, title, body -> notes += title to body },
                 quiet = { quiet },
                 notify = { title, text, reminder -> notices += Triple(title, text, reminder) },
@@ -266,5 +267,14 @@ class DeskScheduleRunTest {
         fire()
         assertEquals(1, ran.size)
         assertEquals(listOf(tomorrow, tomorrow), queued)
+    }
+
+    @Test fun `a run stopped by an edit, a switch-off or a removal says so, and no other stop does`() {
+        fire()
+        assertEquals(null, whenStopped())
+        for (changed in listOf(schedule!!.copy(on = false), schedule!!.copy(minuteOfDay = 600), schedule!!.copy(line = "market"), null)) {
+            schedule = changed
+            assertEquals("Stopped: the schedule was changed.", whenStopped()?.text)
+        }
     }
 }

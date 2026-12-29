@@ -62,6 +62,9 @@ class TradeBooks(
     /** How many commands are pinned; like the words, not in [restore]'s count. */
     val pinCount: Int get() = shortcuts.state.value.pins.size
 
+    /** How many commands are scheduled; like the words, not in [restore]'s count. */
+    val scheduleCount: Int get() = shortcuts.state.value.schedules.size
+
     /** How many of the reader's table and figure choices were taken; they are not rows, so [restore] leaves them. */
     fun restoreChoices(books: Map<String, String>): Int = books["columns"]?.let(columns::restore) ?: 0
 
@@ -89,13 +92,14 @@ class TradeBooks(
 
     companion object {
         /** What a restore says of what it added. */
-        fun restoredNote(rows: Int, choices: Int, words: Int = 0, names: Int = 0, followed: FollowedRestore = FollowedRestore(), lists: Int = 0, mutes: MuteRestore = MuteRestore(), pins: Int = 0): String =
+        fun restoredNote(rows: Int, choices: Int, words: Int = 0, names: Int = 0, followed: FollowedRestore = FollowedRestore(), lists: Int = 0, mutes: MuteRestore = MuteRestore(), pins: Int = 0, schedules: Int = 0): String =
             (if (rows > 0) ". $rows trades, holdings, notes, forecasts and chart lines added" else "") +
                 (if (choices > 0) ". Table columns and figures restored" else "") +
                 (if (words > 0) ". Words for filings restored: $words" else "") +
                 (if (names > 0) ". Followed investors restored: $names" else "") +
                 (if (lists > 0) ". Lists restored: $lists" else "") +
                 (if (pins > 0) ". Pinned commands restored: $pins" else "") +
+                (if (schedules > 0) ". Scheduled commands restored, and set to run: $schedules" else "") +
                 listOfNotNull(
                     "followed stocks added: ${followed.stocks}".takeIf { followed.stocks > 0 },
                     "alert levels added: ${followed.alerts}".takeIf { followed.alerts > 0 },

@@ -58,6 +58,25 @@ object DeskSchedules {
         return schedules + schedule.copy(id = UUID.randomUUID().toString(), line = line)
     }
 
+    /** Why [line] at [minuteOfDay] cannot be saved among [schedules], or null. [id] is the one being changed. */
+    fun refusal(schedules: List<DeskSchedule>, line: String, minuteOfDay: Int, id: String? = null): String? {
+        problem(line)?.let { return it }
+        val there = schedules.any { it.id != id && it.line.trim() == line.trim() && it.minuteOfDay == minuteOfDay }
+        return when {
+            there -> "That is already scheduled for that time."
+            id == null && schedules.size >= MAX -> "$MAX scheduled is the most. Remove one first."
+            else -> null
+        }
+    }
+
+    /** [schedules] with the one of [id] given a new line and time, on or off as it was. Unchanged when [refusal] has a reason. */
+    fun change(schedules: List<DeskSchedule>, id: String, line: String, minuteOfDay: Int): List<DeskSchedule> =
+        if (minuteOfDay !in 0 until 24 * 60 || refusal(schedules, line, minuteOfDay, id) != null) {
+            schedules
+        } else {
+            schedules.map { if (it.id == id) it.copy(line = line.trim(), minuteOfDay = minuteOfDay) else it }
+        }
+
     /** The first trading-day moment strictly after [afterMillis]. */
     fun nextRun(minuteOfDay: Int, afterMillis: Long): Long {
         var day = day(afterMillis)
@@ -103,7 +122,8 @@ object DeskSchedules {
         val stock = line.args.firstOrNull()
         val public = line.command in shown ||
             line.command in shownForAStock && stock != null && !stock.equals("latest", ignoreCase = true)
-        return answer.text.takeIf { public && !line.private && !answer.private }
+        if (line.private || answer.private) return null
+        return if (public) answer.text else answer.shade
     }
 
     private fun day(millis: Long): LocalDate = Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate()

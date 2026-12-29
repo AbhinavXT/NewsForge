@@ -8,6 +8,9 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.abhinavxt.newsforge.core.desk.DeskFilter
 import com.abhinavxt.newsforge.core.desk.DeskMessage
 import com.abhinavxt.newsforge.core.desk.DeskPins
+import com.abhinavxt.newsforge.core.desk.DeskSchedule
+import com.abhinavxt.newsforge.core.desk.DeskSchedules
+import com.abhinavxt.newsforge.core.desk.DeskShortcutList
 import com.abhinavxt.newsforge.core.desk.DeskSuggester
 import com.abhinavxt.newsforge.core.desk.deskView
 import com.abhinavxt.newsforge.data.DeskPreferences
@@ -15,6 +18,7 @@ import com.abhinavxt.newsforge.data.DeskRepository
 import com.abhinavxt.newsforge.data.DeskShortcuts
 import com.abhinavxt.newsforge.data.desk.DeskJob
 import com.abhinavxt.newsforge.data.desk.DeskTerminal
+import com.abhinavxt.newsforge.work.DeskScheduling
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -44,8 +48,10 @@ data class DeskUiState(
     val filter: DeskFilter = DeskFilter.ALL,
     /** Lines the reader pinned, in their order. */
     val pins: List<String> = emptyList(),
-    /** The last change to [pins] did not reach the disk. */
-    val pinFailed: Boolean = false,
+    /** Commands set to run by themselves, in the order they were added; null until they have been read. */
+    val schedules: List<DeskSchedule>? = null,
+    /** The last change to [pins] or [schedules] did not reach the disk. */
+    val saveFailed: Boolean = false,
 )
 
 class DeskViewModel(
@@ -55,15 +61,16 @@ class DeskViewModel(
     suggestions: Flow<DeskSuggester>,
     /** Asked for off the main thread: the first call reads a file. */
     shortcutStore: () -> DeskShortcuts,
+    private val scheduling: DeskScheduling,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
     private val shortcuts by lazy(shortcutStore)
 
-    private val pinFailed = MutableStateFlow(false)
+    private val saveFailed = MutableStateFlow(false)
 
     /** One write at a time, in the order they were asked for. */
-    private val pinWrites = Dispatchers.IO.limitedParallelism(1)
+    private val shortcutWrites = Dispatchers.IO.limitedParallelism(1)
 
     /** Bumped on a change so the flow re-reads SharedPreferences, which do not emit. */
     private val revision = MutableStateFlow(0)
@@ -83,8 +90,8 @@ class DeskViewModel(
         DeskUiState(view.messages, unread, clock(), preferences.recentCommands, running, view.lost, filter)
     }
 
-    val uiState: StateFlow<DeskUiState> = combine(log, flow { emitAll(shortcuts.state) }, pinFailed) { state, saved, failed ->
-        state.copy(pins = saved.pins, pinFailed = failed)
+    val uiState: StateFlow<DeskUiState> = combine(log, flow { emitAll(shortcuts.state) }, saveFailed) { state, saved, failed ->
+        state.copy(pins = saved.pins, schedules = saved.schedules, saveFailed = failed)
     }
         // Also keeps the SharedPreferences read above off the main thread.
         .flowOn(Dispatchers.Default)
@@ -129,13 +136,44 @@ class DeskViewModel(
     /** By the line, not its place: a second tap can arrive before the first has moved it. */
     fun movePin(line: String, by: Int) = changePins { DeskPins.move(it, it.indexOf(line), by) }
 
-    fun forgetPinFailure() {
-        pinFailed.value = false
+    fun addSchedule(line: String, minuteOfDay: Int) = changeSchedules {
+        DeskSchedules.add(it, DeskSchedule("new", line, minuteOfDay))
     }
 
-    private fun changePins(change: (List<String>) -> List<String>) {
-        viewModelScope.launch(pinWrites) {
-            pinFailed.value = !shortcuts.update { it.copy(pins = change(it.pins)) }
+    fun changeSchedule(id: String, line: String, minuteOfDay: Int) = changeSchedules { DeskSchedules.change(it, id, line, minuteOfDay) }
+
+    fun switchSchedule(id: String, on: Boolean) = changeSchedules { list -> list.map { if (it.id == id) it.copy(on = on) else it } }
+
+    fun removeSchedule(id: String) = changeSchedules { list -> list.filterNot { it.id == id } }
+
+    fun forgetSaveFailure() {
+        saveFailed.value = false
+    }
+
+    private fun changePins(change: (List<String>) -> List<String>) = save { it.copy(pins = change(it.pins)) }
+
+    /** Saved first; then what differs is told to the scheduler, so that it takes effect at once. */
+    private fun changeSchedules(change: (List<DeskSchedule>) -> List<DeskSchedule>) {
+        var before = emptyList<DeskSchedule>()
+        var after = emptyList<DeskSchedule>()
+        save(
+            done = {
+                (after - before.toSet()).forEach(scheduling.set)
+                val kept = after.mapTo(HashSet()) { it.id }
+                before.filterNot { it.id in kept }.forEach { scheduling.remove(it.id) }
+            },
+        ) {
+            before = it.schedules
+            after = change(it.schedules)
+            it.copy(schedules = after)
+        }
+    }
+
+    private fun save(done: () -> Unit = {}, change: (DeskShortcutList) -> DeskShortcutList) {
+        viewModelScope.launch(shortcutWrites) {
+            val saved = shortcuts.update(change)
+            saveFailed.value = !saved
+            if (saved) done()
         }
     }
 
@@ -146,8 +184,9 @@ class DeskViewModel(
             preferences: DeskPreferences,
             suggestions: Flow<DeskSuggester>,
             shortcuts: () -> DeskShortcuts,
+            scheduling: DeskScheduling,
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { DeskViewModel(repository, terminal, preferences, suggestions, shortcuts) }
+            initializer { DeskViewModel(repository, terminal, preferences, suggestions, shortcuts, scheduling) }
         }
     }
 }
