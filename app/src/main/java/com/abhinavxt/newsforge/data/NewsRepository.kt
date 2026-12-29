@@ -34,6 +34,8 @@ import com.abhinavxt.newsforge.core.notify.WatchSource
 import com.abhinavxt.newsforge.core.notify.WatchTier
 import com.abhinavxt.newsforge.core.tag.SeedSymbols
 import com.abhinavxt.newsforge.core.tag.SymbolLexicon
+import com.abhinavxt.newsforge.core.news.NewsVersion
+import com.abhinavxt.newsforge.data.db.VersionRow
 import com.abhinavxt.newsforge.data.db.ArticleDao
 import com.abhinavxt.newsforge.data.db.ArticleEntity
 import com.abhinavxt.newsforge.data.db.ArticleSymbolEntity
@@ -269,6 +271,12 @@ class NewsRepository(
             .combine(importance) { list, model ->
                 FeedRanking.rank(list.map { it.toSummary() }, clock(), model)
             }
+            .flowOn(computeDispatcher)
+
+    /** Each article of [storiesForSymbol]'s stories, for the News tab to group by event. */
+    fun versionsForSymbol(symbol: String): Flow<List<NewsVersion>> =
+        articleDao.versionsForSymbol(symbol.uppercase())
+            .map { rows -> rows.map { it.toVersion() } }
             .flowOn(computeDispatcher)
 
     fun eventsForSymbol(symbol: String): Flow<List<UpcomingEvent>> =
@@ -1360,6 +1368,24 @@ private fun StoryRow.toSummary(): ArticleSummary {
         saved = article.saved,
     )
 }
+
+private fun VersionRow.toVersion() = NewsVersion(
+    id = id,
+    clusterId = clusterId,
+    title = title,
+    detail = summary,
+    source = sourceName,
+    link = link,
+    at = publishedAt,
+    category = enumOrDefault(category, Category.OTHER),
+    tier = enumOrDefault(tier, SourceTier.AGGREGATOR),
+    feedKind = enumOrDefault(feedKind, FeedKind.RSS),
+    // Read by NewsList, off the query's path.
+    named = emptyList(),
+    tags = splitTokens(symbols).toList(),
+    read = read,
+    saved = saved,
+)
 
 private fun splitTokens(joined: String): Set<String> =
     if (joined.isBlank()) emptySet() else joined.split(' ').filter { it.isNotEmpty() }.toSet()
