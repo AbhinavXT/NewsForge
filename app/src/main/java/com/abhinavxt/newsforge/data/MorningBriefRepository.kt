@@ -15,7 +15,7 @@ import com.abhinavxt.newsforge.core.rank.MarketPhase
 import com.abhinavxt.newsforge.core.scan.DaySwings
 import com.abhinavxt.newsforge.core.scan.FallStory
 import com.abhinavxt.newsforge.core.scan.MarketMoversBuilder
-import com.abhinavxt.newsforge.core.tag.Categorizer
+import com.abhinavxt.newsforge.core.tag.HeadlineKind
 import com.abhinavxt.newsforge.core.tag.SymbolLexicon
 import com.abhinavxt.newsforge.data.tag.SymbolDirectory
 import kotlinx.coroutines.CancellationException
@@ -141,7 +141,7 @@ class MorningBriefRepository(
             .filter { it.publishedAt >= since && it.symbols.size in 1..3 }
             .flatMap { a ->
                 // A newspaper's summary mentions acquisitions and orders in passing; its headline says what the story is.
-                val category = if (a.feedKind.isNse) a.category else Categorizer.categorize(a.title)
+                val category = if (a.feedKind.isNse) a.category else HeadlineKind.of(a.title, null, namesCompany = true)
                 val story = BriefStory(a.clusterId, a.title, a.summary, a.sourceName, a.link, a.publishedAt, category, a.outletCount, a.feedKind.isNse)
                 a.symbols.map { it to story }
             }.groupBy({ it.first }, { it.second })

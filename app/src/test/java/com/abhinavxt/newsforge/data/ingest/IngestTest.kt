@@ -109,9 +109,13 @@ class IngestTest {
     }
 
     @Test
-    fun feedHintOnlyAppliesWhenNoRuleMatches() {
+    fun feedHintOnlyAppliesWhenNoRuleMatchesAndTheHeadlineSupportsIt() {
+        val supported = Ingest.toArticle(item(title = "Acme gets two orders for buses"), feed, now)
+        assertEquals(Category.ORDER_WIN, supported.category)
+
+        // The orders feed carries other news too: being in it does not make a story an order.
         val plain = Ingest.toArticle(item(title = "Company holds investor day"), feed, now)
-        assertEquals(Category.ORDER_WIN, plain.category)
+        assertEquals(Category.OTHER, plain.category)
 
         val regulatory = Ingest.toArticle(item(title = "SEBI bars two entities"), feed, now)
         assertEquals(Category.REGULATORY, regulatory.category)

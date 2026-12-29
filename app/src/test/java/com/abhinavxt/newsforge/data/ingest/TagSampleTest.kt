@@ -8,19 +8,24 @@ import com.abhinavxt.newsforge.core.model.FeedSource
 import com.abhinavxt.newsforge.core.model.ParsedItem
 import com.abhinavxt.newsforge.core.model.SourceTier
 import com.abhinavxt.newsforge.core.tag.Categorizer
+import com.abhinavxt.newsforge.core.tag.HeadlineKind
+import com.abhinavxt.newsforge.core.news.displayKind
+import com.abhinavxt.newsforge.core.news.story
 import com.abhinavxt.newsforge.core.tag.InstrumentCsv
 import com.abhinavxt.newsforge.core.tag.SeedSymbols
 import com.abhinavxt.newsforge.core.tag.SymbolLexicon
 import com.abhinavxt.newsforge.core.tag.SymbolRenames
 import com.abhinavxt.newsforge.core.tag.TataMotors
 import com.abhinavxt.newsforge.data.model.NewArticle
+import org.junit.Assert.assertEquals
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.File
 
 /**
- * Wrong stocks and wrong kinds, counted on real stories labelled by hand. It asserts nothing: run it
- * before and after a change to tagging and compare. Skipped unless `NEWS_SAMPLE_DIR` holds the labels.
+ * Wrong stocks and wrong kinds, counted on real stories labelled by hand. Run it
+ * before and after a change to tagging and compare. It only checks that the
+ * News tab keeps each kind as stored. Skipped unless `NEWS_SAMPLE_DIR` holds the labels.
  *
  * `tag-labels.tsv`: id, folder, symbol file, feed kind, feed, stored category, title, filing text,
  * summary found, summary, fair kinds, stored stocks as `SYMBOL=code:role`.
@@ -78,6 +83,10 @@ class TagSampleTest {
         report("stored", stories, lexicon) { it.stocks.keys to it.stored }
         report("current", stories, lexicon) {
             val now = tag(it, lexicon)
+            // The News tab must show a newly stored row as it was stored.
+            val row = story(it.title, category = now.category, kind = it.kind)
+            assertEquals(it.title, now.category, displayKind(row.copy(named = lexicon.match(it.title))))
+            assertEquals(it.title, now.category, displayKind(row))
             now.symbols to now.category
         }
     }
@@ -165,7 +174,7 @@ class TagSampleTest {
     private fun causeOf(s: Story, category: Category): String = when {
         category == Category.OTHER -> "noRule"
         s.kind.isNse -> "filing"
-        Categorizer.categorize(s.title) == category -> "titleRule"
+        HeadlineKind.of(s.title, null, true) == category -> "titleRule"
         Categorizer.categorize(s.title, s.filing.ifEmpty { s.summary }) == category -> "summaryText"
         DefaultFeeds.byId(s.feed)?.categoryHint == category -> "feedHint"
         else -> "notReproduced"
