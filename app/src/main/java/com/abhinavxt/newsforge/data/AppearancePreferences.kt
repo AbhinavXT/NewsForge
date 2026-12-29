@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import android.content.Context
 import android.content.SharedPreferences
 import com.abhinavxt.newsforge.core.appearance.TextSize
+import com.abhinavxt.newsforge.core.news.NewsFilter
 import com.abhinavxt.newsforge.core.research.ResearchHome
 import com.abhinavxt.newsforge.ui.theme.AppTheme
 import com.abhinavxt.newsforge.ui.theme.ThemeMode
@@ -53,6 +54,15 @@ class AppearancePreferences(private val prefs: SharedPreferences) {
         recentState.value = next
     }
 
+    private val newsFilterState = MutableStateFlow(NewsFilter.of(prefs.getString(KEY_NEWS_FILTER, null)))
+    /** The chip chosen above a stock's news, for every stock. */
+    val stockNewsFilter: StateFlow<NewsFilter> = newsFilterState.asStateFlow()
+
+    fun setStockNewsFilter(filter: NewsFilter) {
+        prefs.edit().putString(KEY_NEWS_FILTER, filter.name).apply()
+        newsFilterState.value = filter
+    }
+
     private val swipeState = MutableStateFlow(prefs.getBoolean(KEY_SWIPE, true))
     /** Whether a stock's tabs also change with a swipe left or right. */
     val swipeStockTabs: StateFlow<Boolean> = swipeState.asStateFlow()
@@ -63,6 +73,7 @@ class AppearancePreferences(private val prefs: SharedPreferences) {
     }
 
     private companion object {
+        const val KEY_NEWS_FILTER = "stock_news_filter"
         const val KEY_SWIPE = "swipe_stock_tabs"
         const val KEY_THEME = "theme"
         const val KEY_MODE = "mode"

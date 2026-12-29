@@ -19,7 +19,12 @@ import com.abhinavxt.newsforge.data.WebStory
 import com.abhinavxt.newsforge.core.tag.SymbolLexicon
 import com.abhinavxt.newsforge.core.news.NewsVersion
 import com.abhinavxt.newsforge.core.news.NewsList
-import com.abhinavxt.newsforge.core.news.NewsEvent
+import com.abhinavxt.newsforge.core.news.DayMove
+import com.abhinavxt.newsforge.core.news.NewsFilter
+import com.abhinavxt.newsforge.core.news.WhatMatters
+import com.abhinavxt.newsforge.core.research.CompanySize
+import com.abhinavxt.newsforge.core.research.Fundamentals
+import java.time.Instant
 import com.abhinavxt.newsforge.core.model.SourceTier
 import com.abhinavxt.newsforge.core.feed.FeedKind
 import com.abhinavxt.newsforge.core.portfolio.PriceEvent
@@ -82,9 +87,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-
-/** The News tab's entries; see [SymbolViewModel.newsState]. */
-data class NewsState(val events: List<NewsEvent> = emptyList(), val loaded: Boolean = false)
 
 data class SymbolUiState(
     val symbol: String = "",
@@ -215,6 +217,8 @@ class SymbolViewModel(
     private val priceAlertRepository: PriceAlertRepository,
     private val directory: SymbolDirectory,
     private val symbol: String,
+    /** The chip chosen above the news, remembered for every stock. */
+    private val newsFilter: StateFlow<NewsFilter>,
     private val flags: kotlinx.coroutines.flow.Flow<com.abhinavxt.newsforge.core.market.TradeFlags> =
         flowOf(com.abhinavxt.newsforge.core.market.TradeFlags()),
     private val snapshots: kotlinx.coroutines.flow.Flow<Map<String, com.abhinavxt.newsforge.core.quote.SymbolSnapshot>> =
@@ -373,25 +377,62 @@ class SymbolViewModel(
         }
     }
 
+    private val companySize = MutableStateFlow<CompanySize?>(null)
+
+    /** The fundamentals the research page read, for sizing a story's amount against the company. */
+    fun setFundamentals(fundamentals: Fundamentals?) {
+        // Kept through a reload, like the web list.
+        fundamentals?.let(CompanySize::of)?.let { companySize.value = it }
+    }
+
     /**
-     * The News tab: stored and web stories, one entry per event.
+     * Stored and web stories, one entry per event.
      *
-     * Apart from [uiState], which emits on every quote. The first answer is one entry per stored story, so the
-     * tab is never blank while the events are worked out; later ones replace the last events directly.
+     * The first answer is one entry per stored story, so the tab is never blank while the events are worked
+     * out; later ones replace the last events directly. The flag is false for that first answer.
      */
-    val newsState: StateFlow<NewsState> = combine(repository.versionsForSymbol(symbol), webStories) { stored, web -> stored + web }
+    private val newsEvents = combine(repository.versionsForSymbol(symbol), webStories) { stored, web -> stored + web }
         .conflate()
         .transform { all ->
             // Asked for each time: a view model lasts as long as the activity, and the facts should not.
             val newsList = NewsList.of(symbol.trim().uppercase())
-            if (!newsGrouped) emit(NewsState(newsList.ungrouped(all), loaded = true))
+            if (!newsGrouped) emit(newsList.ungrouped(all) to false)
             val events = runCatching { newsList.grouped(all, lexicon()) }.getOrElse { newsList.ungrouped(all) }
             newsGrouped = true
-            emit(NewsState(events, loaded = true))
+            emit(events to true)
         }
+
+    /**
+     * The News tab: what the chosen chip shows of [newsEvents].
+     *
+     * Apart from [uiState], which emits on every quote; only a new day is taken from it, to redo the dates.
+     */
+    val newsState: StateFlow<NewsState> = combine(
+        combine(
+            newsEvents,
+            companySize,
+            uiState.map { Instant.ofEpochMilli(it.nowMillis).atZone(MarketClock.ZONE).toLocalDate() }.distinctUntilChanged(),
+        ) { (events, grouped), size, _ ->
+            // Nothing is singled out before the minor stories are known.
+            val picks = if (!grouped) emptyList() else
+                WhatMatters.of(events, symbol.trim().uppercase(), size, clock(), lexicon())
+            events to picks
+        },
+        newsFilter,
+    ) { (events, picks), filter -> NewsState.of(events, filter, picks, clock()) }
         .flowOn(Dispatchers.Default)
         .catch { emit(NewsState(loaded = true)) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), NewsState())
+
+    /** What matters' figures, which follow the quote without redoing the lists. */
+    val newsMoves: StateFlow<Map<String, DayMove>> = combine(
+        newsState.map { it.picks }.distinctUntilChanged(),
+        candleRepository.series(symbol, ChartRange.YEAR.interval),
+        quoteRepository.quotes().map { it[symbol] }.distinctUntilChanged(),
+    ) { picks, daily, quote -> WhatMatters.moves(picks, daily, quote, clock()) }
+        .flowOn(Dispatchers.Default)
+        .catch { emit(emptyMap()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     /**
      * What each story was followed by, measured against the market.
@@ -894,6 +935,7 @@ class SymbolViewModel(
                     priceAlertRepository = priceAlertRepository,
                     directory = directory,
                     symbol = symbol,
+                    newsFilter = app.appearancePreferences.stockNewsFilter,
                     flags = flags,
                     snapshots = snapshots,
                     webTargets = webTargets,

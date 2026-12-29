@@ -11,8 +11,16 @@ internal val NewsEvent.isBrokerCall: Boolean
     get() = versions.any { !it.feedKind.isNse && it.named.size < 4 && EventFacts.isBrokerCall(it.title, it.category) }
 
 /** The chips above a stock's news. Only [ALL] shows minor entries. */
-enum class NewsFilter {
-    ALL, EVENTS, RESULTS, BROKERS, FILINGS;
+enum class NewsFilter(
+    val label: String,
+    /** What an empty list says there is none of. */
+    val noun: String,
+) {
+    ALL("All", "stories"),
+    EVENTS("Company events", "company events"),
+    RESULTS("Results", "results stories"),
+    BROKERS("Broker calls", "broker calls"),
+    FILINGS("Filings", "filings");
 
     fun shows(e: NewsEvent): Boolean = this == ALL || !e.minor && when (this) {
         EVENTS -> e.kind.isCompanyEvent

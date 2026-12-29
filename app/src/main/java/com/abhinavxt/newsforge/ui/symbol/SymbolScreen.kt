@@ -116,6 +116,9 @@ fun SymbolScreen(
     onSetTier: (WatchTier?) -> Unit,
     onSetAlertLevel: (CompanyAlertLevel) -> Unit,
     news: NewsState,
+    /** The stock's move on the day of each of What matters. */
+    newsMoves: Map<String, com.abhinavxt.newsforge.core.news.DayMove>,
+    onSetNewsFilter: (com.abhinavxt.newsforge.core.news.NewsFilter) -> Unit,
     onOpenVersion: (NewsVersion) -> Unit,
     /** Saves or unsaves a stored story, by its cluster. */
     onSetSaved: (String, Boolean) -> Unit,
@@ -178,8 +181,10 @@ fun SymbolScreen(
     var alertsOpen by rememberSaveable(state.symbol) { mutableStateOf(false) }
     // Ids of every version of an entry that is open, so it stays open when a refresh changes its headline.
     var openedNews by rememberSaveable(state.symbol) { mutableStateOf(listOf<String>()) }
-    // The entries last drawn, for keeping the reader's place when they change.
-    val drawnNews = remember(state.symbol) { mutableListOf<List<com.abhinavxt.newsforge.core.news.NewsEvent>>() }
+    var minorOpen by rememberSaveable(state.symbol) { mutableStateOf(false) }
+    val newsList = remember(news, minorOpen) { newsRows(news, minorOpen) }
+    // What was last drawn, for keeping the reader's place when it changes.
+    val drawnNews = remember(state.symbol) { mutableListOf<Pair<NewsState, List<NewsRow>>>() }
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
@@ -226,7 +231,7 @@ fun SymbolScreen(
                 }
             }
             HorizontalPager(pager, Modifier.fillMaxSize(), userScrollEnabled = swipeTabs) { page ->
-                if (StockTab.entries[page] == StockTab.NEWS) KeepNewsPlace(places.getValue(StockTab.NEWS), news, state, drawnNews)
+                if (StockTab.entries[page] == StockTab.NEWS) KeepNewsPlace(places.getValue(StockTab.NEWS), news, newsList, drawnNews)
                 LazyColumn(Modifier.fillMaxSize(), state = places.getValue(StockTab.entries[page]), contentPadding = PaddingValues(bottom = 16.dp)) {
                     when (StockTab.entries[page]) {
                         StockTab.OVERVIEW -> {
@@ -312,12 +317,16 @@ fun SymbolScreen(
                         }
 
                         StockTab.NEWS -> newsTab(
+                            rows = newsList,
                             news = news,
+                            moves = newsMoves,
                             state = state,
                             prices = chart.prices,
                             studies = studies,
                             opened = openedNews,
                             onSetOpened = { openedNews = it },
+                            onSetFilter = onSetNewsFilter,
+                            onSetMinorOpen = { minorOpen = it },
                             onOpen = onOpenVersion,
                             onSetSaved = onSetSaved,
                             onOpenSymbol = onOpenSymbol,

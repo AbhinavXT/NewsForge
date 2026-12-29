@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.core.news
 
+import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.feed.FeedKind
 import com.abhinavxt.newsforge.core.model.Category
 import com.abhinavxt.newsforge.core.quote.Candle
@@ -133,5 +134,23 @@ class WhatMattersTest {
         // Before the open the quote is the day before's, and after the bell the next session has not begun.
         assertNull(move(at(18, 8), now = at(18, 9)))
         assertNull(move(at(18, 16), now = at(18, 17)))
+    }
+
+    @Test
+    fun `each pick with bars on both sides gets its figure, and the quote stands for today`() {
+        fun pick(title: String, at: Long) = entry("BEL $title", at = at)
+        val past = pick("lands a job", at(14, 11))
+        val running = pick("lands another job", at(16, 11))
+        fun quote(day: Int, hour: Int) = DeskPayload("BEL", "quote", at(day, hour), ltp = 103.95, previousClose = 99.0)
+
+        val open = WhatMatters.moves(listOf(past, running), bars, quote(16, 11), at(16, 12))
+        assertEquals(2.0, open.getValue(past.key).percent, 1e-9)
+        assertEquals(DayMove(5.0, soFar = true), open.getValue(running.key).let { it.copy(percent = Math.round(it.percent * 10) / 10.0) })
+        // Yesterday's quote says nothing of today.
+        assertNull(WhatMatters.moves(listOf(running), bars, quote(15, 15), at(16, 12))[running.key])
+        // After the close the quote's session is the day's bar, which the history may not hold yet.
+        val shut = WhatMatters.moves(listOf(running), bars, quote(16, 15), at(16, 18)).getValue(running.key)
+        assertEquals(5.0, shut.percent, 1e-9)
+        assertEquals(false, shut.soFar)
     }
 }

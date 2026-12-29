@@ -26,7 +26,7 @@ class NewsList(private val symbol: String) {
         fun of(symbol: String): NewsList = synchronized(recent) { recent.getOrPut(symbol) { NewsList(symbol) } }
     }
 
-    private class Read(val of: NewsVersion, val story: NewsVersion, val facts: Facts)
+    private class Read(val of: NewsVersion, val story: NewsVersion, val facts: Facts, val minor: Boolean)
 
     private val held = HashMap<String, Read>()
     private var names: SymbolLexicon? = null
@@ -59,14 +59,19 @@ class NewsList(private val symbol: String) {
             names = lexicon
         }
         val facts = IdentityHashMap<NewsVersion, Facts>()
+        val folded = IdentityHashMap<NewsVersion, Boolean>()
         val stories = versions.distinctBy { it.id }.map { v ->
             // What the reader did with a story changes nothing that is read from it.
             val of = v.copy(clusterId = v.clusterId?.let { "" }, read = false, saved = false)
             val read = held[v.id]?.takeIf { it.of == of } ?: read(of, lexicon).also { held[v.id] = it }
             v.copy(named = read.story.named, tags = read.story.tags, category = read.story.category)
-                .also { facts[it] = read.facts }
+                .also {
+                    facts[it] = read.facts
+                    // A story the reader saved is never folded away.
+                    folded[it] = read.minor && !v.saved
+                }
         }
-        return NewsGroups.of(stories, symbol, lexicon = lexicon, factsOf = { facts.getValue(it) })
+        return NewsGroups.of(stories, symbol, { folded.getValue(it) }, lexicon, factsOf = { facts.getValue(it) })
     }
 
     private fun read(v: NewsVersion, lexicon: SymbolLexicon): Read {
@@ -77,7 +82,7 @@ class NewsList(private val symbol: String) {
             tags = if (web) named else v.tags,
             category = if (web) Categorizer.categorize(v.title) else v.category,
         )
-        return Read(v, story, EventFacts.of(story, symbol, lexicon))
+        return Read(v, story, EventFacts.of(story, symbol, lexicon), MinorStories.isMinor(story, symbol, lexicon))
     }
 }
 

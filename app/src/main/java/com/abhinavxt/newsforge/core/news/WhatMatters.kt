@@ -1,15 +1,18 @@
 package com.abhinavxt.newsforge.core.news
 
 import com.abhinavxt.newsforge.core.calendar.ResultHeadlines
+import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.feed.FeedKind
 import com.abhinavxt.newsforge.core.model.Category
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.quote.EarningsHistory
 import com.abhinavxt.newsforge.core.quote.SessionCloses
+import com.abhinavxt.newsforge.core.quote.atClose
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.rank.MarketPhase
 import com.abhinavxt.newsforge.core.research.CompanySize
 import com.abhinavxt.newsforge.core.research.FilingImpact
+import com.abhinavxt.newsforge.core.ta.ChartBars
 import com.abhinavxt.newsforge.core.tag.SeedSymbols
 import com.abhinavxt.newsforge.core.tag.SymbolLexicon
 import java.time.Instant
@@ -57,7 +60,7 @@ object WhatMatters {
         if (event.firstAt <= 0) return null
         var session = EarningsHistory.reactingSession(event.firstAt, MarketClock.ZONE)
         while (!MarketClock.isTradingDay(session)) session = session.plusDays(1)
-        val today = Instant.ofEpochMilli(nowMillis).atZone(MarketClock.ZONE).toLocalDate()
+        val today = dateOf(nowMillis)
         if (session > today) return null
         if (session == today) {
             when (MarketClock.phase(nowMillis)) {
@@ -69,6 +72,22 @@ object WhatMatters {
         }
         return SessionCloses(dailyBars, MarketClock.ZONE).move(session)?.let { DayMove(it, soFar = false) }
     }
+
+    /**
+     * The figure for each of [picks] that has one, by key.
+     *
+     * The bars are read as the chart draws them: the quote's session last, at the close once it is over.
+     */
+    fun moves(picks: List<NewsEvent>, dailyBars: List<Candle>, quote: DeskPayload?, nowMillis: Long): Map<String, DayMove> {
+        if (picks.isEmpty()) return emptyMap()
+        val live = atClose(quote, ChartBars.closed(dailyBars, nowMillis))
+        val bars = ChartBars.withQuote(dailyBars, live)
+        // An older quote's change is of another day.
+        val today = live?.takeIf { it.timestampMillis?.let(::dateOf) == dateOf(nowMillis) }?.changePercent
+        return picks.mapNotNull { e -> move(e, bars, today, nowMillis)?.let { e.key to it } }.toMap()
+    }
+
+    private fun dateOf(millis: Long) = Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate()
 
     private fun qualifies(e: NewsEvent, symbol: String, nowMillis: Long, lexicon: SymbolLexicon): Boolean {
         if (e.minor || e.firstAt <= 0 || nowMillis - e.firstAt > DAYS_MS || e.isBrokerCall) return false
