@@ -152,11 +152,16 @@ object ScoreLedger {
 
     /**
      * Adds [fresh]. A stock's day holds two places. The first score given before the close keeps its
-     * own, giving way only to a complete one when it was partial. Every other mark shares the second,
+     * own, giving way only to a complete one when it was partial, and one on too little data to the
+     * first that says something. Every other mark shares the second,
      * where the newest wins, except a partial one over a complete one; a newer score before the close
      * goes there marked [ScoreMark.later]. [afterClose] is the sweep on the day's final prices, which
      * takes the second place whatever is in it; after it no mark priced before the close gets in
      * there, complete or not.
+     *
+     * A [ScoreMark.later] mark is for its own day's display and goes once a newer day is recorded.
+     * Past [MAX_MARKS], a day's other mark goes first where the given one makes its call, then the
+     * oldest days.
      */
     fun record(existing: List<ScoreMark>, fresh: List<ScoreMark>, afterClose: Boolean = false): List<ScoreMark> {
         if (fresh.isEmpty()) return existing
@@ -171,7 +176,8 @@ object ScoreLedger {
             if (givenBeforeClose(m)) {
                 val first = held[place(m)]
                 if (first == null) return@mapNotNull m
-                if (m.complete && !first.complete) {
+                val says = m.verdict != Verdict.UNKNOWN
+                if (says && (first.verdict == Verdict.UNKNOWN || m.complete && !first.complete)) {
                     if (second?.later == true) stale += Triple(m.symbol, m.day, false)
                     return@mapNotNull m
                 }
@@ -186,9 +192,22 @@ object ScoreLedger {
             }
         }
         val places = added.map(::place).toSet() + stale
-        return (existing.filterNot { place(it) in places } + added)
-            .sortedWith(GIVEN_ORDER)
-            .takeLast(MAX_MARKS)
+        val newest = fresh.maxOf { it.day }
+        val merged = existing.filterNot { place(it) in places || it.later && it.day < newest } + added
+        return capped(merged.sortedWith(GIVEN_ORDER))
+    }
+
+    /** At most [MAX_MARKS] of [sorted], oldest first. */
+    private fun capped(sorted: List<ScoreMark>): List<ScoreMark> {
+        var excess = sorted.size - MAX_MARKS
+        if (excess <= 0) return sorted
+        val called = sorted.filter { givenBeforeClose(it) && it.verdict != Verdict.UNKNOWN }.mapTo(HashSet()) { it.symbol to it.day }
+        // A window of the day's close overlaps the given one, so is never judged beside it.
+        return sorted.filterNot {
+            val spare = excess > 0 && !it.later && !givenBeforeClose(it) && (it.symbol to it.day) in called
+            if (spare) excess--
+            spare
+        }.takeLast(MAX_MARKS)
     }
 
     /**

@@ -91,7 +91,7 @@ object StockVerdict {
             if (upper == up) n.first else n.second
         }
         return listOf(
-            "Of $cases earlier ${verdict.label} scores with a clear move, $right $did the Nifty over the next five sessions. Over $on days.",
+            "Of $cases earlier ${verdict.label} scores with a clear move, $right $did the Nifty over five sessions. Over $on days.",
             "For comparison, $same of $all scores across all bands $did it.",
             "A clear move is 1% or more away from the Nifty. Neutral scores are left out.",
         )

@@ -3,6 +3,7 @@ package com.abhinavxt.newsforge.core.research
 import com.abhinavxt.newsforge.core.model.Category
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.rank.MarketClock
+import com.abhinavxt.newsforge.core.tag.Tone
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -365,5 +366,81 @@ class ScoreStartTest {
         assertEquals(FiveSessions.Pending(0), five(mark(), 2))
         assertTrue(five(shown(8, 30), 6) is FiveSessions.Judged)
         assertEquals(FiveSessions.Pending(4), five(mark(), 6))
+    }
+
+    // ---- Small print ---------------------------------------------------------------------
+
+    @Test
+    fun aGivenCallWaitingForTheNiftyHoldsItsPlace() {
+        val marks = listOf(shown(8, 30), swept(day = weekdays[2]))
+        // The given window ends on weekdays[5]; the Nifty's close for it is not in.
+        assertTrue(judged(marks).isNotEmpty())
+        val bars = mapOf("ABC" to fall)
+        assertTrue(PredictionReview.judge(marks, bars, nifty.take(5), emptyMap(), later).isEmpty())
+        val without = PredictionReview.judge(marks, bars, nifty.filterIndexed { i, _ -> i != 5 }, emptyMap(), later)
+        assertTrue(without.isEmpty())
+    }
+
+    @Test
+    fun aWindowIsNotOverUntilItsLastBarIsFinal() {
+        val end = weekdays[5]
+        fun at(hour: Int, minute: Int) =
+            PredictionReview.judge(listOf(shown(8, 30)), mapOf("ABC" to fall), nifty, emptyMap(), millis(end, hour, minute))
+        assertTrue(at(15, 31).isEmpty())
+        assertEquals(1, at(16, 0).size)
+    }
+
+    @Test
+    fun aScoreThatSaysNothingGivesWayToTheFirstThatDoes() {
+        val blank = shown(8, 30, score = 0).copy(verdict = Verdict.UNKNOWN, complete = true)
+        for (verdict in listOf(Verdict.FAVOURABLE, Verdict.NEUTRAL)) {
+            val kept = record(blank to false, shown(10).copy(verdict = verdict) to false)
+            assertEquals(listOf(verdict to false), kept.map { it.verdict to it.later })
+        }
+        // And it does not take the place of one that did, complete or not.
+        val kept = record(shown(8, 30) to false, blank.copy(givenAtMillis = millis(tuesday, 10)) to false)
+        assertEquals(Verdict.FAVOURABLE, ScoreLedger.firstOfDay(kept).single().verdict)
+    }
+
+    @Test
+    fun aNewerScoreIsDroppedOnceAnotherDayIsRecordedAndTheDayStillShows() {
+        val kept = record(shown(8, 30) to false, shown(11, score = 50) to false, shown(9, day = weekdays[2]) to false)
+        assertEquals(listOf(64, 64), kept.map { it.score })
+        assertEquals(listOf(tuesday.toString(), weekdays[2].toString()), ScoreLedger.lastOfDay(kept).map { it.day })
+    }
+
+    @Test
+    fun atTheCapAGivenDaysOtherMarkGoesBeforeOlderDays() {
+        fun named(m: ScoreMark, i: Int) = m.copy(symbol = "S$i")
+        val old = (0 until ScoreLedger.MAX_MARKS - 4).map { named(swept(day = monday), it) }
+        val pairs = (0 until 3).flatMap { listOf(named(shown(8, 30), it), named(swept(), it).copy(swept = true)) }
+        val kept = ScoreLedger.record(old + pairs.dropLast(1), listOf(pairs.last()))
+        assertEquals(ScoreLedger.MAX_MARKS, kept.size)
+        assertEquals(old.size, kept.count { it.day == monday.toString() })
+        assertEquals(3, kept.count { ScoreLedger.givenBeforeClose(it) })
+        assertEquals(1, kept.count { it.day == tuesday.toString() && it.swept })
+        assertEquals(3, ScoreLedger.lastOfDay(kept).count { it.day == tuesday.toString() })
+    }
+
+    @Test
+    fun noTrainingWindowSharesASessionWithATestOne() {
+        fun call(i: Int, day: Int, from: Long, until: Long) = JudgedCall(
+            mark(day = monday.plusDays(day.toLong())).copy(
+                symbol = "S$i",
+                // TREND lines up with the outcome, the flat ones give the score something to be re-weighted against.
+                pillars = Pillar.entries.associateWith { 50 } + (Pillar.TREND to if (i % 2 == 0) 80 else 20) +
+                    (Pillar.VALUE to if (i % 2 == 0) 20 else 80) + (Pillar.NEWS to if (i % 4 < 2) 80 else 20),
+            ),
+            0.0, (if (i % 2 == 0) 3.0 else -3.0) + i % 3, Tone.NEUTRAL, null, fromMillis = from, untilMillis = until,
+        )
+        fun rounds(overlap: Boolean) = (0 until 12).flatMap { round ->
+            (0 until 20).map { i ->
+                val d = monday.plusDays(7L * round)
+                // Every window of the rounds before the test runs on into it, or stops at its week's end.
+                call(i, 7 * round, millis(d), if (overlap && round < 8) millis(monday.plusDays(200)) else millis(d.plusDays(4)))
+            }
+        }
+        assertEquals(true, PredictionReview.tested(rounds(overlap = false)).second)
+        assertNull(PredictionReview.tested(rounds(overlap = true)).second)
     }
 }

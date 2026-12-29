@@ -32,6 +32,9 @@ data class JudgedCall(
     val newsTone: Tone,
     val headline: String?,
     val countedFrom: CountedFrom = CountedFrom.DAY_CLOSE,
+    /** When the counted stretch began and ended; without them, the day's close and a week on. */
+    val fromMillis: Long? = null,
+    val untilMillis: Long? = null,
 ) {
     /** +1 when the score said stronger than the market, −1 weaker, 0 no view. */
     val call: Int
@@ -137,9 +140,12 @@ object PredictionReview {
         val days = usable.map { LocalDate.parse(it.mark.day) }.distinct().sorted()
         if (days.isEmpty()) return unmoved to null
         val cut = days[(days.size * TRAIN_SHARE).toInt()]
-        // A call's five sessions take a week: it has to be over before the test starts.
-        val train = usable.filter { LocalDate.parse(it.mark.day).plusDays(7) <= cut }
         val test = usable.filter { LocalDate.parse(it.mark.day) >= cut }
+        // A training window has to be over before the first test window starts: they share no session.
+        fun from(c: JudgedCall) = c.fromMillis ?: closeOf(LocalDate.parse(c.mark.day))
+        fun until(c: JudgedCall) = c.untilMillis ?: closeOf(LocalDate.parse(c.mark.day).plusDays(7))
+        val testFrom = test.minOf(::from)
+        val train = usable.filter { LocalDate.parse(it.mark.day) < cut && until(it) <= testFrom }
         val moved = learn(train).filter { it.multiplier != 1.0 }
         if (moved.isEmpty() || test.size < MIN_TEST) return unmoved to null
         val excess = test.map { trim(it.excessPercent) }
@@ -246,18 +252,23 @@ object PredictionReview {
                 val start = startOf(mark, day, series, days, index) ?: return@mapNotNull null
                 val to = endOf(from, start)
                 val end = if (to > days.lastIndex) Long.MAX_VALUE else closeOf(days[to])
+                // The last bar is half formed until it is final.
+                val over = to <= days.lastIndex && MarketClock.isFinalDaily(series[to].openTimeMillis, nowMillis)
                 if (taken.any { start.atMillis < it.last && it.first < end }) return@mapNotNull null
                 // Not over: a given score holds its place, so that nothing judged now gives way to it later.
-                if (end > nowMillis) {
-                    if (ScoreLedger.givenBeforeClose(mark)) taken += start.atMillis..Long.MAX_VALUE
+                val given = ScoreLedger.givenBeforeClose(mark)
+                if (!over) {
+                    if (given) taken += start.atMillis..Long.MAX_VALUE
                     return@mapNotNull null
                 }
+                // Before the closes are asked for: one still to arrive must not let another call in first.
+                if (given) taken += start.atMillis..end
                 val move = percent(start.price, series[to].close) ?: return@mapNotNull null
                 val market = percent(start.market, index[days[to]]) ?: return@mapNotNull null
-                taken += start.atMillis..end
+                if (!given) taken += start.atMillis..end
                 // News from before the counted stretch moved nothing that is counted.
                 val (tone, headline) = newsBetween(stories[symbol].orEmpty(), maxOf(givenAt(mark, day), start.atMillis), end)
-                JudgedCall(mark, move, move - market, tone, headline, start.from)
+                JudgedCall(mark, move, move - market, tone, headline, start.from, start.atMillis, end)
             }
         }.sortedByDescending { it.mark.day }
     }
