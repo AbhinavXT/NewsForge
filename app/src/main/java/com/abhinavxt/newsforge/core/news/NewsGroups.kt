@@ -8,6 +8,7 @@ import com.abhinavxt.newsforge.core.model.SourceTier
 import com.abhinavxt.newsforge.core.quote.EarningsHistory
 import com.abhinavxt.newsforge.core.tag.SeedSymbols
 import com.abhinavxt.newsforge.core.tag.SymbolLexicon
+import java.util.IdentityHashMap
 import java.util.Locale
 import kotlin.math.abs
 
@@ -48,7 +49,7 @@ data class NewsEvent(
 /** A reason two stories cannot be about one event. */
 internal enum class Against {
     ALONE, STANCE, COMPANY, ROUND_UP, PERIOD, DAY, DIRECTION, PERCENT, AMOUNT, CUSTOMER, NUMBER, OUTLOOK, UNIT,
-    ITEM, PLACE, AUTHORITY, STAGE,
+    ITEM, PLACE, AUTHORITY, STAGE, POST, DEAL, PAYOUT,
 
     /** Figures of different things, or how far the share price moved. */
     FIGURE,
@@ -69,6 +70,18 @@ internal enum class Evidence {
 
     /** The one cyber attack, or fire in a town, that a company has in three days. */
     INCIDENT,
+
+    /** One person's change of post, or one holder's. */
+    POST,
+
+    /** One deal with one counterparty, at the same stage. */
+    DEAL,
+
+    /** One dividend, by its amount or its record date. */
+    PAYOUT,
+
+    /** Two moves of the share price put down to the same thing. */
+    CAUSE,
 
     /** The same percentage and three telling words, such as one limit in one bill. */
     PERCENT_WORDS, KIND_AMOUNT, AMOUNT_WORDS, KIND_ITEM
@@ -100,9 +113,12 @@ object NewsGroups {
         isMinor: (NewsVersion) -> Boolean = { false },
         lexicon: SymbolLexicon = SeedSymbols.LEXICON,
     ): List<NewsEvent> {
-        val items = withoutCopies(versions, symbol, lexicon)
+        // Reading a story is most of the work, so each is read once.
+        val read = IdentityHashMap<NewsVersion, Facts>()
+        val facts = { v: NewsVersion -> read.getOrPut(v) { EventFacts.of(v, symbol, lexicon) } }
+        val items = withoutCopies(versions, facts)
             .sortedWith(compareBy<NewsVersion, Long?>(nullsLast()) { it.at }.thenBy { it.link }.thenBy { it.id })
-            .map { Item(it, EventFacts.of(it, symbol, lexicon), isMinor(it)) }
+            .map { Item(it, facts(it), isMinor(it)) }
         val groups = ArrayList<MutableList<Item>>()
         for (item in items) {
             val fits = if (item.facts.alone) {
@@ -178,6 +194,11 @@ object NewsGroups {
         if (disjoint(a.moves, b.moves)) found += Against.FIGURE
         if (disjoint(a.numbers, b.numbers)) found += if (countOtherThings(a, b)) Against.FIGURE else Against.NUMBER
         if (!within(a.item, b.item)) found += Against.ITEM
+        if (a.changes.isNotEmpty() && b.changes.isNotEmpty() && a.changes.none { x -> b.changes.any { x.fits(it) } }) found += Against.POST
+        if (a.deal != null && b.deal != null && a.deal.differs(b.deal)) found += Against.DEAL
+        if (a.payout != null && b.payout != null && (disjoint(a.payout.of, b.payout.of) || disjoint(a.payout.type, b.payout.type))) {
+            found += Against.PAYOUT
+        }
         if (disjoint(a.places, b.places)) found += Against.PLACE
         if (disjoint(a.authorities, b.authorities)) found += Against.AUTHORITY
         if (a.happening == b.happening && a.stage != b.stage) found += Against.STAGE
@@ -198,9 +219,6 @@ object NewsGroups {
 
     private fun countOtherThings(a: Facts, b: Facts) =
         a.counts.size >= a.numbers.size && b.counts.size >= b.numbers.size && a.counts.none { x -> b.counts.any { y -> x.of.any { it in y.of } } }
-
-    /** One set holds nothing the other lacks, or says nothing. */
-    private fun within(a: Set<String>, b: Set<String>) = a.isEmpty() || b.isEmpty() || a.containsAll(b) || b.containsAll(a)
 
     private fun moved(a: Facts, b: Facts) = a.direction.isNotEmpty() && b.direction.isNotEmpty() && a.direction != b.direction
 
@@ -231,6 +249,10 @@ object NewsGroups {
         (a.filing && b.filing) || (a.report && b.report) -> null
         sameHappening(a, b) && agreements(a, b) >= 2 -> Evidence.FACTS
         sameHappening(a, b) && incident(a, b) -> Evidence.INCIDENT
+        a.changes.any { x -> b.changes.any { x.matches(it) } } -> Evidence.POST
+        a.deal != null && b.deal != null && a.deal.matches(b.deal) -> Evidence.DEAL
+        a.payout != null && b.payout != null && (sameAmount(a, b) || a.days.any { it in b.days }) -> Evidence.PAYOUT
+        a.cause.size >= 2 && b.cause.size >= 2 && within(a.cause, b.cause) -> Evidence.CAUSE
         a.percents.any { it in b.percents } && a.telling.count { it in b.telling }.let { it >= 3 && it * 2 >= minOf(a.telling.size, b.telling.size) } -> Evidence.PERCENT_WORDS
         else -> null
     }
@@ -294,7 +316,7 @@ object NewsGroups {
      * Drops a web story that is the same article as a stored one: the same link, or the same outlet telling it
      * in the same words within a day. Anything short of that stays, as nothing may be hidden.
      */
-    private fun withoutCopies(versions: List<NewsVersion>, symbol: String, lexicon: SymbolLexicon): List<NewsVersion> {
+    private fun withoutCopies(versions: List<NewsVersion>, facts: (NewsVersion) -> Facts): List<NewsVersion> {
         val stored = versions.filter { it.clusterId != null }
         val links = stored.mapTo(HashSet()) { UrlCanonicalizer.canonicalize(it.link) }
         val told = stored.groupBy { it.source.lowercase(Locale.US) to EventFacts.tokens(it.title).toSet() }
@@ -305,8 +327,8 @@ object NewsGroups {
             if (words.isEmpty() || at == null) return false
             return told[web.source.lowercase(Locale.US) to words].orEmpty().any { kept ->
                 kept.at != null && abs(kept.at - at) <= COPY_MS &&
-                    EventFacts.of(web, symbol, lexicon).let { a ->
-                        val b = EventFacts.of(kept, symbol, lexicon)
+                    facts(web).let { a ->
+                        val b = facts(kept)
                         !moved(a, b) && !disjoint(a.percents, b.percents)
                     }
             }

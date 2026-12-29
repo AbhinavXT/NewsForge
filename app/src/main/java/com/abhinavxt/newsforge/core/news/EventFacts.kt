@@ -35,7 +35,8 @@ enum class Happening(pattern: String) {
     THEFT("\\b(?:robb\\w+|loot\\w*|heist|theft|stolen)\\b"),
     RESIGNATION("\\b(?:resign\\w*|steps? down|quits?)\\b"),
     APPOINTMENT("\\b(?:re-?)?appoint\\w*\\b"),
-    ORDER("(?=.*\\b(?:bag\\w*|w[io]ns?|winning|secur\\w+|receiv\\w+|award\\w*|clinch\\w*|gets?|got|suppl\\w+|worth|after|from|on|for|\\d+)\\b)" +
+    // Tied to the start: tried at every letter, the look-aheads took half of all the time.
+    ORDER("^(?=.*\\b(?:bag\\w*|w[io]ns?|winning|secur\\w+|receiv\\w+|award\\w*|clinch\\w*|gets?|got|suppl\\w+|worth|after|from|on|for|\\d+)\\b)" +
         "(?!.*\\b(?:court|tribunal|arbitration|nclt|nclat|itat)\\b).*\\b(?:orders?|contracts?)\\b"),
     STAKE("\\b(?:stakes?|acqui\\w+|takeover|merg\\w+|buyout)\\b"),
     IPO("\\bipos?\\b"),
@@ -54,6 +55,9 @@ enum class Happening(pattern: String) {
         fun of(text: String): Happening? = entries.firstOrNull { it.regex.containsMatchIn(text) }
     }
 }
+
+/** What is paid out: [of] dividend or bonus, [type] interim or final. */
+data class Payout(val of: Set<String>, val type: Set<String>)
 
 /** So many of something: 700 buses, 2 years. [measure]: a length or size, which many events share. */
 data class Count(val number: String, val of: Set<String>, val measure: Boolean)
@@ -86,6 +90,12 @@ data class Facts(
     val listed: Boolean,
     /** "A and other banks", "A and 6 others": a round-up, though it may name only one. */
     val others: Boolean,
+    /** Who takes, keeps or leaves a post. */
+    val changes: List<PostChange>,
+    val deal: Deal?,
+    /** What a story of a share price gives as the reason. */
+    val cause: Set<String>,
+    val payout: Payout?,
     /** Tells readers what to do rather than what happened. */
     val advice: Boolean,
     val title: String,
@@ -138,9 +148,10 @@ object EventFacts {
         val found = amounts(text)
         val amountRanges = found.map { it.range }
         // "Down 19% in 2026" is the past, not today's event.
-        val past = PAST_MOVE.findAll(text).map { it.range }.toList()
+        val anyPercent = '%' in text || text.contains("cent", ignoreCase = true)
+        val past = if (anyPercent) PAST_MOVE.findAll(text).map { it.range }.toList() else emptyList()
         val now = blank(text, past)
-        val moveRanges = MOVE.findAll(now).map { it.range }.toList()
+        val moveRanges = if (anyPercent) MOVE.findAll(now).map { it.range }.toList() else emptyList()
         val percents = PERCENT.findAll(now).toList()
         val (ofPrice, ofEvent) = percents.partition { p -> moveRanges.any { p.range.first in it } }
         val spells = SPELL.findAll(noPeriods).map { it.range }.toList()
@@ -159,7 +170,7 @@ object EventFacts {
         val counts = counts(unnamed)
         val places = words.filterTo(HashSet()) { it in NewsWords.PLACES }
         // No list has every town: a name right after "in" or "at" is one.
-        if (!filing) SOMEWHERE.findAll(unnamed).flatMap { tokens(it.groupValues[1]) }.filterNotTo(places) { saysLittle(it) || it.any(Char::isDigit) }
+        if (!filing) SOMEWHERE.findAll(unnamed).filterNot { month(it.groupValues[1]) > 0 }.flatMap { tokens(it.groupValues[1]) }.filterNotTo(places) { saysLittle(it) || it.any(Char::isDigit) }
 
         return Facts(
             category = v.category,
@@ -183,6 +194,10 @@ object EventFacts {
             scope = SCOPE.findAll(text).mapTo(HashSet()) { it.value.lowercase(Locale.US) },
             listed = spans.zipWithNext().any { (a, b) -> a.symbol != b.symbol && LIST_GAP.matches(text.substring(a.end, b.start)) },
             others = OTHERS.containsMatchIn(text),
+            changes = if (filing) emptyList() else PeopleAndDeals.changes(text, names),
+            deal = if (filing) null else PeopleAndDeals.deal(text, spans, symbol),
+            cause = if (filing) emptySet() else PeopleAndDeals.cause(unnamed, names),
+            payout = if (happening != Happening.PAYOUT) null else Payout(found(PAID_OUT, text), found(PAYOUT_TYPE, text)),
             advice = ADVICE.containsMatchIn(text),
             title = title.trim().lowercase(Locale.US),
             direction = direction,
@@ -205,8 +220,11 @@ object EventFacts {
     /** [Headline]'s words, and those of other scripts, which it passes over. */
     fun tokens(text: String): List<String> {
         val cut = text.take(READ_CHARS)
+        if (cut.none { it.code > 0x24F && it.isLetter() }) return Headline.tokenize(cut)
         return Headline.tokenize(cut) + OTHER_SCRIPT.findAll(cut).map { it.value }.filter { word -> word.any { it.code > 0x24F } }
     }
+
+    private fun found(regex: Regex, text: String) = regex.findAll(text).mapTo(HashSet()) { it.value.lowercase(Locale.US) }
 
     private fun value(percent: MatchResult) = percent.groupValues[1].replace(",", "").toDoubleOrNull()
 
@@ -427,7 +445,7 @@ object EventFacts {
                 "\\blos(?:es?|t|ing)\\b.{0,40}\\b(?:order|contract|bid|deal)\\b",
         ),
         Stance.DONE to regex("\\b(?:complet(?:es|ed|ion)|conclud\\w+)\\b"),
-        Stance.AGAIN to regex("\\b(?:another|second|third|2nd|3rd|[4-9]th|fourth|fifth|fresh(?=.*\b(?:orders?|contracts?|deals?|bonds?|funds?|attacks?|incidents?|bids?|penalty)\b)|repeat order)\\b"),
+        Stance.AGAIN to regex("\\b(?:(?:another|second|third)(?!(?:[\\s-]+[\\w-]+){0,2}[\\s-]+term\\b)|2nd|3rd|[4-9]th|fourth|fifth|fresh(?=.*\\b(?:orders?|contracts?|deals?|bonds?|funds?|attacks?|incidents?|bids?|penalty)\\b)|repeat order)\\b"),
     )
 
     private val CITATION = regex(
@@ -478,6 +496,8 @@ object EventFacts {
     private val SOMEWHERE = Regex("\\b(?:in|at|In|At) ([A-Z][a-z]+)\\b")
     private val LIST_GAP = regex("(?:['’]s)?\\s*(?:,|&|/|\\band\\b|\\bvs\\b|,\\s*and\\b)\\s*")
     private val OTHERS = regex("(?:\\band|&)\\s+(?:(?:$SOME|many|several|some)\\s+)?(?:others?|more)\\b")
+    private val PAID_OUT = regex("\\b(?:dividend|bonus|buyback)\\b")
+    private val PAYOUT_TYPE = regex("\\b(?:interim|final|special)\\b")
     private val SCOPE = regex("\\b(?:overseas|foreign|abroad|insurer|subsidiary|subsidiaries)\\b")
     private val ADVICE = regex("\\b(?:precautions?|tips?|how to|should know|things to|explained|explainer)\\b")
     private val STAGES = listOf(
@@ -485,6 +505,8 @@ object EventFacts {
         "contested" to regex("\\b(?:challeng\\w+|appeal\\w*|contest\\w*|sues?|lawsuit|petition|court|tribunal)\\b"),
         "examined" to regex("\\b(?:prob(?:e|es|ing)|investigat\\w+|audit\\w*|arrest\\w*|show[\\s-]cause|seeks? (?:report|details)|gives? details|summon\\w*|police|fir|complaints?)\\b"),
         "bid" to regex("\\b(?:lowest bidder|l1|bid(?:s|ding)? for|(?:over)?subscri\\w+)\\b"),
+        "paid" to regex("\\b(?:credited|(?<!be )paid|disburse\\w*|payment)\\b"),
+        "ex" to regex("\\bex-(?:dividend|bonus|date)\\b"),
         "withdrawn" to regex("\\b(?:withdr[ae]w\\w*|revok\\w+)\\b"),
         "cleared" to regex(
             "\\b(?:${NewsWords.AUTHORITIES.joinToString("|")}|shareholders?|lenders|creditors)\\b.{0,30}?\\b(?:approv\\w*|clear\\w*|nod|allows?|back(?:s|ed)?|reject\\w*|vote\\w*)\\b",
