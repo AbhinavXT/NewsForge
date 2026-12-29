@@ -245,7 +245,7 @@ class BrokerCallsTest {
         "SBI hits Citi target of Rs 900" to "",
         "Citi SBI target of Rs 1,000 achieved early" to "",
         "Citi lifts SBI target by 8% to Rs 1,180" to "Citi/-/1180",
-        "SBI nears Citi target of Rs 900" to "Citi/-/900",
+        "SBI nears Citi target of Rs 900" to "",
         "Citi withdraws SBI target of Rs 900" to "Citi/-/-",
         "Citi: SBI bull case target Rs 1,400" to "",
         "Citi: SBI base case target Rs 1,100, bull case Rs 1,400" to "Citi/-/1100",
@@ -276,8 +276,9 @@ class BrokerCallsTest {
 
     @Test
     fun `a broker dealing in the shares is not the caller`() = expect(
-        "Citi buys SBI shares; brokerage sets target price of Rs 900" to "null/-/900",
-        "Citi to manage SBI share sale, brokerage sets target price of Rs 900" to "null/-/900",
+        "Citi buys SBI shares; brokerage sets target price of Rs 900" to "",
+        "Citi to manage SBI share sale, brokerage sets target price of Rs 900" to "",
+        "Citi buys Acme; brokerage sets SBI target price of Rs 900" to "null/-/900",
         "Citi holds Buy on SBI, target price of Rs 900" to "Citi/BUY/900",
         "Brokerage cuts Citi exposure; hold SBI" to "null/HOLD/-",
     )
@@ -305,7 +306,8 @@ class BrokerCallsTest {
 
     @Test
     fun `spellings and long text`() {
-        expect("J.P. Morgan sets SBI target of Rs 900" to "JPMorgan/-/900", "SBI antique gold loan, brokerage target price Rs 900" to "null/-/900")
+        expect("J.P. Morgan sets SBI target of Rs 900" to "JPMorgan/-/900", "SBI antique gold loan, brokerage target price Rs 900" to "")
+        assertEquals(emptyList<String>(), BrokerHouses.mentions("SBI antique gold loan").map { it.name })
         read("SBI " + "target price of the ".repeat(20_000))
     }
 
@@ -316,5 +318,108 @@ class BrokerCallsTest {
         assertEquals(of(all).calls.map { it.line() }, of(all.reversed()).calls.map { it.line() })
         assertEquals(1, of(all).count(Rating.SELL))
         assertEquals(3, of(all).versionIds.size)
+    }
+
+    // Each shape of a target, beside a headline that is nearly it.
+
+    @Test
+    fun `the broker, its stance on the stock, then the target`() = expect(
+        "Citi keeps Buy on SBI, target price Rs 900" to "Citi/BUY/900",
+        "Citi keeps Buy on SBI rival, target price Rs 900" to "",
+        "Citi upgrades SBI to Buy from Hold; raises target to Rs 900" to "Citi/BUY/900",
+        "Citi upgrades SBI to Buy; Rs 900 target no longer valid" to "Citi/-/-",
+        "Citi initiates coverage on SBI with Buy, target Rs 900" to "Citi/BUY/900",
+        "Citi: Buy SBI, target Rs 900" to "Citi/BUY/900",
+        "Citi: Buy SBI bonds, target Rs 900" to "",
+        "Citi on SBI: Maintain Buy, target price at Rs 900" to "Citi/BUY/900",
+        "Citi on SBI: Maintain Buy, most optimistic target Rs 900" to "Citi/BUY/-",
+    )
+
+    @Test
+    fun `the stock, then the broker's words`() = expect(
+        "SBI: Citi keeps Buy, target Rs 900" to "Citi/BUY/900",
+        "SBI shares gain 3% after Q2 results; Citi keeps Buy, target Rs 900" to "Citi/BUY/900",
+        "SBI shares fall as Citi cuts target price to Rs 900" to "Citi/-/900",
+        "SBI sells stake in lender; Citi sets target price of Rs 900" to "",
+        "SBI invests in start-up, Citi target Rs 900" to "",
+        "SBI hires Citi; Nomura target Rs 900" to "",
+        "SBI: Citi sets Rs 900 target on Acme" to "",
+    )
+
+    @Test
+    fun `the broker sets or moves the stock's target`() = expect(
+        "Citi raises SBI target to Rs 900 on strong loan growth" to "Citi/-/900",
+        "Citi raises SBI target to Rs 900 in 2030" to "Citi/-/-",
+        "Citi cuts target price on SBI to Rs 900 from Rs 1,000" to "Citi/-/900",
+        "Citi cuts SBI target from last year's Rs 900" to "Citi/-/-",
+        "Citi has Rs 900 target on SBI" to "Citi/-/900",
+        "Citi had Rs 900 target on SBI" to "",
+        "Citi's SBI target of Rs 900 missed" to "",
+        "Citi sees SBI target of Rs 1,100/1,200" to "",
+        "Citi sees Rs 900 target for cost cut at SBI" to "",
+        "Citi sees SBI target of Rs 900 a kg" to "",
+    )
+
+    @Test
+    fun `the stock's target, then who gave it`() = expect(
+        "SBI target price cut to Rs 900 by Citi, rating Neutral" to "Citi/HOLD/900",
+        "SBI target price cut to Rs 900 by Citi client" to "",
+        "SBI gets Buy from Citi with target of Rs 900" to "Citi/BUY/900",
+        "SBI client gets Buy from Citi with target of Rs 900" to "",
+        "Buy SBI; target of Rs 900: Motilal Oswal" to "Motilal Oswal/BUY/900",
+        "Buy SBI; buyback price of Rs 900: Motilal Oswal" to "",
+        "SBI raises target price to Rs 900: Citi" to "",
+    )
+
+    @Test
+    fun `a capital after the stock's name makes another company`() = expect(
+        "SBI Cards: Citi keeps Buy, target price Rs 800" to "",
+        "SBI Fintech Shares Rise 3%; Citi Keeps Buy, Target Price Rs 800" to "",
+        "SBI-backed lender: Citi keeps Buy, target price Rs 800" to "",
+        "SBI Shares Rise 3%; Citi Keeps Buy, Target Price Rs 800" to "Citi/BUY/800",
+        "SBI Ltd: Citi keeps Buy, target price Rs 800" to "Citi/BUY/800",
+    ).also {
+        assertEquals(emptyList<String>(), read("M&M Financial: Citi keeps Buy, target price Rs 800", "M&M"))
+        assertEquals(emptyList<String>(), read("L&T Tech: Citi keeps Buy, target price Rs 800", "LT"))
+        assertEquals(emptyList<String>(), read("Reliance Retail: Citi keeps Buy, target price Rs 800", "RELIANCE"))
+        assertEquals(listOf("Citi/BUY/800"), read("M&M: Citi keeps Buy, target price Rs 800", "M&M"))
+    }
+
+    @Test
+    fun `two brokers give two calls only when each has its own words`() = expect(
+        "SBI: Citi neutral, Jefferies has Buy" to "Citi/HOLD/-;Jefferies/BUY/-",
+        "Citi neutral on SBI, Jefferies has Buy" to "Citi/HOLD/-;Jefferies/BUY/-",
+        "SBI: Citi keeps Buy, target Rs 1,000; Jefferies cuts to Sell" to "Citi/BUY/1000;Jefferies/SELL/-",
+        "SBI: Citi, Jefferies split between Buy and Sell" to "",
+        "Citi, Jefferies say Buy on SBI" to "${BrokerCalls.SEVERAL}/BUY/-",
+    )
+
+    @Test
+    fun `a copy of a cut without its figure keeps it, a new cut ends it`() {
+        val cut = told("Citi keeps Buy on SBI, target cut to Rs 900", 9)
+        fun after(title: String, daysAgo: Long) = listOf(told(title, daysAgo), cut).let { v ->
+            assertEquals(view(*v.toTypedArray()).notes, view(*v.reversed().toTypedArray()).notes)
+            view(*v.toTypedArray())
+        }
+        val copy = after("Citi cuts SBI target", 2)
+        assertEquals(listOf("Citi/BUY/900"), copy.calls.map { it.line() })
+        assertEquals(now - 9 * DAY, copy.notes.single().publishedAt)
+        assertEquals("Citi/-/-", after("Citi cuts SBI target", 1).calls.single().line())
+        assertEquals("Citi/-/-", after("Citi raises SBI target", 8).calls.single().line())
+        assertEquals("Citi/-/-", after("Citi withdraws SBI target", 8).calls.single().line())
+        val between = view(told("Citi cuts SBI target", 2), told("Citi sets SBI target of Rs 1,000", 4), cut)
+        assertEquals("Citi/-/-", between.calls.single().line())
+    }
+
+    @Test
+    fun `a figure from before a split stays out when it is told again`() {
+        val today = Instant.ofEpochMilli(now).atZone(MarketClock.ZONE).toLocalDate()
+        val split = listOf(today.minusDays(5))
+        fun prices(vararg v: NewsVersion) = view(*v, exDates = split).notes.map { it.price }
+        val before = told("Citi sets SBI target of Rs 1,000", 7)
+        assertEquals(emptyList<Double>(), prices(told("SBI: Citi target Rs 1,000", 2), before))
+        assertEquals(emptyList<Double>(), prices(told("SBI: Citi target Rs 1,000", 2), told("Citi sets SBI target of Rs 1,000", 90)))
+        assertEquals(listOf(1100.0), prices(told("SBI: Citi target Rs 1,100", 2), before))
+        assertEquals(listOf(1000.0), prices(told("SBI: Nomura target Rs 1,000", 2), before))
     }
 }

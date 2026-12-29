@@ -30,6 +30,8 @@ data class BrokerCall(
     val targetAt: Long? = if (target == null) null else at,
     /** Says the view changed or was withdrawn without saying to what figure; no older target outlives it. */
     val unread: Boolean = false,
+    /** What was moved, in the letters of [BrokerCalls]: target up or down, upgrade, downgrade, other. */
+    internal val moves: Set<Char> = emptySet(),
 )
 
 data class BrokerView(
@@ -50,8 +52,8 @@ data class BrokerView(
 }
 
 /**
- * Reads broker, stance and target from headlines. A missing figure is better than a wrong one,
- * so anything not plainly said of this stock is left out.
+ * Reads broker, stance and target from headlines. A missing figure is better than a wrong one, so a
+ * target is taken only from a headline of a few plain shapes with no word left over.
  *
  * A target counts in the range only when it is between half and twice the last price and was given
  * on or after the latest split or bonus. The call itself is listed either way.
@@ -96,7 +98,8 @@ object BrokerCalls {
         val merged = ArrayList<BrokerCall>()
         // Named first, so an unnamed copy can find the call it repeats.
         for (call in read.filter { it.broker != null } + read.filter { it.broker == null }) {
-            val i = merged.indexOfFirst { repeats(it, call) }
+            // A broker's call is held against its next one alone: nothing joins across a view that came between.
+            val i = if (call.broker == null) merged.indexOfFirst { repeats(it, call) } else merged.indexOfLast { it.broker == call.broker }.takeIf { it >= 0 && repeats(merged[it], call) } ?: -1
             if (i < 0) merged += call else merged[i] = join(merged[i], call)
         }
         merged.sortByDescending { it.at ?: Long.MIN_VALUE }
@@ -118,6 +121,8 @@ object BrokerCalls {
             val price = call.target ?: return@mapNotNull null
             val givenAt = call.targetAt ?: return@mapNotNull null
             if (lastPrice == null || price !in lastPrice * LOWEST..lastPrice * HIGHEST) return@mapNotNull null
+            // An old figure told again after the shares changed is still the old figure.
+            if (restated != null && read.any { it.target == price && it.at != null && day(it.at) < restated && sameCaller(it, call) }) return@mapNotNull null
             if (restated != null && day(givenAt) < restated) return@mapNotNull null
             val told = call.versions.first()
             BrokerTarget(price, givenAt, told.source, told.title, told.link)
@@ -132,6 +137,11 @@ object BrokerCalls {
         null -> emptyList()
         SEVERAL -> call.versions.flatMap { v -> BrokerHouses.mentions(v.title.take(READ_CHARS)).map { it.name } }.distinct()
         else -> listOf(call.broker)
+    }
+
+    private fun sameCaller(a: BrokerCall, b: BrokerCall): Boolean {
+        val houses = houses(a)
+        return houses.isEmpty() || b.broker == null || houses(b).any { it in houses }
     }
 
     /** A call that only repeats the broker's stance keeps the target it gave with that stance. */
@@ -153,7 +163,9 @@ object BrokerCalls {
     private fun repeats(a: BrokerCall, b: BrokerCall): Boolean {
         val gap = if (a.at == null || b.at == null) return false else kotlin.math.abs(a.at - b.at)
         if (a.rating != null && b.rating != null && a.rating != b.rating) return false
-        // A target older than a change that gave none is the view that was left behind.
+        // "Cuts target" days after "target cut to Rs 900" is the same cut, told without its figure.
+        if (a.broker != null && a.broker == b.broker && gap <= SAME_TARGET_MS && (retells(a, b) || retells(b, a))) return true
+        // Otherwise a target older than a change that gave none is the view that was left behind.
         if (a.unread && b.target != null && b.targetAt!! < a.at) return false
         if (b.unread && a.target != null && a.targetAt!! < b.at) return false
         val sameTarget = a.target != null && a.target == b.target && gap <= SAME_TARGET_MS
@@ -163,6 +175,9 @@ object BrokerCalls {
         if (a.broker == null && (a.rating == null || a.rating != b.rating)) return false
         return gap <= NO_SECOND_TARGET_MS
     }
+
+    private fun retells(later: BrokerCall, first: BrokerCall) =
+        later.unread && later.moves.isNotEmpty() && later.at!! >= first.at!! && first.moves.containsAll(later.moves)
 
     private fun join(a: BrokerCall, b: BrokerCall): BrokerCall {
         val given = listOf(a, b).filter { it.target != null }.maxByOrNull { it.targetAt!! }
@@ -174,257 +189,146 @@ object BrokerCalls {
             versions = (a.versions + b.versions).distinctBy { it.id }.sortedByDescending { it.at },
             targetAt = given?.targetAt,
             unread = given == null && (a.unread || b.unread),
+            moves = a.moves + b.moves,
         )
     }
 
-    /** What one headline says of [symbol]: nothing, one call, or one for each broker plainly paired with a target. */
+    /**
+     * What one headline says of [symbol]. The headline is put into one letter a word ([WORDS]), and read only
+     * where the letters fit a shape. A word nobody foresaw is an x, which no shape of a target has.
+     */
     private fun read(v: NewsVersion, symbol: String, lexicon: SymbolLexicon): List<BrokerCall> {
         // Longer text overflows the stack of the patterns, and says nothing more.
         val title = withoutOutlet(v.title.take(READ_CHARS), v.source)
-        if (YEARS_OUT.containsMatchIn(title)) return emptyList()
+        if (IPO.containsMatchIn(title)) return emptyList()
+        val line = Line.of(title, symbol, lexicon) ?: return emptyList()
+        val said = line.pairs() ?: line.withdrawn() ?: line.target()?.let { listOf(it) } ?: line.stances()
+        return said.map { BrokerCall(it.broker, it.rating, it.target, v.at, listOf(v), unread = it.target == null && (it.withdrawn || it.moves.isNotEmpty()), moves = it.moves) }
+    }
 
-        // A house that is this stock, or is spoken of as a share, is the subject and not the broker.
-        val all = BrokerHouses.mentions(title)
-        val own = all.filter { symbol in BrokerHouses.symbols(it.name) || symbol in lexicon.match(title.substring(it.range)) }
-        val brokers = all.filterNot { m -> m in own || spokenOf(title, m.range) || deals(title, m.range) }
-        // On a broker's own page a headline is about its shares only when it plainly says so.
-        if (own.isNotEmpty()) {
-            if (own.any { CALLS_AFTER.containsMatchIn(title.substring(it.range.last + 1)) }) return emptyList()
-            if (brokers.isEmpty() && !UNNAMED.containsMatchIn(title) && own.none { spokenOf(title, it.range) }) return emptyList()
+    private class Said(val broker: String?, val rating: Rating?, val target: Double?, val moves: Set<Char>, val withdrawn: Boolean = false)
+
+    private class Word(val letter: Char, val text: String, val range: IntRange, val house: String? = null)
+
+    private class Line(private val words: List<Word>) {
+
+        private val s = words.joinToString("") { it.letter.toString() }
+
+        /** The one figure told as a target, where the whole headline is accounted for. */
+        fun target(): Said? {
+            val m = TARGET.firstNotNullOfOrNull { it.matchEntire(s) } ?: return null
+            val shape = m.groups[1]!!
+            val free = m.groupValues[2]
+            // Loose words may follow only a broker who does something in so many words.
+            if (free.isNotEmpty() && !(ACTIVE.containsMatchIn(shape.value) && CALLER.containsMatchIn(shape.value))) return null
+            // "Raises SBI target to Rs 900 on loan growth", but not "SBI: sets Rs 900 target on Acme".
+            if (free.startsWith('o') && (shape.value.startsWith('S') || !MOVES_TARGET.containsMatchIn(shape.value))) return null
+            val said = said(shape.range) ?: return null
+            // Without a broker or a stance it must at least say that it is a price.
+            val price = words.slice(shape.range).any { it.letter == 'T' && !TARGETS.matches(it.text) }
+            return said.takeIf { it.target != null && (price || CALLER.containsMatchIn(shape.value) || it.rating != null) }
         }
-        val spans = lexicon.spans(blank(title, brokers.map { it.range }))
-        // "Acme arm", "a loan from Acme": the name is there, the story is another's.
-        val mine = spans.filter { it.symbol == symbol && !borrowed(title, it) }
-        val companies = spans.map { it.symbol }.distinct()
-        if (mine.isEmpty() || companies.size >= ROUND_UP) return emptyList()
-        val subject = Subject(title, brokers, mine)
 
-        val houses = brokers.map { it.name }.distinct()
-        val anyone = houses.isNotEmpty() || UNNAMED.containsMatchIn(title)
-        val several = companies.size > 1
-        val part = if (several) segment(title, mine.first()) else title.indices
-        val withdrawn = WITHDRAWN.containsMatchIn(title)
-        val rating = if (withdrawn) null else rating(title, part, brokers, mine, anyone, subject)
-        var targets = if (withdrawn) emptySet() else targets(title, brokers, spans, mine, symbol, anyone || rating != null, subject)
-        val changed = withdrawn || CHANGED_VIEW.find(title)?.let { subject.holds(it.range.first) } == true
+        /** "Citi at Rs 900, Jefferies at Rs 1,000": each broker with its own words, or nothing is paired. */
+        fun pairs(): List<Said>? {
+            val m = PAIRS.matchEntire(s) ?: return null
+            if ('R' in m.value && 'T' !in m.value) return null
+            val calls = ITEM.findAll(s, m.groups[1]!!.range.first).toList().map { said(it.range) ?: return null }
+            return calls.takeIf { it.map { c -> c.broker }.distinct().size == it.size }
+        }
 
-        fun call(broker: String?, rating: Rating?, target: Double?) =
-            BrokerCall(broker, rating, target, v.at, listOf(v), unread = changed && target == null)
+        /** A view taken back, by the only broker named and of the only company. */
+        fun withdrawn(): List<Said>? {
+            if (!WITHDRAWN.containsMatchIn(s) || 'S' !in s || 'O' in s || 'X' in s) return null
+            val house = words.mapNotNull { it.house }.distinct().singleOrNull() ?: return null
+            return listOf(Said(house, null, null, emptySet(), withdrawn = true))
+        }
 
-        if (houses.size > 1) {
-            if (!withdrawn && !HIT.containsMatchIn(title) && !SCENARIO.containsMatchIn(title)) paired(title, symbol, lexicon, v)?.let { return it }
-            // Two brokers and two figures, not paired above: which is whose is not plain.
-            if (FIGURE.findAll(title).mapNotNull { price(it.groupValues[1]) }.distinct().count() > 1) targets = emptySet()
-            // Another stock's call may sit beside this one's: keep only the broker in this stock's part.
-            if (several) {
-                val here = brokers.filter { it.range.first in part }.map { it.name }.distinct()
-                val one = here.singleOrNull() ?: return emptyList()
-                val target = targets.singleOrNull()
-                return if (rating == null && target == null && !changed) emptyList() else listOf(call(one, rating, target))
+        /** Read more loosely than a target: the words around it may be anything, but broker, stance and stock must touch. */
+        fun stances(): List<Said> {
+            val direct = (STANCE.flatMap { r -> r.findAll(s).map { it.groups[1]!!.range } }).mapNotNull { said(it) }
+            val ordered = ORDER.findAll(s).mapNotNull { said(it.groups[1]!!.range) }.map { o ->
+                val first = words.first().house?.takeIf { OPENS.containsMatchIn(s) && words.mapNotNull { w -> w.house }.distinct().size == 1 }
+                Said(o.broker ?: first, o.rating, null, o.moves)
+            }
+            val all = (direct + ordered).filter { it.rating != null || it.broker != null }
+                .filter { it.broker != null || 'A' in s || 'T' in s || words.any { w -> w.text.contains("weight", true) } }
+            val named = all.filter { it.broker != null }.ifEmpty { all }
+            return named.groupBy { it.broker }.mapNotNull { (broker, said) ->
+                val ratings = said.mapNotNull { it.rating }.distinct()
+                if (ratings.size > 1) null else Said(broker, ratings.firstOrNull(), null, said.flatMapTo(HashSet()) { it.moves })
             }
         }
-        val target = targets.singleOrNull()
-        val broker = when {
-            houses.size > 1 -> SEVERAL
-            several && houses.size == 1 && brokers.none { it.range.first in part } && rating == null && target == null -> null
-            else -> houses.singleOrNull()
-        }
-        // "Initiates coverage on Acme" is about Acme, whoever else is named.
-        val elsewhere = COVERED.find(title)?.let { c -> mine.none { it.start == c.groups[1]!!.range.first } && c.groupValues[1].lowercase() !in OBJECT_WORDS } == true
-        val leaning = LEANING.find(title)
-        val spoken = broker != null && !several && !elsewhere && !IPO.containsMatchIn(title) &&
-            (changed || (leaning != null && subject.holds(leaning.range.first)))
-        val advised = rating != null && !IPO.containsMatchIn(title)
-        return if (target != null || advised || spoken) listOf(call(broker, rating, target)) else emptyList()
-    }
 
-    private fun spokenOf(title: String, name: IntRange) =
-        SUBJECT_AFTER.containsMatchIn(title.substring(name.last + 1)) || SUBJECT_BEFORE.containsMatchIn(title.substring(0, name.first))
-
-    /** A broker that trades, lends, manages an issue or holds shares is not giving a call. */
-    private fun deals(title: String, name: IntRange) =
-        DEALS_AFTER.containsMatchIn(title.substring(name.last + 1)) || DEALS_BEFORE.containsMatchIn(title.substring(0, name.first))
-
-    private fun borrowed(title: String, name: SymbolSpan): Boolean {
-        val before = title.substring(0, name.start)
-        val after = title.substring(name.end)
-        return BORROWED_AFTER.containsMatchIn(after) || BORROWED_BEFORE.containsMatchIn(before) ||
-            (PREPOSITION.containsMatchIn(before) && DEALING.containsMatchIn(after))
-    }
-
-    /**
-     * Whether what stands at a place in the headline is said of this stock: its name is in that clause, or
-     * it is the first name in the headline and the clause names nobody else.
-     */
-    private class Subject(private val title: String, brokers: List<BrokerHouses.Mention>, private val mine: List<SymbolSpan>) {
-
-        private val plain = blank(title, brokers.map { it.range })
-        private val breaks = CLAUSE_BREAK.findAll(title).map { it.range }.toList()
-        private val first = strangers(plain.substring(0, mine.first().start)).none()
-
-        fun holds(at: Int): Boolean {
-            val from = breaks.lastOrNull { it.last < at }?.let { it.last + 1 } ?: 0
-            val to = breaks.firstOrNull { it.first > at }?.first ?: title.length
-            if (mine.any { it.start >= from && it.end <= to }) return true
-            return first && strangers(blank(plain, mine.map { it.start until it.end }).substring(from, to)).none()
+        /** The broker, stance and figure among the words of a shape; null when there are two of either. */
+        private fun said(range: IntRange): Said? {
+            fun now(letter: Char) = range.filter { s[it] == letter && s.getOrNull(it - 1) !in BEFORE_OLD && s.getOrNull(it + 1) != 'e' }
+            val ratings = now('K').map { rating(words[it].text) }.distinct()
+            val prices = now('R').map { price(words[it].text) }.distinct()
+            if (ratings.size > 1 || prices.size > 1) return null
+            val houses = words.slice(range).mapNotNull { it.house }.distinct()
+            val shape = s.substring(range).replace(REGRADES) { if (it.value[0] == 'U') "G" else "W" }
+            return Said(if (houses.size > 1) SEVERAL else houses.firstOrNull(), ratings.firstOrNull(), prices.firstOrNull(), shape.filter { it in "UDNGW" }.toSet())
         }
 
-        /** Capitalised words that may be a name. */
-        private fun strangers(text: String) = CAPITAL.findAll(text).filterNot { it.value.lowercase().removeSuffix("'s").removeSuffix("’s") in ORDINARY }
-    }
+        companion object {
 
-    /** "Citi at ₹900, Jefferies at ₹1,000": each part names one broker and one figure, or nothing is paired. */
-    private fun paired(title: String, symbol: String, lexicon: SymbolLexicon, v: NewsVersion): List<BrokerCall>? {
-        if (!TARGET_WORD.containsMatchIn(title) || lexicon.match(blank(title, BrokerHouses.mentions(title).map { it.range })) != listOf(symbol)) return null
-        val parts = PAIR_BREAK.split(title).filter { BrokerHouses.ANY.containsMatchIn(it) }
-        val calls = parts.map { part ->
-            val brokers = BrokerHouses.mentions(part)
-            val house = brokers.map { it.name }.distinct().singleOrNull() ?: return null
-            val spans = lexicon.spans(blank(part, brokers.map { it.range }))
-            val bare = PAIRED.find(blank(part, brokers.map { it.range } + spans.map { it.start until it.end }))?.let { price(it.groupValues[1]) }
-            val mine = spans.filter { it.symbol == symbol }
-            val given = if (mine.isEmpty()) null else targets(part, brokers, spans, mine, symbol, true, null).singleOrNull()
-            val price = given ?: bare ?: return null
-            val rating = if (mine.isEmpty()) null else rating(part, part.indices, brokers, mine, true, null)
-            BrokerCall(house, rating, price, v.at, listOf(v))
-        }
-        return calls.takeIf { it.size > 1 && it.map { c -> c.broker }.distinct().size == it.size }
-    }
+            /** Null when the headline does not name the stock, or is a round-up. */
+            fun of(title: String, symbol: String, lexicon: SymbolLexicon): Line? {
+                val (own, brokers) = BrokerHouses.mentions(title).partition { symbol in BrokerHouses.symbols(it.name) || symbol in lexicon.match(title.substring(it.range)) }
+                val spans = lexicon.spans(blank(title, (own + brokers).map { it.range })) + own.map { SymbolSpan(it.range.first, it.range.last + 1, symbol) }
+                if (spans.none { it.symbol == symbol } || spans.map { it.symbol }.distinct().size >= ROUND_UP) return null
 
-    /** The stretch of a headline, between its breaks, that holds [name]. */
-    private fun segment(title: String, name: SymbolSpan): IntRange {
-        val breaks = SEGMENT_BREAK.findAll(title).map { it.range }.toList()
-        val from = breaks.lastOrNull { it.last < name.start }?.let { it.last + 1 } ?: 0
-        val to = breaks.firstOrNull { it.first >= name.end }?.first ?: title.length
-        return from until to
-    }
-
-    private fun rating(title: String, part: IntRange, brokers: List<BrokerHouses.Mention>, mine: List<SymbolSpan>, anyone: Boolean, subject: Subject?): Rating? {
-        if (ASKED.containsMatchIn(title)) return null
-        val found = HashSet<Rating>()
-        val plain = blank(title, mine.map { it.start until it.end })
-        for (m in RATING.findAll(title)) {
-            if (m.range.first !in part || subject?.holds(m.range.first) == false) continue
-            val word = m.value.lowercase()
-            val before = plain.substring(0, m.range.first)
-            val after = title.substring(m.range.last + 1)
-            if (OLD_BEFORE.containsMatchIn(before)) continue
-            // "Buy on Acme" is Acme's rating, not this stock's.
-            val named = OBJECT.find(after)
-            if (named != null) {
-                val start = m.range.last + 1 + named.groups[1]!!.range.first
-                if (mine.none { it.start == start } && named.groupValues[1].lowercase() !in OBJECT_WORDS) continue
+                val words = ArrayList<Word>()
+                var at = 0
+                while (at < title.length) {
+                    val broker = brokers.firstOrNull { it.range.first == at }
+                    val span = spans.firstOrNull { it.start == at }
+                    val word = when {
+                        broker != null -> named(title, 'B', at, broker.range.last + 1, HOUSE_END, broker.name)
+                        span != null -> named(title, if (span.symbol == symbol) 'S' else 'O', at, span.end, STOCK_END, null)
+                        else -> plain(title, at)
+                    }
+                    at = word.range.last + 1
+                    // A stop loss or a bull case has its own figure: it goes, with the comma before it.
+                    if (word.letter == 'L' && words.lastOrNull()?.letter in SEPARATORS) words.removeAt(words.lastIndex)
+                    if (word.letter !in SKIPPED) words += word
+                }
+                // "SBI Cards", "SBI-backed": another company, whether or not the lexicon knows it.
+                for (i in words.indices) {
+                    val next = words.getOrNull(i + 1) ?: continue
+                    if (words[i].letter == 'S' && next.letter == 'X' && title.substring(words[i].range.last + 1, next.range.first).isBlank()) {
+                        words[i] = Word('X', words[i].text, words[i].range)
+                    }
+                }
+                return Line(words).takeIf { 'S' in it.s }
             }
-            val strong = word !in WEAK
-            // "Says buy Acme" is Acme's too.
-            val next = NEXT_CAPITAL.find(after)
-            val nextStart = next?.let { m.range.last + 1 + it.groups[1]!!.range.first }
-            val meant = mine.any { it.start == nextStart }
-            if (!strong && next != null && !meant && next.groupValues[1].lowercase() !in AFTER_RATING) continue
-            val stated = strong || AFTER_VERB.containsMatchIn(before) || AS_RATING.containsMatchIn(after) ||
-                brokers.any { it.range.last < m.range.first && title.substring(it.range.last + 1, m.range.first).isBlank() } ||
-                (OPENS.containsMatchIn(title.substring(0, m.range.first)) && (meant || CLOSES.containsMatchIn(after)))
-            if (!stated || NOT_A_RATING.containsMatchIn(after) || (TO_BEFORE.containsMatchIn(before) && !CHANGED.containsMatchIn(before))) continue
-            if (!anyone && !(word.endsWith("weight") && named != null) && !TARGET_WORD.containsMatchIn(title)) continue
-            found += when (word) {
-                "buy", "add", "accumulate", "outperform", "overweight" -> Rating.BUY
-                "sell", "reduce", "underperform", "underweight" -> Rating.SELL
-                else -> Rating.HOLD
+
+            private fun named(title: String, letter: Char, from: Int, end: Int, more: Regex, house: String?): Word {
+                val to = more.matchAt(title, end)?.range?.last?.plus(1) ?: end
+                val text = title.substring(from, to)
+                val hyphened = title.getOrNull(from - 1) == '-' || HYPHENED.matchesAt(title, to)
+                val other = hyphened || (house != null && SHARES.matchesAt(title, to)) || text.lowercase() in UNLISTED
+                return Word(if (other) 'X' else letter, text, from until to, house.takeIf { !other })
+            }
+
+            private fun plain(title: String, at: Int): Word {
+                for ((letter, regex) in WORDS) {
+                    val m = regex.matchAt(title, at) ?: continue
+                    return Word(letter, if (letter == 'R') m.groupValues[1] else m.value, m.range)
+                }
+                val m = UNKNOWN.matchAt(title, at) ?: return Word('x', title.substring(at, at + 1), at..at)
+                val name = m.value[0].isUpperCase() && m.value.lowercase().substringBefore('\'').substringBefore('’') !in ORDINARY
+                return Word(if (name) 'X' else 'x', m.value, m.range)
             }
         }
-        return found.singleOrNull()
     }
 
-    /** Every different figure the headline plainly calls this stock's target. */
-    private fun targets(
-        title: String,
-        brokers: List<BrokerHouses.Mention>,
-        spans: List<SymbolSpan>,
-        mine: List<SymbolSpan>,
-        symbol: String,
-        context: Boolean,
-        subject: Subject?,
-    ): Set<Double> {
-        // A target already reached is done with.
-        if (HIT.containsMatchIn(title)) return emptySet()
-        val scenarios = SCENARIO.containsMatchIn(title)
-        val restated = BEFORE_NOW.containsMatchIn(title) && TARGET_WORD.containsMatchIn(title)
-        val others = spans.filter { it.symbol != symbol }
-        // "A and B: target" is one figure for two; whose it is cannot be told.
-        if (spans.zipWithNext().any { (a, b) -> a.symbol != b.symbol && LIST_GAP.matches(title.substring(a.end, b.start)) }) return emptySet()
-        // Names this stock and its brokers are not words that stand between "target" and its figure.
-        val plain = blank(title, brokers.map { it.range } + mine.map { it.start until it.end })
-        val found = HashSet<Double>()
-        for (m in FIGURE.findAll(plain)) {
-            val value = price(m.groupValues[1]) ?: continue
-            val after = plain.substring(m.range.last + 1)
-            var before = plain.substring(0, m.range.first)
-            if (NOT_A_PRICE.containsMatchIn(after) || RANGE.containsMatchIn(after) || STOP_AFTER.containsMatchIn(after) || EARLIER_AFTER.containsMatchIn(after)) continue
-            if (subject?.holds(m.range.first) == false) continue
-            // Of a bull, bear and base case only the base one is the target.
-            if (scenarios && !BASE_CASE.containsMatchIn(clause(title, m.range.first))) continue
-            val moved = FROM_TO.find(before)
-            if (moved != null) {
-                // "From 1,100 to 1,200" is a move only with a word for moving; otherwise it is a spread.
-                if (!MOVED.containsMatchIn(title)) continue
-                before = before.substring(0, moved.range.first)
-            }
-            BY_TO.find(before)?.let { before = before.substring(0, it.range.first) + " to " }
-            if (restated && NOW_BEFORE.containsMatchIn(before)) {
-                found += value
-                continue
-            }
-            if (NOT_NOW.containsMatchIn(before)) continue
-
-            val leading = LEADING.find(before)
-            val trailing = TRAILING.find(after)
-            val phrase: MatchResult
-            val at: Int
-            if (leading != null && gapIsClean(leading.groupValues[2])) {
-                phrase = leading
-                at = leading.range.first
-            } else if (trailing != null) {
-                phrase = trailing
-                at = m.range.first
-            } else {
-                continue
-            }
-            val words = phrase.groupValues[1].lowercase()
-            if (!context && words != "price target" && words != "target price") continue
-            // "Acme target": a name before the word that is not this stock's is another company's.
-            val last = LAST_WORD.find(before.substring(0, minOf(at, before.length)))?.groupValues?.get(1)
-            if (last != null && (last.lowercase().split('-').any { it in BUSINESS } || (last[0].isUpperCase() && last.lowercase() !in BEFORE_TARGET))) continue
-            // Names are blanked in [plain], so whose it is said to be is read from the headline itself.
-            val rest = title.substring(if (phrase === trailing) m.range.last + 1 + trailing!!.range.last + 1 else m.range.last + 1)
-            val whose = OBJECT.find(rest)
-            if (whose != null) {
-                val start = title.length - rest.length + whose.groups[1]!!.range.first
-                if (mine.none { it.start == start } && whose.groupValues[1].lowercase() !in OBJECT_WORDS) continue
-            }
-            if (others.isNotEmpty() && !standsWith(title, mine, others, m.range)) continue
-            found += value
-        }
-        return found
+    private fun rating(text: String): Rating = when {
+        BUYS.containsMatchIn(text) -> Rating.BUY
+        SELLS.containsMatchIn(text) -> Rating.SELL
+        else -> Rating.HOLD
     }
-
-    /** With other stocks in the headline, the figure must follow this one's name, or be said to be for it. */
-    private fun standsWith(title: String, mine: List<SymbolSpan>, others: List<SymbolSpan>, figure: IntRange): Boolean {
-        val name = mine.lastOrNull { it.end <= figure.first }
-        if (name != null) {
-            val between = title.substring(name.end, figure.first)
-            return others.none { it.start >= name.end && it.start < figure.first } && !HARD_BREAK.containsMatchIn(between)
-        }
-        val next = mine.firstOrNull { it.start > figure.last } ?: return false
-        return FOR_NEXT.matches(title.substring(figure.last + 1, next.start))
-    }
-
-    private fun clause(title: String, at: Int): String {
-        val breaks = CLAUSE_BREAK.findAll(title).map { it.range }.toList()
-        val from = breaks.lastOrNull { it.last < at }?.let { it.last + 1 } ?: 0
-        return title.substring(from, breaks.firstOrNull { it.first > at }?.first ?: title.length)
-    }
-
-    private fun gapIsClean(gap: String): Boolean = GAP_WORD.findAll(gap).all { it.value.lowercase() in IN_GAP }
 
     private fun price(figure: String): Double? = figure.replace(",", "").toDoubleOrNull()?.takeIf { it in 1.0..500_000.0 }
 
@@ -441,123 +345,156 @@ object BrokerCalls {
 
     private fun regex(pattern: String) = Regex(pattern, RegexOption.IGNORE_CASE)
 
-    private fun words(list: String) = list.split(' ').toSet()
-
     private val OUTLET = Regex("\\s[-|–—]\\s([^-|–—]+)$")
-    private val YEARS_OUT = regex("(?:targets?|prediction|forecast)\\s+(?:(?:for|by|in|to)\\s+)?20[2-9][0-9]\\b(?!\\.)")
-    private val SUBJECT_AFTER = regex(
-        "^(?:\\s+(?:financial(?: services)?|wealth(?: management)?|ltd|limited))*(?:['’]s?)?\\s+" +
-            "(?:shares?|share price|stock(?!\\s+picks?)|q[1-4]|results|net profit|profit|revenue|ipo|board|dividend|mutual fund|amc)\\b",
-    )
-    private val SUBJECT_BEFORE = regex("\\b(?:buy|sell|hold|accumulate|(?:rating|coverage|target|bullish|bearish) on)\\s+$")
-    private val UNNAMED = regex("\\b(?:brokerages?|brokers?|analysts?)\\b")
-    private val LEANING = regex("\\b(?:upside|downside|bullish|bearish|coverage|rating|stance)\\b")
     private val IPO = regex("\\bipos?\\b")
-    private val TARGET_WORD = regex("\\b(?:targets?|fair value)\\b")
+    private val BUYS = regex("buy|add|accumulate|outperform|overweight")
+    private val SELLS = regex("sell|reduce|underperform|underweight")
 
-    private val RATING = regex("\\b(?:buy|add|accumulate|outperform|overweight|hold|neutral|equal[- ]?weight|sell|reduce|underperform|underweight)\\b(?!-)")
-    private val WEAK = words("buy add hold sell reduce neutral")
-    private val ASKED = regex("\\bbuy,?\\s*(?:sell|hold)\\b|\\bshould\\b|\\b(?:buy|sell|hold)\\b[^;|]*\\?|\\bstocks? to (?:buy|sell)\\b")
-    private val OLD_BEFORE = regex("\\bfrom\\s+['‘\"]?$")
-    private val TO_BEFORE = regex("\\bto\\s+['‘\"]?$")
-    private val CHANGED = regex("\\b(?:upgrad|downgrad|rating|cuts?\\b|moves?\\b|moved|raises?\\b|raised|lowers?\\b|lowered|shifts?)\\w*[^;|]{0,40}$")
-    private val AFTER_VERB = regex(
-        "\\b(?:maintain|retain|keep|reiterat|initiat|upgrad|downgrad|rates?|rated|recommend|assign|says?|suggest|stays?|cuts?|moves?|moved|raises?|raised|lowers?|lowered|shifts?)\\w*" +
-            "(?:\\s+(?:it|the stock|with|to|at|a|an))*\\s+['‘\"]?$",
-    )
-    private val AS_RATING = regex("^['’\"]?\\s+(?:rating|call|tag|stance|recommendation|on)\\b")
-    private val OPENS = regex("(?:^|[:;,|(–—]|\\s-)\\s*['‘\"]?$")
-    private val CLOSES = regex("^['’\"]?\\s*(?:$|[,;:|)]|target\\b|with\\b)")
-    private val NOT_A_RATING = regex("^\\s*(?:stake|back\\b|more shares|shares worth)")
-    private val NEXT_CAPITAL = Regex("^['’\"]?\\s+([A-Z][A-Za-z&'’]*)")
-    private val AFTER_RATING = words("rating call tag stance recommendation target price on for with says after as despite amid at")
-    /** What a rating or a target is said to be on. */
-    private val OBJECT = Regex("^(?:\\s+(?i:rating|call))?\\s+(?i:on|for)\\s+([A-Z][A-Za-z&'’]*)")
-    private val COVERED = Regex("\\b(?i:coverage (?:on|of))\\s+([A-Z][A-Za-z&'’]*)")
-    private val OBJECT_WORDS = words("it its this that the stock fy strong robust better growth december january february march april may june july august september october november")
+    // The words, each kind under its letter. S is the stock, O another company, B a broker, x any other
+    // word and X one that may be a name.
 
-    private val FIGURE = regex("(?:\\brs\\.?|\\binr\\b|₹)\\s*([0-9]+(?:,[0-9]+)*(?:\\.[0-9]+)?)")
-    private val NOT_A_PRICE = regex(
-        "^\\s*(?:-\\s*)?(?:crores?|cr\\b|lakh|trillion|billion|bn\\b|million|mn\\b|/\\s*t\\b|a tonne|dividend|profit|revenue|sales|ebitda|eps\\b|earnings|" +
-            "per[ -](?:tonne|ton|barrel|kg|unit|share (?:dividend|earnings|profit)))",
-    )
-    private val RANGE = regex(
-        "^\\s*(?:(?:-|–)\\s*(?:rs\\.?|₹)?|to\\s+(?:rs\\.?|₹)?|(?:and|or|,)\\s*(?:rs\\.?|₹))\\s*(?:[0-9]+(?:,[0-9]+)+|[0-9]{2,})(?![0-9%]|\\.[0-9]*%|\\s*(?:%|months?|crore|cr\\b))",
-    )
-    /** A stop-loss named after its figure, not the label of the one that follows. */
-    private val STOP_AFTER = regex("^\\s*stop(?:[- ]?loss)?\\b(?![^;|₹0-9]{0,10}(?:rs|₹))")
-    private val EARLIER_AFTER = regex("^\\s*(?:earlier|previously|previous|before|old)\\b")
-    private val BEFORE_NOW = regex("[0-9]\\s+(?:earlier|previously|before)\\b")
-    private val NOW_BEFORE = regex("\\bnow\\s+(?:at\\s+)?$")
-    private val FROM_TO = regex("\\bfrom\\s+(?:rs\\.?|inr|₹)\\s*[0-9]+(?:,[0-9]+)*(?:\\.[0-9]+)?\\s+to\\s+$")
-    private val BY_TO = regex("\\bby\\s+(?:(?:rs\\.?|inr|₹)\\s*[0-9]+(?:,[0-9]+)*|[0-9.]+\\s*%)\\s+to\\s+$")
-    private val MOVED = regex("\\b(?:rais|hik|cut|lower|revis|increas|upgrad|downgrad|lift|trim|slash|boost|mov|bump|reduc|up)\\w*")
-    private val NOT_NOW = regex(
-        "(?:\\b(?:from|by|was|vs\\.?|versus|against|than)|\\b(?:old|previous|earlier|prior)\\b[^₹;]{0,30}|(?:stop[- ]?loss|\\bsl\\b)[^₹0-9]{0,15})\\s*$",
-    )
-    private val HIT = regex(
-        "\\b(?:hits|met|meets|achiev\\w+|reach\\w+|cross\\w+|tops|topped|surpass\\w+|breach\\w+|exceed\\w+|past|above)(?:\\s+[\\w'’.]+){0,3}?\\s+targets?\\b|" +
-            "\\btargets?\\b(?:[^;|,]|,(?=[0-9])){0,20}?\\b(?:hit|met|achieved|reached|crossed|surpassed|breached)\\b",
-    )
-    private val SCENARIO = regex("\\b(?:bull|bear|blue[- ]sky|best|worst|upside|downside)[- ](?:case|scenario)\\b")
-    private val BASE_CASE = regex("\\bbase[- ]case\\b")
+    private const val AMOUNT = "(?:rs\\.?|inr|₹)\\s*([0-9]+(?:,[0-9]+)*(?:\\.[0-9]+)?)(?![0-9])(?:/-)?(?:\\s*(?:per share|a share|apiece)\\b)?"
+    private const val PERCENT = "[0-9]+(?:\\.[0-9]+)?\\s*(?:%|per ?cent\\b)"
+    private const val STANCE_WORD = "buy|add|accumulate|outperform|overweight|hold|neutral|equal[- ]?weight|sell|reduce|underperform|underweight"
 
-    private const val TAKEN = "(?:buy|sell|hold|add|reduce|outperform|overweight|underweight|underperform|neutral|accumulate|rating|coverage|call|target|view|stance)"
-    private val WITHDRAWN = regex(
-        "\\b(?:no longer|not|never|without|remov\\w+|withdr\\w+|drop(?:s|ped|ping)?|scrap\\w*|suspend\\w*|discontinu\\w+|revok\\w+|ceas\\w+|stops?|loses?|lost|ends)\\b" +
-            "[^;|,%0-9]{0,30}?\\b$TAKEN\\b|\\b(?:rating|coverage|target|call)\\b[^;|,]{0,20}?\\b(?:suspended|withdrawn|removed|dropped|scrapped|under review)\\b",
-    )
-    private val CHANGED_VIEW = regex(
-        "\\b(?:downgrad\\w*|upgrad\\w*|under review|turns? (?:bearish|bullish|cautious|negative|positive|neutral))\\b|" +
-            "\\b(?:cuts?|lowers?|raises?|hikes?|lifts?|trims?|slashes|boosts?|revises?|moves?|shifts?)\\b[^;|]{0,30}?\\b(?:target|rating|stance|" +
-            "to (?:a )?(?:buy|sell|hold|neutral|reduce|add|outperform|underperform|overweight|underweight|equal[- ]?weight))\\b|" +
-            "\\btarget\\b[^;|]{0,20}?\\b(?:cut|lowered|raised|hiked|revised|trimmed|slashed)\\b",
-    )
+    private val WORDS: List<Pair<Char, Regex>> = listOf(
+        ' ' to "\\s+(?![-–—]\\s)|['’]s\\b|['’‘\"“”()]",
+        'R' to AMOUNT,
+        'L' to "(?:stop[- ]?loss|sl|(?:bull|bear)[- ]case)\\b(?:\\s+(?:target|price|of|at))*:?\\s*$AMOUNT",
+        'u' to "(?:$PERCENT\\s+)?(?:potential\\s+)?(?:upside|downside)\\b(?:\\s+potential\\b)?(?:\\s+of\\s+$PERCENT)?|$PERCENT\\s+(?:rise|fall)\\b|" +
+            "(?:bullish|bearish|positive|negative|cautious|upbeat|optimistic)\\b(?:\\s+(?:stance|view)\\b)?",
+        'P' to PERCENT,
+        'T' to "(?:(?:12[- ]month|one[- ]year|base[- ]case)\\s+)?(?:(?:share |stock )?price target|target price|targets?|fair value|tp)\\b",
+        'h' to "(?:stocks? (?:to (?:buy|watch)|picks?|calls?|radar)|key facts|brokerage (?:radar|calls?|views?))\\b",
+        'K' to "(?:rating\\s+(?:of\\s+)?['‘\"“]?)?(?:strong\\s+)?(?:$STANCE_WORD|(?<=recommends\\s)buying)\\b(?!-)['’\"”]?(?:\\s+(?:rating|call|tag|stance|recommendation|view)\\b)?",
+        'A' to "(?:brokerages?|brokers?|analysts?)\\b",
+        'c' to "(?:coverage|covering)\\b",
+        'z' to "(?:under review|no longer|withdrawn|suspended|dropped)\\b",
+        'Z' to "(?:withdraws?|removes?|suspends?|discontinues|ceases|stops|scraps|pulls|ends|revokes)\\b",
+        'G' to "upgrade[sd]?\\b",
+        'W' to "downgrade[sd]?\\b",
+        'U' to "(?:raise[sd]?|hike[sd]?|lift(?:s|ed)?|ups|increase[sd]?|boost(?:s|ed)?|bump(?:s|ed)?)\\b",
+        'D' to "(?:cuts?|lower(?:s|ed)|trim(?:s|med)?|slash(?:es|ed)?|reduce[sd]|pare[sd]?)\\b",
+        ' ' to "revised\\s+(?=(?:price\\s+)?target)",
+        'N' to "(?:revise[sd]?|turns?|move[sd]?|shift(?:s|ed)?)\\b",
+        'p' to "(?:initiated|rated|seen)\\b",
+        'V' to "(?:maintain(?:s|ed)?|retain(?:s|ed)?|keeps?|kept|reiterate[sd]?|reaffirms?|initiates?|starts|has|have|holds|says?|sees?|sets?|gives?|assigns?|recommends?|" +
+            "rates?|stays?|remains?|suggests?|pegs?|puts?|implies|implying)\\b",
+        'g' to "(?:gets?|receives?|got)\\b",
+        'm' to "(?:in focus|rises?|gains?|jumps?|surges?|rall(?:y|ies)|climbs?|soars?|up|down|falls?|slips?|drops?|slides?|declines?|flat|steady|higher|lower|over|nearly)\\b",
+        'q' to "(?:results?|earnings|q[1-4](?:\\s?fy[0-9]{2})?|preview)\\b",
+        'a' to "(?:as|after|amid|despite|following|citing)\\b",
+        'e' to "(?:earlier|previously)\\b",
+        'o' to "on\\b",
+        'i' to "in\\b",
+        'r' to "for\\b",
+        't' to "to\\b",
+        'f' to "from\\b",
+        'y' to "by\\b",
+        '&' to "(?:and|while|but|vs)\\b|&",
+        ' ' to "(?:an?|the|is|its?|of|at|with|now|still|also|new|fresh|unchanged|today|stock|shares?)\\b",
+        ';' to "[;|]|\\s+[-–—]\\s|\\.\\s",
+        ',' to ",(?![0-9])",
+        ':' to ":",
+    ).map { (letter, pattern) -> letter to regex(pattern) }
 
-    private val CALLS_AFTER = regex("^(?:['’]s)?\\s+(?:says?|sees?|sets?|maintains?|retains?|keeps?|initiates?|picks?|upgrades?|downgrades?|recommends?|reiterates?|raises?|cuts?|rates?|is bullish|is bearish)\\b(?!\\s+(?:dividend|stake))")
-    private val DEALS_AFTER = regex(
-        "^(?:['’]s)?\\s+(?:(?:to|also|has|now|will|may)\\s+){0,2}(?:buys|sells|bought|sold|acquir\\w+|lends?|lent|loans?|manag(?:e|es|ed|ing)|arrang\\w+|underwr\\w+|" +
-            "offload\\w*|invest\\w*|picks? up|pares?|exits?|snaps? up|(?:raises?|cuts?|trims?) (?:stake|exposure)|exposure|stake|holding|funds?|" +
-            "holds?(?!\\s+(?:on to\\s+)?(?:its\\s+)?(?:buy|sell|neutral|rating|target|stance|view|overweight|underweight|outperform)))\\b|" +
-            "^[^;|]{0,20}\\b(?:among|as) (?:the )?(?:lenders|bankers|lead)",
-    )
-    private val DEALS_BEFORE = regex("\\b(?:loans?|stake|shares?|debt|funds?|mandate|deal)\\b[^;|,]{0,20}\\b(?:from|by|to|with)\\s+$|\\bcuts\\s+(?=exposure)")
+    private const val SKIPPED = " L"
+    private val SEPARATORS = setOf(',', ';', '&')
+    private val UNKNOWN = Regex("[A-Za-z0-9][A-Za-z0-9&'’]*")
 
-    private val BORROWED_AFTER = regex("^(?:['’]s)?(?:\\s+|-)(?:arm|unit|subsidiary|loans?|backed|led|funded|owned|promoted|investee|funding|mf|amc|mutual|ventures|securities|capital|general|life)\\b")
-    private val BORROWED_BEFORE = regex("\\b(?:orders?|loans?|contracts?|deals?|funding|investment)\\s+(?:from|by|with)\\s+$")
-    private val PREPOSITION = regex("\\b(?:on|from|by|with|after)\\s+$")
-    private val DEALING = regex("^(?:['’]s)?\\s+(?:order|deal|contract|stake|debt|investment)s?\\b")
+    /** Capitals that are nobody's name. */
+    private val ORDINARY = ("ceo cfo md chairman rbi sebi gst india indian us fy eps arpu ebitda nim npa why how what this here " +
+        "monday tuesday wednesday thursday friday january february march april june july august september october november december").split(' ').toSet()
 
-    private val CLAUSE_BREAK = regex("[;|]|,\\s|\\s[-–—]\\s|\\s(?:as|while|after|amid|but|and)\\s")
-    private val CAPITAL = Regex("(?<![A-Za-z0-9₹])[A-Z][A-Za-z'’]+")
+    /** What may follow a name and still be the name. */
+    private val STOCK_END = regex("(?:\\s+(?:ltd|limited|india|labs|laboratories|company)\\b)*(?:['’]s?(?![a-z]))?(?:\\s+(?:shares?|stock)\\b(?:\\s+price\\b)?(?!\\s+(?:price\\s+)?target))?")
+    private val HOUSE_END = regex("(?:\\s+(?:global|research|securities|institutional equities|capital|broking)\\b)?(?:['’]s?(?![a-z]))?")
+    private val SHARES = regex("\\s+(?:shares?|stock)\\b")
+    private val HYPHENED = Regex("-[A-Za-z]")
 
-    private const val PHRASE = "(price target|target price|fair value|targets?|tp)"
-    private val LEADING = regex("\\b$PHRASE\\b([^₹;|]{0,40}?)$")
-    private val TRAILING = regex("^\\s*(?:(?:12[- ]month|share price|price)\\s+)?$PHRASE\\b(?!\\s+(?:of|at|to)\\s+(?:rs|₹))")
-    private val GAP_WORD = regex("[a-z0-9&]+")
-    private val IN_GAP = words(
-        "on for of to at the its a is as s raised raises hiked hikes cut cuts lowered lowers revised revises increased increases " +
-            "set sets new by now price stock share shares per unchanged",
-    )
-    private val LAST_WORD = regex("([a-z][a-z'’-]*)(?:['’]s)?[\\s:,'‘\"(-]*$")
-    private val BEFORE_TARGET = words(
-        "price share stock stock's new fresh revised raise raises raised hike hikes hiked lift lifts lifted cut cuts lower lowers lowered " +
-            "set sets keep keeps maintain maintains retain retains see sees give gives given with a an the its of and on month year bullish " +
-            "bearish higher street analyst analysts brokerage buy sell hold add reduce neutral outperform underperform overweight underweight " +
-            "accumulate rating call reiterates ups trims slashes boosts increases revises has",
-    )
-    private val BUSINESS = words("dividend ebitda eps tonne earnings margin per sales revenue export exports disinvestment collection collections profit growth aum business booking bookings inflow inflows order capex deposit loan credit production capacity fundraise fundraising")
+    /** Names the lexicon gives a listed parent, though a figure for them is not one for its share. */
+    private val UNLISTED = setOf("reliance retail", "jio platforms", "royal enfield")
 
-    private val ORDINARY = BEFORE_TARGET + IN_GAP + OBJECT_WORDS + words(
-        "key facts brokerage brokerages brokers broker analyst analysts call calls today target targets price rs inr buy sell hold why how what " +
-            "q fy tp stock stocks shares upgrade upgrades downgrade downgrades rating ratings sees says after as with upside downside " +
-            "citi tips trade monday tuesday wednesday thursday friday also now here check top pick implies base bull bear case nd rd th",
-    )
+    // The shapes, written in those letters.
 
-    private val SEGMENT_BREAK = regex("[;|]|,(?![0-9])|\\s(?:and|while|but|plus)\\s")
-    private val PAIR_BREAK = regex("[;|]|,(?![0-9])|\\s(?:and|while|but|vs)\\s")
-    private val PAIRED = regex("^\\W*(?:\\s*(?:at|says|sees|has|with))*\\s*(?:rs\\.?|₹)\\s*([0-9]+(?:,[0-9]+)*(?:\\.[0-9]+)?)\\s*$")
-    private val HARD_BREAK = regex("[;|]")
-    private val LIST_GAP = regex("\\s*(?:,|&|and|,\\s*and)\\s*")
-    private val FOR_NEXT = regex("\\s*(?:price )?(?:target\\s*)?(?:price )?(?:on|for)\\s+")
+    private const val WHO = "[AB]A?(?:[,&][AB]A?)*"
+    private const val STANCE_TO = "t?K(?:fK)?"
+    private const val STANCE_SAID = "(?:[VGWN]*$STANCE_TO|[UD]tK|[VN]*u)"
+
+    /** "To Rs 900", "by 8% to Rs 900", "from Rs 800 to Rs 900", "to Rs 900 from Rs 800". */
+    private const val TO = "(?:fR|y?P|yR)?tR(?:fR)?"
+    private const val AT = "(?:[V:]?t?R(?:fR)?|Re,?R)"
+
+    /** "Target Rs 900", "Rs 900 target", "target raised to Rs 900". */
+    private const val FIGURE = "(?:T$AT|RT|T[UDN]$TO)"
+    private const val FIGURE_SAID = "(?:[Vr]*$FIGURE|[UDN]T$TO)"
+    private const val GAP = "[,;:&]*"
+    private const val BY = "(?:[yf]$WHO|(?:[,;:]?V+|[,;:])?$WHO(?![VGWUDNKTRu:]))"
+
+    /** "On SBI", "in SBI", "for SBI", "to SBI". */
+    private const val OF = "[oirt]S"
+    private const val SAYS = "(?:$STANCE_SAID$GAP$FIGURE_SAID|$FIGURE_SAID(?:$GAP$STANCE_SAID)?)"
+    private const val STOCK_LEADS = "S[mqPaoy]*[,;:a]"
+
+    private val TARGET: List<Regex> = listOf(
+        // "SBI: Citi keeps Buy, target Rs 900", "SBI gains 3% as Citi raises target to Rs 900"
+        "$STOCK_LEADS$WHO:?$SAYS",
+        // "Citi on SBI: maintain Buy, target Rs 900"
+        "$WHO$OF$GAP$SAYS",
+        // "Citi sets target price of Rs 900 after SBI results"
+        "$WHO:?${SAYS}aSq+",
+        // "Citi keeps Buy on SBI, target Rs 900"
+        "$WHO:?$STANCE_SAID$OF$GAP(?:$STANCE_SAID$GAP)?$FIGURE_SAID",
+        // "Citi upgrades SBI to Buy, raises target to Rs 900"
+        "$WHO:?[VGWUDN]+S$STANCE_TO$GAP$FIGURE_SAID",
+        "${WHO}V+coS$STANCE_TO$GAP$FIGURE_SAID",
+        // "Citi: Buy SBI, target Rs 900"
+        "$WHO[:V]+KS$GAP$FIGURE_SAID",
+        // "Citi raises SBI target to Rs 900", "Citi sets target of Rs 900 on SBI", either with a stance after it
+        "$WHO:?(?:V*ST$AT|[UDN]ST$TO|V*T$OF$AT|[UDN]T$OF$TO|$FIGURE_SAID$OF)(?:$GAP$STANCE_SAID(?:$OF)?)?",
+        // "SBI target price raised to Rs 900 by Citi", "SBI: Buy, target Rs 900, says Citi"
+        "S[,;:]?(?:K$GAP)?$FIGURE$BY?(?:$GAP$STANCE_SAID)?",
+        "S[,;:]K$BY$GAP$FIGURE",
+        "ST:${WHO}V*R",
+        // "SBI gets Buy from Citi with target of Rs 900", "SBI upgraded to Buy by Citi, target Rs 900"
+        "Sg$FIGURE$BY",
+        "S(?:g|[GWp]t?)K(?:fK)?(?:$BY$GAP$FIGURE_SAID|$GAP$FIGURE$BY)",
+        // "Buy SBI; target of Rs 900: Citi"
+        "KS(?:$GAP$FIGURE$BY?|$BY$GAP$FIGURE)",
+    ).map { Regex("(?:h+[,;:]|[^RT]*;)?($it)(?:[,&]?V*u)?(?:;[^S]*O[^S]*|([ao;][^RTzZ]*|,[Vu][^RTzZ]*))?") }
+
+    private const val ONE = "BA?:?(?:$SAYS|$STANCE_SAID|V*R|[UDN]T?$TO)"
+    private val ITEM = Regex(ONE)
+
+    /** "SBI target: Citi at Rs 900, Jefferies at Rs 1,000", "Citi neutral on SBI, Jefferies has Buy". */
+    private val PAIRS = Regex("(?:h+[,;:])?(?:S[mqPaoy]*T?K?[,;:a]|(?:AV*u$OF[,;:]))?($ONE(?:$OF)?(?:[,;&a]+$ONE(?:$OF)?)+)")
+
+    private const val STANDS = "(?![xXOKoir]|[,&]K)"
+    private const val ALONE = "(?![xXO])"
+    private const val SAID = "(?:$STANCE_SAID$STANDS|[UDN]T|[GW](?=[,;a]|$))"
+
+    private val STANCE: List<Regex> = listOf(
+        "($WHO:?$STANCE_SAID$OF)$ALONE",
+        "($WHO:?[VGWUDN]+S$STANCE_TO)$STANDS",
+        "(${WHO}V+coS(?:$STANCE_TO)?)$ALONE",
+        "($WHO:?(?:(?:[UDN]ST|[UDN]T$OF)(?:y[RP])?(?:$GAP$STANCE_SAID)?|[GW]S(?!t)))$ALONE",
+        "($WHO$OF[,:]$SAID)",
+        "($WHO[:V]+KS)$ALONE",
+        "^[^OX]*?S[^OX]*?(?:[,;a&]|(?<!x):)($WHO:?$SAID)",
+        "(?:^|[;:ah])(S[mqPao]*:?(?:(?:g|[GWp]t?)?K(?:fK)?|T[UDN]|[GW]|u[Vp]?)$BY?)$STANDS",
+    ).map { Regex(it) }
+
+    /** "Buy SBI", an order that stands alone; its broker may open the headline. */
+    private val ORDER = Regex("(?:^|[,;:&hV])(Ko?S$BY?)$ALONE")
+    private val OPENS = Regex("^B[:V]")
+
+    private val WITHDRAWN = Regex("BA?(?:Z[^;]*|mS?)[KTc]|z.*[KT]|[KTc].*z")
+    private val ACTIVE = Regex("[VGWUDN]")
+    private val CALLER = Regex("[AB]")
+    private val MOVES_TARGET = Regex("[UDN]")
+    private val TARGETS = regex("targets?")
+    private val REGRADES = Regex("[UD](?=S?tK)")
+
+    /** Before a figure or a stance that was. */
+    private val BEFORE_OLD = setOf('f', 'y')
 }
