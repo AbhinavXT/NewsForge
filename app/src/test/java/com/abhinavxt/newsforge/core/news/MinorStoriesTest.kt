@@ -83,6 +83,35 @@ class MinorStoriesTest {
     )
 
     @Test
+    fun `a percentage of five or more keeps a price line wherever it stands`() {
+        assertKept("BEL shares down Rs 45, 5.6%", "BEL shares rise over 2 days by 12%")
+        assertMinor("BEL shares down Rs 45, 4.6%", "BEL shares rise over 2 days by 2%")
+    }
+
+    @Test
+    fun `a label over this company's own news does not fold it`() {
+        assertKept(
+            "Stocks in focus today: Bharat Electronics Q2 results beat estimates",
+            "Trade setup: BEL gets SEBI show cause notice",
+            "BEL share price live: regulator halts new accounts",
+        )
+        assertMinor(
+            "Stocks in focus today: BEL shares rise",
+            "Trade setup: BEL and Infosys",
+            "BEL share price live: stock slips in early trade",
+            "BEL Share Price - Live NSE quote",
+            "BEL Financials: Income Statement and Cash Flow",
+        )
+    }
+
+    @Test
+    fun `a story shown as General is not folded for that`() {
+        val line = "BEL shares rise 2%"
+        assertFalse(minor(story(line, category = Category.ORDER_WIN)))
+        assertTrue(minor(story(line, category = Category.OTHER)))
+    }
+
+    @Test
     fun `a forecast return is not a move`() = assertMinor("Stocks to buy: BEL, Infosys with up to 20% returns")
 
     @Test

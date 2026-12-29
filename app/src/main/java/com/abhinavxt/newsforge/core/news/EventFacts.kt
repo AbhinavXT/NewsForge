@@ -381,6 +381,8 @@ object EventFacts {
 
     fun isReferencePage(title: String): Boolean = REFERENCE.containsMatchIn(title)
 
+    internal val referencePages: Regex get() = REFERENCE
+
     fun isBrokerCall(title: String, category: Category): Boolean =
         category == Category.PRICE_TARGET || TargetPrices.parse(title) != null ||
             (BROKER.containsMatchIn(title) && CALL.containsMatchIn(title))

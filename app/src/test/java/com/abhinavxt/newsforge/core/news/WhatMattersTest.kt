@@ -108,7 +108,15 @@ class WhatMattersTest {
     private val bars = listOf(bar(11, 100.0), bar(14, 102.0), bar(15, 99.0))
 
     private fun move(storyAt: Long, now: Long = at(18, 12), today: Double? = 9.0, daily: List<Candle> = bars) =
-        WhatMatters.move(entry("BEL lands a job", at = storyAt), daily, today, now)
+        WhatMatters.move(entry("BEL lands a job", at = storyAt), daily, today?.let { quoteNow(now, it) }, now)
+
+    /** A quote taken at [now] with that change on the day, from the close before it in [bars]. */
+    private fun quoteNow(now: Long, percent: Double): DeskPayload {
+        val base = bars.last { it.openTimeMillis < MarketClock.openMillis(dayOf(now)) }.close
+        return DeskPayload("BEL", "quote", now, ltp = base * (1 + percent / 100), previousClose = base)
+    }
+
+    private fun dayOf(millis: Long) = java.time.Instant.ofEpochMilli(millis).atZone(MarketClock.ZONE).toLocalDate()
 
     @Test
     fun `the move is that of the first session that could react`() {
@@ -128,12 +136,87 @@ class WhatMattersTest {
 
     @Test
     fun `an open session says so far`() {
-        assertEquals(DayMove(9.0, soFar = true), move(at(18, 10), now = at(18, 12)))
-        assertEquals(DayMove(9.0, soFar = true), move(at(17, 16), now = at(18, 12)))
-        assertNull(move(at(18, 10), today = null))
+        fun soFar(words: DayMove?) = words!!.let { assertEquals(9.0, it.percent, 1e-9); assertEquals("so far today", it.words) }
+        soFar(move(at(16, 10), now = at(16, 12)))
+        soFar(move(at(15, 16), now = at(16, 12)))
+        assertNull(move(at(16, 10), now = at(16, 12), today = null))
         // Before the open the quote is the day before's, and after the bell the next session has not begun.
-        assertNull(move(at(18, 8), now = at(18, 9)))
-        assertNull(move(at(18, 16), now = at(18, 17)))
+        assertNull(move(at(16, 8), now = at(16, 9)))
+        assertNull(move(at(16, 16), now = at(16, 17)))
+    }
+
+    @Test
+    fun `a move on a later day than the story says next trading day`() {
+        assertEquals("that day", move(at(14, 14))!!.words)
+        assertEquals("next trading day", move(at(14, 16))!!.words)
+        assertEquals("next trading day", move(at(12, 10))!!.words)
+    }
+
+    @Test
+    fun `a missing bar borrows no other day's`() {
+        val gap = listOf(bar(11, 100.0), bar(15, 99.0))
+        assertNull(move(at(14, 10), daily = gap))
+        // Nor may the move span the missing day.
+        assertNull(move(at(15, 10), daily = gap))
+        assertEquals(-2.94, move(at(15, 10))!!.percent, 0.01)
+    }
+
+    @Test
+    fun `a finished day is read from its bar or from a quote taken after the close`() {
+        val story = entry("BEL lands a job", at = at(16, 10))
+        fun quote(hour: Int, previous: Double = 99.0) = DeskPayload("BEL", "quote", at(16, hour), ltp = 103.95, previousClose = previous)
+
+        // Stuck at 11:00.
+        assertNull(WhatMatters.move(story, bars, quote(11), at(17, 12)))
+        assertEquals(5.0, WhatMatters.move(story, bars, quote(16), at(17, 12))!!.percent, 1e-9)
+        assertEquals(1.0, WhatMatters.move(story, bars + bar(16, 99.99), quote(11), at(17, 12))!!.percent, 1e-9)
+    }
+
+    @Test
+    fun `bars that a split has left behind give no figure`() {
+        val story = entry("BEL lands a job", at = at(16, 10))
+        fun quote(previous: Double) = DeskPayload("BEL", "quote", at(16, 16), ltp = 50.0, previousClose = previous)
+
+        assertNull(WhatMatters.move(story, bars + bar(16, 50.0), quote(49.5), at(16, 18)))
+        assertNull(WhatMatters.move(story, bars, quote(49.5), at(16, 12)))
+        // Within a paise or two the two agree.
+        assertEquals(-49.5, WhatMatters.move(story, bars + bar(16, 50.0), quote(99.5), at(16, 18))!!.percent, 0.1)
+    }
+
+    @Test
+    fun `an amount that is tiny for the company neither qualifies an event nor lifts it`() {
+        fun picked(e: NewsEvent, size: CompanySize?) = e in WhatMatters.of(filler + anchor + e, "BEL", size, now, LEXICON)
+        val small = entry("BEL fined Rs 2 lakh", Category.REGULATORY)
+        val real = entry("BEL fined Rs 20 crore", Category.REGULATORY)
+        assertEquals(false, picked(small, null))
+        assertEquals(true, picked(real, null))
+        val large = CompanySize(700_000.0, null)
+        assertEquals(false, picked(real, large))
+        assertEquals(true, picked(entry("BEL fined Rs 200 crore", Category.REGULATORY), large))
+        // A payout per share is no sum of money.
+        assertEquals(true, picked(entry("BEL to pay Rs 5 dividend", Category.DIVIDEND), large))
+        assertEquals(true, picked(entry("BEL sells a unit at Rs 500 a share", Category.MERGER), large))
+    }
+
+    @Test
+    fun `a change at the top qualifies without a figure and ranks with orders`() {
+        val chief = entry("BEL chief executive steps down", Category.OTHER, sites = 1)
+        assertEquals(true, picked(chief))
+        assertEquals(true, picked(entry("BEL names new CFO", Category.MANAGEMENT, sites = 1)))
+        assertEquals(false, picked(entry("BEL names new regional head", Category.MANAGEMENT, sites = 1)))
+        assertEquals(false, picked(entry("BEL chairman visits a school", Category.OTHER, sites = 1)))
+        // It outlasts a lighter kind when only five are kept.
+        val ratings = (1..5).map { entry("BEL rating $it", Category.RATING, at = START + it * HOUR) }
+        assertEquals(true, chief in WhatMatters.of(filler + ratings + chief, "BEL", null, now, LEXICON))
+    }
+
+    @Test
+    fun `what is done to a customer is not the company's event`() {
+        assertEquals(false, picked(entry("Man loses Rs 3 crore in BEL card fraud", Category.REGULATORY)))
+        assertEquals(false, picked(entry("BEL card: fraudsters dupe a retired officer's family of Rs 3 crore", Category.REGULATORY)))
+        assertEquals(false, picked(entry("BEL branch: woman cheated of Rs 3 crore", Category.REGULATORY)))
+        assertEquals(true, picked(entry("BEL manager held for Rs 3 crore fraud", Category.REGULATORY)))
+        assertEquals(true, picked(entry("BEL loses Rs 3 crore customer contract", Category.REGULATORY)))
     }
 
     @Test
@@ -149,7 +232,8 @@ class WhatMattersTest {
         // Yesterday's quote says nothing of today.
         assertNull(WhatMatters.moves(listOf(running), bars, quote(15, 15), at(16, 12))[running.key])
         // After the close the quote's session is the day's bar, which the history may not hold yet.
-        val shut = WhatMatters.moves(listOf(running), bars, quote(16, 15), at(16, 18)).getValue(running.key)
+        assertNull(WhatMatters.moves(listOf(running), bars, quote(16, 15), at(16, 18))[running.key])
+        val shut = WhatMatters.moves(listOf(running), bars, quote(16, 16), at(16, 18)).getValue(running.key)
         assertEquals(5.0, shut.percent, 1e-9)
         assertEquals(false, shut.soFar)
     }

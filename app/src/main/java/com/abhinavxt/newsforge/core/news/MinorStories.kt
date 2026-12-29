@@ -22,11 +22,27 @@ object MinorStories {
         if (v.feedKind.isNse || v.tier == SourceTier.OFFICIAL || v.saved) return false
         val title = v.title
         if (CIRCUIT.containsMatchIn(title) || bigMove(title)) return false
-        // "X in focus today after winning an order" is of the order, however the headline starts.
-        val ownEvent = v.named == listOf(symbol) && (Happening.of(title) != null || EventFacts.money(title).isNotEmpty())
-        if (!ownEvent && (isReference(title) || isRoundUp(v))) return true
+        if ((isReference(title) || isRoundUp(v)) && !tellsOfThis(v, symbol, lexicon)) return true
         if (isPassing(v, symbol)) return true
-        return v.category == Category.OTHER && isPriceOnly(title, lexicon)
+        // Both kinds: a story is not price talk only because the headline does not bear out what it is filed as.
+        return v.category == Category.OTHER && displayKind(v) == Category.OTHER && isPriceOnly(title, lexicon)
+    }
+
+    /**
+     * A label such as "Stocks in focus" or "share price live" over this company's own news: it is the only one
+     * named, and the headline has a kind, an event or an amount, or goes on to say something.
+     */
+    private fun tellsOfThis(v: NewsVersion, symbol: String, lexicon: SymbolLexicon): Boolean {
+        if (v.named != listOf(symbol)) return false
+        val title = v.title
+        val kind = displayKind(v)
+        if (kind.isCompanyEvent || kind == Category.RESULTS) return true
+        if (Happening.of(title) != null || EventFacts.money(title).isNotEmpty()) return true
+        val label = LABELS.firstNotNullOfOrNull { it.find(title) } ?: return false
+        val after = SEPARATOR.find(title, label.range.last + 1) ?: return false
+        var rest = title.substring(after.range.last + 1)
+        for (pattern in LABELS) rest = pattern.replace(rest, " ")
+        return !isTalk(rest, lexicon, PRICE_WORDS + PAGE_WORDS)
     }
 
     /**
@@ -51,9 +67,16 @@ object MinorStories {
     /** The headline says the price moved and nothing else: every word of it is one such a line is made of. */
     private fun isPriceOnly(title: String, lexicon: SymbolLexicon): Boolean {
         if (!OF_PRICE.containsMatchIn(title)) return false
-        val rest = StringBuilder(title)
-        for (span in lexicon.spans(title)) for (i in span.start until span.end) rest.setCharAt(i, ' ')
-        return WORD.findAll(rest).all { it.value.lowercase(Locale.US) in PRICE_WORDS }
+        // Wherever it stands: "down Rs 45, 5.6%" and "rise over 2 days by 12%" are moves too.
+        if (STATED_PERCENT.findAll(title).any { (it.groupValues[1].toDoubleOrNull() ?: 0.0) >= BIG_MOVE_PERCENT }) return false
+        return isTalk(title, lexicon, PRICE_WORDS)
+    }
+
+    /** Whether every word of [text] but companies' names is one of [words]. */
+    private fun isTalk(text: String, lexicon: SymbolLexicon, words: Set<String>): Boolean {
+        val rest = StringBuilder(text)
+        for (span in lexicon.spans(text)) for (i in span.start until span.end) rest.setCharAt(i, ' ')
+        return WORD.findAll(rest).all { it.value.lowercase(Locale.US) in words }
     }
 
     private fun regex(pattern: String) = Regex(pattern, RegexOption.IGNORE_CASE)
@@ -83,6 +106,10 @@ object MinorStories {
     )
     private val VERSUS = regex("\\bvs\\.?(?![a-z])")
 
+    /** What a page or a column is headed by. */
+    private val LABELS by lazy { listOf(REFERENCE, ROUND_UP, EventFacts.referencePages) }
+    private val SEPARATOR = Regex("[:|;—–]|\\s-\\s")
+
     private val OF_PRICE = regex("\\b(?:shares?|stock|scrip)\\b.*\\b$MOVED\\b|\\b(?:out|under)perform(?:s|ed)?\\b")
     private val WORD = Regex("\\p{L}+")
 
@@ -99,5 +126,12 @@ object MinorStories {
             "monday tuesday wednesday thursday friday saturday sunday " +
             "jan january feb february mar march apr april may jun june jul july aug august sep sept september oct october nov november dec december " +
             "nse bse ns bo"
+        ).split(" ").toSet()
+
+    /** What a reference page's own heading goes on with, besides [PRICE_WORDS]. */
+    private val PAGE_WORDS: Set<String> = (
+        "live quote quotes chart charts updates latest check here full list details analysis history returns overview " +
+            "income statement balance sheet cash flow financials exam exams date dates admit card centre centres soon out " +
+            "notification application eligibility criteria apply online schedule syllabus pattern result on with lead leads led among"
         ).split(" ").toSet()
 }

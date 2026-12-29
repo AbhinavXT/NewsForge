@@ -112,10 +112,16 @@ class NewsSampleTest {
         val figures = sortedMapOf<String, Figures>()
         val detail = StringBuilder()
         val folding = sortedMapOf<String, Folding>()
+        val relabelled = sortedMapOf<String, MutableList<String>>()
         for ((symbol, byId) in labels) {
             val stories = File(dir, "$symbol.tsv").readLines().map { read(it.split("\t"), lexicon) }
             val events = NewsGroups.of(stories, symbol, lexicon = lexicon, isMinor = { MinorStories.isMinor(it, symbol, lexicon) })
             folding.getOrPut(byId.values.first().half) { Folding() }.add(symbol, events, byId)
+            val stored = stories.associateBy { it.id }
+            for (v in events.flatMap { it.versions }) {
+                val before = stored.getValue(v.id).category
+                if (before != v.category) relabelled.getOrPut(byId.values.first().half) { ArrayList() }.add("$symbol $before>${v.category}: ${v.title.take(90)}")
+            }
             val kept = events.flatMap { it.versions }.map { it.id }.toSet()
             val half = byId.values.first().half
             for (lenient in listOf(false, true)) {
@@ -183,6 +189,11 @@ class NewsSampleTest {
                 }
         }
         figures.forEach { (name, f) -> println("$name: $f") }
+        relabelled.forEach { (half, changed) ->
+            println("$half relabelled=${changed.size}")
+            // Spread over the whole list, so that a hand check is not all one stock.
+            changed.filterIndexed { i, _ -> i % maxOf(1, changed.size / 10) == 0 }.take(10).forEach { println("$half KIND $it") }
+        }
         folding.forEach { (half, f) ->
             println("$half folding: $f")
             f.wrong.forEach { println("$half FOLDED $it") }

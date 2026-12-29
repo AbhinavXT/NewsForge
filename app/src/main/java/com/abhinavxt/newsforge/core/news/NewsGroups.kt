@@ -399,10 +399,12 @@ object NewsGroups {
             ?: filings.firstOrNull()
             ?: reports.first()
         val dated = group.mapNotNull { it.v.at }
+        // Only now, so that the kinds shown change nothing in how stories group.
+        val shown = ordered.map { it.v.asShown() }
         return NewsEvent(
-            versions = ordered.map { it.v },
-            headline = headline.v,
-            kind = ordered.firstOrNull { it.v.category != Category.OTHER }?.v?.category ?: Category.OTHER,
+            versions = shown,
+            headline = shown[ordered.indexOf(headline)],
+            kind = shown.firstOrNull { it.category != Category.OTHER }?.category ?: Category.OTHER,
             firstAt = dated.minOrNull() ?: 0L,
             latestAt = group.filterNot { it.minor }.mapNotNull { it.v.at }.maxOrNull() ?: dated.maxOrNull() ?: 0L,
             sites = reports.map { it.v.source.lowercase(Locale.US) }.distinct().size,
