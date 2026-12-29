@@ -165,7 +165,7 @@ fun StorySheet(
                 RankExplainer(article, nowMillis)
             }
 
-            prices.reactionFor(article)?.let { reaction ->
+            prices.reactionFor(article, nowMillis)?.let { reaction ->
                 ReactionBanner(reaction, article.publishedAt, nowMillis)
                 // The shape behind the number. Drawn for the same symbol the banner is
                 // about — a chart of a different company sitting under the figure would
@@ -438,6 +438,8 @@ internal fun ReactionBanner(reaction: Reaction, publishedAt: Long, nowMillis: Lo
                 ReactionBasis.PREVIOUS_CLOSE ->
                     "${reaction.symbol} on the previous close — no price recorded when " +
                         "this was published"
+                ReactionBasis.TODAY ->
+                    "${reaction.symbol} today — no price recorded when this was published"
             },
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

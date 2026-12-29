@@ -184,7 +184,7 @@ fun StoryCard(
                         }
                         // Next to the timestamp, because it is measured from it. The day's
                         // move stays on the ticker below: they answer different questions.
-                        prices.reactionFor(article)?.let { reaction ->
+                        prices.reactionFor(article, nowMillis)?.let { reaction ->
                             ReactionLabel(reaction)
                         }
                     }
@@ -564,6 +564,7 @@ private fun ReactionLabel(reaction: Reaction) {
             text = when (reaction.basis) {
                 ReactionBasis.PUBLICATION -> "since"
                 ReactionBasis.PREVIOUS_CLOSE -> "on close"
+                ReactionBasis.TODAY -> "today"
             },
             modifier = Modifier.padding(top = 2.dp),
         )
