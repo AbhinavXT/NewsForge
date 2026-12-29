@@ -7,12 +7,15 @@ import com.abhinavxt.newsforge.core.desk.DeskCommands
 import com.abhinavxt.newsforge.core.desk.DeskLine
 import com.abhinavxt.newsforge.core.desk.DeskProblem
 import com.abhinavxt.newsforge.core.desk.DeskReply
+import com.abhinavxt.newsforge.core.desk.DeskSchedules
+import com.abhinavxt.newsforge.core.desk.DeskTag
 import com.abhinavxt.newsforge.data.DeskRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -78,29 +81,7 @@ class DeskTerminal(
         val key = log.newKey()
         val done = Job().takeIf { (parsed as? DeskLine.Run)?.command?.changes == true }
         val earlier = done?.let { lastChanging.getAndSet(it) }
-        val job = scope.launch(Dispatchers.Default) {
-            log.question(text, key)
-            val entry = Waiting(currentCoroutineContext()[Job]!!)
-            waiting[key] = entry
-            jobs.update { it + DeskJob(key, text, changing = false) }
-            try {
-                val answer = try {
-                    reply(key, parsed, entry, earlier).let { if (entry.stopped) STOPPED else it }
-                } catch (e: Throwable) {
-                    when {
-                        entry.stopped -> STOPPED
-                        // Our own scope is going away: nothing can be filed.
-                        e is CancellationException && !currentCoroutineContext().isActive -> throw e
-                        e is DeskProblem -> DeskAnswer(e.message.orEmpty())
-                        else -> failed(parsed, e)
-                    }
-                }
-                withContext(NonCancellable) { file(key, text, parsed, answer) }
-            } finally {
-                waiting.remove(key)
-                jobs.update { list -> list.filterNot { it.key == key } }
-            }
-        }
+        val job = scope.launch(Dispatchers.Default) { answerLine(key, text, parsed, earlier, unattended = false) }
         if (done != null) {
             job.invokeOnCompletion {
                 // A cancelled command must not let the next one past those still ahead of it.
@@ -109,20 +90,70 @@ class DeskTerminal(
         }
     }
 
+    /**
+     * Runs [line] with nobody watching: never makes a change, reads nothing private, and files its
+     * rows as scheduled. Null when stopped by Cancel.
+     */
+    suspend fun runScheduled(line: String): DeskAnswer? {
+        val text = line.trim()
+        var answer: DeskAnswer? = null
+        // A job of its own, so that Cancel on the row stops the command and not the caller.
+        coroutineScope {
+            launch(Dispatchers.Default) {
+                answer = answerLine(log.newKey(), text, DeskCommands.parse(text), earlier = null, unattended = true)
+            }
+        }
+        return answer
+    }
+
+    /** Files the line, answers it and files the answer, in the current job. Null when stopped by Cancel. */
+    private suspend fun answerLine(key: String, text: String, parsed: DeskLine, earlier: Job?, unattended: Boolean): DeskAnswer? {
+        log.question(text, key, if (unattended) DeskTag.SCHEDULED else DeskTag.YOU)
+        val entry = Waiting(currentCoroutineContext()[Job]!!)
+        waiting[key] = entry
+        jobs.update { it + DeskJob(key, text, changing = false) }
+        try {
+            val answer = try {
+                val refusal = if (unattended) refusal(text, parsed) else null
+                (refusal ?: reply(key, parsed, entry, earlier, unattended)).let { if (entry.stopped) STOPPED else it }
+            } catch (e: Throwable) {
+                when {
+                    entry.stopped -> STOPPED
+                    // Our own scope is going away: nothing can be filed.
+                    e is CancellationException && !currentCoroutineContext().isActive -> throw e
+                    e is DeskProblem -> DeskAnswer(e.message.orEmpty())
+                    else -> failed(parsed, e)
+                }
+            }
+            withContext(NonCancellable) { file(key, text, parsed, answer, read = !unattended) }
+            return answer.takeUnless { entry.stopped }
+        } finally {
+            waiting.remove(key)
+            jobs.update { list -> list.filterNot { it.key == key } }
+        }
+    }
+
+    /** What is not run unattended, asked before the handler is. */
+    private fun refusal(text: String, line: DeskLine): DeskAnswer? {
+        val why = DeskSchedules.problem(text)
+            ?: "Not read in the background, so that no amounts are kept.".takeIf { (line as? DeskLine.Run)?.private == true }
+        return why?.let(::DeskAnswer)
+    }
+
     /** Stops a command that is still reading. Once a change has begun this does nothing. */
     fun cancel(key: String) {
         val entry = waiting[key] ?: return
         if (entry.state.compareAndSet(State.WAITING, State.STOPPED)) entry.job.cancel()
     }
 
-    private suspend fun reply(key: String, line: DeskLine, entry: Waiting, earlier: Job?): DeskAnswer = when (line) {
+    private suspend fun reply(key: String, line: DeskLine, entry: Waiting, earlier: Job?, unattended: Boolean): DeskAnswer = when (line) {
         is DeskLine.Unknown -> DeskAnswer(DeskCommands.unknown(line.typed, line.nearest))
         is DeskLine.Refused -> DeskAnswer(line.message)
-        is DeskLine.Run -> run(key, line, entry, earlier)
+        is DeskLine.Run -> run(key, line, entry, earlier, unattended)
         DeskLine.Empty -> error("Nothing typed")
     }
 
-    private suspend fun run(key: String, line: DeskLine.Run, entry: Waiting, earlier: Job?): DeskAnswer {
+    private suspend fun run(key: String, line: DeskLine.Run, entry: Waiting, earlier: Job?, unattended: Boolean): DeskAnswer {
         val command = line.command
         if (command == DeskCommand.HELP) {
             return DeskAnswer(DeskCommands.help(handlers().keys + DeskCommand.HELP, line.rest.ifEmpty { null }))
@@ -135,6 +166,8 @@ class DeskTerminal(
         return when (reply) {
             is DeskReply.Say -> reply.answer
             is DeskReply.Change -> {
+                // Never made with nobody watching, whatever the list of commands says.
+                if (unattended) return DeskAnswer("`${command.word}` would change your data, so it was not run. Nothing was changed.")
                 // Queued behind other changes it can still be cancelled.
                 earlier?.join()
                 changes.withLock {
@@ -158,10 +191,10 @@ class DeskTerminal(
         )
     }
 
-    private suspend fun file(key: String, text: String, line: DeskLine, answer: DeskAnswer) {
+    private suspend fun file(key: String, text: String, line: DeskLine, answer: DeskAnswer, read: Boolean) {
         val private = answer.private || (line as? DeskLine.Run)?.private == true
         if (private) kept.update { it + (key to answer) }
-        log.answer(key, text, if (private) NOT_KEPT else answer)
+        log.answer(key, text, if (private) NOT_KEPT else answer, read)
     }
 
     /** The class and command word only: arguments and messages can name a holding. */

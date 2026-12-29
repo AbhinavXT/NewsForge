@@ -140,11 +140,39 @@ class DeskShortcutsTest {
         }
     }
 
-    @Test fun `a restore leaves schedules out`() {
-        val old = store().apply { update { DeskShortcutList(schedules = listOf(DeskSchedule("a", "preopen", 550))) } }.export()
+    @Test fun `a restore adds schedules under new ids, and only those not there`() {
+        val old = store().apply { update { DeskShortcutList(schedules = listOf(DeskSchedule("a", "preopen", 550, on = false))) } }.export()
         values.clear()
         val phone = store()
+        assertEquals(1, phone.restore(old))
+        val restored = phone.state.value.schedules.single()
+        assertEquals(DeskSchedule(restored.id, "preopen", 550, on = false), restored)
+        assertTrue(restored.id != "a")
         assertEquals(0, phone.restore(old))
+    }
+
+    @Test fun `a restore refuses a schedule that may not run`() {
+        val phone = store()
+        val entries = listOf(
+            "follow BEL" to 1, "paper stats" to 1, "batch supertrend" to 1, "what" to 1, "" to 1, "news\nhelp" to 1,
+            "news" to -1, "news" to 1440,
+        ).map { (line, minute) -> JSONObject().put("id", "a").put("line", line).put("minute", minute) }
+        assertEquals(0, phone.restore(JSONObject().put("schedules", JSONArray(entries + listOf(7, "x"))).toString()))
         assertEquals(DeskShortcutList(), phone.state.value)
+    }
+
+    @Test fun `a damaged schedule on the phone is kept and does not stop the others`() {
+        values["shortcuts"] = """{"schedules":[{"id":"z","line":"follow BEL","minute":9999},{"id":"b"}]}"""
+        val phone = store()
+        assertEquals(1, phone.restore("""{"schedules":[{"id":"a","line":"preopen","minute":550}]}"""))
+        assertEquals(3, written().getJSONArray("schedules").length())
+    }
+
+    @Test fun `what was done is remembered after a reload and is not exported`() {
+        val first = store()
+        assertEquals(null, first.done("a"))
+        first.markDone("a", 123)
+        assertEquals(123L, store().done("a"))
+        assertFalse("123" in first.export())
     }
 }

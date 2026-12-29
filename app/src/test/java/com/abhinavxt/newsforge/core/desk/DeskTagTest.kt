@@ -15,7 +15,7 @@ class DeskTagTest {
                 "Insider" to DeskFilter.ALERTS, "Delivery" to DeskFilter.ALERTS,
                 "Scan" to DeskFilter.SCANS, "Scan alert" to DeskFilter.SCANS, "Set-up" to DeskFilter.SCANS, "Board" to DeskFilter.SCANS,
                 "Strategy" to DeskFilter.STRATEGIES, "Auto trader" to DeskFilter.STRATEGIES,
-                "You" to DeskFilter.MINE, "Answer" to DeskFilter.MINE,
+                "You" to DeskFilter.MINE, "Answer" to DeskFilter.MINE, "Scheduled" to DeskFilter.MINE,
             ),
             under,
         )
