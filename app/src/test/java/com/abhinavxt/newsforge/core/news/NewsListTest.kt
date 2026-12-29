@@ -104,4 +104,15 @@ class NewsListTest {
         assertEquals("2 NSE filings", line(0, 2))
         assertEquals("4 sites · latest 2h ago", line(4, 0, "2h ago"))
     }
+
+    @Test
+    fun aMinorStoryIsMarkedUntilTheReaderSavesIt() {
+        val list = NewsList("BEL")
+        val watch = story("w", "Stocks to watch today: BEL, HAL, TCS, Infosys")
+        fun minor(versions: List<NewsVersion>) = list.grouped(versions, names).first { it.key == "w" }.minor
+        assertTrue(minor(stories + watch))
+        // Saved after it was first read, and then not.
+        assertEquals(false, minor(stories + watch.copy(saved = true)))
+        assertTrue(minor(stories + watch))
+    }
 }

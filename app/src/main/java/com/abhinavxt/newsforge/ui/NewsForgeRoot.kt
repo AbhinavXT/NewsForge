@@ -554,9 +554,14 @@ fun NewsForgeRoot(
                     val news by symbolViewModel.newsState.collectAsStateWithLifecycle()
                     // The page's one request for web stories is the research page's; the News tab borrows its answer.
                     LaunchedEffect(symbolViewModel, report?.webNews) { symbolViewModel.setWeb(report?.webNews.orEmpty()) }
+                    // The page's fundamentals size the amounts in What matters.
+                    LaunchedEffect(symbolViewModel, report?.fundamentals) { symbolViewModel.setFundamentals(report?.fundamentals) }
+                    val newsMoves by symbolViewModel.newsMoves.collectAsStateWithLifecycle()
                     SymbolScreen(
                         state = symbolState,
                         news = news,
+                        newsMoves = newsMoves,
+                        onSetNewsFilter = appearancePreferences::setStockNewsFilter,
                         chart = symbolChart,
                         chartSettings = chartPreferences,
                         studies = symbolStudies,

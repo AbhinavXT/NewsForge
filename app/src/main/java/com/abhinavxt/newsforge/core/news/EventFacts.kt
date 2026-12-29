@@ -151,6 +151,7 @@ data class Facts(
     val report: Boolean,
     /** A calendar notice, a reference page or a broker call: each stands by itself. */
     val alone: Boolean,
+    val about: About,
 ) {
     /** The first amount in each currency. */
     val lead: Map<Currency, Money> = money.groupBy { it.currency }.mapValues { it.value.first() }
@@ -265,6 +266,7 @@ object EventFacts {
             report = ResultHeadlines.isReport(title, detail) && !(price != null && onResults),
             alone = v.feedKind == FeedKind.NSE_BOARD_MEETING || v.feedKind == FeedKind.NSE_CORP_ACTION ||
                 (!filing && (isReferencePage(title) || isBrokerCall(title, v.category))),
+            about = AboutStock.of(v, symbol, lexicon),
         )
     }
 
@@ -380,6 +382,8 @@ object EventFacts {
     }
 
     fun isReferencePage(title: String): Boolean = REFERENCE.containsMatchIn(title)
+
+    internal val referencePages: Regex get() = REFERENCE
 
     fun isBrokerCall(title: String, category: Category): Boolean =
         category == Category.PRICE_TARGET || TargetPrices.parse(title) != null ||
