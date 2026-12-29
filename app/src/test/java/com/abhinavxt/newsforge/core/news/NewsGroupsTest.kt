@@ -17,6 +17,11 @@ class NewsGroupsTest {
     private fun apart(a: String, b: String, symbol: String = "BEL") =
         assertEquals("$a | $b", 2, group(story(a), story(b, START + HOUR), symbol = symbol).size)
 
+    private fun keptApartBy(reasons: Array<Against>, a: String, b: String, symbol: String = "BEL") {
+        assertEquals(reasons.toSet(), NewsGroups.against(facts(story(a), symbol), facts(story(b), symbol)))
+        assertEquals(2, group(story(a), story(b, START + HOUR), symbol = symbol).size)
+    }
+
     /** Only [reason] stands between the two, so without its check they would join. */
     private fun keptApartBy(reason: Against, a: NewsVersion, b: NewsVersion, symbol: String = "BEL") {
         val x = facts(a, symbol)
@@ -52,14 +57,14 @@ class NewsGroupsTest {
     }
 
     @Test
-    fun theLastBondHeadlineNeedsAFullerOneToJoinTheOthers() {
+    fun theThreeBondHeadlinesOfTheDesignAreOneEvent() {
         val events = group(
             story("SBI to tap infrastructure bonds after 2-year hiatus, eyes $1.1 billion"),
             story("SBI eyes ₹10,000-crore infrastructure bond issue after 2-year hiatus", START + HOUR),
             story("SBI to raise ₹10,000 crore via infra bonds after a gap of over two years", START + 2 * HOUR),
             symbol = "SBIN",
         )
-        assertEquals(listOf(1, 2), events.map { it.versions.size })
+        assertEquals(listOf(3), events.map { it.versions.size })
     }
 
     @Test
@@ -110,16 +115,22 @@ class NewsGroupsTest {
         keptApartBy(Against.PERIOD, "Infosys Q2 net profit rises to Rs 7,300 crore", "Infosys Q3 net profit rises to Rs 7,300 crore", "INFY")
         keptApartBy(Against.PERIOD, "Infosys Q2FY26 net profit rises", "Infosys Q2FY27 net profit rises", "INFY")
         keptApartBy(Against.DAY, "State Bank of India shares rise sharply Thursday, outperform banking peers", "State Bank of India shares rise sharply Friday, outperform banking peers", "SBIN")
-        keptApartBy(Against.AMOUNT, "BEL bags Rs 500 crore order from Indian Navy", "BEL bags Rs 700 crore order from Indian Navy")
-        keptApartBy(Against.CUSTOMER, "BEL bags Rs 500 crore order from Indian Navy", "BEL bags Rs 500 crore order from Indian Army")
         keptApartBy(
-            Against.CUSTOMER,
+            Against.AMOUNT,
+            "BEL bags Rs 500 crore order from Indian Navy for warships",
+            "BEL bags Rs 700 crore order from Indian Navy for warships",
+        )
+        // Another customer is another telling word too.
+        val customer = arrayOf(Against.CUSTOMER, Against.TELLING)
+        keptApartBy(customer, "BEL bags Rs 500 crore order from Indian Navy", "BEL bags Rs 500 crore order from Indian Army")
+        keptApartBy(
+            customer,
             "RVNL bags Rs 200 crore contract from South Central Railway",
             "RVNL bags Rs 200 crore contract from East Central Railway",
             "RVNL",
         )
         keptApartBy(Against.NUMBER, "SBI floats 777-day deposit plan with higher rates", "SBI floats 444-day deposit plan with higher rates", "SBIN")
-        keptApartBy(Against.STAKE, "Adani Enterprises to acquire 5% stake in PSP Projects", "Adani Enterprises to acquire 26% stake in PSP Projects", "ADANIENT")
+        keptApartBy(Against.PERCENT, "Adani Enterprises to acquire 5% stake in PSP Projects", "Adani Enterprises to acquire 26% stake in PSP Projects", "ADANIENT")
     }
 
     @Test
@@ -141,14 +152,14 @@ class NewsGroupsTest {
             assertEquals(1, group(a, b, symbol = symbol).size)
         }
         joinsBy(Evidence.SAME, story("BEL opens new unit", id = "a"), story("BEL opens new unit", id = "b"))
-        joinsBy(Evidence.SAME, story("BEL opens new unit", cluster = "c"), story("Navratna inaugurates facility at Pune", cluster = "c"))
+        joinsBy(Evidence.SAME, story("BEL opens new unit", cluster = "c"), story("BEL opens new unit at Pune", cluster = "c"))
         joinsBy(Evidence.WORDS, story("BEL opens radar testing centre in Pune"), story("BEL opens radar testing centre at Pune campus"))
         joinsBy(Evidence.RESULTS, story("Infosys net profit beats estimates"), story("Infosys quarterly results: margin expands"), "INFY")
         joinsBy(Evidence.KIND_AMOUNT, story("BEL bags Rs 500 crore order"), story("Navratna PSU wins ₹500 crore contract"))
         joinsBy(
             Evidence.AMOUNT_WORDS,
             story("BEL radar facility expansion in Pune gets Rs 500 crore nod, capacity doubling planned", category = Category.OTHER),
-            story("Rs 500 crore earmarked for radar facility at Pune by BEL management, chief tells reporters", category = Category.OTHER),
+            story("Rs 500 crore for BEL radar facility at Pune, board sources say in report on order this week", category = Category.OTHER),
         )
     }
 

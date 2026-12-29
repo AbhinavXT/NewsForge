@@ -32,8 +32,20 @@ data class Facts(
     val customer: Customer?,
     val stance: Stance,
     val numbers: Set<String>,
-    val percents: Set<String>,
+    val percents: Set<Double>,
+    /** True for a rise, false for a fall; both when the story tells of each. */
+    val direction: Set<Boolean>,
+    /** Speaks of results still to come. */
+    val forward: Boolean,
+    /** States what happened: a figure, a movement or a verdict. */
+    val outcome: Boolean,
+    /** What the figures of a result are figures of. */
+    val measures: Set<String>,
+    /** A part of the company the story is about, such as a subsidiary. */
+    val units: Set<String>,
     val words: Set<String>,
+    /** The [words] that tell this event from another. */
+    val telling: Set<String>,
     val headline: Set<String>,
     val filing: Boolean,
     val report: Boolean,
@@ -47,24 +59,39 @@ data class Facts(
 /** Reads from a story what decides whether it and another tell of one event. */
 object EventFacts {
 
+    /** A headline or a filing's text past this adds nothing and costs a lot to match. */
+    private const val READ_CHARS = 300
+
     fun of(v: NewsVersion, symbol: String, lexicon: SymbolLexicon = SeedSymbols.LEXICON): Facts {
         val filing = v.feedKind.isNse
+        val title = v.title.take(READ_CHARS)
+        val detail = v.detail?.take(READ_CHARS)
         // A filing's title is only the name of a form; what happened is in its text.
-        val text = if (filing) "${v.title}. ${v.detail.orEmpty()}" else v.title
+        val text = if (filing) "$title. ${detail.orEmpty()}" else title
         val named = if (filing) {
             listOf(if (symbol in v.tags) symbol else v.tags.firstOrNull() ?: symbol)
         } else {
             v.named.ifEmpty { listOf(symbol) }
         }
 
-        val periods = periods(text)
-        val noPeriods = blank(text, periods.map { it.first })
+        // The numbers of the rules a filing cites say nothing about the event.
+        val cited = blank(text, CITATION.findAll(text).map { it.range }.toList())
+        val periods = periods(cited)
+        val noPeriods = blank(cited, periods.map { it.first })
         val dates = dates(noPeriods)
         val found = amounts(text)
         val amountRanges = found.map { it.range }
         val percents = PERCENT.findAll(text).toList()
         val bare = blank(noPeriods, amountRanges + dates.map { it.first } + percents.map { it.range })
-        val names = lexicon.spans(text).map { it.start until it.end }
+        val spans = lexicon.spans(text)
+        val names = spans.map { it.start until it.end }
+        val plain = blank(noPeriods, names + amountRanges + dates.map { it.first })
+        val words = tokens(plain).map { NewsWords.SAME[it] ?: it }.toSet() - NewsWords.FILLER
+        val counted = NUMBER_WORD.findAll(bare).map { (NUMBER_WORDS.indexOf(it.value.lowercase(Locale.US)) + 2).toString() }
+        val direction = buildSet {
+            if (ROSE.containsMatchIn(text)) add(true)
+            if (FELL.containsMatchIn(text)) add(false)
+        }
 
         return Facts(
             category = v.category,
@@ -74,15 +101,39 @@ object EventFacts {
             days = dates.flatMapTo(HashSet()) { it.second },
             customer = customer(blank(noPeriods, dates.map { it.first })),
             stance = STANCES.firstOrNull { it.second.containsMatchIn(noPeriods) }?.first ?: Stance.NONE,
-            numbers = NUMBER.findAll(bare).map { it.value.replace(",", "") }.filterNot { YEAR.matches(it) }.toSet(),
-            percents = percents.mapTo(HashSet()) { it.groupValues[1].replace(",", "") },
-            words = Headline.tokenSet(blank(text, names + amountRanges + dates.map { it.first })) - FILLER,
-            headline = Headline.tokenSet(text),
+            numbers = (NUMBER.findAll(bare).map { it.value.replace(",", "") }.filterNot { YEAR.matches(it) } + counted).toSet(),
+            percents = percents.mapNotNullTo(HashSet()) { it.groupValues[1].replace(",", "").toDoubleOrNull() },
+            direction = direction,
+            forward = !filing && FORWARD.containsMatchIn(text),
+            outcome = found.isNotEmpty() || percents.isNotEmpty() || direction.isNotEmpty() || VERDICT.containsMatchIn(text),
+            measures = MEASURES.filter { it.second.containsMatchIn(text) }.mapTo(HashSet()) { it.first },
+            units = units(noPeriods, names),
+            words = words,
+            telling = words.filterNotTo(HashSet()) {
+                it in NewsWords.GENERAL || it in NUMBER_WORDS || it.all(Char::isDigit)
+            },
+            headline = tokens(text).toSet(),
             filing = filing,
-            report = ResultHeadlines.isReport(v.title, v.detail),
+            report = ResultHeadlines.isReport(title, detail),
             alone = v.feedKind == FeedKind.NSE_BOARD_MEETING || v.feedKind == FeedKind.NSE_CORP_ACTION ||
-                (!filing && (isReferencePage(v.title) || isBrokerCall(v.title, v.category))),
+                (!filing && (isReferencePage(title) || isBrokerCall(title, v.category))),
         )
+    }
+
+    /** [Headline]'s words, and those of other scripts, which it passes over. */
+    fun tokens(text: String): List<String> {
+        val cut = text.take(READ_CHARS)
+        return Headline.tokenize(cut) + OTHER_SCRIPT.findAll(cut).map { it.value }.filter { word -> word.any { it.code > 0x24F } }
+    }
+
+    /** Capitals such as JLR, the name after the company's, or a word saying it is only a part. */
+    private fun units(text: String, names: List<IntRange>): Set<String> {
+        val plain = blank(text, names)
+        val after = names.mapNotNull { name -> NEXT_NAME.find(text.substring(name.last + 1))?.groupValues?.get(1) }
+        return (CAPITALS.findAll(plain).map { it.value } + after + PART.findAll(plain).map { it.value })
+            .map { it.lowercase(Locale.US) }
+            .filterNot { it in NewsWords.GENERAL || it in NewsWords.FILLER || it.removeSuffix("s") in NewsWords.GENERAL }
+            .toSet()
     }
 
     fun isReferencePage(title: String): Boolean = REFERENCE.containsMatchIn(title)
@@ -250,24 +301,53 @@ object EventFacts {
     )
 
     private val STANCES = listOf(
-        Stance.DENIED to regex("\\b(?:den(?:y|ies|ied|ial)|refut\\w+|clarif\\w+|no plans?|baseless|fake)\\b"),
-        Stance.OFF to regex("\\b(?:cancel\\w*|scrap(?:s|ped)?|terminat\\w+|quash\\w*|sets? aside)\\b"),
+        Stance.DENIED to regex("\\b(?:den(?:y|ies|ied|ial)|refut\\w+|clarif\\w+|no plans?|no truth|rul(?:es?|ed|ing) out|baseless|fake)\\b"),
+        Stance.OFF to regex(
+            "\\b(?:cancel\\w*|scrap(?:s|ped)?|terminat\\w+|quash\\w*|sets? aside|call(?:s|ed|ing)? off)\\b|" +
+                "\\blos(?:es?|t|ing)\\b.{0,40}\\b(?:order|contract|bid|deal)\\b",
+        ),
         Stance.DONE to regex("\\b(?:complet(?:es|ed|ion)|conclud\\w+)\\b"),
         Stance.AGAIN to regex("\\b(?:another|second|third|fresh|repeat order)\\b"),
     )
+
+    private val CITATION = regex(
+        "\\b(?:regulations?|reg\\.|sections?|clauses?)\\s*\\d+[a-z]?(?:\\(\\w+\\))*(?:\\s*(?:,|and|&|read with)\\s*\\d+[a-z]?(?:\\(\\w+\\))*)*|" +
+            "\\bsebi\\s*\\((?:listing|lodr)[^)]*\\)",
+    )
+    private val ROSE = regex(
+        "(?<![-\\w])(?<!sets? )(?:up(?!-| to\\b)|rises?|rising|rose|gain(?:s|ed)?|jump(?:s|ed)?|surg(?:es?|ed)|climb(?:s|ed)?|" +
+            "rall(?:y|ies|ied)|soar(?:s|ed)?|zoom(?:s|ed)?|advanc(?:es|ed)|higher|increas(?:es?|ed)|hik(?:es?|ed)|rais(?:es?|ed)|beats?|upgrad\\w+)\\b",
+    )
+    private val FELL = regex(
+        "(?<![-\\w])(?:down(?!-)|falls?|falling|fell|drop(?:s|ped)?|slip(?:s|ped)?|slid(?:es?)?|declin(?:es?|ed)|slump(?:s|ed)?|" +
+            "plung(?:es?|ed)|tank(?:s|ed)|crash(?:es|ed)?|lower(?:s|ed)?|cuts?|miss(?:es|ed)?|downgrad\\w+)\\b",
+    )
+    private val FORWARD = regex(
+        "\\b(?:preview|expect(?:ed|s)? to|expected|likely|seen|(?-i:may)|might|could|will|ahead of|tomorrow|next week|due|" +
+            "to (?:report|announce|declare|post|release|consider)|results? (?:date|today))\\b",
+    )
+    private val VERDICT = regex("\\b(?:expands?|widens?|narrows?|doubles?|triples?|flat|steady|swings?|turns?)\\b")
+    private val MEASURES = listOf(
+        "profit" to regex("\\b(?:profit|pat)\\b"),
+        "revenue" to regex("\\b(?:revenue|sales|income)\\b"),
+        "ebitda" to regex("\\bebitda\\b"),
+        "margin" to regex("\\bmargins?\\b"),
+    )
+    private val CAPITALS = Regex("\\b[A-Z]{2,}\\b")
+    private val NEXT_NAME = Regex("^(?:['’]s)?\\s+([A-Z][A-Za-z]+)")
+    private val PART = regex("\\b(?:arm|unit|subsidiary|division)\\b")
+    private val OTHER_SCRIPT = Regex("[\\p{L}\\p{M}\\p{Nd}]+")
+    private val NUMBER_WORDS = listOf("two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
+    private val NUMBER_WORD = regex("\\b(?:two|three|four|five|six|seven|eight|nine|ten)\\b")
 
     private val PERCENT = regex("$NUM\\s?(?:%|per ?cent\\b|pct\\b)")
     private val NUMBER = Regex("(?<![A-Za-z0-9.,])\\d+(?:,\\d+)*(?:\\.\\d+)?(?![0-9])")
     private val YEAR = Regex("(?:19|20)\\d\\d")
 
-    private val FILLER = setOf(
-        "share", "stock", "price", "ltd", "limited", "company", "india", "crore", "lakh", "billion", "million",
-    )
-
     private val REFERENCE = regex(
-        "(?:share|stock) price (?:today|live)|seasonal returns|chart(?:s|bild)?\\b|\\bfinancials\\b|income statement|" +
+        "(?:share|stock) price (?:today|live)|seasonal returns|chartbild|\\bchart (?:von|by)\\b|(?:share|stock) (?:price )?charts?\\b|live charts?\\b|\\bfinancials\\s*:|income statement|" +
             "news by .+ on tradingview|price prediction|\\b(?:target|prediction)s?\\b.{0,12}\\b20(?:2[7-9]|[3-9]\\d)\\b|" +
-            "recruitment|\\bexam\\b|admit card|interview schedule|index explained",
+            "recruitment|\\b(?:clerk|po|so|officer) exam\\b|\\bexam (?:date|pattern|result|centre|syllabus)|admit card|interview schedule|index explained",
     )
     private val BROKER = regex(
         "\\b(?:motilal oswal|mofsl|jefferies|clsa|citi|citigroup|kotak (?:securities|institutional)|morgan stanley|goldman|" +
