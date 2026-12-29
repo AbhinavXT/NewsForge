@@ -168,6 +168,9 @@ private fun moment(millis: Long, other: Long): String {
  * One unique work for each schedule and due moment, never a chain: queueing the same run twice, as
  * after a process death, then changes nothing, and each run's delay is counted from now.
  */
+/** How the Desk tab tells [DeskScheduler] what the reader changed. */
+class DeskScheduling(val set: (DeskSchedule) -> Unit, val remove: (id: String) -> Unit)
+
 object DeskScheduler {
     internal const val ID = "id"
     internal const val DUE = "due"

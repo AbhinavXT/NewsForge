@@ -113,6 +113,10 @@ fun DeskScreen(
     onUnpin: (String) -> Unit,
     onMovePin: (line: String, by: Int) -> Unit,
     onPinsOpened: () -> Unit,
+    onAddSchedule: (line: String, minuteOfDay: Int) -> Unit,
+    onChangeSchedule: (id: String, line: String, minuteOfDay: Int) -> Unit,
+    onSwitchSchedule: (id: String, on: Boolean) -> Unit,
+    onRemoveSchedule: (id: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var command by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
@@ -155,7 +159,20 @@ fun DeskScreen(
     var managing by rememberSaveable { mutableStateOf(false) }
     // Here and not in the bar, whose strip goes away while a keyboard is up.
     if (managing) {
-        DeskShortcutsSheet(state.pins, state.recentCommands, state.pinFailed, short, onPin, onUnpin, onMovePin) { managing = false }
+        DeskShortcutsSheet(
+            pins = state.pins,
+            recent = state.recentCommands,
+            schedules = state.schedules,
+            failed = state.saveFailed,
+            short = short,
+            onPin = onPin,
+            onUnpin = onUnpin,
+            onMove = onMovePin,
+            onAddSchedule = onAddSchedule,
+            onChangeSchedule = onChangeSchedule,
+            onSwitchSchedule = onSwitchSchedule,
+            onRemoveSchedule = onRemoveSchedule,
+        ) { managing = false }
     }
 
     fun act(action: DeskAction) {
@@ -368,6 +385,12 @@ private fun MessageRow(
                 modifier = Modifier.padding(top = 4.dp),
             )
         }
+        remember(message) { DeskActions.reminder(message) }?.let { line ->
+            TextButton(
+                onClick = { onAction(DeskAction.Again(line, true)) },
+                modifier = Modifier.semantics { contentDescription = "Run $line" },
+            ) { Text("Run") }
+        }
         message.chart?.let { symbol ->
             TextButton(onClick = { onOpenChart(symbol) }) { Text("Open chart") }
         }
@@ -454,7 +477,7 @@ private fun CommandBar(
                 // Outside the strip, so that it stays put while the chips scroll.
                 IconCircleButton(
                     icon = R.drawable.ic_pin,
-                    contentDescription = "Pinned commands",
+                    contentDescription = "Pinned and scheduled commands",
                     onClick = onManagePins,
                     modifier = Modifier.padding(start = ScreenGutter),
                     size = 48.dp,

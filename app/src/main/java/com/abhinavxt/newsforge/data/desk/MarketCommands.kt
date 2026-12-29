@@ -59,7 +59,11 @@ class MarketCommands(private val app: AppContainer) {
 
     private suspend fun preOpen(): DeskAnswer {
         val start = now()
-        val snapshot = app.marketDataRepository.refreshPreOpen() ?: throw DeskProblem("NSE's pre-open list could not be read.")
+        val snapshot = app.marketDataRepository.refreshPreOpen()
+        if (snapshot == null) {
+            val unread = "NSE's pre-open list could not be read."
+            return DeskAnswer(unread, shade = unread)
+        }
         return MarketAnswers.preOpen(
             snapshot, lookup.mine(), app.tradingPreferences.journal.value, app.paperRepository.book.value.second,
             answered = snapshot.fetchedAtMillis >= start, now = now(),

@@ -1,6 +1,7 @@
 package com.abhinavxt.newsforge.core.desk
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class DeskActionsTest {
@@ -40,5 +41,26 @@ class DeskActionsTest {
         for (line in listOf("follow BEL", "alert BEL > 410", "buy BEL", "prise BEL")) {
             assertEquals(listOf(DeskAction.Again(line, false)), DeskActions.of(row(questionId("1"), body = line)))
         }
+    }
+
+    @Test
+    fun `a due reminder has a run button and nothing in the menu`() {
+        val note = DeskMessage("app:scheduled#s#1", "Scheduled", "portfolio", "Due at 15:40.", 0L, emptyList(), null)
+        assertEquals("portfolio", DeskActions.reminder(note))
+        assertEquals(emptyList<DeskAction>(), DeskActions.of(note))
+    }
+
+    @Test
+    fun `a note that a scheduled run was skipped can be run again`() {
+        val note = DeskMessage("app:scheduled#s#1", "Scheduled", "preopen", "Not run.", 0L, emptyList(), null)
+        assertNull(DeskActions.reminder(note))
+        assertEquals(listOf(DeskAction.Again("preopen", true)), DeskActions.of(note))
+    }
+
+    @Test
+    fun `the line a scheduled run filed is run again like a typed one`() {
+        val asked = DeskMessage(questionId("1"), "Scheduled", null, "preopen", 0L, emptyList(), null)
+        assertNull(DeskActions.reminder(asked))
+        assertEquals(listOf(DeskAction.Again("preopen", true)), DeskActions.of(asked))
     }
 }

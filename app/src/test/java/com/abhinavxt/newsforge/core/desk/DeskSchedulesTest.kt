@@ -112,4 +112,28 @@ class DeskSchedulesTest {
             AlertType.SCHEDULED.line,
         )
     }
+
+    @Test fun `a part given for the shade stands in only when the answer is not private`() {
+        val line = DeskCommands.parse("preopen") as DeskLine.Run
+        assertEquals("open", DeskSchedules.shadeText(line, DeskAnswer("all", shade = "open")))
+        assertNull(DeskSchedules.shadeText(line, DeskAnswer("all", private = true, shade = "open")))
+    }
+
+    @Test fun `saving is refused for the same line and time, and past the limit, but not for the one being changed`() {
+        val one = DeskSchedules.add(emptyList(), DeskSchedule("new", "preopen", 550)).single()
+        assertEquals("That is already scheduled for that time.", DeskSchedules.refusal(listOf(one), " preopen ", 550))
+        assertNull(DeskSchedules.refusal(listOf(one), "preopen", 550, one.id))
+        assertNull(DeskSchedules.refusal(listOf(one), "preopen", 551))
+        val full = (1..DeskSchedules.MAX).fold(emptyList<DeskSchedule>()) { list, i -> DeskSchedules.add(list, DeskSchedule("new", "preopen", i)) }
+        assertEquals("8 scheduled is the most. Remove one first.", DeskSchedules.refusal(full, "market", 600))
+        assertNull(DeskSchedules.refusal(full, "market", 600, full.first().id))
+    }
+
+    @Test fun `a change keeps the id and whether it is on, and a refused one changes nothing`() {
+        val list = listOf(DeskSchedule("a", "preopen", 550, on = false), DeskSchedule("b", "market", 600))
+        assertEquals(DeskSchedule("a", "brief", 560, on = false), DeskSchedules.change(list, "a", " brief ", 560).first())
+        assertEquals(list, DeskSchedules.change(list, "a", "log buy BEL 1", 560))
+        assertEquals(list, DeskSchedules.change(list, "a", "market", 600))
+        assertEquals(list, DeskSchedules.change(list, "a", "brief", 24 * 60))
+    }
 }

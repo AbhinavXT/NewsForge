@@ -407,6 +407,13 @@ class AppContainer(context: Context) {
         com.abhinavxt.newsforge.data.TradeBooks(paperRepository, scanPaperRepository, strategyPaperRepository, tradingPreferences, portfolioRepository, holdingsRepository, chartPreferences, autoTrader, researchNoteRepository, columnChoices, forecastRepository, wordAlertRepository, followedInvestors, namedLists) { deskShortcuts }
     }
 
+    val deskScheduling: com.abhinavxt.newsforge.work.DeskScheduling by lazy {
+        com.abhinavxt.newsforge.work.DeskScheduling(
+            set = { com.abhinavxt.newsforge.work.DeskScheduler.set(appContext, it) },
+            remove = { com.abhinavxt.newsforge.work.DeskScheduler.remove(appContext, it) },
+        )
+    }
+
     val deskShortcuts: com.abhinavxt.newsforge.data.DeskShortcuts by lazy {
         com.abhinavxt.newsforge.data.DeskShortcuts(appContext)
     }
