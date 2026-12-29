@@ -3,6 +3,7 @@ package com.abhinavxt.newsforge.ui.symbol
 import com.abhinavxt.newsforge.core.calendar.CalendarGrouping
 import com.abhinavxt.newsforge.core.calendar.UpcomingEvent
 import com.abhinavxt.newsforge.core.model.Category
+import com.abhinavxt.newsforge.core.news.NewsEvent
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.data.model.ScoredArticle
 import java.time.Instant
@@ -20,7 +21,7 @@ data class TimelineSummary(
 
 data class TimelineSection(
     val label: String,
-    val stories: List<ScoredArticle>,
+    val events: List<NewsEvent>,
 )
 
 /**
@@ -58,26 +59,27 @@ object SymbolTimeline {
      *
      * Deliberately coarse. Retention keeps most coverage inside a week, so grouping by
      * month would produce one section containing everything and prove nothing.
+     *
+     * An event sits where its latest story puts it; one with no dated story comes last.
      */
-    fun sections(stories: List<ScoredArticle>, nowMillis: Long): List<TimelineSection> {
-        val ordered = stories.sortedByDescending { it.article.publishedAt }
+    fun sections(events: List<NewsEvent>, nowMillis: Long): List<TimelineSection> {
         val today = dateOf(nowMillis)
 
         val buckets = linkedMapOf(
-            "Today" to ArrayList<ScoredArticle>(),
+            "Today" to ArrayList<NewsEvent>(),
             "This week" to ArrayList(),
             "This month" to ArrayList(),
             "Earlier" to ArrayList(),
         )
-        for (story in ordered) {
-            val daysAgo = today.toEpochDay() - dateOf(story.article.publishedAt).toEpochDay()
+        for (event in events.sortedByDescending { it.latestAt }) {
+            val daysAgo = today.toEpochDay() - dateOf(event.latestAt).toEpochDay()
             val key = when {
                 daysAgo <= 0 -> "Today"
                 daysAgo <= 7 -> "This week"
                 daysAgo <= 31 -> "This month"
                 else -> "Earlier"
             }
-            buckets.getValue(key).add(story)
+            buckets.getValue(key).add(event)
         }
         return buckets.mapNotNull { (label, items) ->
             if (items.isEmpty()) null else TimelineSection(label, items)

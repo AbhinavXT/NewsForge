@@ -139,7 +139,6 @@ import java.time.LocalTime
 import com.abhinavxt.newsforge.ui.research.accountItems
 import com.abhinavxt.newsforge.ui.research.scoreItems
 import com.abhinavxt.newsforge.ui.research.segmentItems
-import com.abhinavxt.newsforge.ui.research.webNewsItems
 import com.abhinavxt.newsforge.ui.symbol.SymbolScreen
 import com.abhinavxt.newsforge.ui.investors.namedHolderItems
 import com.abhinavxt.newsforge.ui.symbol.ownerItems
@@ -550,8 +549,12 @@ fun NewsForgeRoot(
                     val holderBook by app.shareholderRepository.book.collectAsStateWithLifecycle()
                     // Google News links are redirects the reader cannot follow.
                     val openStoryLink: (String) -> Unit = { link -> if (link.contains("news.google.com")) Links.open(context, link) else openLink(link) }
+                    val news by symbolViewModel.newsState.collectAsStateWithLifecycle()
+                    // The page's one request for web stories is the research page's; the News tab borrows its answer.
+                    LaunchedEffect(symbolViewModel, report?.webNews) { symbolViewModel.setWeb(report?.webNews.orEmpty()) }
                     SymbolScreen(
                         state = symbolState,
+                        news = news,
                         chart = symbolChart,
                         chartSettings = chartPreferences,
                         studies = symbolStudies,
@@ -559,11 +562,15 @@ fun NewsForgeRoot(
                         onOpenChart = { open(Detail.Chart(detail.symbol)) },
                         onSetTier = symbolViewModel::setTier,
                         onSetAlertLevel = symbolViewModel::setAlertLevel,
-                        onOpenStory = openStory,
-                        onOpenSymbol = pushSymbol,
-                        onToggleSave = { scored ->
-                            feedViewModel.toggleSaved(scored.article.id, !scored.article.saved)
+                        onOpenVersion = { version ->
+                            val story = version.clusterId
+                            if (story == null) openStoryLink(version.link) else {
+                                feedViewModel.onStoryOpened(story)
+                                openLink(version.link)
+                            }
                         },
+                        onSetSaved = feedViewModel::toggleSaved,
+                        onOpenSymbol = pushSymbol,
                         onBack = { Nav.pop(nav)?.let { nav = it } },
                         earnings = earnings,
                         priceAlerts = priceAlerts,
@@ -644,7 +651,6 @@ fun NewsForgeRoot(
                                 onOpenLink = { Links.open(context, it) },
                             )
                         },
-                        newsItems = { report?.let { webNewsItems(it, openStoryLink) } },
                         tradeItems = {
                             item(key = "tools") {
                                 val pin = com.abhinavxt.newsforge.ui.home.pinAction(com.abhinavxt.newsforge.core.home.HomePins.stock(detail.symbol))

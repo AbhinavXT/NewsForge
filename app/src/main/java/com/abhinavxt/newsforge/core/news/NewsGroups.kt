@@ -134,10 +134,12 @@ object NewsGroups {
         symbol: String,
         isMinor: (NewsVersion) -> Boolean = { false },
         lexicon: SymbolLexicon = SeedSymbols.LEXICON,
+        /** A caller that keeps what it has read passes it here. */
+        factsOf: (NewsVersion) -> Facts = { EventFacts.of(it, symbol, lexicon) },
     ): List<NewsEvent> {
         // Reading a story is most of the work, so each is read once.
         val read = IdentityHashMap<NewsVersion, Facts>()
-        val facts = { v: NewsVersion -> read.getOrPut(v) { EventFacts.of(v, symbol, lexicon) } }
+        val facts = { v: NewsVersion -> read.getOrPut(v) { factsOf(v) } }
         val items = withoutCopies(versions)
             .sortedWith(compareBy<NewsVersion, Long?>(nullsLast()) { it.at }.thenBy { it.link }.thenBy { it.id })
             .map { Item(it, facts(it), isMinor(it)) }

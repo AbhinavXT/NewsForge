@@ -5,6 +5,8 @@ package com.abhinavxt.newsforge.ui.symbol
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.flow.transform
+import kotlinx.coroutines.flow.conflate
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.abhinavxt.newsforge.core.calendar.ResultHeadlines
@@ -13,6 +15,13 @@ import com.abhinavxt.newsforge.core.notify.CompanyAlertLevel
 import com.abhinavxt.newsforge.core.notify.WatchTier
 import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.NewsForgeApp
+import com.abhinavxt.newsforge.data.WebStory
+import com.abhinavxt.newsforge.core.tag.SymbolLexicon
+import com.abhinavxt.newsforge.core.news.NewsVersion
+import com.abhinavxt.newsforge.core.news.NewsList
+import com.abhinavxt.newsforge.core.news.NewsEvent
+import com.abhinavxt.newsforge.core.model.SourceTier
+import com.abhinavxt.newsforge.core.feed.FeedKind
 import com.abhinavxt.newsforge.core.portfolio.PriceEvent
 import com.abhinavxt.newsforge.core.quote.LongHistory
 import com.abhinavxt.newsforge.core.quote.Shortfall
@@ -37,6 +46,7 @@ import com.abhinavxt.newsforge.core.ta.PriceRange
 import com.abhinavxt.newsforge.core.ta.Range
 import com.abhinavxt.newsforge.data.CandleRepository
 import com.abhinavxt.newsforge.data.NewsRepository
+import com.abhinavxt.newsforge.data.model.ScoredArticle
 import com.abhinavxt.newsforge.data.PriceEvents
 import com.abhinavxt.newsforge.data.PriceHistoryRepository
 import com.abhinavxt.newsforge.data.QuoteRepository
@@ -73,10 +83,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
+/** The News tab's entries; see [SymbolViewModel.newsState]. */
+data class NewsState(val events: List<NewsEvent> = emptyList(), val loaded: Boolean = false)
+
 data class SymbolUiState(
     val symbol: String = "",
     val summary: TimelineSummary? = null,
-    val sections: List<TimelineSection> = emptyList(),
+    val stories: List<ScoredArticle> = emptyList(),
     val events: List<UpcomingEvent> = emptyList(),
     val tier: WatchTier? = null,
     /** Share of the portfolio, per cent, when the broker account holds this name. */
@@ -194,6 +207,7 @@ data class HeldResults(
 
 class SymbolViewModel(
     private val repository: NewsRepository,
+    private val lexicon: () -> SymbolLexicon,
     private val quoteRepository: QuoteRepository,
     private val candleRepository: CandleRepository,
     private val volumeHistoryRepository: VolumeHistoryRepository,
@@ -316,7 +330,7 @@ class SymbolViewModel(
         SymbolUiState(
             symbol = symbol,
             summary = SymbolTimeline.summarize(symbol, stories, events, now),
-            sections = SymbolTimeline.sections(stories, now),
+            stories = stories,
             events = events,
             tier = watchlist.first[symbol],
             positionWeight = watchlist.second[symbol],
@@ -330,7 +344,54 @@ class SymbolViewModel(
         // Ninety days of coverage for a followed name, summarised and sectioned on every
         // database change — not work for the frame the UI is trying to draw.
         .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SymbolUiState(symbol = symbol))
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SymbolUiState(symbol = symbol, nowMillis = clock()))
+
+    private val webStories = MutableStateFlow<List<NewsVersion>>(emptyList())
+    private var newsGrouped = false
+
+    /** The web list the research page fetched, to show among the stored stories. */
+    fun setWeb(stories: List<WebStory>) {
+        // A reload of the page starts from an empty list; what was found before stays until it answers.
+        if (stories.isEmpty()) return
+        webStories.value = stories.map { story ->
+            NewsVersion(
+                id = "web:" + story.link.ifBlank { story.title },
+                clusterId = null,
+                title = story.title,
+                detail = null,
+                source = story.source ?: "Web",
+                link = story.link,
+                at = story.publishedAtMillis,
+                category = Category.OTHER,
+                tier = SourceTier.AGGREGATOR,
+                feedKind = FeedKind.RSS,
+                named = emptyList(),
+                tags = emptyList(),
+                read = false,
+                saved = false,
+            )
+        }
+    }
+
+    /**
+     * The News tab: stored and web stories, one entry per event.
+     *
+     * Apart from [uiState], which emits on every quote. The first answer is one entry per stored story, so the
+     * tab is never blank while the events are worked out; later ones replace the last events directly.
+     */
+    val newsState: StateFlow<NewsState> = combine(repository.versionsForSymbol(symbol), webStories) { stored, web -> stored + web }
+        .conflate()
+        .transform { all ->
+            // Asked for each time: a view model lasts as long as the activity, and the facts should not.
+            val newsList = NewsList.of(symbol.trim().uppercase())
+            if (!newsGrouped) emit(NewsState(newsList.ungrouped(all), loaded = true))
+            val events = runCatching { newsList.grouped(all, lexicon()) }.getOrElse { newsList.ungrouped(all) }
+            newsGrouped = true
+            emit(NewsState(events, loaded = true))
+        }
+        .flowOn(Dispatchers.Default)
+        .catch { emit(NewsState(loaded = true)) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), NewsState())
 
     /**
      * What each story was followed by, measured against the market.
@@ -356,8 +417,7 @@ class SymbolViewModel(
             }
             val series = benchmark[symbol] ?: EventStudy.fromSamples(own)
 
-            state.sections
-                .flatMap { it.stories }
+            state.stories
                 // Older than the sample store, so there is nothing to measure against.
                 // Checked here rather than discovered inside the study, so the work is
                 // not done at all for the ninety days of coverage this screen holds.
@@ -826,6 +886,7 @@ class SymbolViewModel(
                 val app = application.container
                 SymbolViewModel(
                     repository = repository,
+                    lexicon = app::lexicon,
                     quoteRepository = quoteRepository,
                     candleRepository = candleRepository,
                     volumeHistoryRepository = volumeHistoryRepository,

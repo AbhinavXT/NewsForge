@@ -8,6 +8,7 @@ package com.abhinavxt.newsforge.ui.symbol
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import com.abhinavxt.newsforge.core.news.NewsVersion
 import com.abhinavxt.newsforge.ui.components.AlertHealthLine
 import com.abhinavxt.newsforge.ui.util.Links
 import androidx.compose.ui.semantics.Role
@@ -38,7 +39,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -66,7 +66,6 @@ import com.abhinavxt.newsforge.R
 import com.abhinavxt.newsforge.core.calendar.UpcomingEvent
 import com.abhinavxt.newsforge.core.notify.CompanyAlertLevel
 import com.abhinavxt.newsforge.core.notify.WatchTier
-import com.abhinavxt.newsforge.core.quote.EventOutcome
 import com.abhinavxt.newsforge.core.quote.EventStudyResult
 import com.abhinavxt.newsforge.core.quote.PriceAlertKind
 import com.abhinavxt.newsforge.core.quote.PriceSummary
@@ -76,7 +75,6 @@ import com.abhinavxt.newsforge.core.research.Holding
 import com.abhinavxt.newsforge.core.ta.OrderBlocks
 import com.abhinavxt.newsforge.core.tag.SymbolEntry
 import com.abhinavxt.newsforge.data.PriceAlertItem
-import com.abhinavxt.newsforge.data.model.ScoredArticle
 import com.abhinavxt.newsforge.ui.chart.ChartRange
 import com.abhinavxt.newsforge.ui.chart.RangeBar
 import com.abhinavxt.newsforge.ui.chart.ResearchSkeleton
@@ -86,7 +84,6 @@ import com.abhinavxt.newsforge.ui.chart.formatVolume
 import com.abhinavxt.newsforge.ui.components.NfBottomSheet
 import com.abhinavxt.newsforge.ui.components.ChipStrip
 import com.abhinavxt.newsforge.ui.components.Delta
-import com.abhinavxt.newsforge.ui.components.EmptyState
 import com.abhinavxt.newsforge.ui.components.Eyebrow
 import com.abhinavxt.newsforge.ui.components.IconBadge
 import com.abhinavxt.newsforge.ui.components.IconCircleButton
@@ -94,20 +91,15 @@ import com.abhinavxt.newsforge.ui.components.KeyValue
 import com.abhinavxt.newsforge.ui.components.Monogram
 import com.abhinavxt.newsforge.ui.components.NfCard
 import com.abhinavxt.newsforge.ui.components.NfChip
-import com.abhinavxt.newsforge.ui.components.Pill
 import com.abhinavxt.newsforge.ui.components.ScreenGutter
 import com.abhinavxt.newsforge.ui.components.ScreenHeader
-import com.abhinavxt.newsforge.ui.components.SectionTitle
 import com.abhinavxt.newsforge.ui.components.SegmentedControl
 import com.abhinavxt.newsforge.ui.components.leftRail
 import com.abhinavxt.newsforge.ui.components.moveColor
 import com.abhinavxt.newsforge.ui.desk.QuotePanel
 import com.abhinavxt.newsforge.ui.desk.StatusPill
-import com.abhinavxt.newsforge.ui.feed.StoryCard
-import com.abhinavxt.newsforge.ui.feed.accent
 import com.abhinavxt.newsforge.ui.theme.Chalk500
 import com.abhinavxt.newsforge.ui.theme.EyebrowStyle
-import com.abhinavxt.newsforge.ui.theme.Mono
 import com.abhinavxt.newsforge.ui.theme.NumStyle
 import com.abhinavxt.newsforge.ui.theme.QuoteDown
 import com.abhinavxt.newsforge.ui.theme.QuoteUp
@@ -123,9 +115,11 @@ fun SymbolScreen(
     chartSettings: com.abhinavxt.newsforge.data.ChartPreferences? = null,
     onSetTier: (WatchTier?) -> Unit,
     onSetAlertLevel: (CompanyAlertLevel) -> Unit,
-    onOpenStory: (ScoredArticle) -> Unit,
+    news: NewsState,
+    onOpenVersion: (NewsVersion) -> Unit,
+    /** Saves or unsaves a stored story, by its cluster. */
+    onSetSaved: (String, Boolean) -> Unit,
     onOpenSymbol: (String) -> Unit,
-    onToggleSave: (ScoredArticle) -> Unit,
     onBack: () -> Unit,
     /** Measured aftermath per article id; absent for anything older than the samples. */
     studies: Map<String, EventStudyResult> = emptyMap(),
@@ -167,7 +161,6 @@ fun SymbolScreen(
     resultsCard: @Composable () -> Unit = {},
     scoreItems: LazyListScope.() -> Unit = {},
     ownerItems: LazyListScope.() -> Unit = {},
-    newsItems: LazyListScope.() -> Unit = {},
     /** What other sources add to a tab, after its own cards. */
     tradeItems: LazyListScope.() -> Unit = {},
     alertItems: LazyListScope.() -> Unit = {},
@@ -183,6 +176,10 @@ fun SymbolScreen(
     val places = StockTab.entries.associateWith { rememberLazyListState() }
     val last = state.quote?.ltp ?: chart.price?.last
     var alertsOpen by rememberSaveable(state.symbol) { mutableStateOf(false) }
+    // Ids of every version of an entry that is open, so it stays open when a refresh changes its headline.
+    var openedNews by rememberSaveable(state.symbol) { mutableStateOf(listOf<String>()) }
+    // The entries last drawn, for keeping the reader's place when they change.
+    val drawnNews = remember(state.symbol) { mutableListOf<List<com.abhinavxt.newsforge.core.news.NewsEvent>>() }
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
@@ -229,6 +226,7 @@ fun SymbolScreen(
                 }
             }
             HorizontalPager(pager, Modifier.fillMaxSize(), userScrollEnabled = swipeTabs) { page ->
+                if (StockTab.entries[page] == StockTab.NEWS) KeepNewsPlace(places.getValue(StockTab.NEWS), news, state, drawnNews)
                 LazyColumn(Modifier.fillMaxSize(), state = places.getValue(StockTab.entries[page]), contentPadding = PaddingValues(bottom = 16.dp)) {
                     when (StockTab.entries[page]) {
                         StockTab.OVERVIEW -> {
@@ -313,49 +311,17 @@ fun SymbolScreen(
                             ownerItems()
                         }
 
-                        StockTab.NEWS -> {
-                            val counts = state.summary?.byCategory.orEmpty()
-                            if (counts.isNotEmpty()) item(key = "coverage") {
-                                // Four regulatory items in a quarter reads very differently from four
-                                // headlines met a fortnight apart.
-                                FlowRow(
-                                    Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 4.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    for ((category, count) in counts) Pill("$count ${category.label.lowercase()}", category.accent)
-                                }
-                            }
-                            if (state.loaded && state.sections.isEmpty()) item(key = "no-news") {
-                                EmptyState(icon = R.drawable.ic_news, title = "No stories about ${state.symbol} yet", body = "They appear here as they arrive.")
-                            }
-                            for (section in state.sections) {
-                                item(key = "h-${section.label}") {
-                                    SectionTitle(section.label, count = section.stories.size)
-                                }
-                                items(section.stories, key = { it.article.clusterId }) { scored ->
-                                    Column(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp)) {
-                                        StoryCard(
-                                            article = scored.article,
-                                            nowMillis = state.nowMillis,
-                                            watchlist = state.tier?.let { setOf(state.symbol) }.orEmpty(),
-                                            onOpen = { onOpenStory(scored) },
-                                            onToggleSave = { onToggleSave(scored) },
-                                            // This company's own symbol is inert: opening the page you are
-                                            // already on would look broken.
-                                            onSelectSymbol = { if (it != state.symbol) onOpenSymbol(it) },
-                                            onToggleSymbol = {},
-                                            // Grouped by date here, not by kind, so nothing above the
-                                            // card says what sort of story it is.
-                                            showCategory = true,
-                                            prices = chart.prices,
-                                        )
-                                        studies[scored.article.id]?.let { EventStudyLine(it) }
-                                    }
-                                }
-                            }
-                            newsItems()
-                        }
+                        StockTab.NEWS -> newsTab(
+                            news = news,
+                            state = state,
+                            prices = chart.prices,
+                            studies = studies,
+                            opened = openedNews,
+                            onSetOpened = { openedNews = it },
+                            onOpen = onOpenVersion,
+                            onSetSaved = onSetSaved,
+                            onOpenSymbol = onOpenSymbol,
+                        )
                     }
                 }
             }
@@ -787,61 +753,3 @@ private fun TargetStrip(consensus: TargetConsensus, last: Double?) {
         }
     }
 }
-
-/**
- * What the stock did after this story, in one line.
- *
- * Under the card rather than inside it, because it is a claim of a different kind: the
- * card reports what was published and this reports what followed, and the two should not
- * read as one sentence.
- *
- * The abnormal figure leads where there is one. "Up 2.1%" after a filing on a morning the
- * whole market is up 2% is a stock that did nothing, and the raw number alone would say
- * the opposite — which is the mistake this whole feature exists to prevent.
- */
-@Composable
-private fun EventStudyLine(study: EventStudyResult) {
-    val outcome = study.settled ?: study.outcomes.lastOrNull() ?: return
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 12.dp, end = 12.dp, top = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = "AFTER",
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            color = Chalk500,
-        )
-        Text(
-            text = signed(outcome.percent),
-            style = MaterialTheme.typography.labelMedium,
-            fontFamily = Mono,
-            fontWeight = FontWeight.SemiBold,
-            color = if (outcome.percent >= 0) QuoteUp else QuoteDown,
-        )
-        Text(
-            text = detail(outcome),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-private fun detail(outcome: EventOutcome): String = buildString {
-    append("in ")
-    append(outcome.horizon.label)
-    outcome.abnormalPercent?.let { abnormal ->
-        append(" · ")
-        append(String.format(java.util.Locale.US, "%+.1f", abnormal))
-        append(" pts vs market")
-    }
-    // Said plainly rather than left to be inferred from the clock. A figure taken before
-    // its window closed is a partial reading, and reporting it as though it were the
-    // answer is how a 09:35 glance becomes a decision.
-    if (!outcome.complete) append(" · so far")
-}
-
-private fun signed(percent: Double): String = String.format(java.util.Locale.US, "%+.1f%%", percent)
