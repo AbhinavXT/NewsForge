@@ -313,12 +313,17 @@ class StrengthRepository(
     ): List<StrengthChange> =
         ledgerLock.withLock {
             val previous = latestSnapshots()
-            val restated = restatedSymbols()
+            // Scores kept under older rules, an older version's restored backup too: each waits like a
+            // restated stock until it is scored again, however many sweeps that takes.
+            val outdated = if (prefs.getInt(RULES, 1) < StrengthChanges.RULES) previous.keys else emptySet()
+            val restated = restatedSymbols() + outdated.map { it.uppercase() }
             val changes = StrengthChanges.diff(previous.filterKeys { it.uppercase() !in restated }, fresh, held)
             val merged = previous + fresh.associateBy { it.symbol }
             if (changes.isNotEmpty()) guard { keep(changes) }
             prefs.edit().putString(SNAPSHOTS, StrengthChanges.encode(merged.values))
-                .putString(RESTATED, (restated - fresh.map { it.symbol.uppercase() }.toSet()).joinToString(",")).apply()
+                .putString(RESTATED, (restated - fresh.map { it.symbol.uppercase() }.toSet()).joinToString(","))
+                // In the same write as the symbols waiting, so a kill cannot keep one without the other.
+                .putInt(RULES, StrengthChanges.RULES).apply()
             changes
         }
 
@@ -470,6 +475,7 @@ class StrengthRepository(
         private const val SWEPT = "swept_day"
         private const val SNAPSHOTS = "snapshots"
         private const val RESTATED = "restated"
+        private const val RULES = "rules_version"
         private const val RECORDED = "recorded"
         private const val MAX_SWEEP = 60
         private const val MIN_SWEEP_BARS = 60
