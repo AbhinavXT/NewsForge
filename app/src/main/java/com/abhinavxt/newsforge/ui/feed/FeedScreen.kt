@@ -13,6 +13,7 @@ import com.abhinavxt.newsforge.core.lists.NamedList
 import com.abhinavxt.newsforge.ui.theme.EyebrowStyle
 import com.abhinavxt.newsforge.ui.theme.Mono
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.setValue
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -119,6 +120,9 @@ fun FeedScreen(
     onSelectSector: (Sector?) -> Unit,
     onMute: (MuteRule) -> Unit,
     onQueryChange: (String) -> Unit,
+    search: FeedSearch,
+    onOpenSearch: () -> Unit,
+    onCloseSearch: () -> Unit,
     onToggleSaved: () -> Unit,
     onToggleUnread: () -> Unit,
     onClearFilters: () -> Unit,
@@ -150,10 +154,8 @@ fun FeedScreen(
     modifier: Modifier = Modifier,
 ) {
     val ready = state as? FeedUiState.Ready
-    // Saveable, like the query it reveals. The query lives in the view model and survives
-    // a rotation on its own, so a non-saveable flag here meant the field vanished while
-    // its filter stayed applied — a narrowed feed with nothing on screen explaining why.
-    var searching by rememberSaveable { mutableStateOf(false) }
+    // From the view model, like the query it reveals: the two must not part company.
+    val searching = search.open
     var expanded by rememberSaveable { mutableStateOf(listOf<String>()) }
     // Held as an id, not as a row. A snapshot goes stale the moment the sheet acts on it:
     // starring a story wrote to the database, the list updated underneath, and the sheet
@@ -197,10 +199,7 @@ fun FeedScreen(
                     IconCircleButton(
                         icon = if (searching) R.drawable.ic_close else R.drawable.ic_search,
                         contentDescription = if (searching) "Close search" else "Search",
-                        onClick = {
-                            searching = !searching
-                            if (!searching) onQueryChange("")
-                        },
+                        onClick = if (searching) onCloseSearch else onOpenSearch,
                         tint = if (searching) {
                             MaterialTheme.colorScheme.onPrimary
                         } else {
@@ -251,10 +250,13 @@ fun FeedScreen(
                     enter = expandVertically() + fadeIn(),
                     exit = shrinkVertically() + fadeOut(),
                 ) {
-                    SearchField(
-                        query = ready.filter.query,
-                        onQueryChange = onQueryChange,
-                    )
+                    // Keyed so that nothing saved by a closed field comes back in the next.
+                    key(search.session) {
+                        SearchField(
+                            query = ready.filter.query,
+                            onQueryChange = onQueryChange,
+                        )
+                    }
                 }
                 ready.filter.sector?.let { sector ->
                     ActiveFilterBanner(

@@ -3,6 +3,8 @@ package com.abhinavxt.newsforge.ui.nav
 import androidx.compose.runtime.saveable.SaverScope
 import com.abhinavxt.newsforge.ui.NavSaver
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Test
@@ -225,5 +227,25 @@ class NavTest {
     fun openBesideOfTheScreenAlreadyOpenIsANoOp() {
         val open = Nav.openBeside(NavState(), symbol)
         assertSame(open, Nav.openBeside(open, symbol))
+    }
+
+    @Test
+    fun theFeedSearchStaysThroughWhatItsResultsOpen() {
+        val feed = NavState(tab = Tab.NEWS)
+        assertTrue(keepsFeedSearch(feed))
+        assertTrue(keepsFeedSearch(Nav.push(feed, symbol)))
+        assertTrue(keepsFeedSearch(Nav.push(feed, Detail.Reader("https://example.com/a"))))
+        assertTrue(keepsFeedSearch(Nav.push(feed, Detail.CatchUp)))
+        assertTrue(keepsFeedSearch(Nav.push(Nav.push(feed, symbol), Detail.Chart("TATASTEEL"))))
+    }
+
+    @Test
+    fun theFeedSearchGoesWithAnotherTabOrScreen() {
+        val feed = NavState(tab = Tab.NEWS)
+        Tab.entries.filter { it != Tab.NEWS }.forEach { assertFalse(keepsFeedSearch(Nav.selectTab(feed, it))) }
+        assertFalse(keepsFeedSearch(Nav.push(feed, Detail.Today)))
+        assertFalse(keepsFeedSearch(Nav.push(Nav.push(feed, Detail.Scans()), symbol)))
+        // Another tab's own stock page is not the feed's.
+        assertFalse(keepsFeedSearch(Nav.push(Nav.selectTab(feed, Tab.CALENDAR), symbol)))
     }
 }
