@@ -793,7 +793,7 @@ class NewsRepository(
                     tier = enumOrDefault(row.tier, SourceTier.AGGREGATOR),
                     publishedAt = row.publishedAt,
                     symbols = splitTokens(row.symbols).toList(),
-                    named = SymbolRenames.current(StoryStocks.of(row.title, null, FeedKind.RSS, tagger)),
+                    named = SymbolRenames.current(StoryStocks.inHeadline(row.title, row.summary.takeUnless { version.feedKind.isNse }, tagger)),
                     noiseFor = AlertNoise.of(version, tagger),
                 )
             }

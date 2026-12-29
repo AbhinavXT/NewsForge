@@ -134,7 +134,7 @@ class NewRules(companyCsv: String) : IntakeRules {
 
     override fun named(title: String) = lexicon.match(title)
 
-    override fun headlineSubjects(s: PoolStory) = StoryStocks.of(s.title, null, FeedKind.RSS, lexicon)
+    override fun headlineSubjects(s: PoolStory) = StoryStocks.inHeadline(s.title, s.summary.takeUnless { s.feedKind.isNse }, lexicon)
 
     override fun noise(s: PoolStory, got: Intake) = AlertNoise.of(
         NewsVersion(

@@ -1070,7 +1070,7 @@ internal suspend fun postStoryAlerts(container: AppContainer) {
     // delivered a story nobody was ever shown.
     val posted = container.notifier.post(alerts)
     if (posted.isEmpty()) return
-    repository.markNotified(posted.map { it.candidate.clusterId })
+    repository.markNotified(posted.flatMap { NotificationPolicy.notifiedKeys(it, now) })
 }
 
 internal suspend fun ringWordAlerts(container: AppContainer) {
@@ -1156,7 +1156,7 @@ private suspend fun postQuietDigest(
     )
     if (chosen.isEmpty()) return
     if (container.notifier.postDigest(chosen)) {
-        repository.markNotified(chosen.map { it.candidate.clusterId })
+        repository.markNotified(chosen.flatMap { NotificationPolicy.notifiedKeys(it, now) })
     }
 }
 

@@ -64,6 +64,17 @@ class AlertCandidateNoiseTest {
         assertEquals(mapOf("web" to setOf("INFY"), "filing" to emptySet(), "incident" to emptySet(), "news" to emptySet()), got)
     }
 
+    @Test
+    fun `an incident under a short name is its company's, and a summary's aside is not`() = runBlocking {
+        fun tagged(id: String, title: String, summary: String) = row(id, title).copy(summary = summary, symbols = "RELIANCE")
+        val rows = listOf(
+            tagged("short", "Reliance hit by ransomware attack", "Reliance Industries said its systems were attacked."),
+            tagged("aside", "Retailer hit by ransomware attack", "The retailer competes with Reliance Industries."),
+        )
+        val got = repository(rows).alertCandidates(0, 0).associate { it.id to it.named }
+        assertEquals(mapOf("short" to listOf("RELIANCE"), "aside" to emptyList()), got)
+    }
+
     private companion object {
         const val NOW = 1_798_525_800_000L
     }

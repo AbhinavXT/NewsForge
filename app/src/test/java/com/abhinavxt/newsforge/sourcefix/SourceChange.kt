@@ -90,7 +90,7 @@ class SourceChange(private val rows: List<PoolStory>) {
                 val recent = notified.filterValues { it >= tick - DEDUPE_MS }.keys
                 NotificationPolicy.select(candidates, followed, recent, settings, tick, firstRun = false).forEach {
                     rang[it.candidate.id] = it.score
-                    notified[it.candidate.clusterId] = tick
+                    for (key in NotificationPolicy.notifiedKeys(it, tick)) notified[key] = tick
                 }
             }
             tick += TICK_MS

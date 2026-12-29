@@ -55,6 +55,8 @@ data class Alert(
     val subject: String? = null,
     /** True when [subject] is set to hear about every story, whatever it scores. */
     val everyStory: Boolean = false,
+    /** The followed companies it rang for only because of an incident there; empty when it would have rung anyway. */
+    val incidentOnlyFor: List<String> = emptyList(),
 )
 
 /** User-tunable alert behaviour. */
@@ -107,7 +109,9 @@ object NotificationPolicy {
      *   and mutes still apply to both.
      *
      * A cyber attack, outage, fire or the like ([IncidentHeadline]) at a followed company the headline
-     * names is also judged as a Management story would be at that company's tier.
+     * names is also judged as a Management story would be at that company's tier. A company rings that way at
+     * most once in [INCIDENT_QUIET_MS], since one incident is reported in many wordings that do not group;
+     * [notifiedKeys] in [alreadyNotified] say when it did. A story that rings without the rule is not held back.
      *
      * A story does not ring for a company it is noise for ([AlertNoise]), unless that company is set to
      * [CompanyAlertLevel.ALL]. One that is noise for every followed company on it does not ring at all.
@@ -132,6 +136,7 @@ object NotificationPolicy {
         val phase = MarketClock.phase(nowMillis)
         val audible = CompanyAlertLevel.audible(watchlist, levels)
         val seen = HashSet(alreadyNotified)
+        val toldOfIncident = alreadyNotified.mapNotNullTo(HashSet()) { incidentStock(it, nowMillis) }
         val chosen = ArrayList<Alert>()
 
         val ranked = candidates
@@ -179,20 +184,22 @@ object NotificationPolicy {
                     val at = PositionWeight.effectiveTier(held, PositionWeight.strongestWeight(hit, audible, weights))
                     scoreAs(Category.MANAGEMENT).takeIf { it >= at.alertThreshold }
                 }
-                // The name to credit in "why": the strongest followed one on the story.
-                val subject = (if (incidentScore != null) hit else heard)
-                    .maxByOrNull { audible.getValue(it).order }
-                Scored(candidate, maxOf(score, incidentScore ?: score), tier, everyStory, subject, incidentScore != null)
-            }
-            .filter { scored ->
                 // A followed symbol is judged at its own tier's bar; everything else has
                 // to clear the market-wide one.
                 val bar = when {
-                    scored.tier == null -> settings.minScore
-                    scored.everyStory -> 0.0
-                    else -> scored.tier.alertThreshold
+                    tier == null -> settings.minScore
+                    everyStory -> 0.0
+                    else -> tier.alertThreshold
                 }
-                scored.incident || scored.score >= bar
+                if (score < bar && incidentScore == null) return@mapNotNull null
+                Scored(
+                    candidate = candidate,
+                    score = maxOf(score, incidentScore ?: score),
+                    tier = tier,
+                    everyStory = everyStory,
+                    creditable = if (incidentScore != null) hit else heard,
+                    incidentOnly = score < bar,
+                )
             }
             // Followed names first, then by score. The per-sync cap is shared, and on a
             // busy morning market-wide stories could otherwise fill it and push out the
@@ -201,9 +208,12 @@ object NotificationPolicy {
                 compareByDescending<Scored> { it.tier != null }.thenByDescending { it.score }
             )
 
-        for ((candidate, score, tier, everyStory, subject) in ranked) {
+        for ((candidate, score, tier, everyStory, creditable, incidentOnly) in ranked) {
             if (chosen.size >= settings.maxPerSync) break
+            val credited = if (incidentOnly) creditable.filter { it !in toldOfIncident } else creditable
+            if (incidentOnly && credited.isEmpty()) continue
             if (!seen.add(candidate.clusterId)) continue
+            if (incidentOnly) toldOfIncident += credited
             chosen += Alert(
                 candidate = candidate,
                 level = if (tier != null || candidate.category == Category.REGULATORY) {
@@ -214,8 +224,10 @@ object NotificationPolicy {
                 score = score,
                 tier = tier,
                 followed = tier != null || candidate.symbols.any { it in watchlist },
-                subject = subject,
+                // The name to credit in "why": the strongest followed one on the story.
+                subject = credited.maxByOrNull { audible.getValue(it).order },
                 everyStory = everyStory,
+                incidentOnlyFor = if (incidentOnly) credited else emptyList(),
             )
         }
         return chosen
@@ -251,9 +263,24 @@ object NotificationPolicy {
         val score: Double,
         val tier: WatchTier?,
         val everyStory: Boolean,
-        val subject: String?,
-        val incident: Boolean,
+        /** The followed companies it may be said to have rung for. */
+        val creditable: List<String>,
+        val incidentOnly: Boolean,
     )
+
+    /**
+     * What to record once [alert] was shown at [nowMillis]: its story group, and each company it rang for only as
+     * an incident. The time is in the key because a key already recorded keeps its first time.
+     */
+    fun notifiedKeys(alert: Alert, nowMillis: Long): List<String> =
+        listOf(alert.candidate.clusterId) + alert.incidentOnlyFor.map { "$INCIDENT_KEY$it:$nowMillis" }
+
+    /** The company of a recorded incident key that is still too recent to ring again. */
+    private fun incidentStock(key: String, nowMillis: Long): String? {
+        if (!key.startsWith(INCIDENT_KEY)) return null
+        val at = key.substringAfterLast(':').toLongOrNull() ?: return null
+        return key.removePrefix(INCIDENT_KEY).substringBeforeLast(':').takeIf { nowMillis - at < INCIDENT_QUIET_MS }
+    }
 
     /** Quiet hours are off when they start and end at the same minute. */
     fun quietHoursOn(settings: AlertSettings): Boolean = settings.quietFrom != settings.quietUntil
@@ -316,6 +343,9 @@ object NotificationPolicy {
     }
 
     const val DIGEST_LIMIT = 8
+
+    private const val INCIDENT_KEY = "incident:"
+    private const val INCIDENT_QUIET_MS = 24 * 60 * 60 * 1000L
 
     /** Two banks can be attacked at once; three or more names make a list. */
     private const val MOST_HIT = 2
