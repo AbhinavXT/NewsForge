@@ -309,8 +309,22 @@ class AskViewModel(private val app: AppContainer, private val clock: () -> Long 
 }
 
 @Composable
-fun AskScreen(state: AskUiState, vm: AskViewModel, onBack: () -> Unit, modifier: Modifier = Modifier) {
+fun AskScreen(
+    state: AskUiState,
+    vm: AskViewModel,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    /** A question to put in the field, not to send. */
+    draft: String? = null,
+    onDraftTaken: () -> Unit = {},
+) {
     var input by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(draft) {
+        if (draft != null) {
+            input = draft
+            onDraftTaken()
+        }
+    }
     var keyText by rememberSaveable { mutableStateOf("") }
     var settings by rememberSaveable { mutableStateOf(false) }
     val list = rememberLazyListState()
@@ -333,27 +347,37 @@ fun AskScreen(state: AskUiState, vm: AskViewModel, onBack: () -> Unit, modifier:
             )
         },
         bottomBar = {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    placeholder = { Text("Ask about your stocks, the market, the news…") },
-                    modifier = Modifier.weight(1f),
-                    maxLines = 4,
-                    enabled = state.hasKey,
-                )
-                IconCircleButton(
-                    R.drawable.ic_send, "Send",
-                    onClick = {
-                        vm.ask(input)
-                        input = ""
-                    },
-                    enabled = state.hasKey && input.isNotBlank() && !state.thinking,
-                    modifier = Modifier.padding(start = 8.dp),
-                )
+            Column {
+                if (state.model.service == AssistantService.CLAUDE && state.hasKey) {
+                    Text(
+                        "Each question is charged to your Claude key and sends your holdings and app data to Anthropic.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Chalk500,
+                        modifier = Modifier.padding(horizontal = ScreenGutter).padding(top = 6.dp),
+                    )
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = input,
+                        onValueChange = { input = it },
+                        placeholder = { Text("Ask about your stocks, the market, the news…") },
+                        modifier = Modifier.weight(1f),
+                        maxLines = 4,
+                        enabled = state.hasKey,
+                    )
+                    IconCircleButton(
+                        R.drawable.ic_send, "Send",
+                        onClick = {
+                            vm.ask(input)
+                            input = ""
+                        },
+                        enabled = state.hasKey && input.isNotBlank() && !state.thinking,
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
+                }
             }
         },
     ) { padding ->

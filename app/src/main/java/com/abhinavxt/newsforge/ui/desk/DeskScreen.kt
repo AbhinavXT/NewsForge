@@ -83,6 +83,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.abhinavxt.newsforge.core.quote.PriceAlertKind
+import com.abhinavxt.newsforge.core.desk.AskSetup
+import com.abhinavxt.newsforge.core.desk.askableLine
+import com.abhinavxt.newsforge.core.desk.deskCorrection
+import com.abhinavxt.newsforge.core.desk.deskQuestion
 import com.abhinavxt.newsforge.core.desk.DeskAction
 import com.abhinavxt.newsforge.core.desk.DeskActions
 import com.abhinavxt.newsforge.core.desk.DeskCommand
@@ -117,6 +121,8 @@ fun DeskScreen(
     onChangeSchedule: (id: String, line: String, minuteOfDay: Int) -> Unit,
     onSwitchSchedule: (id: String, on: Boolean) -> Unit,
     onRemoveSchedule: (id: String) -> Unit,
+    /** Opens Ask NewsForge with the question in its field; nothing is sent from here. */
+    onAsk: (question: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var command by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
@@ -257,7 +263,7 @@ fun DeskScreen(
                     if (short) item(key = "filters") { chips() }
                     items(state.messages, key = { it.id }) { message ->
                         Box(Modifier.padding(horizontal = ScreenGutter)) {
-                            MessageRow(message, state.nowMillis, state.lost[message.id], onOpenSymbol, onOpenChart, ::act)
+                            MessageRow(message, state.nowMillis, state.lost[message.id], state.ask, onOpenSymbol, onOpenChart, ::act, onAsk)
                         }
                     }
                 }
@@ -308,9 +314,11 @@ private fun MessageRow(
     message: DeskMessage,
     nowMillis: Long,
     lost: String?,
+    ask: AskSetup?,
     onOpenSymbol: (String) -> Unit,
     onOpenChart: (String) -> Unit,
     onAction: (DeskAction) -> Unit,
+    onAsk: (String) -> Unit,
 ) {
     val actions = remember(message) { DeskActions.of(message) }
     // The menu button's own height stands in for the padding above the first line.
@@ -384,6 +392,15 @@ private fun MessageRow(
                 color = Chalk500,
                 modifier = Modifier.padding(top = 4.dp),
             )
+        }
+        val askable = remember(message) { askableLine(message) }
+        if (ask != null && askable != null) {
+            TextButton(onClick = { deskQuestion(askable)?.let(onAsk) }) { Text(ask.button) }
+            Text(ask.note, style = MaterialTheme.typography.labelSmall, color = Chalk500)
+            deskCorrection(askable)?.let { line ->
+                val word = line.substringBefore(' ')
+                TextButton(onClick = { onAction(DeskAction.Again(line, false)) }) { Text("Use `$word`") }
+            }
         }
         remember(message) { DeskActions.reminder(message) }?.let { line ->
             TextButton(

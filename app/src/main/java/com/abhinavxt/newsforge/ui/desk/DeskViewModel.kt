@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.abhinavxt.newsforge.core.desk.AskSetup
 import com.abhinavxt.newsforge.core.desk.DeskFilter
 import com.abhinavxt.newsforge.core.desk.DeskMessage
 import com.abhinavxt.newsforge.core.desk.DeskPins
@@ -13,6 +14,7 @@ import com.abhinavxt.newsforge.core.desk.DeskSchedules
 import com.abhinavxt.newsforge.core.desk.DeskShortcutList
 import com.abhinavxt.newsforge.core.desk.DeskSuggester
 import com.abhinavxt.newsforge.core.desk.deskView
+import com.abhinavxt.newsforge.core.desk.joinsRecent
 import com.abhinavxt.newsforge.data.DeskPreferences
 import com.abhinavxt.newsforge.data.DeskRepository
 import com.abhinavxt.newsforge.data.DeskShortcuts
@@ -52,6 +54,8 @@ data class DeskUiState(
     val schedules: List<DeskSchedule>? = null,
     /** The last change to [pins] or [schedules] did not reach the disk. */
     val saveFailed: Boolean = false,
+    /** How Ask NewsForge is set up; null until it has been read. */
+    val ask: AskSetup? = null,
 )
 
 class DeskViewModel(
@@ -62,6 +66,7 @@ class DeskViewModel(
     /** Asked for off the main thread: the first call reads a file. */
     shortcutStore: () -> DeskShortcuts,
     private val scheduling: DeskScheduling,
+    askSetup: Flow<AskSetup>,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
@@ -90,8 +95,8 @@ class DeskViewModel(
         DeskUiState(view.messages, unread, clock(), preferences.recentCommands, running, view.lost, filter)
     }
 
-    val uiState: StateFlow<DeskUiState> = combine(log, flow { emitAll(shortcuts.state) }, saveFailed) { state, saved, failed ->
-        state.copy(pins = saved.pins, schedules = saved.schedules, saveFailed = failed)
+    val uiState: StateFlow<DeskUiState> = combine(log, flow { emitAll(shortcuts.state) }, saveFailed, askSetup) { state, saved, failed, ask ->
+        state.copy(pins = saved.pins, schedules = saved.schedules, saveFailed = failed, ask = ask)
     }
         // Also keeps the SharedPreferences read above off the main thread.
         .flowOn(Dispatchers.Default)
@@ -121,6 +126,7 @@ class DeskViewModel(
         // The answer has to be somewhere the reader is looking.
         if (repository.filter.value != DeskFilter.MINE) show(DeskFilter.ALL)
         terminal.send(line)
+        if (!joinsRecent(line)) return
         viewModelScope.launch(recentWrites) {
             preferences.rememberCommand(line)
             revision.value += 1
@@ -185,8 +191,9 @@ class DeskViewModel(
             suggestions: Flow<DeskSuggester>,
             shortcuts: () -> DeskShortcuts,
             scheduling: DeskScheduling,
+            askSetup: Flow<AskSetup>,
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { DeskViewModel(repository, terminal, preferences, suggestions, shortcuts, scheduling) }
+            initializer { DeskViewModel(repository, terminal, preferences, suggestions, shortcuts, scheduling, askSetup) }
         }
     }
 }

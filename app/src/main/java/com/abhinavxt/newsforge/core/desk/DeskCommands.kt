@@ -129,6 +129,12 @@ class DeskProblem(message: String) : Exception(message)
 object DeskCommands {
     private const val NO_ORDERS =
         "NewsForge cannot place, change or approve orders. To practise, use `paper buy`; to note a trade, use `log buy`."
+    /** Under the list `help` gives. */
+    const val ASK_HELP = "For a question in plain English, start with `ask`."
+
+    /** For a line that can be taken to Ask NewsForge and is not near any command. */
+    const val NOT_A_COMMAND_ASK = "That is not a command. Type `help` for the list, or ask it in Ask NewsForge."
+
     private val refused: Map<String, String> =
         listOf("buy", "sell", "order", "approve", "reject", "amend").associateWith { NO_ORDERS } +
             ("mf" to "Mutual funds are on the Portfolio tab.")
