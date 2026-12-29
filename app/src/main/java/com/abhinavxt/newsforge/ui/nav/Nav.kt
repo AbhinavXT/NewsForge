@@ -176,6 +176,18 @@ data class NavState(
     val current: Detail? get() = stacks[tab]?.lastOrNull()
 }
 
+/**
+ * Whether the feed's search outlives this move. It does on the feed, and on what its results
+ * open: a story, a stock or the catch-up pile, with anything reached from those.
+ */
+fun keepsFeedSearch(state: NavState): Boolean {
+    if (state.tab != Tab.NEWS) return false
+    return when (state.stacks[Tab.NEWS]?.firstOrNull()) {
+        null, is Detail.Symbol, is Detail.Reader, Detail.CatchUp -> true
+        else -> false
+    }
+}
+
 /** Names one screen's saved state. Depth keeps a destination opened twice in a stack apart. */
 fun screenKey(tab: Tab, depth: Int, detail: Detail?): String = "${tab.name}/$depth/$detail"
 

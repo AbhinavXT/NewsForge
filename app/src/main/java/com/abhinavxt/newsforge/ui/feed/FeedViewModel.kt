@@ -38,6 +38,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -313,6 +314,20 @@ class FeedViewModel(
 
     fun setQuery(query: String) = filter.update { it.copy(query = query) }
 
+    /**
+     * Held here, beside the query, so that leaving the feed can close the field while
+     * the feed is not composed.
+     */
+    private val searchField = MutableStateFlow(FeedSearch())
+    val search: StateFlow<FeedSearch> = searchField.asStateFlow()
+
+    fun openSearch() = searchField.update { it.copy(open = true) }
+
+    fun closeSearch() {
+        searchField.update { if (it.open) FeedSearch(open = false, session = it.session + 1) else it }
+        setQuery("")
+    }
+
     /** Focuses the feed on a sector; null clears it. */
     fun setSector(sector: Sector?) = filter.update { it.copy(sector = sector) }
 
@@ -516,3 +531,6 @@ class FeedViewModel(
         }
     }
 }
+/** The search field. [session] counts closings, so a reopened field starts empty and focused. */
+data class FeedSearch(val open: Boolean = false, val session: Int = 0)
+

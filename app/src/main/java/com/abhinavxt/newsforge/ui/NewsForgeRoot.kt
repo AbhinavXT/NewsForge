@@ -72,6 +72,7 @@ import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.key
 import androidx.compose.ui.draw.clipToBounds
 import com.abhinavxt.newsforge.ui.nav.capsWidth
+import com.abhinavxt.newsforge.ui.nav.keepsFeedSearch
 import androidx.compose.foundation.layout.widthIn
 import com.abhinavxt.newsforge.ui.nav.widthClass
 import com.abhinavxt.newsforge.ui.nav.usesRail
@@ -268,6 +269,11 @@ fun NewsForgeRoot(
         narrator.play(stories.map { it.toListenItem() })
     }
     val symbolMatches by feedViewModel.symbolMatches.collectAsStateWithLifecycle()
+    val feedSearch by feedViewModel.search.collectAsStateWithLifecycle()
+    // Every way off the feed, notifications and shortcuts included, is a change of [nav].
+    LaunchedEffect(nav) {
+        if (!keepsFeedSearch(nav)) feedViewModel.closeSearch()
+    }
 
     // Foreground polling, scoped to STARTED so it stops when the app is backgrounded.
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -1720,6 +1726,9 @@ fun NewsForgeRoot(
                             open(Detail.CatchUp)
                         },
                         onQueryChange = feedViewModel::setQuery,
+                        search = feedSearch,
+                        onOpenSearch = feedViewModel::openSearch,
+                        onCloseSearch = feedViewModel::closeSearch,
                         onToggleSaved = feedViewModel::toggleSavedOnly,
                         onToggleUnread = feedViewModel::toggleUnreadOnly,
                         onClearFilters = feedViewModel::clearFilters,

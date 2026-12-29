@@ -48,7 +48,7 @@ data class PriceBook(
      * Null is the common case and the correct one — before the app has sampled a symbol,
      * for a story older than the samples, or for a move too small to mean anything.
      */
-    fun reactionFor(article: ArticleSummary): Reaction? {
+    fun reactionFor(article: ArticleSummary, nowMillis: Long): Reaction? {
         if (quotes.isEmpty()) return null
         return PriceReaction.strongest(
             article.symbols.mapNotNull { symbol ->
@@ -59,6 +59,7 @@ data class PriceBook(
                     publishedAt = article.publishedAt,
                     lastPrice = quote.ltp,
                     previousClose = quote.previousClose,
+                    nowMillis = nowMillis,
                 )
             }
         )
