@@ -7,6 +7,7 @@ import com.abhinavxt.newsforge.core.desk.DeskCommands
 import com.abhinavxt.newsforge.core.desk.DeskLine
 import com.abhinavxt.newsforge.core.desk.DeskProblem
 import com.abhinavxt.newsforge.core.desk.DeskReply
+import com.abhinavxt.newsforge.core.desk.deskQuestion
 import com.abhinavxt.newsforge.core.desk.DeskSchedules
 import com.abhinavxt.newsforge.core.desk.DeskTag
 import com.abhinavxt.newsforge.data.DeskRepository
@@ -123,7 +124,7 @@ class DeskTerminal(
         try {
             val answer = try {
                 val refusal = if (unattended) refusal(text, parsed) else null
-                (refusal ?: reply(key, parsed, entry, earlier, unattended)).let { if (entry.stopped) STOPPED else it }
+                (refusal ?: reply(key, text, parsed, entry, earlier, unattended)).let { if (entry.stopped) STOPPED else it }
             } catch (e: Throwable) {
                 when {
                     entry.stopped -> STOPPED
@@ -157,8 +158,11 @@ class DeskTerminal(
         if (entry.state.compareAndSet(State.WAITING, State.STOPPED)) entry.job.cancel()
     }
 
-    private suspend fun reply(key: String, line: DeskLine, entry: Waiting, earlier: Job?, unattended: Boolean): DeskAnswer = when (line) {
-        is DeskLine.Unknown -> DeskAnswer(DeskCommands.unknown(line.typed, line.nearest))
+    private suspend fun reply(key: String, text: String, line: DeskLine, entry: Waiting, earlier: Job?, unattended: Boolean): DeskAnswer = when (line) {
+        is DeskLine.Unknown -> DeskAnswer(
+            if (line.nearest == null && deskQuestion(text) != null) DeskCommands.NOT_A_COMMAND_ASK
+            else DeskCommands.unknown(line.typed, line.nearest),
+        )
         is DeskLine.Refused -> DeskAnswer(line.message)
         is DeskLine.Run -> run(key, line, entry, earlier, unattended)
         DeskLine.Empty -> error("Nothing typed")
@@ -167,7 +171,8 @@ class DeskTerminal(
     private suspend fun run(key: String, line: DeskLine.Run, entry: Waiting, earlier: Job?, unattended: Boolean): DeskAnswer {
         val command = line.command
         if (command == DeskCommand.HELP) {
-            return DeskAnswer(DeskCommands.help(handlers().keys + DeskCommand.HELP, line.rest.ifEmpty { null }))
+            val help = DeskCommands.help(handlers().keys + DeskCommand.HELP, line.rest.ifEmpty { null })
+            return DeskAnswer(if (line.rest.isEmpty()) "$help\n${DeskCommands.ASK_HELP}" else help)
         }
         val handler = handlers()[command] ?: return DeskAnswer(DeskCommands.notReady(command))
         val millis = limit(command)

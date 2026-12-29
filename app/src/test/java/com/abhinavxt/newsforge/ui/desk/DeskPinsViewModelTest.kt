@@ -3,6 +3,7 @@ package com.abhinavxt.newsforge.ui.desk
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
+import com.abhinavxt.newsforge.core.desk.AskSetup
 import com.abhinavxt.newsforge.core.desk.DeskPins
 import com.abhinavxt.newsforge.core.desk.DeskSuggester
 import com.abhinavxt.newsforge.data.DeskPreferences
@@ -58,6 +59,7 @@ class DeskPinsViewModelTest {
         flowOf(DeskSuggester()),
         { DeskShortcuts(failing) },
         DeskScheduling(set = { told.add("set ${it.line} ${it.minuteOfDay} ${it.on}") }, remove = { told.add("remove") }),
+        flowOf(AskSetup.NO_KEY),
     )
 
     private fun await(met: (DeskUiState) -> Boolean): DeskUiState = runBlocking { withTimeout(5_000) { model.uiState.first(met) } }
