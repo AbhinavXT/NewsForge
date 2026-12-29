@@ -5,12 +5,11 @@
 
 package com.abhinavxt.newsforge.ui.settings
 
+import com.abhinavxt.newsforge.ui.components.TimePickerDialog
 import com.abhinavxt.newsforge.ui.components.AlertHealthLine
 import kotlinx.coroutines.launch
 import com.abhinavxt.newsforge.ui.theme.Mono
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.TimePicker
-import androidx.compose.material3.rememberTimePickerState
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import android.content.Context
@@ -633,25 +632,6 @@ private fun QuietHoursSetting(quiet: QuietHours, onChange: (QuietHours) -> Unit)
             onDismiss = { editing = null },
         )
     }
-}
-
-@Composable
-private fun TimePickerDialog(
-    initial: LocalTime,
-    title: String,
-    onPick: (LocalTime) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val state = rememberTimePickerState(initial.hour, initial.minute, is24Hour = true)
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = { TimePicker(state = state) },
-        confirmButton = {
-            TextButton(onClick = { onPick(LocalTime.of(state.hour, state.minute)) }) { Text("Set") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
 }
 
 private val HH_MM: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")

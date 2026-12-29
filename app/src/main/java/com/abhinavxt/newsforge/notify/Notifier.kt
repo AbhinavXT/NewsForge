@@ -128,6 +128,9 @@ class Notifier(
         )
     }
 
+    /** Whether a scheduled command's answer would be shown: alerts on, permission held, channel not blocked. */
+    fun canPostScheduled(): Boolean = canPost() && !channelBlocked(CHANNEL_SCHEDULED)
+
     /**
      * A scheduled command's answer, or the [reminder] to run one that is not read in the background.
      * A null [text] says only that it was answered. The lock screen gets neither title nor text.

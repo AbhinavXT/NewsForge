@@ -1446,7 +1446,7 @@ fun NewsForgeRoot(
                     val feedsViewModel: FeedManagerViewModel = viewModel(factory = feedsFactory)
                     val feedsState by feedsViewModel.uiState.collectAsStateWithLifecycle()
                     val deskViewModel: DeskViewModel = viewModel(
-                        factory = DeskViewModel.factory(deskRepository, app.deskTerminal, deskPreferences, app.deskSuggestions) { app.deskShortcuts },
+                        factory = DeskViewModel.factory(deskRepository, app.deskTerminal, deskPreferences, app.deskSuggestions, { app.deskShortcuts }, app.deskScheduling),
                     )
                     val deskState by deskViewModel.uiState.collectAsStateWithLifecycle()
                     SettingsScreen(
@@ -1735,7 +1735,7 @@ fun NewsForgeRoot(
 
                     Tab.DESK -> {
                         val deskViewModel: DeskViewModel = viewModel(
-                            factory = DeskViewModel.factory(deskRepository, app.deskTerminal, deskPreferences, app.deskSuggestions) { app.deskShortcuts },
+                            factory = DeskViewModel.factory(deskRepository, app.deskTerminal, deskPreferences, app.deskSuggestions, { app.deskShortcuts }, app.deskScheduling),
                         )
                         val deskState by deskViewModel.uiState.collectAsStateWithLifecycle()
 
@@ -1763,7 +1763,11 @@ fun NewsForgeRoot(
                             onPin = deskViewModel::pin,
                             onUnpin = deskViewModel::unpin,
                             onMovePin = deskViewModel::movePin,
-                            onPinsOpened = deskViewModel::forgetPinFailure,
+                            onPinsOpened = deskViewModel::forgetSaveFailure,
+                            onAddSchedule = deskViewModel::addSchedule,
+                            onChangeSchedule = deskViewModel::changeSchedule,
+                            onSwitchSchedule = deskViewModel::switchSchedule,
+                            onRemoveSchedule = deskViewModel::removeSchedule,
                         )
                     }
 

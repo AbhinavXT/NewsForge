@@ -48,7 +48,7 @@ class DeskScheduleWorker(context: Context, params: WorkerParameters) : Coroutine
                 now = System::currentTimeMillis,
                 done = shortcuts::done,
                 markDone = shortcuts::markDone,
-                run = { container.deskTerminal.runScheduled(it) },
+                run = { line, stopped -> container.deskTerminal.runScheduled(line, stopped) },
                 note = { key, title, body -> container.deskRepository.add(listOf(DeskNotice(key, DeskTag.SCHEDULED, title, body))) },
                 quiet = { NotificationPolicy.isQuiet(System.currentTimeMillis(), container.alertPreferences.settings()) },
                 notify = { title, text, reminder -> container.notifier.postScheduled(id, title, text, reminder) },
@@ -68,8 +68,8 @@ internal class DeskRunSteps(
     val now: () -> Long,
     val done: (String) -> Long?,
     val markDone: (String, Long) -> Unit,
-    /** Null when the reader cancelled it. */
-    val run: suspend (String) -> DeskAnswer?,
+    /** Null when the reader cancelled it. [stopped] gives what to file if the run itself is cancelled. */
+    val run: suspend (line: String, stopped: () -> DeskAnswer?) -> DeskAnswer?,
     val note: suspend (key: String, title: String, body: String) -> Unit,
     val quiet: () -> Boolean,
     val notify: (title: String, text: String?, reminder: Boolean) -> Unit,
@@ -143,7 +143,11 @@ private suspend fun runDue(schedule: DeskSchedule, dueMillis: Long, steps: DeskR
             note("Due at ${moment(dueMillis, now)}. Not read in the background, so that no amounts are kept. Run it to see them.")
             if (!steps.quiet()) steps.notify(run.command.word, null, true)
         } else {
-            val answer = steps.run(line)
+            val answer = steps.run(line) {
+                // Saved before the work is cancelled, so an edit or a switch-off shows here; other stops say nothing.
+                val current = steps.schedule(schedule.id)
+                DeskAnswer("Stopped: the schedule was changed.").takeUnless { current == schedule }
+            }
             steps.markDone(schedule.id, dueMillis)
             if (answer != null && !steps.quiet()) {
                 // A trade command's arguments can be amounts, so its title is the word alone.
@@ -163,6 +167,9 @@ private fun moment(millis: Long, other: Long): String {
     val time = at(millis)
     return time.format(if (time.toLocalDate() == at(other).toLocalDate()) clockTime else dayAndTime)
 }
+
+/** How the Desk tab tells [DeskScheduler] what the reader changed. */
+class DeskScheduling(val set: (DeskSchedule) -> Unit, val remove: (id: String) -> Unit)
 
 /**
  * One unique work for each schedule and due moment, never a chain: queueing the same run twice, as

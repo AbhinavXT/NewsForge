@@ -140,4 +140,16 @@ class MarketAnswersTest {
     fun `holidays not yet read`() {
         assertTrue("has not been read" in MarketAnswers.holidays(emptySet(), now).text)
     }
+
+    @Test
+    fun `the shade's part of the pre-open says nothing of the reader's stocks or stops`() {
+        val answer = MarketAnswers.preOpen(snapshot("24-Dec-2026 09:07:59"), setOf("TCS"), listOf(trade), emptyList(), true, now)
+        val shade = answer.shade!!
+        assertTrue(shade, "Pre-open of F&O stocks" in shade && "Biggest: " in shade)
+        assertFalse(shade, "Yours" in shade || "stop" in shade || "None of yours" in shade)
+        // The same for a reader with no stock and no trade, so it cannot tell the two apart.
+        assertEquals(shade, MarketAnswers.preOpen(snapshot("24-Dec-2026 09:07:59"), emptySet(), emptyList(), emptyList(), true, now).shade)
+        val line = DeskCommands.parse("preopen") as DeskLine.Run
+        assertEquals(shade, DeskSchedules.shadeText(line, answer))
+    }
 }

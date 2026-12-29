@@ -121,10 +121,12 @@ object MarketAnswers {
                 "Biggest: " + biggest.joinToString("; ", transform = ::gap),
             )
         }
+        // The last line of the body is the market's; the stops and the line about "yours" are the reader's.
+        val public = listOfNotNull(heading, unanswered, body.last()).joinToString("\n")
         return answer(
             listOf(heading, unanswered) + capped(stops, 5) + body,
             own.map { it.symbol } + biggest.map { it.symbol } + stops.map { it.substringBefore(' ') },
-        )
+        ).copy(shade = public)
     }
 
     // brief

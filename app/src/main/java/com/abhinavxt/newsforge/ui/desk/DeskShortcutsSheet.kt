@@ -35,6 +35,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import com.abhinavxt.newsforge.core.desk.DeskPins
+import com.abhinavxt.newsforge.core.desk.DeskSchedule
+import com.abhinavxt.newsforge.ui.components.TimePickerDialog
+import java.time.LocalTime
 import com.abhinavxt.newsforge.ui.components.NfBottomSheet
 import com.abhinavxt.newsforge.ui.components.ScreenGutter
 import com.abhinavxt.newsforge.ui.theme.Chalk500
@@ -47,12 +50,17 @@ private val TOO_LONG = "Too long to pin: ${DeskPins.MAX_LENGTH} characters is th
 internal fun DeskShortcutsSheet(
     pins: List<String>,
     recent: List<String>,
+    schedules: List<DeskSchedule>?,
     failed: Boolean,
     /** A phone on its side: the heading scrolls with the list, which needs the room under a keyboard. */
     short: Boolean,
     onPin: (String) -> Unit,
     onUnpin: (String) -> Unit,
     onMove: (line: String, by: Int) -> Unit,
+    onAddSchedule: (line: String, minuteOfDay: Int) -> Unit,
+    onChangeSchedule: (id: String, line: String, minuteOfDay: Int) -> Unit,
+    onSwitchSchedule: (id: String, on: Boolean) -> Unit,
+    onRemoveSchedule: (id: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var typed by rememberSaveable { mutableStateOf("") }
@@ -67,18 +75,42 @@ internal fun DeskShortcutsSheet(
     }
     val list = rememberLazyListState()
     LaunchedEffect(failed) { if (failed && short) list.animateScrollToItem(0) }
+    val timed = rememberScheduleForm(schedules)
+    val notes = rememberScheduleNotes()
+    val others = DeskPins.unpinned(recent, pins)
+    // Counted as the list below lays its items out: the heading, "Pinned" and its rows, the field, the
+    // recent ones, then "On trading days" and its rows.
+    val formAt = (if (short) 1 else 0) + 1 + maxOf(1, pins.size) + 1 +
+        (if (others.isEmpty()) 0 else 1 + others.size) + 1 + schedules.orEmpty().size
+    // The form is brought to the top when it opens, so that its field is in view at any text size.
+    LaunchedEffect(timed.open, timed.editing, schedules != null) {
+        if (timed.open) list.animateScrollToItem(formAt)
+    }
     val header: @Composable () -> Unit = {
         Column {
-            Text("Pinned commands", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+            Text("Pinned and scheduled", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
             if (full) Text("${DeskPins.MAX} pinned is the most. Unpin one first.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
             if (failed) Text("Could not be saved.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }
     }
     NfBottomSheet(onDismiss) {
+        // Inside the sheet: a dialog opened from outside it comes up underneath, and after a rotation too.
+        if (timed.picking) {
+            TimePickerDialog(
+                initial = LocalTime.of(timed.minute / 60, timed.minute % 60),
+                title = "Run at, Indian time",
+                onPick = {
+                    timed.minute = it.hour * 60 + it.minute
+                    timed.picking = false
+                },
+                onDismiss = { timed.picking = false },
+            )
+        }
         // Above the list where there is room, so that it is in view wherever that was scrolled to.
         if (!short) Box(Modifier.padding(horizontal = ScreenGutter)) { header() }
         LazyColumn(Modifier.fillMaxWidth(), list, contentPadding = PaddingValues(horizontal = ScreenGutter, vertical = 8.dp)) {
             if (short) item(key = "header") { header() }
+            item(key = "pinned") { SectionTitle("Pinned") }
             if (pins.isEmpty()) {
                 item {
                     Text("Nothing pinned yet. Pin a command you use often and it stays first.", style = MaterialTheme.typography.bodySmall, color = Chalk500)
@@ -119,7 +151,6 @@ internal fun DeskShortcutsSheet(
                     TextButton(::pinTyped, enabled = canPin) { Text("Pin") }
                 }
             }
-            val others = DeskPins.unpinned(recent, pins)
             if (others.isNotEmpty()) {
                 item(key = "recent") {
                     Text("Recent", style = MaterialTheme.typography.labelLarge, color = Chalk500, modifier = Modifier.padding(top = 6.dp).semantics { heading() })
@@ -135,6 +166,7 @@ internal fun DeskShortcutsSheet(
                     }
                 }
             }
+            scheduleSection(schedules, timed, notes, onAddSchedule, onChangeSchedule, onSwitchSchedule, onRemoveSchedule)
         }
     }
 }

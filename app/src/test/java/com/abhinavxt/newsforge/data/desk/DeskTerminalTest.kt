@@ -357,4 +357,14 @@ class DeskTerminalTest {
         val asked = synchronized(dao.rows) { dao.rows.values.filter { it.topic == "You" }.sortedBy { it.receivedAt }.map { it.body } }
         assertEquals(listOf("follow A", "follow B", "follow C"), asked)
     }
+
+    @Test
+    fun `a cancelled caller can leave a last answer under its question`() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        handlers[DeskCommand.PRICE] = { started.complete(Unit); delay(60_000); error("unreached") }
+        val run = scope.launch { terminal.runScheduled("price BEL") { DeskAnswer("Stopped: the schedule was changed.") } }
+        started.await()
+        withTimeout(5_000) { run.cancelAndJoin() }
+        assertEquals(listOf("Stopped: the schedule was changed."), answers())
+    }
 }

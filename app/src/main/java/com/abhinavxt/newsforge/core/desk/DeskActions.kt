@@ -22,13 +22,24 @@ object DeskActions {
             message.id.startsWith(answerId("")) -> message.title
             else -> null
         }
+        // A reminder has its own button, so the menu leaves that one out.
+        val again = line ?: message.title?.takeIf { isScheduledNote(message) && reminder(message) == null }
         return listOfNotNull(
             stock?.takeIf { it != message.chart }?.let(DeskAction::Chart),
             stock?.let(DeskAction::SetAlert),
             stock?.let(DeskAction::PaperTrade),
-            line?.let { DeskAction.Again(it, runs(it)) },
+            again?.let { DeskAction.Again(it, runs(it)) },
         )
     }
+
+    /** The line a "due" reminder is run with: a scheduled note about a command whose answer is not read by itself. */
+    fun reminder(message: DeskMessage): String? = message.title?.takeIf {
+        isScheduledNote(message) && runs(it) && (DeskCommands.parse(it) as? DeskLine.Run)?.private == true
+    }
+
+    /** A row about a scheduled run that is not the line it filed itself. */
+    private fun isScheduledNote(message: DeskMessage) =
+        message.tag == DeskTag.SCHEDULED.label && !message.id.startsWith(questionId(""))
 
     /** Only a line that parses and edits nothing is sent without being looked at. */
     private fun runs(line: String): Boolean = (DeskCommands.parse(line) as? DeskLine.Run)?.command?.changes == false
