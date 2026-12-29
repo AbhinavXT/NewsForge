@@ -18,11 +18,12 @@ import java.io.File
  *
  * `<SYMBOL>.tsv`: id, cluster, time, outlet, feed kind, tier, category, feed, tags, title, filing text, link.
  * `labels.tsv`: symbol, half, id, row, event, other fair event, minor, broker call.
+ * Stories fold as they will on screen, so the figures for minor stories come from the same run.
  * `lexicon.csv`: further companies, in the shape of NSE's list.
  */
 class NewsSampleTest {
 
-    private class Label(val half: String, val event: String, val other: String, val minor: Boolean) {
+    private class Label(val half: String, val event: String, val other: String, val minor: Boolean, val broker: Boolean) {
         /** With [lenient], an unsure story may sit with either of its two events. */
         fun with(o: Label, lenient: Boolean): Boolean = event == o.event ||
             (lenient && (other.names(o.event) || o.other.names(event) || other.split(",").any { o.other.names(it) }))
@@ -54,6 +55,46 @@ class NewsSampleTest {
         private fun share(n: Int, of: Int) = if (of == 0) "-" else "%.1f%%".format(100.0 * n / of)
     }
 
+    /** What folding minor entries does to the list. A broker call labelled minor is one of a round-up. */
+    private class Folding {
+        var entries = 0
+        var folded = 0
+        var minorStories = 0
+        var minorCalls = 0
+
+        /** Stories folded away though not labelled minor. */
+        val wrong = ArrayList<String>()
+
+        /** Of [wrong], company events, results, filings and broker calls, by category or what they state: the limit is none. */
+        var wrongEvents = 0
+
+        /** Stories labelled minor and still in the list. */
+        val left = ArrayList<String>()
+
+        fun add(symbol: String, events: List<NewsEvent>, byId: Map<String, Label>) {
+            entries += events.size
+            for (e in events) {
+                if (e.minor) folded++
+                for (v in e.versions) {
+                    val label = byId.getValue(v.id)
+                    if (label.minor) minorStories++
+                    if (e.minor && label.minor && label.broker) minorCalls++
+                    val line = "$symbol ${v.category}${if (v.feedKind.isNse) " filing" else ""}${if (label.broker) " call" else ""}: ${v.title.take(90)}"
+                    if (e.minor && !label.minor) {
+                        wrong += line
+                        val telling = v.feedKind.isNse || label.broker || v.category.isCompanyEvent || v.category == Category.RESULTS ||
+                            Happening.of(v.title) != null || EventFacts.money(v.title).isNotEmpty()
+                        if (telling) wrongEvents++
+                    }
+                    if (!e.minor && label.minor) left += line
+                }
+            }
+        }
+
+        override fun toString() = "entries=$entries folded=$folded leftInList=${entries - folded} " +
+            "foldedButNotMinor=${wrong.size} ofThemEvents=$wrongEvents minorStories=$minorStories minorNotFolded=${left.size} minorCallsFolded=$minorCalls"
+    }
+
     @Test
     fun `grouping stays within its limits on the labelled sample`() {
         val path = System.getenv("NEWS_SAMPLE_DIR") ?: System.getProperty("newsSampleDir")
@@ -66,13 +107,15 @@ class NewsSampleTest {
         val labels = File(dir, "labels.tsv").readLines().map { it.split("\t") }
             .filter { only == null || it[1] == only }
             .groupBy { it[0] }
-            .mapValues { (_, rows) -> rows.associate { it[2] to Label(it[1], it[4], it[5], it[6] == "1") } }
+            .mapValues { (_, rows) -> rows.associate { it[2] to Label(it[1], it[4], it[5], it[6] == "1", it[7] == "1") } }
 
         val figures = sortedMapOf<String, Figures>()
         val detail = StringBuilder()
+        val folding = sortedMapOf<String, Folding>()
         for ((symbol, byId) in labels) {
             val stories = File(dir, "$symbol.tsv").readLines().map { read(it.split("\t"), lexicon) }
-            val events = NewsGroups.of(stories, symbol, lexicon = lexicon)
+            val events = NewsGroups.of(stories, symbol, lexicon = lexicon, isMinor = { MinorStories.isMinor(it, symbol, lexicon) })
+            folding.getOrPut(byId.values.first().half) { Folding() }.add(symbol, events, byId)
             val kept = events.flatMap { it.versions }.map { it.id }.toSet()
             val half = byId.values.first().half
             for (lenient in listOf(false, true)) {
@@ -140,11 +183,18 @@ class NewsSampleTest {
                 }
         }
         figures.forEach { (name, f) -> println("$name: $f") }
+        folding.forEach { (half, f) ->
+            println("$half folding: $f")
+            f.wrong.forEach { println("$half FOLDED $it") }
+            f.left.forEach { println("$half LEFT $it") }
+        }
         File(dir, if (only == null) "result.txt" else "result-$only.txt").writeText(figures.entries.joinToString("\n") { "${it.key}: ${it.value}" } + "\n\n" + detail)
 
         val strict = figures.getValue("ALL strict")
         assertTrue("Entries mixing two events: ${strict.mixed} of ${strict.merged}, over 1 in 50", strict.mixed * 50 <= strict.merged)
         assertTrue("Stories dropped as copies wrongly: ${strict.droppedWrongly}", strict.droppedWrongly == 0)
+        val hidden = folding.values.sumOf { it.wrongEvents }
+        assertTrue("Company events, results, filings or broker calls folded as minor: $hidden", hidden == 0)
     }
 
     private fun read(c: List<String>, lexicon: SymbolLexicon) = NewsVersion(

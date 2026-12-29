@@ -48,26 +48,18 @@ object EarningsHistory {
         dailyBars: List<Candle>,
         zone: ZoneId = MarketClock.ZONE,
     ): List<ResultsEvent> {
-        val bars = dailyBars.sortedBy { it.openTimeMillis }
-        val barDates = bars.map { dateOf(it.openTimeMillis, zone) }
+        val closes = SessionCloses(dailyBars, zone)
         return group(stories.sortedBy { it.publishedAt }, zone)
             .map { cluster ->
                 val first = cluster.first()
                 val session = reactingSession(first.publishedAt, zone)
-                val baseIndex = barDates.indexOfLast { it < session }
-                val dayIndex = barDates.indexOfFirst { it >= session }
-                val base = bars.getOrNull(baseIndex)?.close?.takeIf { baseIndex >= 0 && it > 0 }
                 ResultsEvent(
                     publishedAt = first.publishedAt,
                     title = first.title,
                     source = first.source,
                     storyCount = cluster.size,
-                    dayMovePercent = move(base, bars, dayIndex),
-                    weekMovePercent = move(
-                        base,
-                        bars,
-                        if (dayIndex < 0) -1 else dayIndex + WEEK_SESSIONS - 1,
-                    ),
+                    dayMovePercent = closes.move(session),
+                    weekMovePercent = closes.move(session, WEEK_SESSIONS),
                 )
             }
             .sortedByDescending { it.publishedAt }
@@ -97,12 +89,6 @@ object EarningsHistory {
         } else {
             at.toLocalDate()
         }
-    }
-
-    private fun move(base: Double?, bars: List<Candle>, index: Int): Double? {
-        if (base == null || index < 0) return null
-        val close = bars.getOrNull(index)?.close ?: return null
-        return (close - base) / base * 100.0
     }
 
     private fun dateOf(millis: Long, zone: ZoneId): LocalDate =

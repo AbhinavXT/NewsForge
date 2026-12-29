@@ -1,0 +1,29 @@
+package com.abhinavxt.newsforge.core.news
+
+import com.abhinavxt.newsforge.core.model.Category
+import com.abhinavxt.newsforge.core.model.CategoryGroup
+
+/** A company's own doings: an order, a deal, a payout, a regulator, a rating, its board or its funds. */
+internal val Category.isCompanyEvent: Boolean get() = group == CategoryGroup.MOVERS
+
+/** Whether a broker's call is among the stories. A round-up of four or more companies is not a call. */
+internal val NewsEvent.isBrokerCall: Boolean
+    get() = versions.any { !it.feedKind.isNse && it.named.size < 4 && EventFacts.isBrokerCall(it.title, it.category) }
+
+/** The chips above a stock's news. Only [ALL] shows minor entries. */
+enum class NewsFilter {
+    ALL, EVENTS, RESULTS, BROKERS, FILINGS;
+
+    fun shows(e: NewsEvent): Boolean = this == ALL || !e.minor && when (this) {
+        EVENTS -> e.kind.isCompanyEvent
+        RESULTS -> e.kind == Category.RESULTS
+        BROKERS -> e.isBrokerCall
+        // A calendar notice comes from the exchange too.
+        else -> e.filings > 0 || e.versions.any { it.feedKind.isNse }
+    }
+
+    companion object {
+        /** The filter a preference holds; [ALL] for none or one this version does not know. */
+        fun of(name: String?): NewsFilter = entries.firstOrNull { it.name == name } ?: ALL
+    }
+}
