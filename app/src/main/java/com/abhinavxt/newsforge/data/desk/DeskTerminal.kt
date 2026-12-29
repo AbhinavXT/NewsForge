@@ -92,22 +92,30 @@ class DeskTerminal(
 
     /**
      * Runs [line] with nobody watching: never makes a change, reads nothing private, and files its
-     * rows as scheduled. Null when stopped by Cancel.
+     * rows as scheduled. Null when stopped by Cancel. When the caller is cancelled, what [ifCancelled]
+     * gives is filed as the answer, so that the question is not left without one.
      */
-    suspend fun runScheduled(line: String): DeskAnswer? {
+    suspend fun runScheduled(line: String, ifCancelled: () -> DeskAnswer? = { null }): DeskAnswer? {
         val text = line.trim()
         var answer: DeskAnswer? = null
         // A job of its own, so that Cancel on the row stops the command and not the caller.
         coroutineScope {
             launch(Dispatchers.Default) {
-                answer = answerLine(log.newKey(), text, DeskCommands.parse(text), earlier = null, unattended = true)
+                answer = answerLine(log.newKey(), text, DeskCommands.parse(text), earlier = null, unattended = true, ifCancelled)
             }
         }
         return answer
     }
 
     /** Files the line, answers it and files the answer, in the current job. Null when stopped by Cancel. */
-    private suspend fun answerLine(key: String, text: String, parsed: DeskLine, earlier: Job?, unattended: Boolean): DeskAnswer? {
+    private suspend fun answerLine(
+        key: String,
+        text: String,
+        parsed: DeskLine,
+        earlier: Job?,
+        unattended: Boolean,
+        ifCancelled: () -> DeskAnswer? = { null },
+    ): DeskAnswer? {
         log.question(text, key, if (unattended) DeskTag.SCHEDULED else DeskTag.YOU)
         val entry = Waiting(currentCoroutineContext()[Job]!!)
         waiting[key] = entry
@@ -120,7 +128,10 @@ class DeskTerminal(
                 when {
                     entry.stopped -> STOPPED
                     // Our own scope is going away: nothing can be filed.
-                    e is CancellationException && !currentCoroutineContext().isActive -> throw e
+                    e is CancellationException && !currentCoroutineContext().isActive -> {
+                        ifCancelled()?.let { withContext(NonCancellable) { file(key, text, parsed, it, read = !unattended) } }
+                        throw e
+                    }
                     e is DeskProblem -> DeskAnswer(e.message.orEmpty())
                     else -> failed(parsed, e)
                 }

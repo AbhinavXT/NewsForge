@@ -50,7 +50,7 @@ private val TOO_LONG = "Too long to pin: ${DeskPins.MAX_LENGTH} characters is th
 internal fun DeskShortcutsSheet(
     pins: List<String>,
     recent: List<String>,
-    schedules: List<DeskSchedule>,
+    schedules: List<DeskSchedule>?,
     failed: Boolean,
     /** A phone on its side: the heading scrolls with the list, which needs the room under a keyboard. */
     short: Boolean,
@@ -77,10 +77,14 @@ internal fun DeskShortcutsSheet(
     LaunchedEffect(failed) { if (failed && short) list.animateScrollToItem(0) }
     val timed = rememberScheduleForm(schedules)
     val notes = rememberScheduleNotes()
-    // The form is brought into view when it opens, as it may be below the fold.
     val others = DeskPins.unpinned(recent, pins)
-    LaunchedEffect(timed.open, timed.editing) {
-        if (timed.open) list.animateScrollToItem(Int.MAX_VALUE / 2)
+    // Counted as the list below lays its items out: the heading, "Pinned" and its rows, the field, the
+    // recent ones, then "On trading days" and its rows.
+    val formAt = (if (short) 1 else 0) + 1 + maxOf(1, pins.size) + 1 +
+        (if (others.isEmpty()) 0 else 1 + others.size) + 1 + schedules.orEmpty().size
+    // The form is brought to the top when it opens, so that its field is in view at any text size.
+    LaunchedEffect(timed.open, timed.editing, schedules != null) {
+        if (timed.open) list.animateScrollToItem(formAt)
     }
     val header: @Composable () -> Unit = {
         Column {

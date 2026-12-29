@@ -48,8 +48,8 @@ data class DeskUiState(
     val filter: DeskFilter = DeskFilter.ALL,
     /** Lines the reader pinned, in their order. */
     val pins: List<String> = emptyList(),
-    /** Commands set to run by themselves, in the order they were added. */
-    val schedules: List<DeskSchedule> = emptyList(),
+    /** Commands set to run by themselves, in the order they were added; null until they have been read. */
+    val schedules: List<DeskSchedule>? = null,
     /** The last change to [pins] or [schedules] did not reach the disk. */
     val saveFailed: Boolean = false,
 )

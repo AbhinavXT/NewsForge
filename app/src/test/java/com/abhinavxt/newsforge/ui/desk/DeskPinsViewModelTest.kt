@@ -82,7 +82,7 @@ class DeskPinsViewModelTest {
     @Test fun `each add, change, switch and removal is told to the scheduler once saved`() {
         model.addSchedule("preopen", 550)
         assertEquals("set preopen 550 true", next())
-        val id = await { it.schedules.size == 1 }.schedules.single().id
+        val id = await { it.schedules?.size == 1 }.schedules!!.single().id
         model.changeSchedule(id, "market", 600)
         assertEquals("set market 600 true", next())
         model.switchSchedule(id, false)
