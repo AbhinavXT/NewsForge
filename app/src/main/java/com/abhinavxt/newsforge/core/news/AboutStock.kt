@@ -1,6 +1,7 @@
 package com.abhinavxt.newsforge.core.news
 
 import com.abhinavxt.newsforge.core.tag.SymbolLexicon
+import com.abhinavxt.newsforge.core.tag.TataMotors
 import com.abhinavxt.newsforge.core.tag.SymbolSpan
 
 /**
@@ -22,7 +23,8 @@ internal object AboutStock {
 
     fun of(v: NewsVersion, symbol: String, lexicon: SymbolLexicon): About {
         if (v.feedKind.isNse) return if (symbol in v.tags) About.OWN else About.ANOTHERS
-        val spans = lexicon.spans(v.title)
+        // Here "SBI Securities" still names SBI: the arm's IPO is its news, and the arm's advice is not.
+        val spans = lexicon.spans(v.title) + lexicon.arms(v.title)
         return when {
             spans.any { it.symbol == symbol && !isOnlyBrokerOrLender(v.title, it) } -> About.OWN
             // "Reliance to buy a stake in …": a short name the app does not match, beside one it does.
@@ -61,7 +63,11 @@ internal object AboutStock {
     }
 
     private fun begins(word: String, symbol: String) =
-        word.length >= 3 && word.lowercase() !in SHARED_WORDS && symbol.startsWith(word, ignoreCase = true)
+        word.length >= 3 && word.lowercase() !in SHARED_WORDS && house(symbol).startsWith(word, ignoreCase = true)
+
+    /** The two Tata Motors symbols no longer say whose house they are of, as TATAMOTORS did. */
+    private fun house(symbol: String) =
+        if (symbol == TataMotors.PASSENGER || symbol == TataMotors.COMMERCIAL) "TATAMOTORS" else symbol
 
     private fun isOnlyBrokerOrLender(title: String, span: SymbolSpan): Boolean {
         val before = title.substring(0, span.start)

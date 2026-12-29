@@ -61,6 +61,14 @@ class AboutStockTest {
     )
 
     @Test
+    fun `another Tata headline does not pass by the two Tata Motors pages`() {
+        for (symbol in listOf("TMPV", "TMCV")) {
+            assertEquals(symbol, false, AboutStock.isPassing("Tata Steel output rises", symbol, LEXICON))
+            assertEquals(symbol, true, AboutStock.isPassing("Infosys output rises", symbol, LEXICON))
+        }
+    }
+
+    @Test
     fun `its own filing is its own whatever the text`() {
         val own = filing("SBI — Updates", "Infosys signs an agreement", symbol = "SBIN")
         assertEquals(About.OWN, AboutStock.of(own, "SBIN", LEXICON))
