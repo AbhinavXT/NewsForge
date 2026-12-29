@@ -157,6 +157,72 @@ class HeadlineKindTest {
     }
 
     @Test
+    fun `a joint venture formed or paid into is a deal`() {
+        rule(Category.MERGER, "Acme arm Beta Belgium forms JV with Gamma", "Acme JV explained")
+        rule(Category.MERGER, "Acme signs joint venture with Gamma", "Acme CEO signs off on joint venture risks report: no")
+        rule(Category.MERGER, "Acme and Beta infuse Rs 200 crore into reinsurance joint venture", "Acme venture capital day")
+        rule(Category.MERGER, "Acme shares jump on Rs 150 crore Beta JV deal", "Acme JV bags road work")
+    }
+
+    @Test
+    fun `money put into a company is a deal, capital spending is not`() {
+        rule(Category.MERGER, "Acme to invest ₹284 crore in US and German subsidiaries", "Acme to invest Rs 1,000 crore in its Pune plant")
+        rule(Category.MERGER, "Beta to invest $1.25 billion in Acme's energy business", "Beta to invest $1.25 billion in defence business")
+        rule(Category.MERGER, "Acme invests Rs 350 crore into NBFC arm", "Acme invests Rs 40 crore in its Pune facility")
+        rule(Category.MERGER, "Acme invests INR 20,00,000 in Horizon Marketing Services", "Acme invests Rs 5 crore in cloud services")
+        rule(Category.MERGER, "Acme consolidates Rs 125 crore investments in 6 companies", "Acme investments in people pay off")
+        rule(Category.MERGER, "Acme expands in mobility with investment in WickedRide", "Acme sees investment in Gujarat")
+    }
+
+    @Test
+    fun `a business sold for a sum and a change of control are deals`() {
+        rule(Category.MERGER, "Acme to sell sugar undertaking for ₹395 crore", "Acme to sell more business laptops this year")
+        rule(Category.MERGER, "Beta transfers 72% stake and changes control of Acme", "Acme changes control room rules")
+    }
+
+    @Test
+    fun `a plant closed by an authority is regulatory`() {
+        rule(Category.REGULATORY, "Acme plant shut by Puducherry Pollution Control Committee", "Acme shuts plant for maintenance")
+        rule(Category.REGULATORY, "Court orders closure of Acme smelter", "Acme orders closure of old branches")
+        rule(Category.REGULATORY, "Acme gets closure notice for Pune unit", "Acme notices closure of the quarter")
+    }
+
+    @Test
+    fun `a licence cancelled or suspended is regulatory`() {
+        rule(Category.REGULATORY, "Regulator cancels licences of eight lenders", "Acme cancels licence agreement with Beta")
+        rule(Category.REGULATORY, "Acme broking registration suspended", "Acme opens registration for runners")
+    }
+
+    @Test
+    fun `an injunction, an arbitral award and a fine paid are regulatory`() {
+        rule(Category.REGULATORY, "Acme served injunction over trademark", "Acme serves lunch")
+        rule(Category.REGULATORY, "Acme wins Rs 7 crore arbitral award", "Acme wins design award")
+        rule(Category.REGULATORY, "Acme pays ₹23,600 fine to exchanges", "Acme pays fine tribute")
+    }
+
+    @Test
+    fun `a pledge-like undertaking and a stake gained are block deals`() {
+        rule(Category.BLOCK_DEAL, "Acme holders create Non-Disposal Undertaking", "Acme gives an undertaking to staff")
+        rule(Category.BLOCK_DEAL, "Beta gains a direct 4.13% Acme stake", "Acme gains 4% as stakes rise")
+    }
+
+    @Test
+    fun `an order named by its size, a board left and bonds converted abroad`() {
+        rule(Category.ORDER_WIN, "Acme in focus after securing ₹375-crore order", "Acme wins relief from ₹375 crore tax order")
+        rule(Category.MANAGEMENT, "Two founders resign from Acme's board", "Acme board to resign itself to losses")
+        rule(Category.FUNDRAISE, "Acme gets exchange nod for $699M FCCBs", "Acme redeems FCCBs")
+        rule(Category.FUNDRAISE, "Acme board approves ₹10,000 crore fundraise", "Acme funds a raise for staff")
+    }
+
+    @Test
+    fun `price talk, watch lists, pay and payout sums stay General`() {
+        for (title in listOf(
+            "Acme shares jump 7%; should you buy?", "Stocks to watch: Acme, Beta, Gamma", "Acme salary hike: 4-6% likely",
+            "₹300 on 100 Acme shares: note the date",
+        )) assertEquals(title, Category.OTHER, of(title))
+    }
+
+    @Test
     fun `the News tab changes nothing on a newly stored row`() {
         val titles = listOf(
             "Acme CFO quits", "Acme buyback record date", "RBI fines Acme", "Acme gets two orders for buses",

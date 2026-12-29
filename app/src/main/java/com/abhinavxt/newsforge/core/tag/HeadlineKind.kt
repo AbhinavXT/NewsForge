@@ -16,8 +16,8 @@ object HeadlineKind {
      * @param namesCompany whether the headline names a listed company.
      */
     fun of(title: String, feedHint: Category?, namesCompany: Boolean): Category {
-        // A subsidiary is not a subsidy.
-        val text = title.replace(SUBSIDIARY, " ")
+        // A subsidiary is not a subsidy, but it is still a company that money goes into.
+        val text = title.replace(SUBSIDIARY, "arm")
         val ruled = ofRules(text, namesCompany)
         // "RBI fines a bank" is neither the central bank's policy nor a payout.
         if (ruled != Category.RESULTS && FINED.containsMatchIn(text)) return Category.REGULATORY
@@ -90,29 +90,59 @@ object HeadlineKind {
     /** A few words of one clause: punctuation, or a change of who is speaking, ends it. */
     private const val SAME_CLAUSE = "(?:\\s+(?!(?:says?|said|as|after|while)\\b)[\\w&.'’-]+){0,9}?\\s+"
 
+    private const val SUM = "(?:rs\\.?|inr|₹|\\$|usd|aed)\\s?[\\d,.]+(?:[\\s-]*(?:crore|cr|lakh|million|billion|mn|bn)\\b)?"
+
+    /** Money put here is spent on the business itself, not on buying into a company. */
+    private const val CAPITAL_SPENDING = "(?:plant|facility|unit|factory|project|expansion|capex|capacity|refinery|park|cent(?:re|er)|india)"
+
+    /** What an investment can be in: a company, not a place or a thing to be built. */
+    private const val A_COMPANY = "(?:arm|compan(?:y|ies)|firm|startup|joint venture|['’]s (?:[\\w-]+ ){0,2}?business|" +
+        "(?-i:[A-Z]\\w+ (?:Services|Limited|Ltd)))"
+
+    private const val AUTHORITY = "(?:pollution|control board|committee|authority|regulator|court|tribunal|government|govt|collector|(?-i:NGT|PCB))"
+    private const val WORKS = "(?:plant|unit|factory|facility|mill|smelter|refinery)"
+
     private val NEW_WORDINGS: List<Pair<Category, Regex>> = listOf(
+        Category.REGULATORY to regex(
+            "\\b$WORKS\\b[^.:;|]{0,30}?\\b(?:shut(?: down)?|sealed|closed)\\b[^.:;|]{0,20}?\\b(?:by|on (?:the )?orders? of)\\b[^.:;|]{0,40}?\\b$AUTHORITY\\b|" +
+                "\\b$AUTHORITY\\b.{0,30}?\\b(?:orders?|ordered|directs?|directed)\\b.{0,20}?\\b(?:closure|sealing|shutdown) of\\b|" +
+                "\\bclosure (?:order|notice)\\b|" +
+                "\\b(?:cancel\\w*|suspend\\w*|revok\\w+)\\b[^.:;|]{0,40}?\\b(?:licen[cs]es?|registrations?)\\b(?! (?:agreement|deal|pact|fee))|" +
+                "\\b(?:licen[cs]e|registration)s?\\b[^.:;|]{0,30}?\\b(?:cancelled|canceled|suspended|revoked)\\b",
+        ),
         Category.MANAGEMENT to regex(
             "\\b$OFFICER\\b$SAME_CLAUSE(?:quits?|resigns?|exits?|steps? down|stepped down)\\b|" +
-                "\\b(?:ceo|cfo|cto|coo|md|chairman)(?:['’]s)? exit\\b|(?<![:,] )\\binterim (?:ceo|cfo|cto|coo|md|chairman|chief)\\b",
+                "\\b(?:ceo|cfo|cto|coo|md|chairman)(?:['’]s)? exit\\b|(?<![:,] )\\binterim (?:ceo|cfo|cto|coo|md|chairman|chief)\\b|\\bresign from\\b.{0,40}?\\bboard\\b",
         ),
         Category.FUNDRAISE to regex(
             "\\bbuy[\\s-]?back\\b(?!.*\\bdividend)(?<!dividend.{0,80})|" +
                 "\\b(?:issu\\w+|allot\\w*|convertible|preferential|rais\\w+)\\b.{0,40}?\\bwarrants\\b|\\bwarrants? (?:issue|allotment|conversion)\\b|\\bconver\\w+\\b.{0,40}?\\bwarrants\\b|" +
                 "\\b(?:secures?|secured|raises?|raised|mops up|garners?)\\s+(?:over |up to |about )?(?:rs\\.?|₹|\\$|usd)\\s?[\\d,.]+.{0,40}?\\b(?:funds?|funding|loan|debt|bonds?)\\b|" +
                 "\\ballot\\w*\\b.{0,40}?\\bncds\\b|\\bdraft (?:ipo )?papers\\b|\\bdrhp\\b|" +
+                "\\b(?:nod|approv\\w+|issu\\w+|rais\\w+)\\b.{0,40}?\\bfccbs?\\b|" +
                 "\\b(?:market|stock market|bourse|premium) debut\\b|\\bdebut on (?:the )?(?:nse|bse)\\b|\\bshares? (?:(?:list|lists|listed) at|debuts?)\\b",
         ),
         Category.BLOCK_DEAL to regex(
             "\\b$INSIDER\\b$SAME_CLAUSE(?:buys?|bought|sells?|sold|sell|acquires?|offloads?|transfers?)\\b.{0,30}?\\b(?:shares|stake)\\b|" +
                 "\\bpromoters?\\b$SAME_CLAUSE(?:rais(?:es|ed|ing)|hik(?:es|ed|ing)|increas(?:es|ed|ing))\\s+(?:\\w+\\s+){0,2}?stake\\b|" +
                 "\\bstake (?:rises|falls|drops|increases) to\\b|\\bpromoters?['’]? (?:share ?)?(?:holding|stake) (?:rises|falls|drops|increases|reaches)\\b|\\bpromoter share transfer\\b|\\binter[\\s-]se\\b|\\bblock trade\\b|\\bencumbrance\\b|" +
-                "\\bpledge[sd]?\\b.{0,30}?\\bshares\\b|\\bshares? pledged?\\b",
+                "\\bpledge[sd]?\\b.{0,30}?\\bshares\\b|\\bshares? pledged?\\b|\\bnon[\\s-]disposal undertaking\\b|" +
+                "\\bgains? (?:a )?(?:direct )?[\\d.]+% (?:[\\w-]+ ){0,4}?stake\\b",
         ),
         Category.MERGER to regex(
             "\\b(?:rais(?:e|es|ed|ing)|hik(?:e|es|ed|ing)|increas(?:e|es|ed|ing)|lift(?:s|ed|ing)?)\\s+(?:\\w+\\s+){0,2}?stake\\b|" +
-                "\\bcontrol bid\\b|\\bfull control of\\b|\\bshare swap\\b|\\bamalgamat\\w+",
+                "\\bcontrol bid\\b|\\bfull control of\\b|\\bshare swap\\b|\\bamalgamat\\w+|\\bstake and changes? control\\b|\\bchange (?:of|in) control\\b(?! room)|" +
+                // A joint venture formed or paid into; one that wins an order is not news of the venture.
+                "\\b(?:forms?|formed|forming|signs?(?! off\\b)|signed(?! off\\b)|inks?|inked|enters?|entered|invests?|infuses?|infused)\\b.{0,50}?\\b(?:joint venture|(?-i:JVA?))\\b|" +
+                "\\b(?:joint venture|(?-i:JV)) (?:deal|agreement)\\b|" +
+                "\\binvest(?:s|ed|ing)?\\s+(?:(?:over|up to|about)\\s+)?$SUM\\s+(?:in|into)\\b" +
+                "(?![^.:;|]{0,60}?\\b$CAPITAL_SPENDING\\b)[^.:;|]{0,60}?\\b$A_COMPANY\\b|" +
+                "\\binvestments? in (?:\\d+|two|three|four|five|six|seven) companies\\b|\\binvestment in (?-i:[A-Z][a-z]+[A-Z])|" +
+                "\\binvestment in (?:its )?(?:[\\w-]+ ){0,3}?arm\\b|" +
+                "\\b(?:to sell|sells|sale of)\\b[^.:;|]{0,80}?\\b(?:undertaking|assets|business)\\b[^;|]{0,60}?\\bfor (?:rs\\.?|₹|\\$|usd)\\s?\\d",
         ),
-        Category.ORDER_WIN to regex("\\blowest bidder\\b|\\bto supply\\b.{0,80}?\\b(?:crore|cr|million)\\s+(?:order|contract)\\b|\\b(?:crore|cr|million)\\s+order\\b[^.:;]{0,20}:[^.:;]{0,40}?\\bbags\\b"),
+        Category.ORDER_WIN to regex("\\blowest bidder\\b|\\bto supply\\b.{0,80}?\\b(?:crore|cr|million)\\s+(?:order|contract)\\b|\\b(?:crore|cr|million)\\s+order\\b[^.:;]{0,20}:[^.:;]{0,40}?\\bbags\\b|" +
+            "\\b(?:bags?|bagged|bagging|wins?|won|secur(?:es?|ed|ing))\\b.{0,40}?\\b(?:crore|cr|million)[\\s-]+(?:(?!(?:tax|gst|demand|court)\\b)[\\w-]+\\s+){0,2}?(?:order|contract)\\b"),
         Category.GLOBAL to regex("\\b(?:nikkei|hang seng|kospi|topix|ftse|dax)\\b|\\b(?:us|asian|european) (?:stocks?|shares)\\b"),
         Category.COMMODITY to regex(
             "\\boil prices?\\b|(?:^|\\bmcx )(?:oil|gold|silver)(?:,? (?:and )?silver)? (?:rises?|falls?|slips?|climbs?|surges?|advances?|steadies)\\b",
@@ -123,12 +153,13 @@ object HeadlineKind {
 
     /** Read only when nothing else fits. */
     private val LAST_RESORT: List<Pair<Category, Regex>> = listOf(
-        Category.REGULATORY to regex("${TAX_NOTICE.pattern}|\\btax order with (?:a )?demand\\b|\\b(?-i:ED) (?:attaches|raids|arrests|searches)\\b"),
-        Category.ORDER_WIN to regex("\\bconsortium\\b.{0,60}?\\b(?:selected|to build|wins?|bags?)\\b"),
+        Category.REGULATORY to regex("${TAX_NOTICE.pattern}|\\btax order with (?:a )?demand\\b|\\b(?-i:ED) (?:attaches|raids|arrests|searches)\\b|" +
+            "\\bpays? (?:a )?(?:(?:rs\\.?|₹)\\s?[\\d,.]+ (?:(?:lakh|crore) )?)?fine (?:to|for|of|over)\\b"),
+        Category.ORDER_WIN to regex("\\bconsortium\\b.{0,60}?\\b(?:selected|to build|wins?|bags?)\\b|\\bwinning consortium\\b"),
     )
 
     /** A court matters to a holder only when the headline says whose case it is. */
-    private val COURT = regex("\\b(?:high court|supreme court|nclat|itat|tribunal)\\b|\\b(?-i:HC|SAT)\\b")
+    private val COURT = regex("\\b(?:high court|supreme court|nclat|itat|tribunal|injunction|arbitra(?:l|tion) award)\\b|\\b(?-i:HC|SAT)\\b")
 
     private val SUBSIDIARY = regex("\\bsubsidiar(?:y|ies)\\b")
     private val RESULT_WORD = regex("\\bresults?\\b")
