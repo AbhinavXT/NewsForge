@@ -21,7 +21,7 @@ import com.abhinavxt.newsforge.core.tag.SymbolRenames
 import com.abhinavxt.newsforge.core.tag.TataMotors
 
 /** A story after one side's intake and grouping. */
-data class Tagged(val row: PoolStory, val symbols: List<String>, val category: Category, val clusterId: String)
+data class Tagged(val row: PoolStory, val symbols: List<String>, val category: Category, val clusterId: String, val named: List<String> = emptyList())
 
 /** Stands for the alerts that no followed stock rang. */
 const val MARKET_WIDE = "market-wide"
@@ -63,7 +63,7 @@ class SourceChange(private val rows: List<PoolStory>) {
             }
             val clusterId = Clusterer.assign(input, window) ?: row.id
             window.addLast(ClusterMember(clusterId, input.canonicalUrl, input.tokens, input.symbols, input.publishedAtMillis))
-            Tagged(row, symbols, got.category, clusterId)
+            Tagged(row, symbols, got.category, clusterId, SymbolRenames.current(rules.headlineSubjects(row)))
         }
     }
 
@@ -100,7 +100,7 @@ class SourceChange(private val rows: List<PoolStory>) {
 
     private fun candidate(s: Tagged) = AlertCandidate(
         s.row.id, s.clusterId, s.row.title, s.row.link, s.row.sourceName,
-        s.category, s.row.tier, s.row.publishedAt, s.symbols,
+        s.category, s.row.tier, s.row.publishedAt, s.symbols, named = s.named,
     )
 
     class Alerts(val before: Int, val after: Int, val lost: List<AlertChange>, val gained: List<AlertChange>)

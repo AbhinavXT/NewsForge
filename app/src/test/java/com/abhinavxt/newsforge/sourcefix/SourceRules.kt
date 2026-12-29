@@ -8,6 +8,7 @@ import com.abhinavxt.newsforge.core.model.ParsedItem
 import com.abhinavxt.newsforge.core.model.SourceTier
 import com.abhinavxt.newsforge.core.tag.InstrumentCsv
 import com.abhinavxt.newsforge.core.tag.SeedSymbols
+import com.abhinavxt.newsforge.core.tag.StoryStocks
 import com.abhinavxt.newsforge.core.tag.SymbolLexicon
 import com.abhinavxt.newsforge.data.ingest.Ingest
 import com.abhinavxt.newsforge.sourcefix.old.OldCategorizer
@@ -72,6 +73,9 @@ interface IntakeRules {
     /** Every company the headline names, subject or not. */
     fun named(title: String): List<String>
 
+    /** What this side offers the alert policy as the stocks the headline names. */
+    fun headlineSubjects(s: PoolStory): List<String> = emptyList()
+
     /** The company list on this side. */
     fun knows(symbol: String): Boolean
 }
@@ -119,6 +123,8 @@ class NewRules(companyCsv: String) : IntakeRules {
     }
 
     override fun named(title: String) = lexicon.match(title)
+
+    override fun headlineSubjects(s: PoolStory) = StoryStocks.of(s.title, null, FeedKind.RSS, lexicon)
 
     override fun knows(symbol: String) = lexicon.knows(symbol)
 }

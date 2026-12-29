@@ -33,7 +33,9 @@ import com.abhinavxt.newsforge.core.notify.CompanyAlertLevel
 import com.abhinavxt.newsforge.core.notify.WatchSource
 import com.abhinavxt.newsforge.core.notify.WatchTier
 import com.abhinavxt.newsforge.core.tag.SeedSymbols
+import com.abhinavxt.newsforge.core.tag.StoryStocks
 import com.abhinavxt.newsforge.core.tag.SymbolLexicon
+import com.abhinavxt.newsforge.core.tag.SymbolRenames
 import com.abhinavxt.newsforge.core.news.NewsVersion
 import com.abhinavxt.newsforge.data.db.VersionRow
 import com.abhinavxt.newsforge.data.db.ArticleDao
@@ -776,6 +778,7 @@ class NewsRepository(
      */
     suspend fun alertCandidates(publishedSince: Long, fetchedAfter: Long): List<AlertCandidate> =
         withContext(ioDispatcher) {
+            val tagger = lexicon()
             articleDao.alertCandidates(publishedSince, fetchedAfter)
                 .map { row ->
                 AlertCandidate(
@@ -788,6 +791,7 @@ class NewsRepository(
                     tier = enumOrDefault(row.tier, SourceTier.AGGREGATOR),
                     publishedAt = row.publishedAt,
                     symbols = splitTokens(row.symbols).toList(),
+                    named = SymbolRenames.current(StoryStocks.of(row.title, null, FeedKind.RSS, tagger)),
                 )
             }
         }

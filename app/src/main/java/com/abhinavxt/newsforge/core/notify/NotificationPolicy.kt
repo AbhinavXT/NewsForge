@@ -22,6 +22,8 @@ data class AlertCandidate(
     val symbols: List<String>,
     /** For keyword matching on world stories; the market policy reads headlines only. */
     val summary: String? = null,
+    /** The symbols the headline itself names as its subject, for [IncidentHeadline]. */
+    val named: List<String> = emptyList(),
 )
 
 /**
@@ -101,6 +103,9 @@ object NotificationPolicy {
      *   silenced company counts as not followed, and one set to [CompanyAlertLevel.ALL]
      *   alerts on any fresh story, whatever it scores. Quiet hours, the age limit, dedupe
      *   and mutes still apply to both.
+     *
+     * A cyber attack, outage, fire or the like ([IncidentHeadline]) at a followed company the headline
+     * names is also judged as a Management story would be at that company's tier.
      */
     fun select(
         candidates: List<AlertCandidate>,
@@ -139,9 +144,9 @@ object NotificationPolicy {
                 val everyStory = candidate.symbols.any {
                     it in audible && levels[it] == CompanyAlertLevel.ALL
                 }
-                val score = Ranker.score(
+                fun scoreAs(category: Category) = Ranker.score(
                     RankInput(
-                        category = candidate.category,
+                        category = category,
                         tier = candidate.tier,
                         publishedAtMillis = candidate.publishedAt,
                         symbolCount = candidate.symbols.size,
@@ -157,11 +162,22 @@ object NotificationPolicy {
                     nowMillis = nowMillis,
                     phase = phase,
                 )
+                val score = scoreAs(candidate.category)
+                // Followed companies an incident happened to. A headline naming several is a round-up.
+                val hit = if (candidate.named.distinct().size <= MOST_HIT && IncidentHeadline.matches(candidate.title)) {
+                    candidate.named.filter { it in audible && it in candidate.symbols }
+                } else {
+                    emptyList()
+                }
+                val incidentScore = WatchTier.strongest(hit, audible)?.let { held ->
+                    val at = PositionWeight.effectiveTier(held, PositionWeight.strongestWeight(hit, audible, weights))
+                    scoreAs(Category.MANAGEMENT).takeIf { it >= at.alertThreshold }
+                }
                 // The name to credit in "why": the strongest followed one on the story.
-                val subject = candidate.symbols
+                val subject = (if (incidentScore != null) hit else candidate.symbols)
                     .filter { it in audible }
                     .maxByOrNull { audible.getValue(it).order }
-                Scored(candidate, score, tier, everyStory, subject)
+                Scored(candidate, maxOf(score, incidentScore ?: score), tier, everyStory, subject, incidentScore != null)
             }
             .filter { scored ->
                 // A followed symbol is judged at its own tier's bar; everything else has
@@ -171,7 +187,7 @@ object NotificationPolicy {
                     scored.everyStory -> 0.0
                     else -> scored.tier.alertThreshold
                 }
-                scored.score >= bar
+                scored.incident || scored.score >= bar
             }
             // Followed names first, then by score. The per-sync cap is shared, and on a
             // busy morning market-wide stories could otherwise fill it and push out the
@@ -231,6 +247,7 @@ object NotificationPolicy {
         val tier: WatchTier?,
         val everyStory: Boolean,
         val subject: String?,
+        val incident: Boolean,
     )
 
     /** Quiet hours are off when they start and end at the same minute. */
@@ -294,6 +311,9 @@ object NotificationPolicy {
     }
 
     const val DIGEST_LIMIT = 8
+
+    /** Two banks can be attacked at once; three or more names make a list. */
+    private const val MOST_HIT = 2
 
     private fun ageMinutes(publishedAt: Long, nowMillis: Long): Long =
         maxOf(0L, (nowMillis - publishedAt) / 60_000)
