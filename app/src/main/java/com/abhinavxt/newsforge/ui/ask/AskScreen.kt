@@ -366,8 +366,10 @@ fun AskScreen(
     var settings by rememberSaveable { mutableStateOf(false) }
     val list = rememberLazyListState()
     LaunchedEffect(state.turns.size, state.thinking) {
-        val count = state.turns.size + (if (state.thinking) 1 else 0) + 1
-        if (count > 1) list.animateScrollToItem(count - 1)
+        val said = state.turns.size + (if (state.thinking) 1 else 0)
+        // The set-up item stands above them, and on a short window the line about the charge.
+        val above = if (charged && short) 2 else 1
+        if (said > 0) list.animateScrollToItem(above + said - 1)
     }
     Scaffold(
         modifier = modifier.fillMaxSize().imePadding().pointerInput(settled) {
