@@ -302,9 +302,9 @@ private fun LazyListScope.findsItems(
                 .fold(0 to 0) { sum, r -> sum.first + r.first to sum.second + r.second }
             Text(
                 if (right + wrong > 0) {
-                    "Track record: %d of %d earlier good scores beat the Nifty over the next five sessions.".format(Locale.US, right, right + wrong)
+                    "Track record: %d of %d earlier good scores beat the Nifty over five sessions.".format(Locale.US, right, right + wrong)
                 } else {
-                    "Track record: none yet. Each score is checked against the Nifty five sessions later, and the weights learn from it."
+                    "Track record: none yet. Each score is checked against the Nifty over five sessions, and the weights learn from it."
                 },
                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
             )

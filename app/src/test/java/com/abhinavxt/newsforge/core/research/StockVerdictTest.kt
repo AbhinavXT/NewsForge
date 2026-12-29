@@ -138,7 +138,7 @@ class StockVerdictTest {
     @Test
     fun theRecordQuotesTheBandAndAllBandsTheSameWay() {
         assertEquals(
-            "Of 34 earlier Favourable scores with a clear move, 20 beat the Nifty over the next five sessions. Over 41 days.",
+            "Of 34 earlier Favourable scores with a clear move, 20 beat the Nifty over five sessions. Over 41 days.",
             lines(Verdict.FAVOURABLE)[0],
         )
         // 20 + 1 right upper calls and 4 wrong lower ones beat it, of 46.
