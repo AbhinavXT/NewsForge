@@ -230,4 +230,12 @@ class RenamedStoresTest {
         forecasts.restore(ForecastDraft("ZOMATO", growth = "1").encode() + "\n" + ForecastDraft("ETERNAL", growth = "2").encode())
         assertEquals("2", forecasts.get("ETERNAL").growth)
     }
+
+    @Test
+    fun splitAlertsAreRemembered() {
+        val store = prefs()
+        SplitAlerts(store).add(listOf(1, 2))
+        SplitAlerts(store).add(listOf(2, 3))
+        assertEquals(setOf(1L, 2L, 3L), SplitAlerts(store).ids())
+    }
 }

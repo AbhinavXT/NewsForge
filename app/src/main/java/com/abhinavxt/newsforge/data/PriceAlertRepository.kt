@@ -12,18 +12,26 @@ data class PriceAlertItem(
     val rule: PriceAlertRule,
     val triggeredAt: Long?,
     val triggeredPrice: Double?,
+    /** Set on a share that has since split, so the level may no longer mean what it did. */
+    val checkLevel: Boolean = false,
 )
 
 /** The price levels the reader has asked to hear about. */
 class PriceAlertRepository(
     private val dao: PriceAlertDao,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val splitAlerts: () -> Set<Long> = { emptySet() },
 ) {
 
     fun alertsFor(symbol: String): Flow<List<PriceAlertItem>> =
-        dao.observeFor(symbol).map { rows -> rows.mapNotNull { it.toItem() } }
+        dao.observeFor(symbol).map { rows -> marked(rows.mapNotNull { it.toItem() }) }
 
-    fun all(): Flow<List<PriceAlertItem>> = dao.observeAll().map { rows -> rows.mapNotNull { it.toItem() } }
+    fun all(): Flow<List<PriceAlertItem>> = dao.observeAll().map { rows -> marked(rows.mapNotNull { it.toItem() }) }
+
+    private fun marked(items: List<PriceAlertItem>): List<PriceAlertItem> {
+        val split = splitAlerts()
+        return items.map { if (it.rule.id in split) it.copy(checkLevel = true) else it }
+    }
 
     suspend fun armed(): List<PriceAlertRule> = dao.armed().mapNotNull { it.toItem()?.rule }
 
