@@ -1,6 +1,6 @@
 package com.abhinavxt.newsforge.core.desk
 
-/** A command to be run at [minuteOfDay]. Stored with the pins; nothing runs it yet. */
+/** A command to be run at [minuteOfDay]. Stored with the pins; see [DeskSchedules]. */
 data class DeskSchedule(val id: String, val line: String, val minuteOfDay: Int, val on: Boolean = true)
 
 /** What the reader has set up for the Desk. */

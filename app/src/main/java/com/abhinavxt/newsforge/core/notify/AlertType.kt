@@ -14,6 +14,8 @@ enum class AlertType(
     /** Held back in quiet hours. */
     val quiet: Boolean,
     val note: String,
+    /** What checks it, when that is neither the live watch nor the background sync. */
+    private val checkedBy: String? = null,
 ) {
     STORY("News on followed and held stocks, and the market-wide big ones", "post", true, true, ""),
     WORDS("Words you chose, found in a company's filing", "postWords", true, true, "One notice for all a check found; what quiet hours held rings after them."),
@@ -37,11 +39,12 @@ enum class AlertType(
     STRENGTH("Buy-strength band changes", "postStrengthChanges", false, false, "After the close."),
     NOTABLES("Insider trades and delivery spikes", "postScanDigest", false, true, "After the close."),
     RESULTS("Results of followed and held stocks", "postResults", false, true, "After the filing, once a quarter."),
-    WEEKLY("Weekly review", "postWeekly", false, true, "Sunday evening.");
+    WEEKLY("Weekly review", "postWeekly", false, true, "Sunday evening."),
+    SCHEDULED("Commands you scheduled on the Desk tab", "postScheduled", false, true, "On trading days.", "about the time you set");
 
     val line: String
         get() {
-            val by = if (live) "live watch and background sync" else "background sync"
+            val by = checkedBy ?: if (live) "live watch and background sync" else "background sync"
             val obeys = if (quiet) "Off with Alerts, silent in quiet hours." else "Off with Alerts; ignores quiet hours."
             return "$title: $by. $note".trimEnd() + " " + obeys
         }

@@ -2,6 +2,7 @@ package com.abhinavxt.newsforge
 
 import android.app.Application
 import com.abhinavxt.newsforge.di.AppContainer
+import com.abhinavxt.newsforge.work.DeskScheduler
 import com.abhinavxt.newsforge.work.MarketWatchWorker
 import com.abhinavxt.newsforge.work.SyncScheduler
 import kotlinx.coroutines.launch
@@ -30,6 +31,10 @@ class NewsForgeApp : Application() {
         }
         // Touched first: every clock check below and in the workers reads the list it loads.
         container.holidayRepository
+        // Queues any scheduled command that is not queued: now, and when a restore adds one.
+        container.appScope.launch {
+            container.deskShortcuts.state.collect { DeskScheduler.ensure(this@NewsForgeApp, it.schedules) }
+        }
         com.abhinavxt.newsforge.data.BacktestRepository.loadApplied(this)
         // Both are cheap: enqueueUniquePeriodicWork with KEEP is a no-op once scheduled,
         // and the one-off is what populates an empty store on first launch.

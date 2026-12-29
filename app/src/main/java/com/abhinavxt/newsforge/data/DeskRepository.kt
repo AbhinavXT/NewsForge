@@ -56,17 +56,18 @@ class DeskRepository(
         return lastKey.updateAndGet { maxOf(now, it + 1) }.toString()
     }
 
-    /** Files a typed line and returns its key. */
-    suspend fun question(line: String, key: String = newKey()): String {
-        val row = row(DeskNotice("", DeskTag.YOU, null, line), key.toLong(), read = true)
+    /** Files a line, typed unless [tag] says otherwise, and returns its key. */
+    suspend fun question(line: String, key: String = newKey(), tag: DeskTag = DeskTag.YOU): String {
+        // What the reader typed they have seen; what ran by itself they have not.
+        val row = row(DeskNotice("", tag, null, line), key.toLong(), read = tag == DeskTag.YOU)
         deskDao.insertAll(listOf(row.copy(id = questionId(key))))
         return key
     }
 
-    suspend fun answer(key: String, line: String, answer: DeskAnswer) {
+    suspend fun answer(key: String, line: String, answer: DeskAnswer, read: Boolean = true) {
         // At least a millisecond later, so newest first puts the answer above its question.
         val at = maxOf(clock(), key.toLong() + 1)
-        val row = row(DeskNotice("", DeskTag.ANSWER, line, answer.text), at, read = true)
+        val row = row(DeskNotice("", DeskTag.ANSWER, line, answer.text), at, read)
         deskDao.insertAll(listOf(row.copy(id = answerId(key), tags = DeskSpans.encode(answer.symbols, answer.chart))))
     }
 

@@ -28,4 +28,6 @@ enum class DeskTag(val label: String, val filter: DeskFilter) {
     AUTO_TRADER("Auto trader", DeskFilter.STRATEGIES),
     YOU("You", DeskFilter.MINE),
     ANSWER("Answer", DeskFilter.MINE),
+    /** A line that ran by itself, or the note that it did not. */
+    SCHEDULED("Scheduled", DeskFilter.MINE),
 }

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.abhinavxt.newsforge.core.desk.DeskPins
 import com.abhinavxt.newsforge.core.desk.DeskSchedule
+import com.abhinavxt.newsforge.core.desk.DeskSchedules
 import com.abhinavxt.newsforge.core.desk.DeskShortcutList
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -12,7 +13,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * The Desk's pinned commands, one JSON string. They hold no secret, so unlike the `desk` preferences
+ * The Desk's pinned and scheduled commands, one JSON string. They hold no secret, so unlike the `desk` preferences
  * they are in the phone's backup. Every change is committed and answers whether it was.
  */
 class DeskShortcuts(private val prefs: SharedPreferences) {
@@ -55,16 +56,30 @@ class DeskShortcuts(private val prefs: SharedPreferences) {
     fun export(): String = encode(current.value)
 
     /**
-     * Adds the pins of a backup after the ones here, never removing any; returns how many were new.
-     * Never throws: a backup can be edited by hand, and the books after this one must still be read.
-     * Schedules are left out: nothing can yet say whether one is safe to run.
+     * Adds the pins and schedules of a backup after the ones here, never removing any; returns how many
+     * were new. Never throws: a backup can be edited by hand, and the books after this one must still be read.
      */
     @Synchronized
     fun restore(raw: String): Int = runCatching {
-        val saved = decode(raw).list.pins
-        val before = current.value.pins.size
-        if (update { list -> list.copy(pins = saved.fold(list.pins, DeskPins::add)) }) current.value.pins.size - before else 0
+        val saved = decode(raw).list
+        fun size() = current.value.pins.size + current.value.schedules.size
+        val before = size()
+        val written = update { list ->
+            list.copy(
+                pins = saved.pins.fold(list.pins, DeskPins::add),
+                schedules = saved.schedules.fold(list.schedules, DeskSchedules::add),
+            )
+        }
+        if (written) size() - before else 0
     }.getOrDefault(0)
+
+    /** The due moment of the last run of [id] that was filed. Not part of [export]: it is this phone's. */
+    fun done(id: String): Long? = prefs.getLong(DONE + id, 0).takeIf { it > 0 }
+
+    /** Writes to disk, so not for the main thread. */
+    fun markDone(id: String, dueMillis: Long) {
+        prefs.edit().putLong(DONE + id, dueMillis).commit()
+    }
 
     private fun encode(list: DeskShortcutList): String {
         val json = JSONObject()
@@ -128,6 +143,7 @@ class DeskShortcuts(private val prefs: SharedPreferences) {
 
     private companion object {
         const val KEY = "shortcuts"
+        const val DONE = "done_"
 
         /** The last text that could not be read, as it was before being written over. */
         const val KEY_UNREAD = "shortcuts_unread"
