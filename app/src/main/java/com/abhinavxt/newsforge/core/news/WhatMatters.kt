@@ -123,6 +123,7 @@ object WhatMatters {
         val ours = e.versions.any { if (it.feedKind.isNse) symbol in it.tags else it.named.firstOrNull() == symbol }
         if (!ours) return false
         if (e.versions.all { !it.feedKind.isNse && DONE_TO_CUSTOMER.containsMatchIn(it.title) }) return false
+        if (e.versions.all { !it.feedKind.isNse && (PAID_TO_ONE.containsMatchIn(it.title) || MANY_COMPANIES.containsMatchIn(it.title)) }) return false
         if (onlyTiny(e, size)) return false
         if (changesTheTop(e)) return true
         val kind = when {
@@ -155,10 +156,7 @@ object WhatMatters {
     }
 
     /** A change of chief executive, managing director, finance chief or chairman. */
-    private fun changesTheTop(e: NewsEvent) = e.versions.any { v ->
-        val text = textOf(v)
-        TOP_POST.containsMatchIn(text) && CHANGE.containsMatchIn(text)
-    }
+    private fun changesTheTop(e: NewsEvent) = e.versions.any { TOP_CHANGE.containsMatchIn(textOf(it)) }
 
     private fun score(e: NewsEvent, size: CompanySize?): Double {
         val sites = (1 + 0.1 * (e.sites - 1)).coerceIn(1.0, 1.5)
@@ -196,9 +194,31 @@ object WhatMatters {
         "\\b$PERSON\\b[^.:;|]{0,50}?\\b$DONE_TO\\b|\\b(?:dupe[sd]?|cheat(?:s|ed)?|con(?:s|ned)?|rob(?:s|bed)?)\\s+(?:a\\s+|an\\s+)?(?:[\\w'’-]+\\s+){0,3}$PERSON\\b",
     )
 
-    private val TOP_POST = regex("\\b(?:ceo|cfo|md|managing director|chair(?:man|person)|chief (?:executive|financial officer))\\b")
-    private val CHANGE = regex(
-        "\\b(?:(?:re-?)?appoint\\w*|resign\\w*|steps? down|stepping down|quits?|names?|named|new|exits?|retires?|succee\\w+|" +
-            "takes? (?:charge|over)|elevat\\w+)\\b",
+    private const val TOP = "(?:ceo|cfo|md|managing director|chair(?:man|person)|chief (?:executive|financial)(?: officer)?)\\b"
+
+    /** Words that may stand between a post and what its holder does: the holder's name and the like. */
+    private const val HOLDER = "(?:[\\s,]+(?:(?-i:[A-Z][\\w.'’-]*)|to|will|has|is|be|set|&)){0,5}?[\\s,]+"
+
+    /** The verb has to govern the post: "CEO names a priority" changes nobody. */
+    private val TOP_CHANGE = regex(
+        // "appoints CEO", "names her as the new CFO", "takes over as chairman".
+        "\\b(?:(?:re-?)?appoint\\w*|names|named|elevat\\w+|hires?|hired|promot\\w+)\\s+(?:(?:the|a|its|new|next|interim)\\s+){0,3}$TOP|" +
+            "\\b(?:(?:re-?)?appoint\\w*|names|named|elevat\\w+|hires?|hired|promot\\w+|takes? (?:charge|over)|succee\\w+|replaces?|" +
+            "resign\\w*|quits?|retires?|steps? down|stepping down)\\b[^.;:|]{0,50}?\\bas\\s+(?:(?:(?:the|its|new|next|interim)|(?-i:[A-Z][\\w.'’-]*))\\s+){0,4}(?:(?:md|managing director)\\s*(?:&|and)\\s*)?$TOP|" +
+            "\\b$TOP$HOLDER(?:resign\\w*|resignation|quits?|retir\\w+|steps? down|stepping down|replaced|exits?)\\b|" +
+            "\\b(?:resignation|retirement|exit) of (?:(?:the|its)\\s+)?$TOP|" +
+            "\\bnew\\s+(?:[\\w-]+\\s+)?$TOP|\\bsuccessor\\b.{0,40}\\b$TOP|\\b$TOP.{0,20}\\bsuccessor\\b",
+    )
+
+    /** A dividend told as one person's takings. */
+    private val PAID_TO_ONE = regex(
+        "\\b(?:grand(?:son|daughter|child\\w*)|son|daughter|wife|husband|widow|heir|toddler|founder|billionaire|investor)\\b" +
+            "[^.;|]{0,60}?\\b(?:gets?|got|receiv\\w+|earn\\w*|pocket\\w*|takes? home)\\b[^.;|]{0,60}?\\bdividend",
+    )
+
+    /** An article on many companies, such as the year's listings. */
+    private val MANY_COMPANIES = regex(
+        "\\b(?:\\d{1,2}|two|three|four|five|six|seven|eight|nine|ten)\\s+(?:(?:biggest|largest|top|best|worst)\\s+)?(?:ipos|stocks)\\b|" +
+            "\\bipos\\b|\\b(?:ipo|qip)\\s+(?:mop[\\s-]?up|mobili[sz]ation|collections?)\\b",
     )
 }

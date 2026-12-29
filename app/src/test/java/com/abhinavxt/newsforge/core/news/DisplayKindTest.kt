@@ -24,6 +24,24 @@ class DisplayKindTest {
     }
 
     @Test
+    fun `a bare order, stake or bonus bears nothing out`() {
+        assertEquals(Category.OTHER, shown("BEL gets tax order worth Rs 33 crore", Category.ORDER_WIN))
+        assertEquals(Category.ORDER_WIN, shown("BEL gets order worth Rs 33 crore", Category.ORDER_WIN))
+        assertEquals(Category.ORDER_WIN, shown("Navy places order with BEL: contract awarded to the firm", Category.ORDER_WIN))
+        assertEquals(Category.OTHER, shown("BEL has a high stake in this contest", Category.BLOCK_DEAL))
+        assertEquals(Category.BLOCK_DEAL, shown("Fund sells stake in BEL", Category.BLOCK_DEAL))
+        assertEquals(Category.OTHER, shown("BEL staff await bonus", Category.DIVIDEND))
+        assertEquals(Category.FUNDRAISE, shown("BEL board clears bonus issue", Category.FUNDRAISE))
+    }
+
+    @Test
+    fun `a fine is regulatory`() {
+        assertEquals(Category.REGULATORY, shown("RBI fines BEL", Category.FUNDRAISE))
+        assertEquals(Category.REGULATORY, shown("RBI imposes Rs 2 crore penalty on BEL", Category.MACRO))
+        assertEquals(Category.MACRO, shown("RBI holds the repo rate", Category.MACRO))
+    }
+
+    @Test
     fun `a story filed as General stays so, and a filing keeps its kind`() {
         assertEquals(Category.OTHER, shown("BEL bags radar order", Category.OTHER))
         assertEquals(

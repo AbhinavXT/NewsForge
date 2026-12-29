@@ -211,6 +211,29 @@ class WhatMattersTest {
     }
 
     @Test
+    fun `the change word has to govern the post`() {
+        fun top(title: String) = picked(entry(title, Category.OTHER, sites = 1))
+        for (title in listOf(
+            "BEL appoints Asha Rao as chief executive", "BEL elevates a veteran as the new CFO", "Asha Rao takes over as BEL chairman",
+            "BEL MD Asha Rao resigns", "BEL chairman to retire in June", "BEL CEO replaced", "BEL names successor to its chairman",
+            "Asha Rao quits as MD and CEO of BEL",
+        )) assertEquals(title, true, top(title))
+        for (title in listOf(
+            "BEL chairman warns of new fraud calls", "BEL CEO names AI as top priority", "BEL chairman says exports are new focus",
+            "BEL CEO says the new plant exits testing",
+        )) assertEquals(title, false, top(title))
+    }
+
+    @Test
+    fun `one person's dividend and an article on many companies are not the company's event`() {
+        assertEquals(false, picked(entry("BEL founder's grandson gets Rs 4 crore dividend", Category.DIVIDEND)))
+        assertEquals(true, picked(entry("BEL declares Rs 4 dividend", Category.DIVIDEND)))
+        assertEquals(false, picked(entry("BEL leads: how the 5 biggest IPOs of the year fared", Category.FUNDRAISE)))
+        assertEquals(false, picked(entry("BEL tops as IPO mopup hits record Rs 2 lakh crore", Category.FUNDRAISE)))
+        assertEquals(true, picked(entry("BEL IPO of its unit raises Rs 400 crore", Category.FUNDRAISE)))
+    }
+
+    @Test
     fun `what is done to a customer is not the company's event`() {
         assertEquals(false, picked(entry("Man loses Rs 3 crore in BEL card fraud", Category.REGULATORY)))
         assertEquals(false, picked(entry("BEL card: fraudsters dupe a retired officer's family of Rs 3 crore", Category.REGULATORY)))

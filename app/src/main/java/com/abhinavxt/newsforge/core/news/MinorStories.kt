@@ -38,9 +38,12 @@ object MinorStories {
         val kind = displayKind(v)
         if (kind.isCompanyEvent || kind == Category.RESULTS) return true
         if (Happening.of(title) != null || EventFacts.money(title).isNotEmpty()) return true
-        val label = LABELS.firstNotNullOfOrNull { it.find(title) } ?: return false
-        val after = SEPARATOR.find(title, label.range.last + 1) ?: return false
-        var rest = title.substring(after.range.last + 1)
+        // News follows a price or column label with or without a mark. Other pages go on about themselves
+        // ("recruitment for trainees"), so theirs has to be set off.
+        val from = NEWS_LABEL.find(title)?.let { it.range.last + 1 }
+            ?: LABELS.firstNotNullOfOrNull { it.find(title) }?.let { label -> SEPARATOR.find(title, label.range.last + 1)?.range?.last?.plus(1) }
+            ?: return false
+        var rest = title.substring(from)
         for (pattern in LABELS) rest = pattern.replace(rest, " ")
         return !isTalk(rest, lexicon, PRICE_WORDS + PAGE_WORDS)
     }
@@ -108,6 +111,10 @@ object MinorStories {
 
     /** What a page or a column is headed by. */
     private val LABELS by lazy { listOf(REFERENCE, ROUND_UP, EventFacts.referencePages) }
+    private val NEWS_LABEL = regex(
+        "\\b(?:share|stock) price(?:\\s*[-–|:]?\\s*(?:today|live))?(?:\\s+(?:today|live|updates))*|\\bstocks in (?:focus|news)(?:\\s+(?:today|this week))?|" +
+            "\\bstocks to (?:watch|buy)(?:\\s+today)?|\\btrade (?:setup|spotlight)|\\bbuzzing stocks",
+    )
     private val SEPARATOR = Regex("[:|;—–]|\\s-\\s")
 
     private val OF_PRICE = regex("\\b(?:shares?|stock|scrip)\\b.*\\b$MOVED\\b|\\b(?:out|under)perform(?:s|ed)?\\b")

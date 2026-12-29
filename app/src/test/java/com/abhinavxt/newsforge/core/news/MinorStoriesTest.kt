@@ -105,6 +105,12 @@ class MinorStoriesTest {
     }
 
     @Test
+    fun `news after a price label needs no mark before it`() {
+        assertKept("BEL share price today falls as govt ends its monopoly", "Stocks in focus today BEL wins export nod")
+        assertMinor("BEL share price today falls in early trade", "BEL share price live updates", "BEL recruitment for trainee engineers")
+    }
+
+    @Test
     fun `a story shown as General is not folded for that`() {
         val line = "BEL shares rise 2%"
         assertFalse(minor(story(line, category = Category.ORDER_WIN)))
