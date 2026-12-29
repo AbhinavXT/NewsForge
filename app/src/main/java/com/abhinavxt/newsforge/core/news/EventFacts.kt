@@ -23,9 +23,46 @@ data class Customer(val words: Set<String>, val initials: Set<String>)
 
 enum class Stance { DENIED, OFF, DONE, AGAIN, NONE }
 
+/** What kind of thing happened, read from the words; the first that fits, so a bond's rating is a rating and not a bond. */
+enum class Happening(pattern: String) {
+    RATING("\\b(?:credit ratings?|ratings?|aaa|aa\\+?)(?!\\w)"),
+    PENALTY("\\b(?:penalt\\w+|fine[sd]?|fined)\\b"),
+    CYBER("\\b(?:cyber[\\s-]?(?:attack|secur|inciden|breach|scare|event|hit)\\w*|(?:security|data)[\\s-](?:related )?(?:incident|breach|event|leak)s?|hacked|ransomware)\\b"),
+    OUTAGE("\\b(?:outages?|glitch\\w*)\\b"),
+    RECALL("\\brecall(?:s|ed|ing)?\\b"),
+    LAYOFF("\\b(?:lay(?:s|ing)?[\\s-]?offs?|laid off|job cuts?|cuts? [\\d,]+ jobs)\\b"),
+    ACCIDENT("\\b(?:fire(?! up)|blaze|blast|explosion|accident)\\b"),
+    THEFT("\\b(?:robb\\w+|loot\\w*|heist|theft|stolen)\\b"),
+    RESIGNATION("\\b(?:resign\\w*|steps? down|quits?)\\b"),
+    APPOINTMENT("\\b(?:re-?)?appoint\\w*\\b"),
+    ORDER("(?=.*\\b(?:bag\\w*|w[io]ns?|winning|secur\\w+|receiv\\w+|award\\w*|clinch\\w*|gets?|got|suppl\\w+|worth|after|from|on|for|\\d+)\\b)" +
+        "(?!.*\\b(?:court|tribunal|arbitration|nclt|nclat|itat)\\b).*\\b(?:orders?|contracts?)\\b"),
+    STAKE("\\b(?:stakes?|acqui\\w+|takeover|merg\\w+|buyout)\\b"),
+    IPO("\\bipos?\\b"),
+    FUNDS("\\b(?:bonds?|ncds?|debentures?|qip|rights issue)\\b"),
+    PAYOUT("\\b(?:dividend|buyback|bonus)\\b"),
+    PAY("\\b(?:salar(?:y|ies)|wages?|pay hikes?)\\b"),
+    RATES("\\b(?:deposit|fd|lending|loan|mclr|interest) rates?\\b"),
+    ;
+
+    private val regex = Regex(pattern, RegexOption.IGNORE_CASE)
+
+    /** Whether [word] is only the name of this kind of thing. */
+    fun says(word: String): Boolean = regex.containsMatchIn(word)
+
+    companion object {
+        fun of(text: String): Happening? = entries.firstOrNull { it.regex.containsMatchIn(text) }
+    }
+}
+
+/** So many of something: 700 buses, 2 years. [measure]: a length or size, which many events share. */
+data class Count(val number: String, val of: Set<String>, val measure: Boolean)
+
 data class Facts(
     val category: Category,
     val named: List<String>,
+    /** The company is in the headline, not taken from the page. */
+    val saysWho: Boolean,
     val money: List<Money>,
     val period: Period?,
     val days: Set<String>,
@@ -33,6 +70,25 @@ data class Facts(
     val stance: Stance,
     val numbers: Set<String>,
     val percents: Set<Double>,
+    /** How far the share price moved: an effect of the event, not a part of it. */
+    val moves: Set<Double>,
+    val happening: Happening?,
+    val counts: List<Count>,
+    /** What was ordered, issued or repriced: radars, infrastructure (bonds). */
+    val item: Set<String>,
+    val places: Set<String>,
+    val authorities: Set<String>,
+    /** How far along it is, or what came after it: planned, challenged, restored. */
+    val stage: Set<String>,
+    /** Overseas business or a unit, when an incident is said to be there. */
+    val scope: Set<String>,
+    /** Two or more companies in a row: "A, B and C". */
+    val listed: Boolean,
+    /** "A and other banks", "A and 6 others": a round-up, though it may name only one. */
+    val others: Boolean,
+    /** Tells readers what to do rather than what happened. */
+    val advice: Boolean,
+    val title: String,
     /** True for a rise, false for a fall; both when the story tells of each. */
     val direction: Set<Boolean>,
     /** Speaks of results still to come. */
@@ -81,36 +137,62 @@ object EventFacts {
         val dates = dates(noPeriods)
         val found = amounts(text)
         val amountRanges = found.map { it.range }
-        val percents = PERCENT.findAll(text).toList()
-        val bare = blank(noPeriods, amountRanges + dates.map { it.first } + percents.map { it.range })
+        // "Down 19% in 2026" is the past, not today's event.
+        val past = PAST_MOVE.findAll(text).map { it.range }.toList()
+        val now = blank(text, past)
+        val moveRanges = MOVE.findAll(now).map { it.range }.toList()
+        val percents = PERCENT.findAll(now).toList()
+        val (ofPrice, ofEvent) = percents.partition { p -> moveRanges.any { p.range.first in it } }
+        val spells = SPELL.findAll(noPeriods).map { it.range }.toList()
+        val bare = blank(noPeriods, amountRanges + dates.map { it.first } + PERCENT.findAll(text).map { it.range } + spells + past)
         val spans = lexicon.spans(text)
         val names = spans.map { it.start until it.end }
         val plain = blank(noPeriods, names + amountRanges + dates.map { it.first })
         val words = tokens(plain).map { NewsWords.SAME[it] ?: it }.toSet() - NewsWords.FILLER
         val counted = NUMBER_WORD.findAll(bare).map { (NUMBER_WORDS.indexOf(it.value.lowercase(Locale.US)) + 2).toString() }
         val direction = buildSet {
-            if (ROSE.containsMatchIn(text)) add(true)
-            if (FELL.containsMatchIn(text)) add(false)
+            if (ROSE.containsMatchIn(now)) add(true)
+            if (FELL.containsMatchIn(now)) add(false)
         }
+        val happening = Happening.of(text)
+        val unnamed = blank(bare, names)
+        val counts = counts(unnamed)
+        val places = words.filterTo(HashSet()) { it in NewsWords.PLACES }
+        // No list has every town: a name right after "in" or "at" is one.
+        if (!filing) SOMEWHERE.findAll(unnamed).flatMap { tokens(it.groupValues[1]) }.filterNotTo(places) { saysLittle(it) || it.any(Char::isDigit) }
 
         return Facts(
             category = v.category,
             named = named,
+            saysWho = filing || v.named.isNotEmpty(),
             money = found.filterNot { it.aside }.map { it.money },
             period = periods.firstOrNull()?.second,
             days = dates.flatMapTo(HashSet()) { it.second },
             customer = customer(blank(noPeriods, dates.map { it.first })),
             stance = STANCES.firstOrNull { it.second.containsMatchIn(noPeriods) }?.first ?: Stance.NONE,
             numbers = (NUMBER.findAll(bare).map { it.value.replace(",", "") }.filterNot { YEAR.matches(it) } + counted).toSet(),
-            percents = percents.mapNotNullTo(HashSet()) { it.groupValues[1].replace(",", "").toDoubleOrNull() },
+            percents = ofEvent.flatMapTo(HashSet()) { listOfNotNull(value(it), rangeStart(now, it)) },
+            moves = ofPrice.mapNotNullTo(HashSet()) { value(it) },
+            happening = happening,
+            counts = counts,
+            item = item(unnamed, counts, happening),
+            places = places,
+            authorities = words.filterTo(HashSet()) { it in NewsWords.AUTHORITIES },
+            stage = STAGES.filter { (name, regex) -> (name != "planned" || happening == Happening.FUNDS) && regex.containsMatchIn(text) }
+                .mapTo(HashSet()) { it.first },
+            scope = SCOPE.findAll(text).mapTo(HashSet()) { it.value.lowercase(Locale.US) },
+            listed = spans.zipWithNext().any { (a, b) -> a.symbol != b.symbol && LIST_GAP.matches(text.substring(a.end, b.start)) },
+            others = OTHERS.containsMatchIn(text),
+            advice = ADVICE.containsMatchIn(text),
+            title = title.trim().lowercase(Locale.US),
             direction = direction,
             forward = !filing && FORWARD.containsMatchIn(text),
-            outcome = found.isNotEmpty() || percents.isNotEmpty() || direction.isNotEmpty() || VERDICT.containsMatchIn(text),
+            outcome = found.isNotEmpty() || PERCENT.containsMatchIn(text) || direction.isNotEmpty() || VERDICT.containsMatchIn(text),
             measures = MEASURES.filter { it.second.containsMatchIn(text) }.mapTo(HashSet()) { it.first },
             units = units(noPeriods, names),
             words = words,
             telling = words.filterNotTo(HashSet()) {
-                it in NewsWords.GENERAL || it in NUMBER_WORDS || it.all(Char::isDigit)
+                NewsWords.isGeneral(it) || it in NUMBER_WORDS || it.all(Char::isDigit)
             },
             headline = tokens(text).toSet(),
             filing = filing,
@@ -124,6 +206,44 @@ object EventFacts {
     fun tokens(text: String): List<String> {
         val cut = text.take(READ_CHARS)
         return Headline.tokenize(cut) + OTHER_SCRIPT.findAll(cut).map { it.value }.filter { word -> word.any { it.code > 0x24F } }
+    }
+
+    private fun value(percent: MatchResult) = percent.groupValues[1].replace(",", "").toDoubleOrNull()
+
+    /** The 4 of "4-6%". */
+    private fun rangeStart(text: String, percent: MatchResult) =
+        RANGE_START.find(text.substring(0, percent.range.first))?.groupValues?.get(1)?.toDoubleOrNull()
+
+    private fun counts(text: String): List<Count> = COUNT.findAll(text).mapNotNull { m ->
+        val number = m.groupValues[1].replace(",", "").lowercase(Locale.US)
+        if (YEAR.matches(number)) return@mapNotNull null
+        val word = NUMBER_WORDS.indexOf(number)
+        val all = tokens(m.groupValues[2]).map { NewsWords.SAME[it] ?: it }
+        val measure = all.firstOrNull()?.takeIf { it in MEASURES_OF_LENGTH }
+        val of = if (measure != null) setOf(measure) else all.filterNotTo(HashSet()) { saysLittle(it) }
+        Count(if (word >= 0) "${word + 2}" else number, of, measure != null).takeIf { of.isNotEmpty() }
+    }.toList()
+
+    private fun saysLittle(word: String) = NewsWords.isGeneral(word) || word in NewsWords.FILLER || word in NewsWords.PLACES
+
+    /** The words between "for" and what follows, and those right before "order", "bond" and the like. Before an order, capitals name the customer. */
+    private fun item(text: String, counts: List<Count>, happening: Happening?): Set<String> {
+        if (happening !in ITEMISED) return emptySet()
+        val found = HashSet<String>()
+        fun add(words: List<String>) = words.map { NewsWords.SAME[it] ?: it }.filterNotTo(found) { saysLittle(it) || it.all(Char::isDigit) }
+        if (happening == Happening.ORDER) {
+            counts.filterNot { it.measure }.forEach { found += it.of }
+            FOR.findAll(text).forEach { add(tokens(it.groupValues[1].replace(CAPITALS, " "))) }
+        }
+        if (happening == Happening.STAKE) {
+            (STAKE_IN.find(text) ?: TAKES.find(text))?.let { add(tokens(it.groupValues[1])) }
+            return found
+        }
+        for (m in ITEM_HEAD.findAll(text)) {
+            val before = WORD.findAll(text.substring(maxOf(0, m.range.first - 40), m.range.first).substringAfterLast(',')).map { it.value }.toList()
+            add(before.takeLastWhile { w -> tokens(w).firstOrNull()?.let { !saysLittle(it) } == true && (happening != Happening.ORDER || !CAPITALS.matches(w)) }.takeLast(3).flatMap(::tokens))
+        }
+        return found
     }
 
     /** Capitals such as JLR, the name after the company's, or a word saying it is only a part. */
@@ -307,7 +427,7 @@ object EventFacts {
                 "\\blos(?:es?|t|ing)\\b.{0,40}\\b(?:order|contract|bid|deal)\\b",
         ),
         Stance.DONE to regex("\\b(?:complet(?:es|ed|ion)|conclud\\w+)\\b"),
-        Stance.AGAIN to regex("\\b(?:another|second|third|fresh|repeat order)\\b"),
+        Stance.AGAIN to regex("\\b(?:another|second|third|2nd|3rd|[4-9]th|fourth|fifth|fresh(?=.*\b(?:orders?|contracts?|deals?|bonds?|funds?|attacks?|incidents?|bids?|penalty)\b)|repeat order)\\b"),
     )
 
     private val CITATION = regex(
@@ -320,7 +440,7 @@ object EventFacts {
     )
     private val FELL = regex(
         "(?<![-\\w])(?:down(?!-)|falls?|falling|fell|drop(?:s|ped)?|slip(?:s|ped)?|slid(?:es?)?|declin(?:es?|ed)|slump(?:s|ed)?|" +
-            "plung(?:es?|ed)|tank(?:s|ed)|crash(?:es|ed)?|lower(?:s|ed)?|cuts?|miss(?:es|ed)?|downgrad\\w+)\\b",
+            "plung(?:es?|ed)|tumbl(?:es?|ed)|shed(?:s)?|tank(?:s|ed)|crash(?:es|ed)?|lower(?:s|ed)?|cuts?|miss(?:es|ed)?(?! out)|downgrad\\w+)\\b",
     )
     private val FORWARD = regex(
         "\\b(?:preview|expect(?:ed|s)? to|expected|likely|seen|(?-i:may)|might|could|will|ahead of|tomorrow|next week|due|" +
@@ -332,6 +452,46 @@ object EventFacts {
         "revenue" to regex("\\b(?:revenue|sales|income)\\b"),
         "ebitda" to regex("\\bebitda\\b"),
         "margin" to regex("\\bmargins?\\b"),
+    )
+    private const val PERIODS = "(?:day|week|month|year|session)s?"
+    private const val SOME = "(?:\\d+|a|one|two|three|four|five|six|seven|eight|nine|ten)"
+
+    /** "In 10 days", "in two weeks". */
+    private val SPELL = regex("\\b(?:in|over|for|within)\\s+(?:the\\s+)?(?:(?:last|past)\\s+)?$SOME[\\s-]+$PERIODS\\b")
+    private const val MOVED = "(?:rise|rose|gain|jump|surge|climb|rall(?:y|ie)|soar|zoom|advance|up|fall|fell|drop|slip|slid|slide|decline|slump|plunge|tank|crash|" +
+        "down|lower|higher|tumble|shed|lose|dip|sink|add)(?:s|d|ed)?"
+
+    /** "Shares fall nearly 5%". */
+    private val MOVE = regex("\\b(?:shares?|stocks?|scrip)\\b[^,;:|?%]{0,30}?\\b$MOVED\\b[^,;:|?%\\d]{0,20}$NUM\\s?(?:%|per ?cent\\b)")
+    private val PAST_MOVE = regex(
+        "\\b$MOVED\\b[^,;:|?%\\d]{0,20}$NUM\\s?(?:%|per ?cent\\b)\\s+(?:in\\s+(?:20\\d\\d|(?:the\\s+)?(?:(?:last|past)\\s+)?$SOME[\\s-]+$PERIODS)|this (?:year|month)|so far)\\b",
+    )
+    private val RANGE_START = Regex("(?<![\\w.,])(\\d+(?:\\.\\d+)?)\\s?%?\\s?(?:-|–|to)\\s?$")
+    private val COUNT = regex("(?<![\\w.,])(\\d+(?:,\\d+)*|two|three|four|five|six|seven|eight|nine|ten)[\\s-]+((?:(?!(?:from|to|for|as|after|by|in|at|on|under|via|of|with|and|or|is|are)\\b)[a-z][a-z-]*\\s*){1,4})")
+    private val MEASURES_OF_LENGTH = setOf("year", "month", "week", "day", "hour", "bp", "bps", "basi", "mw", "gw", "mwh", "km", "tonne", "acre", "month", "minute")
+    private val ITEMISED = setOf(Happening.ORDER, Happening.FUNDS, Happening.RATING, Happening.RATES, Happening.STAKE)
+    private val ITEM_HEAD = regex("\\b(?:orders?|contracts?|bonds?|ncds?|rates?)\\b")
+    private const val PHRASE = "\\s+([^,;:|?!()—–]*?)(?=[,;:|?!()—–]|\\s-\\s|\\b(?:from|to|by|in|at|on|under|through|via|after|as|with|worth|over|of|for)\\b|$)"
+    private val FOR = regex("\\b(?:for|to (?:supply|build|develop|deliver|provide|make))$PHRASE")
+    private val STAKE_IN = regex("\\b(?:stake|holding|interest)\\s+in$PHRASE")
+    private val TAKES = regex("\\b(?:acquir(?:e|es|ed|ing)|(?:acquisition|takeover) of|take ?over|buys?(?:\\s+of)?|merger? with)$PHRASE")
+    private val SOMEWHERE = Regex("\\b(?:in|at|In|At) ([A-Z][a-z]+)\\b")
+    private val LIST_GAP = regex("(?:['’]s)?\\s*(?:,|&|/|\\band\\b|\\bvs\\b|,\\s*and\\b)\\s*")
+    private val OTHERS = regex("(?:\\band|&)\\s+(?:(?:$SOME|many|several|some)\\s+)?(?:others?|more)\\b")
+    private val SCOPE = regex("\\b(?:overseas|foreign|abroad|insurer|subsidiary|subsidiaries)\\b")
+    private val ADVICE = regex("\\b(?:precautions?|tips?|how to|should know|things to|explained|explainer)\\b")
+    private val STAGES = listOf(
+        "planned" to regex("\\b(?:to (?:raise|tap|issue|sell|float|launch|re-?enter)|eye(?:s|ing)?|plan(?:s|ning)?|set to|consider\\w*|may|mull\\w*|seeks?|propos\\w+)\\b"),
+        "contested" to regex("\\b(?:challeng\\w+|appeal\\w*|contest\\w*|sues?|lawsuit|petition|court|tribunal)\\b"),
+        "examined" to regex("\\b(?:prob(?:e|es|ing)|investigat\\w+|audit\\w*|arrest\\w*|show[\\s-]cause|seeks? (?:report|details)|gives? details|summon\\w*|police|fir|complaints?)\\b"),
+        "bid" to regex("\\b(?:lowest bidder|l1|bid(?:s|ding)? for|(?:over)?subscri\\w+)\\b"),
+        "withdrawn" to regex("\\b(?:withdr[ae]w\\w*|revok\\w+)\\b"),
+        "cleared" to regex(
+            "\\b(?:${NewsWords.AUTHORITIES.joinToString("|")}|shareholders?|lenders|creditors)\\b.{0,30}?\\b(?:approv\\w*|clear\\w*|nod|allows?|back(?:s|ed)?|reject\\w*|vote\\w*)\\b",
+        ),
+        "passed" to regex("\\b(?:pass(?:es|ed)|enact(?:s|ed)|notif(?:ies|ied))\\b"),
+        "restored" to regex("\\b(?:restor(?:es|ed)|resum(?:e|es|ed)|back online|recover(?:s|ed))\\b"),
+        "delivered" to regex("\\b(?:deliver(?:s|ed)|commission(?:s|ed)|flag(?:s|ged)? off|roll(?:s|ed)? out|begins?|starts?|repa(?:ys|id)|redeem\\w*)\\b"),
     )
     private val CAPITALS = Regex("\\b[A-Z]{2,}\\b")
     private val NEXT_NAME = Regex("^(?:['’]s)?\\s+([A-Z][A-Za-z]+)")
