@@ -93,9 +93,11 @@ internal fun KeepNewsPlace(list: LazyListState, news: NewsState, rows: List<News
     Snapshot.withoutReadObservation {
         if (before != null && before !== news) {
             val atTop = list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0
-            if (atTop || before.filter != news.filter) {
+            val chipChanged = before.filter != news.filter
+            // Asking for a place stops a scroll under way, so a new price alone asks for none.
+            if (chipChanged || (atTop && rowsAboveChanged(before, news))) {
                 list.requestScrollToItem(0)
-            } else if (before.events !== news.events || before.picks != news.picks) {
+            } else if (rowsAboveChanged(before, news)) {
                 val shown = list.layoutInfo.visibleItemsInfo.mapNotNull { item -> (item.key as? String)?.let { RowPlace(it, item.offset) } }
                 val top = shown.firstOrNull()?.key
                 // A reader on What matters stays on it, which Compose does by itself.
@@ -129,6 +131,8 @@ internal fun LazyListScope.newsTab(
     onSetOpened: (List<String>) -> Unit,
     onSetFilter: (NewsFilter) -> Unit,
     onSetMinorOpen: (Boolean) -> Unit,
+    callsOpen: Boolean,
+    onSetCallsOpen: (Boolean) -> Unit,
     onOpen: (NewsVersion) -> Unit,
     onSetSaved: (String, Boolean) -> Unit,
     onOpenSymbol: (String) -> Unit,
@@ -148,6 +152,18 @@ internal fun LazyListScope.newsTab(
             NewsRow.MattersTitle -> SectionTitle("What matters", Modifier.semantics(mergeDescendants = true) { heading() }) {
                 Text("last 30 days", style = MaterialTheme.typography.labelSmall, color = Chalk500)
             }
+            is NewsRow.Brokers -> BrokerCard(
+                shown = row.shown,
+                symbol = state.symbol,
+                nowMillis = state.nowMillis,
+                // On its own chip there is nothing else to see first.
+                open = callsOpen || news.filter == NewsFilter.BROKERS,
+                onSetOpen = onSetCallsOpen.takeIf { news.filter != NewsFilter.BROKERS },
+                opened = openIds,
+                onSetOpened = { onSetOpened(it.toList()) },
+                onOpen = onOpen,
+                onSetSaved = onSetSaved,
+            )
             is NewsRow.Pick -> PickRow(row.event, moves[row.event.key], onOpen)
             NewsRow.MattersNote -> Note("Price moves are for the whole day, not proof of the cause.")
             is NewsRow.Dates -> SectionTitle(row.label, Modifier.semantics(mergeDescendants = true) { heading() }, count = row.count)
@@ -360,7 +376,7 @@ private fun VersionsLine(event: NewsEvent, open: Boolean, nowMillis: Long, onTog
 }
 
 @Composable
-private fun VersionRow(version: NewsVersion, nowMillis: Long, onOpen: (NewsVersion) -> Unit, onSetSaved: (String, Boolean) -> Unit) {
+internal fun VersionRow(version: NewsVersion, nowMillis: Long, onOpen: (NewsVersion) -> Unit, onSetSaved: (String, Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable(role = Role.Button) { onOpen(version) }.heightIn(min = 48.dp).padding(start = 12.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,

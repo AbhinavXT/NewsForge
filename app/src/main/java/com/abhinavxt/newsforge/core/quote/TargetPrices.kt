@@ -107,10 +107,13 @@ object TargetPrices {
      *   The median rather than the mean, for the reason it is used everywhere else here:
      *   one house with an outlying number should move the band it sits in, not the middle
      *   of it.
+     *
+     * @param foldCopies take one figure told twice within a week for one note; off when the
+     *   caller has already told brokers apart.
      */
-    fun consensus(notes: List<BrokerTarget>, nowMillis: Long): TargetConsensus? {
+    fun consensus(notes: List<BrokerTarget>, nowMillis: Long, foldCopies: Boolean = true): TargetConsensus? {
         val fresh = notes.filter { nowMillis - it.publishedAt <= MAX_AGE_MS }.sortedByDescending { it.publishedAt }
-            .fold(emptyList<BrokerTarget>()) { kept, n -> if (kept.any { it.price == n.price && it.publishedAt - n.publishedAt <= SAME_NOTE_MS }) kept else kept + n }
+            .fold(emptyList<BrokerTarget>()) { kept, n -> if (foldCopies && kept.any { it.price == n.price && it.publishedAt - n.publishedAt <= SAME_NOTE_MS }) kept else kept + n }
         if (fresh.size < MIN_NOTES) return null
         val prices = fresh.map { it.price }.sorted()
         val middle = prices.size / 2

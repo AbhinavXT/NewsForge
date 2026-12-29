@@ -8,6 +8,7 @@ package com.abhinavxt.newsforge.ui.symbol
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import com.abhinavxt.newsforge.core.news.BrokerShown
 import com.abhinavxt.newsforge.core.news.NewsVersion
 import com.abhinavxt.newsforge.ui.components.AlertHealthLine
 import com.abhinavxt.newsforge.ui.util.Links
@@ -182,6 +183,7 @@ fun SymbolScreen(
     // Ids of every version of an entry that is open, so it stays open when a refresh changes its headline.
     var openedNews by rememberSaveable(state.symbol) { mutableStateOf(listOf<String>()) }
     var minorOpen by rememberSaveable(state.symbol) { mutableStateOf(false) }
+    var callsOpen by rememberSaveable(state.symbol) { mutableStateOf(false) }
     val newsList = remember(news, minorOpen) { newsRows(news, minorOpen) }
     // What was last drawn, for keeping the reader's place when it changes.
     val drawnNews = remember(state.symbol) { mutableListOf<Pair<NewsState, List<NewsRow>>>() }
@@ -257,6 +259,7 @@ fun SymbolScreen(
                                     } else {
                                         ChartSection(
                                             chart = chart,
+                                            brokers = news.brokers,
                                             symbol = state.symbol,
                                             settings = chartSettings,
                                             priceEvents = priceEvents,
@@ -327,6 +330,8 @@ fun SymbolScreen(
                             onSetOpened = { openedNews = it },
                             onSetFilter = onSetNewsFilter,
                             onSetMinorOpen = { minorOpen = it },
+                            callsOpen = callsOpen,
+                            onSetCallsOpen = { callsOpen = it },
                             onOpen = onOpenVersion,
                             onSetSaved = onSetSaved,
                             onOpenSymbol = onOpenSymbol,
@@ -500,6 +505,7 @@ private fun HeaderLabel(text: String) {
 @Composable
 private fun ChartSection(
     chart: SymbolChartState,
+    brokers: BrokerShown?,
     symbol: String,
     settings: com.abhinavxt.newsforge.data.ChartPreferences?,
     onSetRange: (ChartRange) -> Unit,
@@ -618,7 +624,7 @@ private fun ChartSection(
         // bars at all the exchange's own figures still fill it in, and a screen that can
         // show something useful should not lead with an apology.
         chart.yearRange?.let { RangeBar("52-week range", it) }
-        chart.targets?.let { TargetStrip(it, chart.price?.last) }
+        brokers?.view?.consensus?.let { TargetStrip(it, brokers) }
 
         if (chart.candles.isEmpty() && !chart.range.weekly) {
             // Said once, plainly. The desk is the only source of bars, and a reader whose
@@ -709,7 +715,8 @@ private fun RangeChips(selected: ChartRange, onSetRange: (ChartRange) -> Unit) {
 private val NOTE_DAY = java.time.format.DateTimeFormatter.ofPattern("d MMM", java.util.Locale.US).withZone(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE)
 
 @Composable
-private fun TargetStrip(consensus: TargetConsensus, last: Double?) {
+private fun TargetStrip(consensus: TargetConsensus, brokers: BrokerShown) {
+    val last = brokers.price
     val context = LocalContext.current
     var open by rememberSaveable { mutableStateOf(false) }
     val gap = last?.takeIf { it > 0 }?.let { (consensus.median - it) / it * 100.0 }
@@ -721,8 +728,7 @@ private fun TargetStrip(consensus: TargetConsensus, last: Double?) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Broker targets · ${consensus.count} note" +
-                    if (consensus.count == 1) "" else "s",
+                text = "Broker targets · ${brokers.countedWords()}",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -737,8 +743,8 @@ private fun TargetStrip(consensus: TargetConsensus, last: Double?) {
             )
         }
         Text(
-            text = "${formatPrice(consensus.low)} – ${formatPrice(consensus.high)} " +
-                "· median ${formatPrice(consensus.median)}",
+            text = "${BrokerShown.money(consensus.low)} – ${BrokerShown.money(consensus.high)} " +
+                "· ${BrokerShown.middle(consensus.median)}",
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.padding(top = 2.dp),
         )
@@ -749,11 +755,12 @@ private fun TargetStrip(consensus: TargetConsensus, last: Double?) {
             style = MaterialTheme.typography.labelSmall,
             color = Chalk500,
         )
-        TextButton(onClick = { open = !open }) { Text(if (open) "Hide the notes" else "See the notes") }
+        brokers.incompleteLine()?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Chalk500) }
+        TextButton(onClick = { open = !open }) { Text(if (open) "Hide the targets" else "See the targets") }
         if (open) for (note in consensus.notes) {
             Column(Modifier.fillMaxWidth().clickable(role = Role.Button, enabled = note.link.isNotEmpty()) { Links.open(context, note.link) }.padding(vertical = 8.dp)) {
                 Text(
-                    formatPrice(note.price) + (last?.takeIf { it > 0 }?.let { String.format(java.util.Locale.US, " (%+.0f%% from now)", (note.price - it) / it * 100) } ?: "") +
+                    BrokerShown.money(note.price) + (last?.takeIf { it > 0 }?.let { String.format(java.util.Locale.US, " (%+.0f%% from now)", (note.price - it) / it * 100) } ?: "") +
                         " · ${NOTE_DAY.format(java.time.Instant.ofEpochMilli(note.publishedAt))} · ${note.source}",
                     style = MaterialTheme.typography.labelMedium,
                 )

@@ -8,9 +8,16 @@ data class NewsShown(
     val counts: Map<NewsFilter, Int> = emptyMap(),
 ) {
     companion object {
-        fun of(events: List<NewsEvent>, filter: NewsFilter): NewsShown {
-            val (minor, dated) = events.filter(filter::shows).partition { filter == NewsFilter.ALL && it.minor }
-            return NewsShown(dated, minor, NewsFilter.entries.associateWith { chip -> events.count(chip::shows) })
+        /**
+         * On the chips with the broker card, a story leaves the list when the card holds every one of its
+         * versions, and each of the card's calls is counted in its place.
+         */
+        fun of(events: List<NewsEvent>, filter: NewsFilter, card: BrokerShown? = null): NewsShown {
+            val held = card?.view?.versionIds.orEmpty()
+            fun listed(chip: NewsFilter) = events.filter { e -> chip.shows(e) && !(chip.hasCard && e.versions.all { it.id in held }) }
+            val (minor, dated) = listed(filter).partition { filter == NewsFilter.ALL && it.minor }
+            val calls = card?.listed ?: 0
+            return NewsShown(dated, minor, NewsFilter.entries.associateWith { chip -> listed(chip).size + if (chip.hasCard) calls else 0 })
         }
     }
 }

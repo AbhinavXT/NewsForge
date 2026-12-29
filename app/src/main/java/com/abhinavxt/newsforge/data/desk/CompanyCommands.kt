@@ -10,13 +10,15 @@ import com.abhinavxt.newsforge.core.desk.DeskLine
 import com.abhinavxt.newsforge.core.desk.DeskProblem
 import com.abhinavxt.newsforge.core.desk.DeskReply
 import com.abhinavxt.newsforge.core.model.Category
-import com.abhinavxt.newsforge.core.quote.TargetPrices
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.research.Fundamentals
 import com.abhinavxt.newsforge.core.research.Segments
 import com.abhinavxt.newsforge.core.research.Shareholders
 import com.abhinavxt.newsforge.core.research.Valuations
-import com.abhinavxt.newsforge.data.brokerTargets
+import com.abhinavxt.newsforge.core.news.BrokerShown
+import com.abhinavxt.newsforge.core.news.brokerPrice
+import com.abhinavxt.newsforge.data.asVersion
+import com.abhinavxt.newsforge.data.restating
 import com.abhinavxt.newsforge.di.AppContainer
 import kotlinx.coroutines.flow.first
 import java.time.Instant
@@ -139,13 +141,22 @@ class CompanyCommands(private val app: AppContainer) {
     private suspend fun targets(line: DeskLine.Run): DeskReply {
         val entry = lookup.symbol(line.args.firstOrNull(), line.command.usage)
         val s = entry.symbol
-        // The same two sources the stock page reads.
-        val notes = brokerTargets(app.repository.storiesForSymbol(s).first()) +
-            app.researchRepository.brokerTargets(s, entry.name) { app.lexicon().match(it) }
+        // The inputs the stock page reads, so both show the same figures. An open page takes the target
+        // search's answer from the same copy.
+        val seen = price(s)
+        app.researchRepository.targetNews(s, entry.name)
+        val events = app.priceEventsNow()
+        val stored = app.repository.versionsForSymbol(s).first()
+        val daily = app.candleRepository.dailyBars(s, upToLastClose = true)
+        val web = app.researchRepository.webHeadlines.value[s]
         val now = System.currentTimeMillis()
-        val consensus = TargetPrices.consensus(notes, now)
-        val recent = notes.count { now - it.publishedAt <= TargetPrices.MAX_AGE_MS }
-        return say(CompanyAnswers.targets(s, consensus, recent, consensus?.let { price(s) }), listOf(s))
+        val shown = BrokerShown.of(
+            s, stored, web?.news?.map { it.asVersion() }, web?.targets?.map { it.asVersion() }, app.lexicon(),
+            brokerPrice(app.quoteRepository.quotes().value[s], daily, now), events?.restating(s), now,
+            stale = web?.stale(now) == true,
+        )
+        val from = seen?.second.takeIf { seen?.first == shown.price }
+        return say(CompanyAnswers.targets(s, shown, from), listOf(s))
     }
 
     private suspend fun score(line: DeskLine.Run): DeskReply {

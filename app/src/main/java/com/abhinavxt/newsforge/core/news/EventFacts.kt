@@ -387,7 +387,7 @@ object EventFacts {
 
     fun isBrokerCall(title: String, category: Category): Boolean =
         category == Category.PRICE_TARGET || TargetPrices.parse(title) != null ||
-            (BROKER.containsMatchIn(title) && CALL.containsMatchIn(title))
+            (BrokerHouses.ANY.containsMatchIn(title) && CALL.containsMatchIn(title))
 
     /** Every amount in [text], leaving out sizes of the company itself such as its order book or revenue. */
     fun money(text: String): List<Money> = amounts(text).filterNot { it.aside }.map { it.money }
@@ -698,11 +698,6 @@ object EventFacts {
         "(?:share|stock) price (?:today|live)|seasonal returns|chartbild|\\bchart (?:von|by)\\b|(?:share|stock) (?:price )?charts?\\b|live charts?\\b|\\bfinancials\\s*:|income statement|" +
             "news by .+ on tradingview|price prediction|\\b(?:target|prediction)s?\\b.{0,12}\\b20(?:2[7-9]|[3-9]\\d)\\b|" +
             "recruitment|\\b(?:clerk|po|so|officer) exam\\b|\\bexam (?:date|pattern|result|centre|syllabus)|admit card|interview schedule|index explained",
-    )
-    private val BROKER = regex(
-        "\\b(?:motilal oswal|mofsl|jefferies|clsa|citi|citigroup|kotak (?:securities|institutional)|morgan stanley|goldman|" +
-            "jp ?morgan|nomura|macquarie|ubs|bernstein|hsbc|nuvama|icici securities|hdfc securities|axis securities|emkay|" +
-            "prabhudas|anand rathi|antique|elara|investec|bofa|sharekhan|geojit)\\b",
     )
     private val CALL = regex(
         "\\b(?:buy|sell|hold|add|reduce|neutral|overweight|underweight|outperform|underperform|accumulate|equal.?weight|" +

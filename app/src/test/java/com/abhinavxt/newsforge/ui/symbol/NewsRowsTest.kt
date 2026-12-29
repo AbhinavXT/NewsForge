@@ -3,6 +3,10 @@ package com.abhinavxt.newsforge.ui.symbol
 import com.abhinavxt.newsforge.core.feed.FeedKind
 import com.abhinavxt.newsforge.core.model.Category
 import com.abhinavxt.newsforge.core.model.SourceTier
+import com.abhinavxt.newsforge.core.news.BrokerCall
+import com.abhinavxt.newsforge.core.news.BrokerShown
+import com.abhinavxt.newsforge.core.news.BrokerView
+import com.abhinavxt.newsforge.core.news.Rating
 import com.abhinavxt.newsforge.core.news.NewsEvent
 import com.abhinavxt.newsforge.core.news.NewsFilter
 import com.abhinavxt.newsforge.core.news.NewsVersion
@@ -76,5 +80,29 @@ class NewsRowsTest {
     fun `no stories, and nothing before they are read`() {
         assertEquals(listOf("no-news"), newsRows(NewsState.of(emptyList(), NewsFilter.RESULTS, emptyList(), now), false).map { it.key })
         assertEquals(emptyList<NewsRow>(), newsRows(NewsState(), false))
+    }
+
+    @Test
+    fun `the broker card stands under what matters, and alone on its chip`() {
+        val call = BrokerCall("Citi", Rating.BUY, null, now, events[0].versions)
+        val card = BrokerShown(BrokerView(listOf(call), emptyList(), emptyList(), emptyList(), null), null, null)
+        fun keys(filter: NewsFilter) = newsRows(NewsState.of(events, filter, events.take(2), now, card), false).map { it.key }
+        assertEquals("brokers", keys(NewsFilter.ALL).let { it[it.indexOf("wm-note") + 1] })
+        assertEquals(listOf("filters", "brokers"), keys(NewsFilter.BROKERS))
+        assertEquals(false, "brokers" in keys(NewsFilter.FILINGS))
+        // Calls found only by searching still have their card.
+        assertEquals(listOf("filters", "brokers"), newsRows(NewsState.of(emptyList(), NewsFilter.ALL, emptyList(), now, card), false).map { it.key })
+    }
+
+    @Test
+    fun `the reader's place is left alone when only the price moves`() {
+        val call = BrokerCall("Citi", Rating.BUY, null, now, events[0].versions)
+        val view = BrokerView(listOf(call), emptyList(), emptyList(), emptyList(), null)
+        fun at(price: Double, shownView: BrokerView = view) = NewsState.of(events, NewsFilter.ALL, emptyList(), now, BrokerShown(shownView, price, null))
+        val before = at(100.0)
+        val after = at(101.0).copy(events = before.events)
+        assertEquals(false, rowsAboveChanged(before, after))
+        val more = at(101.0, view.copy(calls = listOf(call, call.copy(broker = "UBS")))).copy(events = before.events)
+        assertEquals(true, rowsAboveChanged(before, more))
     }
 }

@@ -22,6 +22,9 @@ enum class NewsFilter(
     BROKERS("Broker calls", "broker calls"),
     FILINGS("Filings", "filings");
 
+    /** Whether the broker card stands among what this chip shows. */
+    val hasCard: Boolean get() = this == ALL || this == BROKERS
+
     fun shows(e: NewsEvent): Boolean = this == ALL || !e.minor && when (this) {
         // The two that read as the company's own doings hold nothing of another's.
         EVENTS -> e.about && e.kind.isCompanyEvent
