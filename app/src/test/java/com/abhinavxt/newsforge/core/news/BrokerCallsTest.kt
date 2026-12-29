@@ -422,4 +422,53 @@ class BrokerCallsTest {
         assertEquals(listOf(1100.0), prices(told("SBI: Citi target Rs 1,100", 2), before))
         assertEquals(listOf(1000.0), prices(told("SBI: Nomura target Rs 1,000", 2), before))
     }
+
+    @Test
+    fun `an earlier target ends when a newer headline speaks of one that was not read`() {
+        val set = told("Citi keeps Buy on SBI, target Rs 1,000", 6)
+        for (newer in listOf(
+            "Citi keeps Buy on SBI, cuts target",
+            "Citi keeps Buy on SBI but cuts target price",
+            "Citi keeps Buy on SBI, raises target price by 10%",
+            "SBI opens a branch; Citi maintains Buy, target Rs 900",
+            "Citi keeps Buy on SBI, now at Rs 850",
+            "Citi keeps Buy on SBI, bull case Rs 1,400",
+        )) {
+            val view = view(told(newer, 1), set)
+            assertEquals(newer, "Citi/BUY/-", view.calls.single().line())
+            assertEquals(newer, emptyList<BrokerTarget>(), view.notes)
+        }
+        assertEquals("Citi/BUY/1000", view(told("Citi keeps Buy on SBI after Q3 results", 1), set).calls.single().line())
+        val other = view(told("SBI: Citi keeps Buy, target Rs 900; Jefferies keeps Buy", 1), told("Jefferies keeps Buy on SBI, target Rs 1,100", 9))
+        assertEquals(listOf("Citi/BUY/900", "Jefferies/BUY/1100"), other.calls.map { it.line() }.sorted())
+    }
+
+    @Test
+    fun `a stance with only cuts target is a copy of a cut and of nothing else`() {
+        val newer = "Citi keeps Buy on SBI, cuts target"
+        fun line(newer: String, older: String, daysAgo: Long) = view(told(newer, 1), told(older, daysAgo)).calls.single().line()
+        assertEquals("Citi/BUY/900", line(newer, "Citi keeps Buy on SBI, cuts target to Rs 900", 8))
+        assertEquals("Citi/BUY/-", line(newer, "Citi keeps Buy on SBI, cuts target to Rs 900", 9))
+        assertEquals("Citi/BUY/-", line(newer, "Citi keeps Buy on SBI, raises target to Rs 900", 3))
+        assertEquals("Citi/BUY/-", line("$newer, Rs 800 now likely", "Citi keeps Buy on SBI, cuts target to Rs 900", 3))
+    }
+
+    @Test
+    fun `a phrase of occasion may open or close a call`() = expect(
+        "SBI shares slip after Q3 update; Citi maintains Buy, target Rs 900" to "Citi/BUY/900",
+        "SBI shares slip after Acme update; Citi maintains Buy, target Rs 900" to "",
+        "Post Q3 results, Citi raises SBI target to Rs 900" to "Citi/-/900",
+        "Post Rs 800 bid, Citi raises SBI target to Rs 900" to "Citi/-/-",
+        "SBI target price Rs 900 on strong Q3 results, says Citi" to "Citi/-/900",
+        "SBI target price Rs 900 on strong Q3 fees, says Citi" to "",
+        "Citi has SBI target of Rs 900 ahead of Q3 FY27 results" to "Citi/-/900",
+        "Citi has SBI target of Rs 900 ahead of Q3 profit of Rs 500" to "",
+    )
+
+    @Test
+    fun `a name around the stock's name makes another company`() = expect(
+        "SBI India: Citi keeps Buy, target Rs 900" to "",
+        "New SBI: Citi keeps Buy, target Rs 900" to "",
+        "SBI: Citi keeps Buy, new target Rs 900" to "Citi/BUY/900",
+    )
 }
