@@ -170,6 +170,20 @@ fun FeedScreen(
     }
     val listState = rememberLazyListState()
     val arrivals = rememberArrivals(ready, listState)
+    // Companies arrive above the stories, and a list holds its place by the row on top, so
+    // a new search has to go back up or they land out of sight. Saved, so that coming back
+    // to the same results does not move them.
+    val results = ready?.let { r ->
+        val query = r.filter.query.trim()
+        if (query.isEmpty() && symbolMatches.isEmpty()) "" else "$query|${symbolMatches.joinToString { it.symbol }}"
+    }
+    var scrolledFor by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(results) {
+        if (results != null && results != scrolledFor) {
+            listState.scrollToItem(0)
+            scrolledFor = results
+        }
+    }
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     // Unread in what is on screen, in the order it is ranked: what catch-up walks through.
