@@ -201,6 +201,8 @@ class AlertNoiseTest {
             "SEBI fines Infosys, Wipro, TCS, Cipla and others",
             "Tax officers raid Infosys, Wipro, TCS and Cipla",
             "Infosys, Wipro, TCS, Cipla to merge payroll arms",
+            "CBI books SBI, HDFC Bank, ICICI Bank and Axis Bank officials among others in Rs 500 crore fraud",
+            "Police arrest four staff of Infosys, Wipro, TCS and Cipla, among others",
         )) {
             val v = version(title, tags = lexicon.match(title))
             assertTrue(title, v.tags.isNotEmpty())

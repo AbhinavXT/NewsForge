@@ -156,6 +156,7 @@ object AlertNoise {
     /** What a regulator, a court or a mishap does to each company named, however many there are. */
     private val ACTED_ON = regex(
         "\\b(?:fine[sd]?|penalt\\w+|penali[sz]\\w+|prob(?:es?|ed|ing)|raid(?:s|ed)?|investigat\\w+|show[\\s-]cause|notices? to|summon\\w*|ban(?:s|ned)?|bars|barred|" +
-            "search(?:es|ed)|surveys?|hit by|downgrade[sd]?|strikes?|lawsuit|sues|sued|tax demand|merg(?:es?|ed|er))\\b",
+            "search(?:es|ed)|surveys?|hit by|downgrade[sd]?|strikes?|lawsuit|sues|sued|tax demand|merg(?:es?|ed|er)|" +
+            "arrest(?:s|ed)?|charge[\\s-]?sheet(?:s|ed)?|frauds?|scams?|(?:cbi|ed|police|sfio) (?:books|booked|charges|charged))\\b",
     )
 }
