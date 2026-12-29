@@ -11,7 +11,7 @@ object BrokerHouses {
         "Kotak" to "kotak (?:securities|institutional(?: equities)?|equities)",
         "Morgan Stanley" to "morgan stanley",
         "Goldman Sachs" to "goldman(?: sachs)?",
-        "JPMorgan" to "jp ?morgan",
+        "JPMorgan" to "j\\.? ?p\\.? ?morgan",
         "Nomura" to "nomura",
         "Macquarie" to "macquarie",
         "UBS" to "ubs",
@@ -28,7 +28,7 @@ object BrokerHouses {
         "Emkay" to "emkay",
         "Prabhudas Lilladher" to "prabhudas(?: lill?adher)?|pl capital",
         "Anand Rathi" to "anand rathi",
-        "Antique" to "antique",
+        "Antique" to "antique(?! (?:gold|silver|jewell?ery|jewels?|furniture|finish|collection|design))",
         "Elara" to "elara(?: capital)?",
         "Investec" to "investec",
         "Sharekhan" to "sharekhan",
@@ -45,6 +45,23 @@ object BrokerHouses {
         "DAM Capital" to "dam capital",
         "BNP Paribas" to "bnp paribas",
     )
+
+    /** The listed companies that are houses themselves: on their own pages they are the stock, not a broker. */
+    private val LISTED = mapOf(
+        "Motilal Oswal" to setOf("MOTILALOFS"),
+        "Nuvama" to setOf("NUVAMA"),
+        "IIFL" to setOf("IIFL", "IIFLSEC", "IIFLCAPS"),
+        "ICICI Securities" to setOf("ISEC"),
+        "Emkay" to setOf("EMKAY"),
+        "Geojit" to setOf("GEOJIT", "GEOJITFSL"),
+        "Anand Rathi" to setOf("ANANDRATHI", "ARSSBL"),
+        "JM Financial" to setOf("JMFINANCIL"),
+        "Choice" to setOf("CHOICEIN"),
+        "Systematix" to setOf("SYSTMTXC"),
+        "DAM Capital" to setOf("DAMCAPITAL"),
+    )
+
+    internal fun symbols(house: String): Set<String> = LISTED[house].orEmpty()
 
     private val EACH = HOUSES.map { (name, aliases) -> name to Regex("\\b(?:$aliases)\\b", RegexOption.IGNORE_CASE) }
 
