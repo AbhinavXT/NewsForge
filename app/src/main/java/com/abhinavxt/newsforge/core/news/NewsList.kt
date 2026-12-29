@@ -14,6 +14,18 @@ import java.util.Locale
  */
 class NewsList(private val symbol: String) {
 
+    companion object {
+        /** Stocks whose facts are kept, so going back to one does not read it all again. */
+        const val KEPT = 3
+
+        private val recent = object : LinkedHashMap<String, NewsList>(8, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, NewsList>) = size > KEPT
+        }
+
+        /** The list of [symbol], new if [KEPT] others have been asked for since. Not to be held on to. */
+        fun of(symbol: String): NewsList = synchronized(recent) { recent.getOrPut(symbol) { NewsList(symbol) } }
+    }
+
     private class Read(val of: NewsVersion, val story: NewsVersion, val facts: Facts)
 
     private val held = HashMap<String, Read>()

@@ -39,7 +39,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -67,7 +66,6 @@ import com.abhinavxt.newsforge.R
 import com.abhinavxt.newsforge.core.calendar.UpcomingEvent
 import com.abhinavxt.newsforge.core.notify.CompanyAlertLevel
 import com.abhinavxt.newsforge.core.notify.WatchTier
-import com.abhinavxt.newsforge.core.quote.EventOutcome
 import com.abhinavxt.newsforge.core.quote.EventStudyResult
 import com.abhinavxt.newsforge.core.quote.PriceAlertKind
 import com.abhinavxt.newsforge.core.quote.PriceSummary
@@ -77,7 +75,6 @@ import com.abhinavxt.newsforge.core.research.Holding
 import com.abhinavxt.newsforge.core.ta.OrderBlocks
 import com.abhinavxt.newsforge.core.tag.SymbolEntry
 import com.abhinavxt.newsforge.data.PriceAlertItem
-import com.abhinavxt.newsforge.data.model.ScoredArticle
 import com.abhinavxt.newsforge.ui.chart.ChartRange
 import com.abhinavxt.newsforge.ui.chart.RangeBar
 import com.abhinavxt.newsforge.ui.chart.ResearchSkeleton
@@ -87,7 +84,6 @@ import com.abhinavxt.newsforge.ui.chart.formatVolume
 import com.abhinavxt.newsforge.ui.components.NfBottomSheet
 import com.abhinavxt.newsforge.ui.components.ChipStrip
 import com.abhinavxt.newsforge.ui.components.Delta
-import com.abhinavxt.newsforge.ui.components.EmptyState
 import com.abhinavxt.newsforge.ui.components.Eyebrow
 import com.abhinavxt.newsforge.ui.components.IconBadge
 import com.abhinavxt.newsforge.ui.components.IconCircleButton
@@ -95,20 +91,15 @@ import com.abhinavxt.newsforge.ui.components.KeyValue
 import com.abhinavxt.newsforge.ui.components.Monogram
 import com.abhinavxt.newsforge.ui.components.NfCard
 import com.abhinavxt.newsforge.ui.components.NfChip
-import com.abhinavxt.newsforge.ui.components.Pill
 import com.abhinavxt.newsforge.ui.components.ScreenGutter
 import com.abhinavxt.newsforge.ui.components.ScreenHeader
-import com.abhinavxt.newsforge.ui.components.SectionTitle
 import com.abhinavxt.newsforge.ui.components.SegmentedControl
 import com.abhinavxt.newsforge.ui.components.leftRail
 import com.abhinavxt.newsforge.ui.components.moveColor
 import com.abhinavxt.newsforge.ui.desk.QuotePanel
 import com.abhinavxt.newsforge.ui.desk.StatusPill
-import com.abhinavxt.newsforge.ui.feed.StoryCard
-import com.abhinavxt.newsforge.ui.feed.accent
 import com.abhinavxt.newsforge.ui.theme.Chalk500
 import com.abhinavxt.newsforge.ui.theme.EyebrowStyle
-import com.abhinavxt.newsforge.ui.theme.Mono
 import com.abhinavxt.newsforge.ui.theme.NumStyle
 import com.abhinavxt.newsforge.ui.theme.QuoteDown
 import com.abhinavxt.newsforge.ui.theme.QuoteUp
@@ -187,6 +178,8 @@ fun SymbolScreen(
     var alertsOpen by rememberSaveable(state.symbol) { mutableStateOf(false) }
     // Ids of every version of an entry that is open, so it stays open when a refresh changes its headline.
     var openedNews by rememberSaveable(state.symbol) { mutableStateOf(listOf<String>()) }
+    // The entries last drawn, for keeping the reader's place when they change.
+    val drawnNews = remember(state.symbol) { mutableListOf<List<com.abhinavxt.newsforge.core.news.NewsEvent>>() }
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
@@ -233,6 +226,7 @@ fun SymbolScreen(
                 }
             }
             HorizontalPager(pager, Modifier.fillMaxSize(), userScrollEnabled = swipeTabs) { page ->
+                if (StockTab.entries[page] == StockTab.NEWS) KeepNewsPlace(places.getValue(StockTab.NEWS), news, state, drawnNews)
                 LazyColumn(Modifier.fillMaxSize(), state = places.getValue(StockTab.entries[page]), contentPadding = PaddingValues(bottom = 16.dp)) {
                     when (StockTab.entries[page]) {
                         StockTab.OVERVIEW -> {

@@ -93,6 +93,8 @@ fun StoryCard(
     showCategory: Boolean = false,
     prices: PriceBook = PriceBook(),
     onToggleSave: (() -> Unit)? = null,
+    /** What the star is read as, where a tap does something else than save or remove. */
+    saveLabel: String? = null,
 ) {
     val followed = article.symbols.any { it in watchlist }
     val leadSymbol = article.symbols.firstOrNull()
@@ -238,7 +240,7 @@ fun StoryCard(
                         painter = painterResource(
                             if (article.saved) R.drawable.ic_star else R.drawable.ic_star_border
                         ),
-                        contentDescription = if (article.saved) "Remove from saved" else "Save",
+                        contentDescription = saveLabel ?: if (article.saved) "Remove from saved" else "Save",
                         tint = if (article.saved) MaterialTheme.colorScheme.primary else Chalk500,
                         modifier = Modifier
                             .padding(top = 8.dp, end = 6.dp)

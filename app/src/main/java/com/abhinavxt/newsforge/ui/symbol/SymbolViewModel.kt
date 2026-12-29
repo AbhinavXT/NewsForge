@@ -344,10 +344,9 @@ class SymbolViewModel(
         // Ninety days of coverage for a followed name, summarised and sectioned on every
         // database change — not work for the frame the UI is trying to draw.
         .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SymbolUiState(symbol = symbol))
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SymbolUiState(symbol = symbol, nowMillis = clock()))
 
     private val webStories = MutableStateFlow<List<NewsVersion>>(emptyList())
-    private val newsList = NewsList(symbol.trim().uppercase())
     private var newsGrouped = false
 
     /** The web list the research page fetched, to show among the stored stories. */
@@ -383,6 +382,8 @@ class SymbolViewModel(
     val newsState: StateFlow<NewsState> = combine(repository.versionsForSymbol(symbol), webStories) { stored, web -> stored + web }
         .conflate()
         .transform { all ->
+            // Asked for each time: a view model lasts as long as the activity, and the facts should not.
+            val newsList = NewsList.of(symbol.trim().uppercase())
             if (!newsGrouped) emit(NewsState(newsList.ungrouped(all), loaded = true))
             val events = runCatching { newsList.grouped(all, lexicon()) }.getOrElse { newsList.ungrouped(all) }
             newsGrouped = true

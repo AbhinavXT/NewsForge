@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -19,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
@@ -33,15 +35,18 @@ import androidx.compose.ui.unit.dp
 import com.abhinavxt.newsforge.R
 import com.abhinavxt.newsforge.core.news.NewsEvent
 import com.abhinavxt.newsforge.core.news.NewsVersion
+import com.abhinavxt.newsforge.core.news.RowPlace
+import com.abhinavxt.newsforge.core.news.keepPlace
+import com.abhinavxt.newsforge.core.news.savedStories
 import com.abhinavxt.newsforge.core.news.versionsLine
 import com.abhinavxt.newsforge.core.quote.EventOutcome
 import com.abhinavxt.newsforge.core.quote.EventStudyResult
 import com.abhinavxt.newsforge.data.model.ArticleSummary
 import com.abhinavxt.newsforge.ui.components.EmptyState
 import com.abhinavxt.newsforge.ui.components.Pill
-import com.abhinavxt.newsforge.ui.feed.PriceBook
 import com.abhinavxt.newsforge.ui.components.ScreenGutter
 import com.abhinavxt.newsforge.ui.components.SectionTitle
+import com.abhinavxt.newsforge.ui.feed.PriceBook
 import com.abhinavxt.newsforge.ui.feed.StoryCard
 import com.abhinavxt.newsforge.ui.feed.accent
 import com.abhinavxt.newsforge.ui.theme.Chalk500
@@ -49,6 +54,38 @@ import com.abhinavxt.newsforge.ui.theme.Mono
 import com.abhinavxt.newsforge.ui.theme.QuoteDown
 import com.abhinavxt.newsforge.ui.theme.QuoteUp
 import com.abhinavxt.newsforge.ui.util.RelativeTime
+
+/**
+ * Holds the reader's place when the entries change: Compose follows the first row in view, and that row may have
+ * moved up with a new story. Called before the list is laid out, with the [held] entries of the last call.
+ */
+@Composable
+internal fun KeepNewsPlace(list: LazyListState, news: NewsState, state: SymbolUiState, held: MutableList<List<NewsEvent>>) {
+    val before = held.firstOrNull()
+    if (before === news.events) return
+    Snapshot.withoutReadObservation {
+        if (before != null && list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0) {
+            list.requestScrollToItem(0)
+        } else if (before != null) {
+            val shown = list.layoutInfo.visibleItemsInfo.mapNotNull { item -> (item.key as? String)?.let { RowPlace(it, item.offset) } }
+            keepPlace(before, news.events, shown)?.let { anchor ->
+                val index = rowKeys(news, state).indexOf(anchor.key)
+                if (index >= 0) list.requestScrollToItem(index, -anchor.offset)
+            }
+        }
+    }
+    held.clear()
+    held.add(news.events)
+}
+
+/** The keys of [newsTab]'s rows, in order. */
+private fun rowKeys(news: NewsState, state: SymbolUiState): List<String> = buildList {
+    if (!state.summary?.byCategory.isNullOrEmpty()) add("coverage")
+    for (section in SymbolTimeline.sections(news.events, state.nowMillis)) {
+        add("h-${section.label}")
+        section.events.forEach { add(it.key) }
+    }
+}
 
 /**
  * A stock's News tab: one dated list of events, each opening in place to its versions.
@@ -90,14 +127,21 @@ internal fun LazyListScope.newsTab(
         items(section.events, key = { it.key }) { event ->
             val headline = event.headline
             val open = event.versions.size > 1 && event.versions.any { it.id in openIds }
+            val saved = event.savedStories()
             Column(Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp)) {
                 StoryCard(
-                    article = event.asArticle(),
+                    article = event.asArticle(saved.isNotEmpty()),
                     nowMillis = state.nowMillis,
                     watchlist = watchlist,
                     onOpen = { onOpen(headline) },
-                    // A story from the web is not stored, so there is nothing to save.
-                    onToggleSave = headline.clusterId?.let { id -> { onSetSaved(id, !headline.saved) } },
+                    // With one saved story a tap unsaves it; with several, each version has its own star. A story
+                    // from the web is not stored, so there is nothing to save.
+                    onToggleSave = when (saved.size) {
+                        0 -> headline.clusterId?.let { id -> { onSetSaved(id, true) } }
+                        1 -> ({ onSetSaved(saved.single(), false) })
+                        else -> ({ onSetOpened(opened + event.versions.map { it.id }) })
+                    },
+                    saveLabel = "Saved in ${saved.size} versions, show them".takeIf { saved.size > 1 },
                     // This company's own symbol is inert: opening the page you are already on would look broken.
                     onSelectSymbol = { if (it != state.symbol) onOpenSymbol(it) },
                     onToggleSymbol = {},
@@ -119,7 +163,7 @@ internal fun LazyListScope.newsTab(
     }
 }
 
-private fun NewsEvent.asArticle() = ArticleSummary(
+private fun NewsEvent.asArticle(anySaved: Boolean) = ArticleSummary(
     id = headline.id,
     clusterId = headline.clusterId ?: headline.id,
     title = headline.title,
@@ -135,7 +179,7 @@ private fun NewsEvent.asArticle() = ArticleSummary(
     // The versions line says how many carried it.
     otherSources = emptyList(),
     read = headline.read,
-    saved = headline.saved,
+    saved = anySaved,
 )
 
 @Composable
