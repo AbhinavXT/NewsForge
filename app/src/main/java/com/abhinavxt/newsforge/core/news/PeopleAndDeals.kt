@@ -112,7 +112,7 @@ internal object PeopleAndDeals {
         val stage = STAGES.firstOrNull { (stage, regex) ->
             (tender || (stage != DealStage.BID && stage != DealStage.WON)) && (!tender || stage != DealStage.AGREED) && regex.containsMatchIn(text)
         }?.first
-        val others = spans.filter { it.symbol != symbol }
+        val others = spans.filter { s -> spans.none { it.symbol == symbol && it.start == s.start } }
         val masked = mask(text, spans.map { it.start until it.end })
         val party = others.mapTo(HashSet()) { it.symbol }
         fun add(phrase: String) = names(phrase).filterTo(party) { it.isNotEmpty() }
