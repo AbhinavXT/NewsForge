@@ -2,8 +2,6 @@ package com.abhinavxt.newsforge.core.desk
 
 import com.abhinavxt.newsforge.core.calendar.EventType
 import com.abhinavxt.newsforge.core.calendar.UpcomingEvent
-import com.abhinavxt.newsforge.core.model.Category
-import com.abhinavxt.newsforge.core.model.SourceTier
 import com.abhinavxt.newsforge.core.portfolio.Payout
 import com.abhinavxt.newsforge.core.portfolio.ShareEvents
 import com.abhinavxt.newsforge.core.research.Fundamentals
@@ -15,9 +13,6 @@ import com.abhinavxt.newsforge.core.research.Shareholders
 import com.abhinavxt.newsforge.core.research.StrengthSnapshot
 import com.abhinavxt.newsforge.core.research.Valuations
 import com.abhinavxt.newsforge.core.research.Verdict
-import com.abhinavxt.newsforge.data.brokerTargets
-import com.abhinavxt.newsforge.data.model.ArticleSummary
-import com.abhinavxt.newsforge.data.model.ScoredArticle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -176,24 +171,5 @@ class CompanyAnswersTest {
         assertTrue(CompanyAnswers.upcoming(EventType.RESULTS, listOf(event)).startsWith("Results coming up for your followed and held stocks:"))
         assertTrue(CompanyAnswers.upcoming(EventType.DIVIDEND, listOf(event)).startsWith("Dividends coming up for your followed and held stocks:"))
         assertTrue(CompanyAnswers.reported(listOf(Triple("BEL", 0L, "Q2"))).startsWith("Reported in the last three days by your followed and held stocks:"))
-    }
-
-    @Test
-    fun targetsAreReadOnlyFromBrokerCallStories() {
-        fun story(title: String, category: Category) = ScoredArticle(
-            ArticleSummary(
-                id = title, clusterId = title, title = title, summary = null, link = "l", sourceName = "Mint",
-                category = category, tier = SourceTier.AGGREGATOR, publishedAt = 1L, symbols = listOf("BEL"), outletCount = 1, otherSources = emptyList(), read = false, saved = false,
-            ),
-            score = 0.0,
-        )
-        val notes = brokerTargets(
-            listOf(story("BEL target price Rs 420", Category.PRICE_TARGET), story("BEL target price Rs 999", Category.OTHER)),
-        )
-        assertEquals(listOf(420.0), notes.map { it.price })
-        assertEquals(
-            "Only one recent broker target was found for BEL; two are needed for a range.",
-            CompanyAnswers.targets("BEL", null, 1, null),
-        )
     }
 }

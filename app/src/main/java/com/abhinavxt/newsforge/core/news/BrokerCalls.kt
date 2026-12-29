@@ -15,6 +15,13 @@ import java.time.LocalDate
 
 enum class Rating { BUY, HOLD, SELL }
 
+/** Why a call's target is not in the range. */
+enum class LeftOut(val words: String) {
+    FAR("far from the price now"),
+    SPLIT("from before a split or bonus"),
+    OLD("given over 4 months ago"),
+}
+
 /**
  * One broker's opinion of the stock, with every headline that told it, newest first.
  * [broker] is null when none is named, and [BrokerCalls.SEVERAL] when several share one call.
@@ -32,6 +39,8 @@ data class BrokerCall(
     val unread: Boolean = false,
     /** What was moved, in the letters of [BrokerCalls]: target up or down, upgrade, downgrade, other. */
     internal val moves: Set<Char> = emptySet(),
+    /** Set on the calls that count, when the last price is known. */
+    val leftOut: LeftOut? = null,
 )
 
 data class BrokerView(
@@ -113,17 +122,25 @@ object BrokerCalls {
             if (houses.any { it in spoken }) earlier += call else current += call
             spoken += houses
         }
-        val calls = current.map { carried(it, earlier) }
-
         val today = day(nowMillis)
         val restated = exDates.filter { it <= today }.maxOrNull()
+        val calls = current.map { carried(it, earlier) }.map { call ->
+            val price = call.target
+            val givenAt = call.targetAt
+            if (price == null || givenAt == null || lastPrice == null) return@map call
+            val why = when {
+                // An old figure told again after the shares changed is still the old figure.
+                restated != null && (day(givenAt) < restated || read.any { it.target == price && it.at != null && day(it.at) < restated && sameCaller(it, call) }) -> LeftOut.SPLIT
+                price !in lastPrice * LOWEST..lastPrice * HIGHEST -> LeftOut.FAR
+                nowMillis - givenAt > TargetPrices.MAX_AGE_MS -> LeftOut.OLD
+                else -> null
+            }
+            call.copy(leftOut = why)
+        }
         val notes = calls.mapNotNull { call ->
             val price = call.target ?: return@mapNotNull null
             val givenAt = call.targetAt ?: return@mapNotNull null
-            if (lastPrice == null || price !in lastPrice * LOWEST..lastPrice * HIGHEST) return@mapNotNull null
-            // An old figure told again after the shares changed is still the old figure.
-            if (restated != null && read.any { it.target == price && it.at != null && day(it.at) < restated && sameCaller(it, call) }) return@mapNotNull null
-            if (restated != null && day(givenAt) < restated) return@mapNotNull null
+            if (lastPrice == null || call.leftOut != null) return@mapNotNull null
             val told = call.versions.first()
             BrokerTarget(price, givenAt, told.source, told.title, told.link)
         }

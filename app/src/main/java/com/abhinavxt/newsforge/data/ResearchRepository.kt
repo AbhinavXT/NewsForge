@@ -5,9 +5,6 @@ import com.abhinavxt.newsforge.core.feed.FeedParser
 import com.abhinavxt.newsforge.core.links.Industries
 import com.abhinavxt.newsforge.core.links.Industry
 import com.abhinavxt.newsforge.core.links.Listed
-import com.abhinavxt.newsforge.core.model.Category
-import com.abhinavxt.newsforge.core.quote.BrokerTarget
-import com.abhinavxt.newsforge.core.quote.TargetPrices
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.research.CompanyMatch
 import com.abhinavxt.newsforge.core.research.Documents
@@ -16,7 +13,6 @@ import com.abhinavxt.newsforge.core.research.SavedAccounts
 import com.abhinavxt.newsforge.core.research.SavedDocuments
 import com.abhinavxt.newsforge.core.research.ScoreLedger
 import com.abhinavxt.newsforge.core.research.ScreenerParser
-import com.abhinavxt.newsforge.data.model.ScoredArticle
 import com.abhinavxt.newsforge.data.net.FeedFetcher
 import com.abhinavxt.newsforge.data.net.FetchResult
 import com.abhinavxt.newsforge.data.tag.SymbolDirectory
@@ -177,23 +173,22 @@ class ResearchRepository(
         news[key]?.let { (at, stories) -> if (clock() - at < NEWS_MAX_AGE_MS) return@withContext stories }
         val company = name?.let(::shortName)?.takeIf { it.isNotBlank() }
         val query = if (company != null) "\"$company\" OR \"$key\" share" else "\"$key\" NSE share"
-        val stories = googleNews("$query when:14d")
+        val stories = googleNews("$query when:14d").orEmpty()
         if (stories.isNotEmpty()) news[key] = clock() to stories
         stories
     }
 
+    /** The [webNews] last fetched, however old; asks for nothing. */
+    fun cachedWebNews(symbol: String): List<WebStory>? = news[symbol.trim().uppercase()]?.second
+
     /**
-     * Broker targets on [symbol] in the last four months' headlines, beyond the feeds the app reads.
-     *
-     * @param about the companies a headline names. One naming any other is left out: its figure may be the other's.
+     * Headlines of the last four months that speak of a target on [symbol], beyond the feeds the app reads.
+     * Every one of them, with a figure or not; null when the search did not answer.
      */
-    suspend fun brokerTargets(symbol: String, name: String?, about: (String) -> List<String>): List<BrokerTarget> {
+    suspend fun targetNews(symbol: String, name: String?): List<WebStory>? {
         val key = symbol.trim().uppercase()
         val company = name?.let(::shortName)?.takeIf { it.isNotBlank() } ?: key
-        return searchNews("\"$company\" (\"target price\" OR \"price target\") when:120d", MAX_TARGET_STORIES).mapNotNull { story ->
-            val price = TargetPrices.parse(story.title)?.takeIf { about(story.title) == listOf(key) } ?: return@mapNotNull null
-            story.publishedAtMillis?.let { BrokerTarget(price, it, story.source.orEmpty(), story.title, story.link) }
-        }
+        return askNews("\"$company\" (\"target price\" OR \"price target\") when:120d", MAX_TARGET_STORIES)
     }
 
     /** Every industry Screener sorts companies into. */
@@ -221,15 +216,17 @@ class ResearchRepository(
      * Any Google News search, newest first, cached like [webNews] under the query itself.
      * The IPO screens use it for the market's IPO coverage and for one issuer's.
      */
-    suspend fun searchNews(query: String, limit: Int = MAX_STORIES): List<WebStory> = withContext(Dispatchers.IO) {
+    suspend fun searchNews(query: String, limit: Int = MAX_STORIES): List<WebStory> = askNews(query, limit).orEmpty()
+
+    private suspend fun askNews(query: String, limit: Int): List<WebStory>? = withContext(Dispatchers.IO) {
         val key = "q:$query"
         news[key]?.let { (at, stories) -> if (clock() - at < NEWS_MAX_AGE_MS) return@withContext stories.take(limit) }
         val stories = googleNews(query, limit)
-        if (stories.isNotEmpty()) news[key] = clock() to stories
+        if (!stories.isNullOrEmpty()) news[key] = clock() to stories
         stories
     }
 
-    private suspend fun googleNews(query: String, limit: Int = MAX_STORIES): List<WebStory> {
+    private suspend fun googleNews(query: String, limit: Int = MAX_STORIES): List<WebStory>? {
         val url = "https://news.google.com/rss/search?q=" +
             URLEncoder.encode(query, "UTF-8") + "&hl=en-IN&gl=IN&ceid=IN:en"
         val result = try {
@@ -249,10 +246,10 @@ class ResearchRepository(
                     publishedAtMillis = item.publishedAtMillis,
                 )
             }
-        }.orEmpty()
-            .distinctBy { it.title.lowercase() }
-            .sortedByDescending { it.publishedAtMillis ?: 0L }
-            .take(limit)
+        }
+            ?.distinctBy { it.title.lowercase() }
+            ?.sortedByDescending { it.publishedAtMillis ?: 0L }
+            ?.take(limit)
     }
 
     /** One Screener request at a time, spaced out; the body as text, or null. */
@@ -304,27 +301,3 @@ class ResearchRepository(
             name.replace(Regex("""(?i)\b(ltd|limited|ltd\.)\.?\s*$"""), "").trim().trimEnd('.', ',')
     }
 }
-
-/**
- * Pulls readable targets out of the broker notes in this company's timeline.
- *
- * Only stories the categoriser already called a broker call, rather than every
- * headline mentioning a rupee figure. That category has its own tests and its own
- * false-positive discipline; running the parser over everything would mean redoing
- * that work here, worse.
- */
-internal fun brokerTargets(stories: List<ScoredArticle>): List<BrokerTarget> =
-    stories.asSequence()
-        .filter { it.article.category == Category.PRICE_TARGET }
-        .mapNotNull { scored ->
-            TargetPrices.parse(scored.article.title)?.let { price ->
-                BrokerTarget(
-                    price = price,
-                    publishedAt = scored.article.publishedAt,
-                    source = scored.article.sourceName,
-                    title = scored.article.title,
-                    link = scored.article.link,
-                )
-            }
-        }
-        .toList()

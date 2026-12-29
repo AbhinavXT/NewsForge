@@ -3,6 +3,10 @@ package com.abhinavxt.newsforge.ui.symbol
 import com.abhinavxt.newsforge.core.feed.FeedKind
 import com.abhinavxt.newsforge.core.model.Category
 import com.abhinavxt.newsforge.core.model.SourceTier
+import com.abhinavxt.newsforge.core.news.BrokerCall
+import com.abhinavxt.newsforge.core.news.BrokerShown
+import com.abhinavxt.newsforge.core.news.BrokerView
+import com.abhinavxt.newsforge.core.news.Rating
 import com.abhinavxt.newsforge.core.news.NewsEvent
 import com.abhinavxt.newsforge.core.news.NewsFilter
 import com.abhinavxt.newsforge.core.news.NewsVersion
@@ -76,5 +80,17 @@ class NewsRowsTest {
     fun `no stories, and nothing before they are read`() {
         assertEquals(listOf("no-news"), newsRows(NewsState.of(emptyList(), NewsFilter.RESULTS, emptyList(), now), false).map { it.key })
         assertEquals(emptyList<NewsRow>(), newsRows(NewsState(), false))
+    }
+
+    @Test
+    fun `the broker card stands under what matters, and alone on its chip`() {
+        val call = BrokerCall("Citi", Rating.BUY, null, now, events[0].versions)
+        val card = BrokerShown(BrokerView(listOf(call), emptyList(), emptyList(), emptyList(), null), null, null)
+        fun keys(filter: NewsFilter) = newsRows(NewsState.of(events, filter, events.take(2), now, card), false).map { it.key }
+        assertEquals("brokers", keys(NewsFilter.ALL).let { it[it.indexOf("wm-note") + 1] })
+        assertEquals(listOf("filters", "brokers"), keys(NewsFilter.BROKERS))
+        assertEquals(false, "brokers" in keys(NewsFilter.FILINGS))
+        // Calls found only by searching still have their card.
+        assertEquals(listOf("filters", "brokers"), newsRows(NewsState.of(emptyList(), NewsFilter.ALL, emptyList(), now, card), false).map { it.key })
     }
 }

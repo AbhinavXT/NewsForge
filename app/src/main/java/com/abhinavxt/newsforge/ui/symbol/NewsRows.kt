@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.ui.symbol
 
+import com.abhinavxt.newsforge.core.news.BrokerShown
 import com.abhinavxt.newsforge.core.news.NewsEvent
 import com.abhinavxt.newsforge.core.news.NewsFilter
 import com.abhinavxt.newsforge.core.news.NewsShown
@@ -14,10 +15,15 @@ data class NewsState(
     val sections: List<TimelineSection> = emptyList(),
     /** What matters; empty when it is not shown. */
     val picks: List<NewsEvent> = emptyList(),
+    /** The broker calls, whatever chip is chosen; null until read. */
+    val brokers: BrokerShown? = null,
 ) {
+    /** The broker card of the chosen chip; null when it has none. */
+    val card: BrokerShown? get() = brokers?.takeIf { filter.hasCard && it.listed > 0 }
+
     companion object {
-        fun of(events: List<NewsEvent>, filter: NewsFilter, picks: List<NewsEvent>, nowMillis: Long): NewsState {
-            val shown = NewsShown.of(events, filter)
+        fun of(events: List<NewsEvent>, filter: NewsFilter, picks: List<NewsEvent>, nowMillis: Long, brokers: BrokerShown? = null): NewsState {
+            val shown = NewsShown.of(events, filter, brokers)
             return NewsState(
                 events = events,
                 loaded = true,
@@ -25,6 +31,7 @@ data class NewsState(
                 shown = shown,
                 sections = SymbolTimeline.sections(shown.dated, nowMillis),
                 picks = picks.takeIf { filter == NewsFilter.ALL }.orEmpty(),
+                brokers = brokers,
             )
         }
     }
@@ -38,6 +45,7 @@ sealed class NewsRow(val key: String) {
     data object MattersTitle : NewsRow("wm-title")
     data class Pick(val event: NewsEvent) : NewsRow("wm-${event.key}")
     data object MattersNote : NewsRow("wm-note")
+    data class Brokers(val shown: BrokerShown) : NewsRow("brokers")
     data class Dates(val label: String, val count: Int) : NewsRow("h-$label")
     data class Entry(val event: NewsEvent) : NewsRow(event.key)
     data class MinorLine(val count: Int, val open: Boolean) : NewsRow("minor")
@@ -47,17 +55,19 @@ sealed class NewsRow(val key: String) {
 /** The tab, top to bottom. */
 fun newsRows(news: NewsState, minorOpen: Boolean): List<NewsRow> = buildList {
     if (!news.loaded) return@buildList
-    if (news.events.isEmpty()) {
+    val card = news.card
+    if (news.events.isEmpty() && (news.brokers?.listed ?: 0) == 0) {
         add(NewsRow.NoStories)
         return@buildList
     }
     add(NewsRow.Filters)
-    if (news.shown.dated.isEmpty() && news.shown.minor.isEmpty()) add(NewsRow.NoMatch)
+    if (news.shown.dated.isEmpty() && news.shown.minor.isEmpty() && card == null) add(NewsRow.NoMatch)
     if (news.picks.isNotEmpty()) {
         add(NewsRow.MattersTitle)
         news.picks.forEach { add(NewsRow.Pick(it)) }
         add(NewsRow.MattersNote)
     }
+    card?.let { add(NewsRow.Brokers(it)) }
     for (section in news.sections) {
         add(NewsRow.Dates(section.label, section.events.size))
         section.events.forEach { add(NewsRow.Entry(it)) }

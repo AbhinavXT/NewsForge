@@ -9,6 +9,11 @@ import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.flow.conflate
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.abhinavxt.newsforge.core.news.BrokerShown
+import com.abhinavxt.newsforge.core.news.brokerPrice
+import com.abhinavxt.newsforge.data.asVersion
+import com.abhinavxt.newsforge.data.restating
+import kotlinx.coroutines.flow.onStart
 import com.abhinavxt.newsforge.core.calendar.ResultHeadlines
 import com.abhinavxt.newsforge.core.calendar.UpcomingEvent
 import com.abhinavxt.newsforge.core.notify.CompanyAlertLevel
@@ -25,8 +30,6 @@ import com.abhinavxt.newsforge.core.news.WhatMatters
 import com.abhinavxt.newsforge.core.research.CompanySize
 import com.abhinavxt.newsforge.core.research.Fundamentals
 import java.time.Instant
-import com.abhinavxt.newsforge.core.model.SourceTier
-import com.abhinavxt.newsforge.core.feed.FeedKind
 import com.abhinavxt.newsforge.core.portfolio.PriceEvent
 import com.abhinavxt.newsforge.core.quote.LongHistory
 import com.abhinavxt.newsforge.core.quote.Shortfall
@@ -40,10 +43,7 @@ import com.abhinavxt.newsforge.core.quote.EventStudyResult
 import com.abhinavxt.newsforge.core.quote.MarketBreadth
 import com.abhinavxt.newsforge.core.quote.PriceSummaries
 import com.abhinavxt.newsforge.core.model.Category
-import com.abhinavxt.newsforge.core.quote.BrokerTarget
 import com.abhinavxt.newsforge.core.quote.PriceSummary
-import com.abhinavxt.newsforge.core.quote.TargetConsensus
-import com.abhinavxt.newsforge.core.quote.TargetPrices
 import com.abhinavxt.newsforge.core.quote.VolumeCurve
 import com.abhinavxt.newsforge.core.quote.atClose
 import com.abhinavxt.newsforge.core.ta.Indicators
@@ -56,7 +56,6 @@ import com.abhinavxt.newsforge.data.PriceEvents
 import com.abhinavxt.newsforge.data.PriceHistoryRepository
 import com.abhinavxt.newsforge.data.QuoteRepository
 import com.abhinavxt.newsforge.data.VolumeHistoryRepository
-import com.abhinavxt.newsforge.data.brokerTargets
 import com.abhinavxt.newsforge.ui.chart.ChartRange
 import com.abhinavxt.newsforge.ui.feed.PriceBook
 import kotlinx.coroutines.CancellationException
@@ -165,15 +164,6 @@ data class SymbolChartState(
      * timeline was the one place the price context went away.
      */
     val prices: PriceBook = PriceBook(),
-    /**
-     * What the brokers covering this name have put in print lately.
-     *
-     * Null unless at least [TargetPrices.MIN_NOTES] recent notes carried a readable
-     * figure. The numbers come out of headline text, so a lone one is never shown: the
-     * band across several is the claim, and a single misparse widens it rather than
-     * asserting a price.
-     */
-    val targets: TargetConsensus? = null,
     /** A second company drawn over this one, when the reader asked for one. */
     val compare: CompareLine? = null,
     /** For a weekly range: the long history is being read. */
@@ -223,8 +213,8 @@ class SymbolViewModel(
         flowOf(com.abhinavxt.newsforge.core.market.TradeFlags()),
     private val snapshots: kotlinx.coroutines.flow.Flow<Map<String, com.abhinavxt.newsforge.core.quote.SymbolSnapshot>> =
         flowOf(emptyMap()),
-    /** Broker targets found by searching the web, beyond the app's own feeds. */
-    private val webTargets: suspend () -> List<BrokerTarget> = { emptyList() },
+    /** Stories about broker targets found by searching the web, beyond the app's own feeds. */
+    private val targetNews: suspend () -> List<WebStory>? = { null },
     /** As [listEvents], but not waited for long: the scans need it so that a bonus is not read as a fall. */
     private val events: suspend () -> PriceEvents? = { null },
     private val results: com.abhinavxt.newsforge.data.ResultsRepository? = null,
@@ -357,24 +347,7 @@ class SymbolViewModel(
     fun setWeb(stories: List<WebStory>) {
         // A reload of the page starts from an empty list; what was found before stays until it answers.
         if (stories.isEmpty()) return
-        webStories.value = stories.map { story ->
-            NewsVersion(
-                id = "web:" + story.link.ifBlank { story.title },
-                clusterId = null,
-                title = story.title,
-                detail = null,
-                source = story.source ?: "Web",
-                link = story.link,
-                at = story.publishedAtMillis,
-                category = Category.OTHER,
-                tier = SourceTier.AGGREGATOR,
-                feedKind = FeedKind.RSS,
-                named = emptyList(),
-                tags = emptyList(),
-                read = false,
-                saved = false,
-            )
-        }
+        webStories.value = stories.map { it.asVersion() }
     }
 
     private val companySize = MutableStateFlow<CompanySize?>(null)
@@ -402,6 +375,31 @@ class SymbolViewModel(
             emit(events to true)
         }
 
+    private val foundNews = MutableStateFlow<List<NewsVersion>?>(null)
+
+    private val foundEvents = MutableStateFlow<PriceEvents?>(null)
+
+    /** The broker calls for the News tab's card and the Overview strip; see [BrokerShown]. */
+    private val brokers = combine(
+        repository.versionsForSymbol(symbol),
+        webStories,
+        foundNews,
+        foundEvents,
+        combine(
+            quoteRepository.quotes().map { it[symbol] },
+            candleRepository.dailySeries(listOf(symbol), windowMillis = CLOSE_LOOKBACK_MS, finalOnly = true),
+        ) { quote, daily -> quote to daily[symbol.trim().uppercase()].orEmpty() }.distinctUntilChanged(),
+    ) { stored, web, found, events, (quote, daily) ->
+        val now = clock()
+        BrokerShown.of(symbol, stored, web, found, lexicon(), brokerPrice(quote, daily, now), events?.restating(symbol), now)
+    }
+        .conflate()
+        .flowOn(Dispatchers.Default)
+        .map<BrokerShown, BrokerShown?> { it }
+        .onStart { emit(null) }
+        .distinctUntilChanged()
+        .catch { emit(null) }
+
     /**
      * The News tab: what the chosen chip shows of [newsEvents].
      *
@@ -419,7 +417,8 @@ class SymbolViewModel(
             events to picks
         },
         newsFilter,
-    ) { (events, picks), filter -> NewsState.of(events, filter, picks, clock()) }
+        brokers,
+    ) { (events, picks), filter, calls -> NewsState.of(events, filter, picks, clock(), calls) }
         .flowOn(Dispatchers.Default)
         .catch { emit(NewsState(loaded = true)) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), NewsState())
@@ -598,10 +597,6 @@ class SymbolViewModel(
         // renders before any flow has emitted, and "empty" is the wrong thing to say then.
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SymbolChartState(awaiting = true))
 
-    private val foundTargets = MutableStateFlow<List<BrokerTarget>>(emptyList())
-
-    private val foundEvents = MutableStateFlow<PriceEvents?>(null)
-
     /** For the chart's marks; arrives after the chart has drawn, or never. */
     val priceEvents: StateFlow<PriceEvents?> = foundEvents
 
@@ -658,8 +653,8 @@ class SymbolViewModel(
                 awaiting,
                 volumeHistoryRepository.curve(symbol),
                 priceBook,
-            ) { pending, curve, book -> Triple(pending, curve, book) }.combine(foundTargets, ::Pair),
-        ) { stored, dailyBars, stories, quote, (extras, web) ->
+            ) { pending, curve, book -> Triple(pending, curve, book) },
+        ) { stored, dailyBars, stories, quote, extras ->
             val now = clock()
             // Today's session from the quote, as the full-screen chart draws it.
             val live = atClose(quote, dailyBars.filter { MarketClock.isFinalDaily(it.openTimeMillis, now) })
@@ -683,7 +678,6 @@ class SymbolViewModel(
                 storyTimes = stories
                     .map { it.article.publishedAt }
                     .filter { it >= now - selected.windowMillis },
-                targets = TargetPrices.consensus(brokerTargets(stories) + web, now),
                 awaiting = extras.first,
                 volume = extras.second,
                 prices = extras.third,
@@ -695,7 +689,7 @@ class SymbolViewModel(
         // Asked for on open rather than on first draw, so the bars are there by the time
         // the reader wants the chart.
         requestHistory(ChartRange.Default.interval)
-        viewModelScope.launch { runCatching { foundTargets.value = webTargets() } }
+        viewModelScope.launch { runCatching { foundNews.value = targetNews()?.map { it.asVersion() } } }
         viewModelScope.launch { runCatching { foundEvents.value = listEvents() } }
         // The exchange's full quote while the screen is open: VWAP, book and delivery
         // without the desk. Every half minute in the session, once otherwise.
@@ -918,7 +912,7 @@ class SymbolViewModel(
                 flowOf(com.abhinavxt.newsforge.core.market.TradeFlags()),
             snapshots: kotlinx.coroutines.flow.Flow<Map<String, com.abhinavxt.newsforge.core.quote.SymbolSnapshot>> =
                 flowOf(emptyMap()),
-            webTargets: suspend () -> List<BrokerTarget> = { emptyList() },
+            targetNews: suspend () -> List<WebStory>? = { null },
             events: suspend () -> PriceEvents? = { null },
             listEvents: suspend () -> PriceEvents? = { null },
         ): ViewModelProvider.Factory = viewModelFactory {
@@ -938,7 +932,7 @@ class SymbolViewModel(
                     newsFilter = app.appearancePreferences.stockNewsFilter,
                     flags = flags,
                     snapshots = snapshots,
-                    webTargets = webTargets,
+                    targetNews = targetNews,
                     events = events,
                     results = app.resultsRepository,
                     heldEvents = { app.priceEventRepository.held() },

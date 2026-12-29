@@ -7,7 +7,8 @@ import com.abhinavxt.newsforge.core.portfolio.Dividends
 import com.abhinavxt.newsforge.core.portfolio.Payout
 import com.abhinavxt.newsforge.core.portfolio.ShareEvents
 import com.abhinavxt.newsforge.core.quote.PriceAlerts.rupees
-import com.abhinavxt.newsforge.core.quote.TargetConsensus
+import com.abhinavxt.newsforge.core.news.BrokerShown
+import com.abhinavxt.newsforge.core.news.NoRange
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.research.BusinessQuality
 import com.abhinavxt.newsforge.core.research.Fundamentals
@@ -242,21 +243,27 @@ object CompanyAnswers {
     /** The stocks [positions] names on screen. */
     fun shown(positions: List<Position>): List<String> = positions.take(LIST).map { it.symbol }
 
-    fun targets(symbol: String, c: TargetConsensus?, notes: Int, price: Pair<Double, String>?): String {
-        if (c == null) {
-            return if (notes > 0) {
-                "Only one recent broker target was found for $symbol; two are needed for a range."
-            } else {
-                "No broker target found in the last four months' headlines on the phone, and nothing came back from Google News."
-            }
+    /** @param from where [BrokerShown.price] is from, when known. */
+    fun targets(symbol: String, shown: BrokerShown, from: String?): String {
+        val view = shown.view
+        if (shown.listed == 0) return "No broker call on $symbol found in the headlines on the phone, and none from Google News."
+        val c = view.consensus
+        val ratings = shown.ratingLine()
+        val head = if (c == null) {
+            "$symbol broker calls: ${shown.countLine()}."
+        } else {
+            "$symbol broker targets: middle ${BrokerShown.money(c.median)}, from ${BrokerShown.money(c.low)} to ${BrokerShown.money(c.high)}, ${c.count} notes."
         }
+        val why = shown.noRangeLine()?.let { if (shown.noRange == NoRange.HEADLINES) "$it Open its page in the app, then ask again." else it }
+        val last = shown.price?.takeIf { c != null }
         return (
-            listOf(
-                "$symbol broker targets: middle ${rupees(c.median)}, from ${rupees(c.low)} to ${rupees(c.high)}, ${c.count} notes.",
-            ) + listOfNotNull(
-                price?.let { (last, from) -> "The middle is ${AskContext.pct((c.median / last - 1) * 100)} from ${rupees(last)} ($from)." },
-            ) + c.notes.take(3).map { n ->
-                listOfNotNull("${day(n.publishedAt)}: ${rupees(n.price)}", n.source.ifEmpty { null }, n.title.ifEmpty { null }).joinToString(", ")
+            listOfNotNull(
+                head,
+                ratings,
+                why,
+                last?.let { "The middle is ${AskContext.pct((c!!.median / it - 1) * 100)} from ${BrokerShown.money(it)}${from?.let { f -> " ($f)" }.orEmpty()}." },
+            ) + view.notes.take(3).map { n ->
+                listOfNotNull("${day(n.publishedAt)}: ${BrokerShown.money(n.price)}", n.source.ifEmpty { null }, n.title.ifEmpty { null }).joinToString(", ")
             } + "Read from headlines, so check the story."
             ).joinToString("\n")
     }
