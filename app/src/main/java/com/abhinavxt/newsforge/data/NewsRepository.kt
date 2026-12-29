@@ -27,6 +27,7 @@ import com.abhinavxt.newsforge.core.model.FeedSource
 import com.abhinavxt.newsforge.core.model.SourceTier
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.notify.AlertCandidate
+import com.abhinavxt.newsforge.core.notify.AlertNoise
 import com.abhinavxt.newsforge.core.desk.PositionSnapshot
 import com.abhinavxt.newsforge.core.desk.ScreenResult
 import com.abhinavxt.newsforge.core.notify.CompanyAlertLevel
@@ -781,6 +782,7 @@ class NewsRepository(
             val tagger = lexicon()
             articleDao.alertCandidates(publishedSince, fetchedAfter)
                 .map { row ->
+                val version = row.toVersion(tagger.match(row.title))
                 AlertCandidate(
                     id = row.id,
                     clusterId = row.clusterId,
@@ -792,6 +794,7 @@ class NewsRepository(
                     publishedAt = row.publishedAt,
                     symbols = splitTokens(row.symbols).toList(),
                     named = SymbolRenames.current(StoryStocks.of(row.title, null, FeedKind.RSS, tagger)),
+                    noiseFor = AlertNoise.of(version, tagger),
                 )
             }
         }
@@ -1372,6 +1375,23 @@ private fun StoryRow.toSummary(): ArticleSummary {
         saved = article.saved,
     )
 }
+
+private fun ArticleEntity.toVersion(named: List<String>) = NewsVersion(
+    id = id,
+    clusterId = clusterId,
+    title = title,
+    detail = summary,
+    source = sourceName,
+    link = link,
+    at = publishedAt,
+    category = enumOrDefault(category, Category.OTHER),
+    tier = enumOrDefault(tier, SourceTier.AGGREGATOR),
+    feedKind = enumOrDefault(feedKind, FeedKind.RSS),
+    named = named,
+    tags = splitTokens(symbols).toList(),
+    read = read,
+    saved = saved,
+)
 
 private fun VersionRow.toVersion() = NewsVersion(
     id = id,

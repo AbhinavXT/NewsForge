@@ -24,6 +24,8 @@ data class AlertCandidate(
     val summary: String? = null,
     /** The symbols the headline itself names as its subject, for [IncidentHeadline]. */
     val named: List<String> = emptyList(),
+    /** The symbols this story is known noise for; see [AlertNoise]. */
+    val noiseFor: Set<String> = emptySet(),
 )
 
 /**
@@ -106,6 +108,9 @@ object NotificationPolicy {
      *
      * A cyber attack, outage, fire or the like ([IncidentHeadline]) at a followed company the headline
      * names is also judged as a Management story would be at that company's tier.
+     *
+     * A story does not ring for a company it is noise for ([AlertNoise]), unless that company is set to
+     * [CompanyAlertLevel.ALL]. One that is noise for every followed company on it does not ring at all.
      */
     fun select(
         candidates: List<AlertCandidate>,
@@ -132,18 +137,19 @@ object NotificationPolicy {
         val ranked = candidates
             .asSequence()
             .filter { ageMinutes(it.publishedAt, nowMillis) <= settings.maxAgeMinutes }
-            .map { candidate ->
-                val tier = WatchTier.strongest(candidate.symbols, audible)?.let { held ->
+            .mapNotNull { candidate ->
+                val followed = candidate.symbols.filter { it in audible }
+                val heard = followed.filter { it !in candidate.noiseFor || levels[it] == CompanyAlertLevel.ALL }
+                if (followed.isNotEmpty() && heard.isEmpty()) return@mapNotNull null
+                val tier = WatchTier.strongest(heard, audible)?.let { held ->
                     PositionWeight.effectiveTier(
                         held,
-                        PositionWeight.strongestWeight(candidate.symbols, audible, weights),
+                        PositionWeight.strongestWeight(heard, audible, weights),
                     )
                 }
                 // The loudest of the story's audible companies wins: a results story
                 // naming one core holding and three tracked peers is about the holding.
-                val everyStory = candidate.symbols.any {
-                    it in audible && levels[it] == CompanyAlertLevel.ALL
-                }
+                val everyStory = heard.any { levels[it] == CompanyAlertLevel.ALL }
                 fun scoreAs(category: Category) = Ranker.score(
                     RankInput(
                         category = category,
@@ -165,7 +171,7 @@ object NotificationPolicy {
                 val score = scoreAs(candidate.category)
                 // Followed companies an incident happened to. A headline naming several is a round-up.
                 val hit = if (candidate.named.distinct().size <= MOST_HIT && IncidentHeadline.matches(candidate.title)) {
-                    candidate.named.filter { it in audible && it in candidate.symbols }
+                    candidate.named.filter { it in heard }
                 } else {
                     emptyList()
                 }
@@ -174,8 +180,7 @@ object NotificationPolicy {
                     scoreAs(Category.MANAGEMENT).takeIf { it >= at.alertThreshold }
                 }
                 // The name to credit in "why": the strongest followed one on the story.
-                val subject = (if (incidentScore != null) hit else candidate.symbols)
-                    .filter { it in audible }
+                val subject = (if (incidentScore != null) hit else heard)
                     .maxByOrNull { audible.getValue(it).order }
                 Scored(candidate, maxOf(score, incidentScore ?: score), tier, everyStory, subject, incidentScore != null)
             }

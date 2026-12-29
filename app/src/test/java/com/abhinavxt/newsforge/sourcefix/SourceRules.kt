@@ -6,6 +6,8 @@ import com.abhinavxt.newsforge.core.model.Category
 import com.abhinavxt.newsforge.core.model.FeedSource
 import com.abhinavxt.newsforge.core.model.ParsedItem
 import com.abhinavxt.newsforge.core.model.SourceTier
+import com.abhinavxt.newsforge.core.news.NewsVersion
+import com.abhinavxt.newsforge.core.notify.AlertNoise
 import com.abhinavxt.newsforge.core.tag.InstrumentCsv
 import com.abhinavxt.newsforge.core.tag.SeedSymbols
 import com.abhinavxt.newsforge.core.tag.StoryStocks
@@ -76,6 +78,9 @@ interface IntakeRules {
     /** What this side offers the alert policy as the stocks the headline names. */
     fun headlineSubjects(s: PoolStory): List<String> = emptyList()
 
+    /** The stocks of [got] this side's alert policy treats the story as noise for. */
+    fun noise(s: PoolStory, got: Intake): Set<String> = emptySet()
+
     /** The company list on this side. */
     fun knows(symbol: String): Boolean
 }
@@ -125,6 +130,14 @@ class NewRules(companyCsv: String) : IntakeRules {
     override fun named(title: String) = lexicon.match(title)
 
     override fun headlineSubjects(s: PoolStory) = StoryStocks.of(s.title, null, FeedKind.RSS, lexicon)
+
+    override fun noise(s: PoolStory, got: Intake) = AlertNoise.of(
+        NewsVersion(
+            s.id, s.id, s.title, s.summary, s.sourceName, s.link, s.publishedAt, got.category, s.tier, s.feedKind,
+            named = named(s.title), tags = got.symbols, read = false, saved = false,
+        ),
+        lexicon,
+    )
 
     override fun knows(symbol: String) = lexicon.knows(symbol)
 }

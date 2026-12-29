@@ -21,7 +21,7 @@ import com.abhinavxt.newsforge.core.tag.SymbolRenames
 import com.abhinavxt.newsforge.core.tag.TataMotors
 
 /** A story after one side's intake and grouping. */
-data class Tagged(val row: PoolStory, val symbols: List<String>, val category: Category, val clusterId: String, val named: List<String> = emptyList())
+data class Tagged(val row: PoolStory, val symbols: List<String>, val category: Category, val clusterId: String, val named: List<String> = emptyList(), val noiseFor: Set<String> = emptySet())
 
 /** Stands for the alerts that no followed stock rang. */
 const val MARKET_WIDE = "market-wide"
@@ -63,7 +63,7 @@ class SourceChange(private val rows: List<PoolStory>) {
             }
             val clusterId = Clusterer.assign(input, window) ?: row.id
             window.addLast(ClusterMember(clusterId, input.canonicalUrl, input.tokens, input.symbols, input.publishedAtMillis))
-            Tagged(row, symbols, got.category, clusterId, SymbolRenames.current(rules.headlineSubjects(row)))
+            Tagged(row, symbols, got.category, clusterId, SymbolRenames.current(rules.headlineSubjects(row)), rules.noise(row, got))
         }
     }
 
@@ -100,7 +100,7 @@ class SourceChange(private val rows: List<PoolStory>) {
 
     private fun candidate(s: Tagged) = AlertCandidate(
         s.row.id, s.clusterId, s.row.title, s.row.link, s.row.sourceName,
-        s.category, s.row.tier, s.row.publishedAt, s.symbols, named = s.named,
+        s.category, s.row.tier, s.row.publishedAt, s.symbols, named = s.named, noiseFor = s.noiseFor,
     )
 
     class Alerts(val before: Int, val after: Int, val lost: List<AlertChange>, val gained: List<AlertChange>)
@@ -160,6 +160,7 @@ class SourceChange(private val rows: List<PoolStory>) {
         if (stock == MARKET_WIDE && old.category == new.category && old.symbols.isNotEmpty() && new.symbols.isEmpty() && lost) {
             return "no stock on it now, so it scores lower"
         }
+        if (lost && stock in new.noiseFor) return "known noise"
         if (old.category != new.category) {
             return if (lost && rules is OldRules) "kind, old one from ${rules.kindSource(row, old.category)}" else "new kind"
         }

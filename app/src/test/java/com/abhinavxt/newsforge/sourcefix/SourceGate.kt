@@ -207,6 +207,7 @@ object SourceGate {
         val candidate = AlertCandidate(
             row.id, row.id, row.title, row.link, row.sourceName, got.category, row.tier, row.publishedAt, got.symbols,
             named = SymbolRenames.current(rules.headlineSubjects(row)),
+            noiseFor = rules.noise(row, got),
         )
         return NotificationPolicy.select(
             listOf(candidate),
