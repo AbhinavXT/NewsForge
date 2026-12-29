@@ -244,7 +244,10 @@ private fun CallsCard(r: PredictionReport) {
             )
         }
         Text(
-            "Strong and Favourable should beat the Nifty over five sessions, Weak and Avoid should trail it. Within 1 point is too close to call.",
+            "Strong and Favourable should beat the Nifty over five sessions, Weak and Avoid should trail it. Within 1 point is too close to call. " +
+                "A score given before the close counts from then, the stock and the Nifty from the same moment, and that day is the first of the five sessions. " +
+                "Before the open it counts from the close before. After the close, or where the price or the Nifty's level then is not known, " +
+                "both count from that day's close over the next five.",
             style = MaterialTheme.typography.bodySmall,
             color = Chalk500,
             modifier = Modifier.padding(top = 4.dp),
@@ -296,7 +299,7 @@ private fun CallRow(c: JudgedCall) {
             androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
                 Text("${c.mark.symbol} · ${c.mark.verdict.label} ${c.mark.score}", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "${c.why} · ${c.mark.day}",
+                    "${c.why} · ${c.mark.day} · ${c.countedFrom.text}",
                     style = MaterialTheme.typography.labelSmall,
                     color = when (c.correct) {
                         true -> QuoteUp
@@ -431,7 +434,8 @@ private fun VerdictCard(r: LedgerReport) {
         Eyebrow("What it says")
         Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
         Text(
-            "Returns are from the price when scored to the close 5 and 20 sessions later, before costs. One score per stock per day.",
+            "Returns are from the price when scored to the close 5 and 20 sessions later, before costs. One score per stock per day, the first you were given. " +
+                "A price that no longer matches the stock's history, after a split say, gives way to that day's close.",
             style = MaterialTheme.typography.bodySmall,
             color = Chalk500,
             modifier = Modifier.padding(top = 8.dp),

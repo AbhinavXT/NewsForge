@@ -9,6 +9,9 @@ import com.abhinavxt.newsforge.data.FakeDao
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -139,6 +142,80 @@ class DeskTerminalTest {
         assertEquals("Testing: 1 of 2", terminal.running.value.single().progress)
         terminal.cancel(terminal.running.value.single().key)
         settle()
+    }
+
+    private fun scheduled(line: String) = runBlocking { terminal.runScheduled(line) }
+
+    private fun rows() = dao.rows.values.map { Triple(it.topic, it.body, it.read) }
+
+    @Test
+    fun `a scheduled line is filed as scheduled and unread`() {
+        handlers[DeskCommand.PRICE] = { DeskReply.Say(DeskAnswer("BEL 410")) }
+        assertEquals("BEL 410", scheduled("price BEL")!!.text)
+        assertEquals(listOf(Triple("Scheduled", "price BEL", false), Triple("Answer", "BEL 410", false)), rows())
+        assertTrue(terminal.running.value.isEmpty())
+    }
+
+    @Test
+    fun `a scheduled line never makes a change, whatever its handler returns`() {
+        var made = false
+        var asked = false
+        handlers[DeskCommand.PRICE] = { DeskReply.Change { made = true; DeskAnswer("done") } }
+        handlers[DeskCommand.FOLLOW] = { asked = true; DeskReply.Change { made = true; DeskAnswer("done") } }
+        assertTrue(scheduled("price BEL")!!.text.contains("was not run"))
+        assertEquals("`follow` can change your data, so it cannot be scheduled.", scheduled("follow BEL")!!.text)
+        assertFalse(made)
+        assertFalse(asked)
+    }
+
+    @Test
+    fun `a scheduled line asks for nothing private`() {
+        var asked = false
+        handlers[DeskCommand.PORTFOLIO] = { asked = true; DeskReply.Say(DeskAnswer("12 lakh")) }
+        scheduled("portfolio")
+        assertFalse(asked)
+    }
+
+    @Test
+    fun `a scheduled answer that turns out private is not stored`() {
+        handlers[DeskCommand.PRICE] = { DeskReply.Say(DeskAnswer("HELDCO", private = true)) }
+        assertEquals("HELDCO", scheduled("price")!!.text)
+        assertTrue(dao.rows.values.none { "HELDCO" in it.body })
+        assertEquals("HELDCO", terminal.unstored.value.values.single().text)
+    }
+
+    @Test
+    fun `a scheduled line is timed out as a typed one is`() {
+        limitMillis = 200
+        handlers[DeskCommand.PRICE] = { delay(60_000); error("unreached") }
+        assertTrue(scheduled("price BEL")!!.text.startsWith("`price`: no answer"))
+    }
+
+    @Test
+    fun `cancel stops a scheduled line without failing its caller`() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        handlers[DeskCommand.PRICE] = { started.complete(Unit); delay(60_000); error("unreached") }
+        val run = scope.async { terminal.runScheduled("price BEL") }
+        started.await()
+        terminal.cancel(terminal.running.value.single().key)
+        assertEquals(null, withTimeout(5_000) { run.await() })
+        assertEquals(listOf("Stopped. Nothing was changed."), answers())
+    }
+
+    @Test
+    fun `stopping the caller stops a scheduled command`() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        var stopped = false
+        handlers[DeskCommand.PRICE] = {
+            try { started.complete(Unit); delay(60_000) } finally { stopped = true }
+            error("unreached")
+        }
+        val run = scope.launch { terminal.runScheduled("price BEL") }
+        started.await()
+        withTimeout(5_000) { run.cancelAndJoin() }
+        assertTrue(stopped)
+        assertTrue(answers().isEmpty())
+        assertTrue(terminal.running.value.isEmpty())
     }
 
     @Test

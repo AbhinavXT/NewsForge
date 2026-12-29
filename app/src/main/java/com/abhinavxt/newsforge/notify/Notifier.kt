@@ -121,6 +121,52 @@ class Notifier(
                 description = "Stocks newly entering a scan you chose"
             }
         )
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL_SCHEDULED, "Scheduled commands", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "Answers to the Desk commands you set a time for"
+            }
+        )
+    }
+
+    /**
+     * A scheduled command's answer, or the [reminder] to run one that is not read in the background.
+     * A null [text] says only that it was answered. The lock screen gets neither title nor text.
+     * One notice for each schedule [id], so a new day replaces the old one.
+     */
+    fun postScheduled(id: String, line: String, text: String?, reminder: Boolean): Boolean {
+        if (!canPost() || channelBlocked(CHANNEL_SCHEDULED)) return false
+        ensureChannels()
+        val key = "scheduled#$id"
+        val title = if (reminder) "$line is due" else line
+        val body = when {
+            reminder -> "Tap to open Desk and run it."
+            text == null -> "Answered. Tap to read it."
+            else -> text
+        }
+        val hidden = NotificationCompat.Builder(context, CHANNEL_SCHEDULED)
+            .setSmallIcon(R.drawable.ic_stat_newsforge)
+            .setContentTitle("Scheduled command")
+            .setContentText("Tap to open Desk")
+            .build()
+        val notification = NotificationCompat.Builder(context, CHANNEL_SCHEDULED)
+            .setSmallIcon(R.drawable.ic_stat_newsforge)
+            .setContentTitle(title)
+            .setContentText(body.substringBefore('\n'))
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setContentIntent(deskIntent(key))
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(hidden)
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .build()
+        return try {
+            NotificationManagerCompat.from(context).notify(key.hashCode(), notification)
+            log(AlertType.SCHEDULED, emptyList(), title)
+            true
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Scheduled answer refused", e)
+            false
+        }
     }
 
     /**
@@ -1095,6 +1141,7 @@ class Notifier(
         const val CHANNEL_SCANS = "scan_digests"
         const val CHANNEL_SETUPS = "live_setups"
         const val CHANNEL_SCAN_ALERTS = "scan_alerts"
+        const val CHANNEL_SCHEDULED = "scheduled_commands"
         private const val GROUP_SCAN_ALERTS = "newsforge_scan_alerts"
         private const val GROUP_SETUPS = "newsforge_setups"
         private const val GROUP_PRICE = "newsforge_price"
