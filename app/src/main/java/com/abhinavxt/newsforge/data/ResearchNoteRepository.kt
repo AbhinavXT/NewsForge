@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.data
 
+import com.abhinavxt.newsforge.core.tag.SymbolRenames
 import android.content.Context
 import android.content.SharedPreferences
 import com.abhinavxt.newsforge.core.research.Holding
@@ -29,9 +30,10 @@ class ResearchNoteRepository(
     private val state: MutableStateFlow<List<ResearchNote>>
 
     init {
-        val read = prefs.getString(KEY, null).orEmpty().lines().filter { it.isNotBlank() }.map { it to ResearchNotes.decode(it) }
-        unread = read.filter { it.second == null }.map { it.first }
-        state = MutableStateFlow(read.mapNotNull { it.second }.distinctBy { it.symbol })
+        val (notes, odd) = ResearchNotes.decodeAll(prefs.getString(KEY, null).orEmpty().lines().filter { it.isNotBlank() })
+        unread = odd
+        state = MutableStateFlow(notes)
+        renameKeys()
     }
 
     /** As stored: a held stock's texts are in its holding, so read a note through [note]. */
@@ -171,6 +173,33 @@ class ResearchNoteRepository(
         state.value.filter { it.hasText && held(it.symbol) != null }.forEach { put(note(it.symbol)) }
     }
 
+    /** Moves what is kept by symbol in a key of its own to a renamed share's new one, losing neither. */
+    private fun renameKeys() {
+        val edit = prefs.edit()
+        var moved = false
+        for ((old, new) in SymbolRenames.OLD_TO_NEW) {
+            prefs.getString(DRAFT + old, null)?.let { text ->
+                val theirs = ResearchNotes.decodeDraft(text) ?: return@let
+                val ours = prefs.getString(DRAFT + new, null)
+                val kept = if (ours == null) theirs else ResearchNotes.decodeDraft(ours)?.with(theirs) ?: return@let
+                edit.putString(DRAFT + new, ResearchNotes.encodeDraft(kept)).remove(DRAFT + old)
+                moved = true
+            }
+            // A deleted note of the new name's is the one offered back; the old name's stays where it is.
+            prefs.getString(DELETED + old, null)?.let { text ->
+                if (prefs.getString(DELETED + new, null) != null) return@let
+                edit.putString(DELETED + new, text).remove(DELETED + old)
+                moved = true
+            }
+            val written = prefs.getLong(WRITTEN + old, 0)
+            if (written > 0) {
+                edit.putLong(WRITTEN + new, maxOf(written, prefs.getLong(WRITTEN + new, 0))).remove(WRITTEN + old)
+                moved = true
+            }
+        }
+        if (moved) edit.apply()
+    }
+
     fun draft(symbol: String): NoteDraft? = prefs.getString(DRAFT + key(symbol), null)?.let(ResearchNotes::decodeDraft)
 
     fun setDraft(symbol: String, draft: NoteDraft?) {
@@ -198,18 +227,21 @@ class ResearchNoteRepository(
     /** As the other books, what is on this phone wins; the file's words are taken where it has none. */
     @Synchronized
     fun restore(raw: String): Int {
-        val lines = raw.lines().filter { it.isNotBlank() }.map { it to ResearchNotes.decode(it) }
-        val odd = lines.filter { it.second == null && it.first !in unread }.map { it.first }.distinct()
+        val all = raw.lines().filter { it.isNotBlank() }
+        // A file that noted a share under both its names is made one note first.
+        val (notes, unreadable) = ResearchNotes.decodeAll(all)
+        val odd = unreadable.filter { it !in unread }.distinct()
         if (odd.isNotEmpty()) {
             val before = unread
             unread = unread + odd
             if (!write(state.value)) unread = before
         }
-        for ((line, n) in lines) {
+        for (line in all) {
+            val n = ResearchNotes.decode(line)
             val at = ResearchNotes.writtenAt(line)
             if (n != null && at > 0 && writtenAt(n.symbol) == 0L) stamp(n.symbol, at)
         }
-        return lines.mapNotNull { it.second }.distinctBy { it.symbol }.count { n ->
+        return notes.count { n ->
             val here = note(n.symbol)
             // Only a stock with nothing noted here takes the file's target and condition.
             val base = if (state.value.any { it.symbol == n.symbol }) here else n

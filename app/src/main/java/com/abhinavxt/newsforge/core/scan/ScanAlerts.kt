@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.core.scan
 
+import com.abhinavxt.newsforge.core.tag.SymbolRenames
 import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.rank.MarketClock
@@ -52,7 +53,7 @@ data class AlertState(
                 require(at > 0)
                 line.substring(0, at) to LocalDate.ofEpochDay(line.substring(at + 1).toLong())
             }
-            AlertState(lines[1], LocalDate.ofEpochDay(lines[2].toLong()), seen.take(out).toMap(), seen.drop(out).toMap())
+            AlertState(lines[1], LocalDate.ofEpochDay(lines[2].toLong()), SymbolRenames.current(seen.take(out).toMap()), SymbolRenames.current(seen.drop(out).toMap()))
         }.getOrNull()
     }
 }

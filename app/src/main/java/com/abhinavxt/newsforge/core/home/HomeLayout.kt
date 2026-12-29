@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.core.home
 
+import com.abhinavxt.newsforge.core.tag.SymbolRenames
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
@@ -126,7 +127,7 @@ data class HomeLayout(
                 events = items(json.optJSONArray("events"), default.events),
                 universe = universe,
                 indices = indices.ifEmpty { DEFAULT_INDICES },
-                chartSymbol = json.string("chart")?.uppercase(Locale.US) ?: DEFAULT_CHART,
+                chartSymbol = json.string("chart")?.uppercase(Locale.US)?.let(SymbolRenames::current) ?: DEFAULT_CHART,
                 chartButton = json.optBoolean("chartButton", default.chartButton),
                 pins = HomePins.decode(json.optJSONArray("pins")),
                 newIds = new.map { it.id }.toSet(),

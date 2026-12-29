@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.core.plan
 
+import com.abhinavxt.newsforge.core.tag.SymbolRenames
 import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.quote.CorporateActions
 import com.abhinavxt.newsforge.core.rank.MarketClock
@@ -524,7 +525,7 @@ object PaperBook {
             if (p.size < 12) continue
             trades += PaperTrade(
                 id = p[0].toLongOrNull() ?: continue,
-                symbol = p[1].ifBlank { continue },
+                symbol = SymbolRenames.current(p[1].ifBlank { continue }),
                 long = p[2] == "L",
                 quantity = p[3].toIntOrNull() ?: continue,
                 entry = p[4].toDoubleOrNull() ?: continue,

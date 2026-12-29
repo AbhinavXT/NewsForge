@@ -1,6 +1,8 @@
 package com.abhinavxt.newsforge.data
 
+import com.abhinavxt.newsforge.core.tag.SymbolRenames
 import android.content.Context
+import android.content.SharedPreferences
 import com.abhinavxt.newsforge.core.quote.IvDay
 import com.abhinavxt.newsforge.core.quote.IvHistory
 import com.abhinavxt.newsforge.core.quote.OptionLadder
@@ -8,8 +10,13 @@ import com.abhinavxt.newsforge.core.rank.MarketClock
 import java.time.Instant
 
 /** One implied-volatility reading a day per underlying. NSE publishes no history of it, so the app keeps its own. */
-class IvRepository(context: Context, private val market: MarketDataRepository, private val clock: () -> Long = System::currentTimeMillis) {
-    private val prefs = context.applicationContext.getSharedPreferences("iv", Context.MODE_PRIVATE)
+class IvRepository(private val prefs: SharedPreferences, private val market: MarketDataRepository, private val clock: () -> Long = System::currentTimeMillis) {
+    constructor(context: Context, market: MarketDataRepository) :
+        this(context.applicationContext.getSharedPreferences("iv", Context.MODE_PRIVATE), market)
+
+    init {
+        renameReadings(prefs)
+    }
 
     fun days(symbol: String): List<IvDay> = IvHistory.decode(prefs.getString(symbol, null))
 
@@ -38,5 +45,14 @@ class IvRepository(context: Context, private val market: MarketDataRepository, p
     private companion object {
         /** Lower case, so it can never be a stock's symbol. */
         const val KEY_DAY = "last_day"
+    }
+}
+
+/** These readings cannot be fetched again: a renamed share's move to its new name, day by day, the new name's winning. */
+internal fun renameReadings(prefs: SharedPreferences) {
+    for ((old, new) in SymbolRenames.OLD_TO_NEW) {
+        val theirs = prefs.getString(old, null) ?: continue
+        val all = IvHistory.decode(prefs.getString(new, null)).fold(IvHistory.decode(theirs), IvHistory::merge)
+        prefs.edit().putString(new, IvHistory.encode(all)).remove(old).apply()
     }
 }

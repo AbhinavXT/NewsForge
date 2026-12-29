@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.core.backup
 
+import com.abhinavxt.newsforge.core.tag.SymbolRenames
 import com.abhinavxt.newsforge.core.notify.CompanyAlertLevel
 import com.abhinavxt.newsforge.core.notify.WatchTier
 import java.util.Locale
@@ -46,8 +47,10 @@ object FollowedBackup {
         val tier = fields.getOrNull(1)?.takeIf { it.isNotEmpty() }
         val alert = fields.getOrNull(3)?.takeIf { it.isNotEmpty() }
         if (symbol.isEmpty() || (tier == null && alert == null)) return@mapNotNull null
-        FollowedRecord(symbol, tier, fields.getOrNull(2)?.toLongOrNull() ?: 0L, alert)
-    }.groupBy { it.symbol }.values.map(::merge)
+        SymbolRenames.isOld(symbol) to
+            FollowedRecord(SymbolRenames.current(symbol), tier, fields.getOrNull(2)?.toLongOrNull() ?: 0L, alert)
+        // The new name's line first, so that its alert level is the one taken.
+    }.sortedBy { it.first }.map { it.second }.groupBy { it.symbol }.values.map(::merge)
 
     /** The strongest tier, with the time it was added, and the first alert level given. */
     private fun merge(lines: List<FollowedRecord>): FollowedRecord {

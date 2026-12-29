@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.data
 
+import com.abhinavxt.newsforge.core.tag.SymbolRenames
 import android.content.Context
 import android.content.SharedPreferences
 import com.abhinavxt.newsforge.core.research.ForecastDraft
@@ -20,10 +21,17 @@ class ForecastRepository(private val prefs: SharedPreferences, private val clock
     @Synchronized
     fun set(draft: ForecastDraft) {
         val next = draft.copy(symbol = key(draft.symbol), at = clock())
-        val others = parsed().filter { it.second?.symbol != next.symbol }.map { it.first }
-        val all = others + listOfNotNull(next.takeUnless { it.isEmpty }?.encode())
-        prefs.edit().putString(KEY, all.joinToString("\n")).apply()
+        val (same, others) = parsed().partition { it.second?.symbol == next.symbol }
+        val all = others.map { it.first } + listOfNotNull(next.takeUnless { it.isEmpty }?.encode())
+        val edit = prefs.edit().putString(KEY, all.joinToString("\n"))
+        // Figures kept under a share's old name beside newer ones were never on screen: put aside, not dropped.
+        val hidden = if (same.any { !underOld(it.first) }) same.map { it.first }.filter(::underOld) else emptyList()
+        if (hidden.isNotEmpty()) edit.putString(ASIDE + next.symbol, hidden.joinToString("\n"))
+        edit.apply()
     }
+
+    private fun underOld(line: String): Boolean =
+        runCatching { SymbolRenames.isOld(org.json.JSONObject(line).getString("s")) }.getOrDefault(false)
 
     /** Waits for the disk, so not for the main thread. False when what was set could not be written. */
     fun saved(): Boolean = prefs.edit().commit()
@@ -35,7 +43,7 @@ class ForecastRepository(private val prefs: SharedPreferences, private val clock
     fun restore(raw: String): Int {
         val here = parsed().map { it.first }
         val have = drafts().mapTo(HashSet()) { it.symbol }
-        val new = raw.lines().filter { it.isNotBlank() && it !in here }.distinctBy { ForecastDraft.decode(it)?.symbol ?: it }
+        val new = raw.lines().filter { it.isNotBlank() && it !in here }.sortedBy(::underOld).distinctBy { ForecastDraft.decode(it)?.symbol ?: it }
             .filter { ForecastDraft.decode(it)?.symbol !in have }
         if (new.isEmpty() || !write(here + new)) return 0
         return new.count { ForecastDraft.decode(it) != null }
@@ -51,7 +59,9 @@ class ForecastRepository(private val prefs: SharedPreferences, private val clock
         return cache.second
     }
 
-    private fun drafts(): List<ForecastDraft> = parsed().mapNotNull { it.second }
+    private fun drafts(): List<ForecastDraft> = SymbolRenames.unshadowed(
+        parsed().mapNotNull { (line, draft) -> draft?.let { underOld(line) to it } },
+    ) { it.symbol }
 
     private fun write(next: List<String>): Boolean {
         val before = prefs.getString(KEY, null)
@@ -65,5 +75,6 @@ class ForecastRepository(private val prefs: SharedPreferences, private val clock
 
     private companion object {
         const val KEY = "forecasts"
+        const val ASIDE = "aside_"
     }
 }

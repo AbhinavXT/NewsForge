@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.core.research
 
+import com.abhinavxt.newsforge.core.tag.SymbolRenames
 import com.abhinavxt.newsforge.core.quote.Candle
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import java.time.Instant
@@ -79,7 +80,7 @@ object ScoreLedger {
         ).joinToString(",").let { if (it.isEmpty()) "" else "|$it" }
     }
 
-    fun decode(text: String?): List<ScoreMark> = text.orEmpty().lineSequence().mapNotNull { line ->
+    fun decode(text: String?): List<ScoreMark> = SymbolRenames.unshadowed(text.orEmpty().lineSequence().mapNotNull { line ->
         val p = line.split('|')
         // Marks kept before pillars were recorded have five fields; flags are a seventh.
         if (p.size !in 5..7) return@mapNotNull null
@@ -92,14 +93,14 @@ object ScoreLedger {
         }.toMap()
         val flags = p.getOrNull(6).orEmpty().split(',')
         fun value(key: String) = flags.firstOrNull { it.startsWith("$key=") }?.substringAfter('=')
-        ScoreMark(
-            p[0], p[1], score, verdict, price, pillars, "full" in flags, "close" in flags,
+        SymbolRenames.isOld(p[0]) to ScoreMark(
+            SymbolRenames.current(p[0]), p[1], score, verdict, price, pillars, "full" in flags, "close" in flags,
             pricedAtMillis = value("at")?.toLongOrNull() ?: 0L,
             nifty = value("nifty")?.toDoubleOrNull()?.takeIf { it > 0 },
             givenAtMillis = value("seen")?.toLongOrNull() ?: 0L,
             later = "later" in flags,
         )
-    }.toList()
+    }.toList()) { Triple(it.symbol, it.day, givenBeforeClose(it)) }
 
     /** A score given before the open carries the close before it, give or take this much. */
     private const val SAME_PRICE_PERCENT = 1.0

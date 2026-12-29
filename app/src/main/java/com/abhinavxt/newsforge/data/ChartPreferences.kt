@@ -1,6 +1,8 @@
 package com.abhinavxt.newsforge.data
 
+import com.abhinavxt.newsforge.core.tag.SymbolRenames
 import android.content.Context
+import android.content.SharedPreferences
 import com.abhinavxt.newsforge.core.ta.ChartDrawing
 import com.abhinavxt.newsforge.core.ta.ChartLayout
 import com.abhinavxt.newsforge.core.ta.ChartStudies
@@ -15,9 +17,23 @@ import kotlinx.coroutines.flow.asStateFlow
  * The chart's indicators and starred favourites. One set for every stock, as a trading
  * terminal keeps it: a reader sets the chart up once, not per company.
  */
-class ChartPreferences(context: Context) {
+class ChartPreferences(private val prefs: SharedPreferences) {
 
-    private val prefs = context.applicationContext.getSharedPreferences("chart", Context.MODE_PRIVATE)
+    constructor(context: Context) : this(context.applicationContext.getSharedPreferences("chart", Context.MODE_PRIVATE))
+
+    init {
+        renameDrawings()
+    }
+
+    /** A renamed share's lines move to its new name, after any already drawn there. */
+    private fun renameDrawings() {
+        for ((old, new) in SymbolRenames.OLD_TO_NEW) {
+            val theirs = prefs.getString(KEY_DRAWINGS + old, null) ?: continue
+            val ours = drawings(new)
+            val all = ours + ChartDrawing.decode(theirs).filter { it !in ours }
+            prefs.edit().putString(KEY_DRAWINGS + new, ChartDrawing.encode(all)).remove(KEY_DRAWINGS + old).apply()
+        }
+    }
 
     private val studiesState = MutableStateFlow(
         StudyInstance.decode(prefs.getString(KEY_STUDIES, null)) ?: ChartStudies.defaults,
@@ -76,7 +92,7 @@ class ChartPreferences(context: Context) {
 
     /** Adds the lines not already here; returns how many. */
     fun restoreDrawings(raw: String): Int = raw.lines().sumOf { row ->
-        val symbol = row.substringBefore('=', "").trim()
+        val symbol = SymbolRenames.current(row.substringBefore('=', "").trim())
         if (symbol.isEmpty()) return@sumOf 0
         val held = drawings(symbol)
         val fresh = ChartDrawing.decode(row.substringAfter('=')).filter { it !in held }

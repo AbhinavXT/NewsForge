@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.core.home
 
+import com.abhinavxt.newsforge.core.tag.SymbolRenames
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
@@ -65,7 +66,7 @@ object HomePins {
 
     /** The pin for [raw] as a stock symbol, or null when it cannot be one. */
     fun stock(raw: String): HomePin.Stock? =
-        raw.trim().uppercase(Locale.US).takeIf(SYMBOL::matches)?.let { HomePin.Stock(it) }
+        raw.trim().uppercase(Locale.US).takeIf(SYMBOL::matches)?.let { HomePin.Stock(SymbolRenames.current(it)) }
 
     /** What [pin] is called; null for a scan or list that is gone, or a pin this build cannot read. */
     fun name(pin: HomePin, scanName: (String) -> String?, listName: (String) -> String?): String? = when (pin) {
