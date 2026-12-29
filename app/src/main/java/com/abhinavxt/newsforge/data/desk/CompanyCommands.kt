@@ -141,17 +141,17 @@ class CompanyCommands(private val app: AppContainer) {
     private suspend fun targets(line: DeskLine.Run): DeskReply {
         val entry = lookup.symbol(line.args.firstOrNull(), line.command.usage)
         val s = entry.symbol
-        // The inputs the stock page reads, so both show the same figures. The web list is only the one the
-        // page fetched; without it there is no range here.
+        // The inputs the stock page reads, so both show the same figures. An open page takes the target
+        // search's answer from the same copy.
         val seen = price(s)
-        val web = app.researchRepository.cachedWebNews(s)?.map { it.asVersion() }
-        val found = app.researchRepository.targetNews(s, entry.name)?.map { it.asVersion() }
+        app.researchRepository.targetNews(s, entry.name)
         val events = app.priceEventsNow()
         val stored = app.repository.versionsForSymbol(s).first()
         val daily = app.candleRepository.dailyBars(s, upToLastClose = true)
+        val web = app.researchRepository.webHeadlines.value[s]
         val now = System.currentTimeMillis()
         val shown = BrokerShown.of(
-            s, stored, web, found, app.lexicon(),
+            s, stored, web?.news?.map { it.asVersion() }, web?.targets?.map { it.asVersion() }, app.lexicon(),
             brokerPrice(app.quoteRepository.quotes().value[s], daily, now), events?.restating(s), now,
         )
         val from = seen?.second.takeIf { seen?.first == shown.price }

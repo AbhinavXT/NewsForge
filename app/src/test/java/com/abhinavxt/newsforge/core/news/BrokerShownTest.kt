@@ -73,11 +73,8 @@ class BrokerShownTest {
     }
 
     @Test
-    fun `a missing input gives calls and no range, never another range`() {
+    fun `without split dates or a price there are calls and no range`() {
         val cases = listOf(
-            shown(web = null) to NoRange.HEADLINES,
-            shown(web = emptyList()) to NoRange.HEADLINES,
-            shown(found = null) to NoRange.HEADLINES,
             shown(exDates = null) to NoRange.DATES,
             shown(price = null) to NoRange.PRICE,
         )
@@ -88,6 +85,25 @@ class BrokerShownTest {
             assertTrue(shown.view.calls.isNotEmpty())
             assertTrue(CompanyAnswers.targets("SBIN", shown, null).contains(why.words))
         }
+    }
+
+    @Test
+    fun `with web headlines missing the range stands and all three places say so`() {
+        val line = "Some web headlines are missing, so this may be incomplete."
+        for (shown in listOf(shown(web = null), shown(found = null))) {
+            assertTrue(shown.view.consensus != null)
+            assertTrue(shown.rangeLine() != null)
+            assertNull(shown.noRangeLine())
+            assertEquals(line, shown.incompleteLine())
+            assertEquals(1, CompanyAnswers.targets("SBIN", shown, null).lines().count { it == line })
+        }
+        // A search that found nothing has answered.
+        val answered = shown(web = emptyList(), found = emptyList())
+        assertNull(answered.incompleteLine())
+        assertTrue(line !in CompanyAnswers.targets("SBIN", answered, null))
+        // Without prices or dates there is no range, whatever the headlines.
+        assertNull(shown(web = null, price = null).rangeLine())
+        assertTrue(line in CompanyAnswers.targets("SBIN", shown(stored = emptyList(), web = null, found = null), null))
     }
 
     @Test

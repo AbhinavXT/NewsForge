@@ -8,7 +8,6 @@ import com.abhinavxt.newsforge.core.portfolio.Payout
 import com.abhinavxt.newsforge.core.portfolio.ShareEvents
 import com.abhinavxt.newsforge.core.quote.PriceAlerts.rupees
 import com.abhinavxt.newsforge.core.news.BrokerShown
-import com.abhinavxt.newsforge.core.news.NoRange
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.research.BusinessQuality
 import com.abhinavxt.newsforge.core.research.Fundamentals
@@ -246,7 +245,7 @@ object CompanyAnswers {
     /** @param from where [BrokerShown.price] is from, when known. */
     fun targets(symbol: String, shown: BrokerShown, from: String?): String {
         val view = shown.view
-        if (shown.listed == 0) return "No broker call on $symbol found in the headlines on the phone, and none from Google News."
+        if (shown.listed == 0) return listOfNotNull("No broker call on $symbol found in the headlines on the phone or from Google News.", shown.incompleteLine()).joinToString("\n")
         val c = view.consensus
         val ratings = shown.ratingLine()
         val head = if (c == null) {
@@ -254,13 +253,13 @@ object CompanyAnswers {
         } else {
             "$symbol broker targets: middle ${BrokerShown.money(c.median)}, from ${BrokerShown.money(c.low)} to ${BrokerShown.money(c.high)}, ${c.count} notes."
         }
-        val why = shown.noRangeLine()?.let { if (shown.noRange == NoRange.HEADLINES) "$it Open its page in the app, then ask again." else it }
         val last = shown.price?.takeIf { c != null }
         return (
             listOfNotNull(
                 head,
                 ratings,
-                why,
+                shown.noRangeLine(),
+                shown.incompleteLine(),
                 last?.let { "The middle is ${AskContext.pct((c!!.median / it - 1) * 100)} from ${BrokerShown.money(it)}${from?.let { f -> " ($f)" }.orEmpty()}." },
             ) + view.notes.take(3).map { n ->
                 listOfNotNull("${day(n.publishedAt)}: ${BrokerShown.money(n.price)}", n.source.ifEmpty { null }, n.title.ifEmpty { null }).joinToString(", ")

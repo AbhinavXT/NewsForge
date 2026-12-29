@@ -624,7 +624,7 @@ private fun ChartSection(
         // bars at all the exchange's own figures still fill it in, and a screen that can
         // show something useful should not lead with an apology.
         chart.yearRange?.let { RangeBar("52-week range", it) }
-        brokers?.view?.consensus?.let { TargetStrip(it, brokers.price) }
+        brokers?.view?.consensus?.let { TargetStrip(it, brokers.price, brokers.incompleteLine()) }
 
         if (chart.candles.isEmpty() && !chart.range.weekly) {
             // Said once, plainly. The desk is the only source of bars, and a reader whose
@@ -715,7 +715,7 @@ private fun RangeChips(selected: ChartRange, onSetRange: (ChartRange) -> Unit) {
 private val NOTE_DAY = java.time.format.DateTimeFormatter.ofPattern("d MMM", java.util.Locale.US).withZone(com.abhinavxt.newsforge.core.rank.MarketClock.ZONE)
 
 @Composable
-private fun TargetStrip(consensus: TargetConsensus, last: Double?) {
+private fun TargetStrip(consensus: TargetConsensus, last: Double?, incomplete: String?) {
     val context = LocalContext.current
     var open by rememberSaveable { mutableStateOf(false) }
     val gap = last?.takeIf { it > 0 }?.let { (consensus.median - it) / it * 100.0 }
@@ -755,6 +755,7 @@ private fun TargetStrip(consensus: TargetConsensus, last: Double?) {
             style = MaterialTheme.typography.labelSmall,
             color = Chalk500,
         )
+        incomplete?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Chalk500) }
         TextButton(onClick = { open = !open }) { Text(if (open) "Hide the notes" else "See the notes") }
         if (open) for (note in consensus.notes) {
             Column(Modifier.fillMaxWidth().clickable(role = Role.Button, enabled = note.link.isNotEmpty()) { Links.open(context, note.link) }.padding(vertical = 8.dp)) {

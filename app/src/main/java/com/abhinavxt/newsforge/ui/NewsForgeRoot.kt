@@ -299,7 +299,8 @@ fun NewsForgeRoot(
                 symbol = symbol,
                 flags = marketDataRepository.tradeFlags(),
                 snapshots = marketDataRepository.snapshots(),
-                targetNews = { researchRepository.targetNews(symbol, symbolDirectory.search(symbol, 1).firstOrNull { it.symbol == symbol }?.name) },
+                webHeadlines = researchRepository.webHeadlines,
+                searchTargets = { researchRepository.targetNews(symbol, symbolDirectory.search(symbol, 1).firstOrNull { it.symbol == symbol }?.name) },
                 events = app::priceEventsNow,
                 listEvents = { app.priceEventRepository.events() },
             ),
@@ -552,8 +553,6 @@ fun NewsForgeRoot(
                     // Google News links are redirects the reader cannot follow.
                     val openStoryLink: (String) -> Unit = { link -> if (link.contains("news.google.com")) Links.open(context, link) else openLink(link) }
                     val news by symbolViewModel.newsState.collectAsStateWithLifecycle()
-                    // The page's one request for web stories is the research page's; the News tab borrows its answer.
-                    LaunchedEffect(symbolViewModel, report?.webNews) { symbolViewModel.setWeb(report?.webNews.orEmpty()) }
                     // The page's fundamentals size the amounts in What matters.
                     LaunchedEffect(symbolViewModel, report?.fundamentals) { symbolViewModel.setFundamentals(report?.fundamentals) }
                     val newsMoves by symbolViewModel.newsMoves.collectAsStateWithLifecycle()

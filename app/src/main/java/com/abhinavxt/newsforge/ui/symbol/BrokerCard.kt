@@ -62,6 +62,7 @@ internal fun BrokerCard(
         shown.rangeLine()?.let { Text(it, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodyMedium) }
         shown.ratingLine()?.let { Text(it, Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodyMedium) }
         shown.noRangeLine()?.let { Text(it, Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        shown.incompleteLine()?.let { Text(it, Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         Text("Read from headlines, so check the story.", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelSmall, color = Chalk500)
         if (onSetOpen != null) {
             val action = "${if (open) "Hide" else "Show"} broker calls on $symbol"

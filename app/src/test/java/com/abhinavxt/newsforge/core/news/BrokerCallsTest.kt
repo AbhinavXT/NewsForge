@@ -471,4 +471,37 @@ class BrokerCallsTest {
         "New SBI: Citi keeps Buy, target Rs 900" to "",
         "SBI: Citi keeps Buy, new target Rs 900" to "Citi/BUY/900",
     )
+
+    @Test
+    fun `a house's longer legal name is still the house`() {
+        expect(
+            "Buy SBI; target of Rs 1050: Emkay Global Financial" to "Emkay/BUY/1050",
+            "Buy SBI; target of Rs 1050: Nirmal Bang Institutional Equities" to "Nirmal Bang/BUY/1050",
+            "Emkay Global Financial Services Ltd keeps Buy on SBI, target Rs 1050" to "Emkay/BUY/1050",
+            "SBI: Emkay Global Financial shares fund sets target Rs 1050" to "",
+            "SBI: Citi India fund sets target Rs 1050" to "",
+        )
+        assertEquals(emptyList<String>(), read("Buy SBI; target of Rs 1050: Emkay Global Financial", "EMKAY"))
+        assertEquals(listOf("Citi/BUY/1050"), read("Emkay Global Financial: Citi keeps Buy, target Rs 1050", "EMKAY"))
+    }
+
+    @Test
+    fun `the stock's target, a colon, then the broker's stance`() = expect(
+        "SBI Share Price Target at Rs 950: Axis Securities Maintains BUY Call for SBI" to "Axis Securities/BUY/950",
+        "SBI share price target of Rs 950: Axis Securities maintains Buy" to "Axis Securities/BUY/950",
+        "SBI Share Price Target at Rs 950: Axis Securities Maintains BUY Call for Acme" to "",
+        "SBI share price target at Rs 950 missed: Axis Securities maintains Buy" to "",
+        "SBI loan target at Rs 950: Axis Securities maintains Buy" to "Axis Securities/BUY/-",
+    )
+
+    @Test
+    fun `an unnamed copy joins the named call of the same story`() {
+        val named = told("Buy SBI; target of Rs 1050: Emkay Global Financial", 1)
+        fun calls(title: String, daysAgo: Long = 0) = view(named, told(title, daysAgo)).calls.map { it.line() }
+        assertEquals(listOf("Emkay/BUY/1050"), calls("Buy SBI; target of Rs 1050: Unheard House"))
+        assertEquals(listOf("Emkay/BUY/1050"), calls("Buy SBI; target"))
+        assertEquals(2, calls("Buy SBI; target of Rs 1200: Unheard House").size)
+        assertEquals(2, calls("Buy SBI, says analyst").size)
+        assertEquals(2, calls("Buy SBI; target of Rs 1050: Unheard House", 20).size)
+    }
 }

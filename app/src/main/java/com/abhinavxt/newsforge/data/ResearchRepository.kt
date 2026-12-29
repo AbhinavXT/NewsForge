@@ -20,6 +20,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -47,6 +48,9 @@ data class WebStory(
  * [SCREENER_GAP_MS] apart, so ranking a whole index is a slow trickle, not a burst.
  * Failures are quiet: a missing source drops its section from the report.
  */
+/** Web stories held on one stock; each list is null until its search has answered once. */
+data class WebHeadlines(val news: List<WebStory>? = null, val targets: List<WebStory>? = null)
+
 class ResearchRepository(
     private val fetcher: FeedFetcher,
     private val directory: SymbolDirectory,
@@ -57,6 +61,10 @@ class ResearchRepository(
     private val parsed = ConcurrentHashMap<String, Fundamentals>()
     private val news = ConcurrentHashMap<String, Pair<Long, List<WebStory>>>()
     private val screenerLock = Mutex()
+    private val held = kotlinx.coroutines.flow.MutableStateFlow<Map<String, WebHeadlines>>(emptyMap())
+
+    /** What the web searches last answered on each stock: the one copy that its page and the Desk read. Asks for nothing. */
+    val webHeadlines: kotlinx.coroutines.flow.StateFlow<Map<String, WebHeadlines>> = held
 
     /** Goes up as company pages are stored. */
     val written = kotlinx.coroutines.flow.MutableStateFlow(0)
@@ -173,22 +181,26 @@ class ResearchRepository(
         news[key]?.let { (at, stories) -> if (clock() - at < NEWS_MAX_AGE_MS) return@withContext stories }
         val company = name?.let(::shortName)?.takeIf { it.isNotBlank() }
         val query = if (company != null) "\"$company\" OR \"$key\" share" else "\"$key\" NSE share"
-        val stories = googleNews("$query when:14d").orEmpty()
-        if (stories.isNotEmpty()) news[key] = clock() to stories
-        stories
+        val stories = googleNews("$query when:14d")
+        if (!stories.isNullOrEmpty()) news[key] = clock() to stories
+        hold(key) { it.copy(news = kept(stories, it.news)) }.news.orEmpty()
     }
 
-    /** The [webNews] last fetched, however old; asks for nothing. */
-    fun cachedWebNews(symbol: String): List<WebStory>? = news[symbol.trim().uppercase()]?.second
+    private fun hold(key: String, change: (WebHeadlines) -> WebHeadlines): WebHeadlines =
+        held.updateAndGet { it + (key to change(it[key] ?: WebHeadlines())) }.getValue(key)
+
+    /** A refused or empty answer never replaces stories already held. */
+    private fun kept(answer: List<WebStory>?, before: List<WebStory>?) = if (answer.isNullOrEmpty()) before ?: answer else answer
 
     /**
      * Headlines of the last four months that speak of a target on [symbol], beyond the feeds the app reads.
-     * Every one of them, with a figure or not; null when the search did not answer.
+     * Every one of them, with a figure or not; null when the search has never answered.
      */
     suspend fun targetNews(symbol: String, name: String?): List<WebStory>? {
         val key = symbol.trim().uppercase()
         val company = name?.let(::shortName)?.takeIf { it.isNotBlank() } ?: key
-        return askNews("\"$company\" (\"target price\" OR \"price target\") when:120d", MAX_TARGET_STORIES)
+        val stories = askNews("\"$company\" (\"target price\" OR \"price target\") when:120d", MAX_TARGET_STORIES)
+        return hold(key) { it.copy(targets = kept(stories, it.targets)) }.targets
     }
 
     /** Every industry Screener sorts companies into. */
@@ -238,7 +250,8 @@ class ResearchRepository(
             null
         }
         return (result as? FetchResult.Success)?.let { success ->
-            runCatching { FeedParser.parse(success.bytes).items }.getOrDefault(emptyList()).map { item ->
+            // A page that is no feed, such as a refusal, is no answer.
+            runCatching { FeedParser.parse(success.bytes).items }.getOrNull()?.map { item ->
                 WebStory(
                     title = FeedParser.stripPublisherSuffix(item.title, item.sourceName),
                     source = item.sourceName,

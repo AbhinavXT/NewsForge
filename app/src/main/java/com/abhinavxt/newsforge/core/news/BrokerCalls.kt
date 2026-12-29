@@ -180,18 +180,30 @@ object BrokerCalls {
     private fun repeats(a: BrokerCall, b: BrokerCall): Boolean {
         val gap = if (a.at == null || b.at == null) return false else kotlin.math.abs(a.at - b.at)
         if (a.rating != null && b.rating != null && a.rating != b.rating) return false
+        if (a.broker != b.broker) {
+            if (b.broker != null || gap > SAME_TARGET_MS) return false
+            return if (b.target != null) a.target == b.target else a.rating == b.rating && sameStory(a, b)
+        }
         // "Cuts target" days after "target cut to Rs 900" is the same cut, told without its figure.
         if (a.broker != null && a.broker == b.broker && gap <= SAME_TARGET_MS && (retells(a, b) || retells(b, a))) return true
         // Otherwise a target older than a change that gave none is the view that was left behind.
         if (a.unread && b.target != null && b.targetAt!! < a.at) return false
         if (b.unread && a.target != null && a.targetAt!! < b.at) return false
         val sameTarget = a.target != null && a.target == b.target && gap <= SAME_TARGET_MS
-        if (a.broker != b.broker) return b.broker == null && sameTarget
         if (a.target != null && b.target != null) return sameTarget
         // Unnamed calls may be anybody's: only the same words of advice join.
         if (a.broker == null && (a.rating == null || a.rating != b.rating)) return false
         return gap <= NO_SECOND_TARGET_MS
     }
+
+    /** An unnamed copy of a named call: it holds the same figure, or one headline is the other cut short. */
+    private fun sameStory(named: BrokerCall, unnamed: BrokerCall): Boolean = unnamed.versions.any { v ->
+        val title = plainWords(v.title)
+        FIGURE_ALONE.findAll(v.title).any { named.target != null && price(it.groupValues[1]) == named.target } ||
+            named.versions.any { w -> plainWords(w.title).let { it.startsWith(title) || title.startsWith(it) } }
+    }
+
+    private fun plainWords(title: String) = title.lowercase().replace(NOT_WORDS, " ").trim()
 
     private fun retells(later: BrokerCall, first: BrokerCall) =
         later.unread && later.moves.isNotEmpty() && later.at!! >= first.at!! && first.moves.containsAll(later.moves)
@@ -315,7 +327,10 @@ object BrokerCalls {
                 while (at < title.length) {
                     val broker = brokers.firstOrNull { it.range.first == at }
                     val span = spans.firstOrNull { it.start == at }
+                    val house = own.firstOrNull { it.range.first == at }
                     val word = when {
+                        // On its own page a broker's longer legal name is the stock too.
+                        house != null -> named(title, 'S', at, HOUSE_END.matchAt(title, house.range.last + 1)?.range?.last?.plus(1) ?: (house.range.last + 1), STOCK_END, null)
                         broker != null -> named(title, 'B', at, broker.range.last + 1, HOUSE_END, broker.name)
                         span != null -> named(title, if (span.symbol == symbol) 'S' else 'O', at, span.end, STOCK_END, null)
                         else -> plain(title, at)
@@ -394,6 +409,9 @@ object BrokerCalls {
         "(?:(?:strong|weak|good|poor|solid|soft|robust|healthy|steady|muted|mixed|better|upbeat)\\s+)?" +
         "(?:(?:q[1-4]|fy[0-9]{2,4}|q[1-4]\\s?fy[0-9]{2,4}|quarterly|annual)\\s+)?(?:results?|earnings|update|numbers|show)\\b"
 
+    private val FIGURE_ALONE = regex(AMOUNT)
+    private val NOT_WORDS = Regex("[^a-z0-9]+")
+
     private val WORDS: List<Pair<Char, Regex>> = listOf(
         ' ' to "\\s+(?![-–—]\\s)|['’]s\\b|['’‘\"“”()]",
         ' ' to "^$OCCASION\\s*[,;:]|(?:,\\s+)?$OCCASION(?=\\s*(?:$|[;|]))|$OCCASION",
@@ -446,7 +464,9 @@ object BrokerCalls {
 
     /** What may follow a name and still be the name. */
     private val STOCK_END = regex("(?:\\s+(?:ltd|limited|labs|laboratories|company)\\b)*(?:['’]s?(?![a-z]))?(?:\\s+(?:shares?|stock)\\b(?:\\s+price\\b)?(?!\\s+(?:price\\s+)?target))?")
-    private val HOUSE_END = regex("(?:\\s+(?:global|research|securities|institutional equities|capital|broking)\\b)?(?:['’]s?(?![a-z]))?")
+    private val HOUSE_END = regex(
+        "(?:\\s+(?:global|research|securities|institutional equities|equities|capital|broking|financial|services|wealth(?: management)?|group|ltd|limited)\\b)*(?:['’]s?(?![a-z]))?",
+    )
     private val SHARES = regex("\\s+(?:shares?|stock)\\b")
     private val HYPHENED = Regex("-[A-Za-z]")
 
@@ -494,6 +514,8 @@ object BrokerCalls {
         "S[,;:]?(?:K$GAP)?$FIGURE$BY?(?:$GAP$STANCE_SAID)?",
         "S[,;:]K$BY$GAP$FIGURE",
         "ST:${WHO}V*R",
+        // "SBI share price target at Rs 900: Citi maintains Buy call for SBI"
+        "ST$AT:$WHO:?$STANCE_SAID(?:$OF)?",
         // "SBI gets Buy from Citi with target of Rs 900", "SBI upgraded to Buy by Citi, target Rs 900"
         "Sg$FIGURE$BY",
         "S(?:g|[GWp]t?)K(?:fK)?(?:$BY$GAP$FIGURE_SAID|$GAP$FIGURE$BY)",

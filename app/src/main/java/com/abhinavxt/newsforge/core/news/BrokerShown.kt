@@ -14,7 +14,6 @@ import java.util.Locale
 
 /** Something the range needs is not to hand, so none is shown rather than one worked out from less. */
 enum class NoRange(val words: String) {
-    HEADLINES("Not all the web headlines are in, so no range yet."),
     DATES("Split and bonus dates are not known, so no range."),
     PRICE("No current price for the stock, so no range."),
 }
@@ -25,8 +24,9 @@ enum class NoRange(val words: String) {
  *
  * @property price the price the range was held against.
  * @property noRange why there are targets but no range.
+ * @property incomplete a web search has not answered: the figures are from the headlines at hand.
  */
-data class BrokerShown(val view: BrokerView, val price: Double?, val noRange: NoRange?) {
+data class BrokerShown(val view: BrokerView, val price: Double?, val noRange: NoRange?, val incomplete: Boolean = false) {
 
     /** How many calls the card lists, the replaced and old ones too. */
     val listed: Int get() = view.calls.size + view.earlier.size + view.older.size
@@ -53,6 +53,9 @@ data class BrokerShown(val view: BrokerView, val price: Double?, val noRange: No
         else -> null
     }
 
+    /** Stands with the figures wherever they are shown. */
+    fun incompleteLine(): String? = "Some web headlines are missing, so this may be incomplete.".takeIf { incomplete }
+
     /** "Citi · Buy · ₹1,300 · 19 Dec". */
     fun callLine(call: BrokerCall, nowMillis: Long): String {
         val target = call.target?.let { price ->
@@ -70,7 +73,7 @@ data class BrokerShown(val view: BrokerView, val price: Double?, val noRange: No
     companion object {
         /**
          * @param stored the stock's stored versions.
-         * @param web the web list of the stock's page; null or empty while it has not arrived.
+         * @param web the web list of the stock's page; null while not answered.
          * @param found stories searched for by their targets, every one of them; null while not answered.
          * @param exDates ex-dates of the stock's splits and bonuses; null while not known.
          */
@@ -85,7 +88,6 @@ data class BrokerShown(val view: BrokerView, val price: Double?, val noRange: No
             nowMillis: Long,
         ): BrokerShown {
             val missing = when {
-                web.isNullOrEmpty() || found == null -> NoRange.HEADLINES
                 exDates == null -> NoRange.DATES
                 lastPrice == null -> NoRange.PRICE
                 else -> null
@@ -94,7 +96,7 @@ data class BrokerShown(val view: BrokerView, val price: Double?, val noRange: No
                 stored + web.orEmpty() + found.orEmpty(), symbol.trim().uppercase(), nowMillis,
                 lexicon = lexicon, lastPrice = lastPrice.takeIf { missing == null }, exDates = exDates.orEmpty(),
             )
-            return BrokerShown(view, lastPrice, missing)
+            return BrokerShown(view, lastPrice, missing, incomplete = web == null || found == null)
         }
 
         /** Whole rupees without paise, so a target reads the same everywhere. */
