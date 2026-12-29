@@ -49,7 +49,7 @@ class NewsGroupsTest {
         val bonds = of("SBI to raise ₹10,000 crore")
         assertEquals(bonds, of("SBI to tap infrastructure bonds"))
         assertEquals(bonds, of("SBI eyes ₹10,000-crore"))
-        assertEquals(5, bonds.versions.size)
+        assertEquals(6, bonds.versions.size)
         val rating = of("ICRA Assigns 'AAA'")
         assertEquals(rating, of("SBI’s ₹10,000 crore infrastructure bonds get AAA"))
         assertTrue(rating != bonds)
