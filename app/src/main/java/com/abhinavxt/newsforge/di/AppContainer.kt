@@ -458,7 +458,7 @@ class AppContainer(context: Context) {
     }
 
     val priceAlertRepository: PriceAlertRepository by lazy {
-        PriceAlertRepository(database.priceAlertDao(), splitAlerts = com.abhinavxt.newsforge.data.SplitAlerts(appContext)::ids)
+        PriceAlertRepository(database.priceAlertDao(), splitAlerts = com.abhinavxt.newsforge.data.SplitAlerts(appContext))
     }
 
     /** The company phrase table, built on first use and shared with tagging. */

@@ -9,6 +9,8 @@ import java.io.File
 import java.sql.Connection
 import java.sql.DriverManager
 import java.sql.PreparedStatement
+import java.sql.ResultSet
+import java.util.Locale
 
 /** The start-up rename on a real SQLite, with the tables of the newest exported schema. */
 class RenamedSymbolsTest {
@@ -65,7 +67,7 @@ class RenamedSymbolsTest {
         "INSERT INTO mute_rule (`key`, kind, value, addedAt) VALUES (?, ?, ?, ?)", "$kind:${value.lowercase()}", kind, value, at,
     )
 
-    private fun rows(sql: String) = db.query(sql).map { row -> row.joinToString("|") { it.orEmpty() } }
+    private fun rows(sql: String) = db.exact(sql).map { row -> row.joinToString("|") { it.orEmpty() } }
 
     private fun everything() = listOf("watchlist", "symbol_alert", "price_alert", "article_symbol", "article", "mute_rule")
         .associateWith { rows("SELECT * FROM $it ORDER BY 1, 2") }
@@ -112,6 +114,18 @@ class RenamedSymbolsTest {
         assertEquals(
             listOf("ETERNAL|MANUAL|LEVERAGED|2|", "LTM|DESK|HOLDING|1|3.0", "TMPV|DESK|WATCHING|1|", "TMPV|MANUAL|HOLDING|1|"),
             rows("SELECT symbol, source, tier, addedAt, weight FROM watchlist ORDER BY symbol, source"),
+        )
+    }
+
+    @Test
+    fun aWeightCarriedToTheOtherRowKeepsEveryDigit() {
+        follow("ZOMATO", "WATCHING", source = "DESK", weight = 12.345678901234)
+        follow("ETERNAL", "HOLDING", source = "DESK")
+        follow("LTIM", "WATCHING", source = "DESK", weight = 98.765432109876)
+        run()
+        assertEquals(
+            listOf("ETERNAL|12.345678901234", "LTM|98.765432109876"),
+            rows("SELECT symbol, weight FROM watchlist ORDER BY symbol"),
         )
     }
 
@@ -187,11 +201,19 @@ class RenamedSymbolsTest {
         private fun statement(sql: String, args: Array<out Any?>): PreparedStatement =
             connection.prepareStatement(sql).apply { args.forEachIndexed { i, arg -> setObject(i + 1, arg) } }
 
-        override fun query(sql: String, vararg args: Any?): List<List<String?>> = statement(sql, args).use { statement ->
-            statement.executeQuery().use { result ->
-                buildList { while (result.next()) add(List(result.metaData.columnCount) { result.getString(it + 1) }) }
-            }
+        /** As Android's cursor reads: a REAL as a string keeps six figures only. */
+        override fun query(sql: String, vararg args: Any?): List<List<String?>> = read(sql, args) { result, column ->
+            (result.getObject(column) as? Double)?.let { "%.6g".format(Locale.US, it) } ?: result.getString(column)
         }
+
+        fun exact(sql: String): List<List<String?>> = read(sql, emptyArray()) { result, column -> result.getString(column) }
+
+        private fun read(sql: String, args: Array<out Any?>, value: (ResultSet, Int) -> String?): List<List<String?>> =
+            statement(sql, args).use { statement ->
+                statement.executeQuery().use { result ->
+                    buildList { while (result.next()) add(List(result.metaData.columnCount) { value(result, it + 1) }) }
+                }
+            }
 
         override fun exec(sql: String, vararg args: Any?) {
             check(failOn?.let { it in sql } != true) { "Asked to fail" }

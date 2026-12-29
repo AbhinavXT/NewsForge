@@ -236,23 +236,25 @@ fun PriceAlertsCard(
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
                     )
-                    Text(
-                        text = alert.triggeredAt?.let { at ->
-                            "Fired ${RelativeTime.ago(at, nowMillis)}" +
-                                (alert.triggeredPrice?.let { " at ${PriceAlerts.rupees(it)}" } ?: "")
-                        } ?: "Armed",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (alert.triggeredAt == null) MaterialTheme.colorScheme.primary else Chalk500,
-                    )
+                    if (!alert.paused) {
+                        Text(
+                            text = alert.triggeredAt?.let { at ->
+                                "Fired ${RelativeTime.ago(at, nowMillis)}" +
+                                    (alert.triggeredPrice?.let { " at ${PriceAlerts.rupees(it)}" } ?: "")
+                            } ?: "Armed",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (alert.triggeredAt == null) MaterialTheme.colorScheme.primary else Chalk500,
+                        )
+                    }
                     if (alert.checkLevel) {
                         Text(
-                            text = "Set on TATAMOTORS, which has since split. Check this level.",
+                            text = if (alert.paused) PriceAlerts.PAUSED else "Set on TATAMOTORS, which has since split. Check this level.",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.error,
                         )
                     }
                 }
-                if (alert.triggeredAt != null) {
+                if (!alert.armed) {
                     TextButton(onClick = { onRearm(alert.rule.id) }) { Text("Re-arm") }
                 }
                 IconCircleButton(

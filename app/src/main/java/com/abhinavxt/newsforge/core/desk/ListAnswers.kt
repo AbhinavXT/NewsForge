@@ -34,6 +34,8 @@ data class ListedAlert(
     val retype: String? = null,
     /** It has a name of its own, which typing it again would not bring back. */
     val named: Boolean = false,
+    /** Not armed and not rung either: it waits for its level to be confirmed. */
+    val paused: Boolean = false,
 )
 
 /** [word] is an id, `all` or a symbol. */
@@ -90,7 +92,7 @@ object ListAnswers {
         }
     }
 
-    fun listedPrice(rule: PriceAlertRule, armed: Boolean, note: String = ""): ListedAlert {
+    fun listedPrice(rule: PriceAlertRule, armed: Boolean, note: String = "", paused: Boolean = false): ListedAlert {
         val at = exact(rule.threshold)
         val condition = when (rule.kind) {
             PriceAlertKind.ABOVE -> "> $at"
@@ -107,6 +109,7 @@ object ListAnswers {
         return ListedAlert(
             priceId(rule.id), rule.id.toString(), true, rule.symbol, priceText(rule), armed, note,
             retype = "alert ${rule.symbol} $condition".takeIf { same },
+            paused = paused,
         )
     }
 
@@ -249,8 +252,16 @@ object ListAnswers {
         val shown = all.filter { symbol == null || it.symbol.equals(symbol, ignoreCase = true) }.sortedBy { !it.armed }
         if (shown.isEmpty()) return DeskAnswer(if (symbol == null) "No alerts set." else "No alerts set on $symbol.", listOfNotNull(symbol))
         val armed = shown.count { it.armed }
-        val head = "$armed armed" + if (armed < shown.size) ", ${shown.size - armed} rung" else ""
-        val lines = shown.map { if (it.armed) line(it) else "${line(it)}, ${it.note.ifEmpty { "rung" }}" }
+        val paused = shown.count { it.paused }
+        val rung = shown.size - armed - paused
+        val head = "$armed armed" + (if (paused > 0) ", $paused paused" else "") + if (rung > 0) ", $rung rung" else ""
+        val lines = shown.map {
+            when {
+                it.armed -> line(it)
+                it.paused -> "${line(it)}. ${PriceAlerts.PAUSED}"
+                else -> "${line(it)}, ${it.note.ifEmpty { "rung" }}"
+            }
+        }
         return DeskAnswer((listOf(head) + capped(lines)).joinToString("\n"), shown.map { it.symbol }.distinct())
     }
 

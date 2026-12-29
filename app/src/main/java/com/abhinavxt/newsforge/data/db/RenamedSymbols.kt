@@ -64,16 +64,19 @@ object RenamedSymbols {
 
     /** A follow under both names becomes the new name's row at the stronger of the two tiers. */
     private fun follows(db: RenameDb) {
-        val rows = db.query("SELECT symbol, source, tier, weight FROM watchlist WHERE symbol IN ($marks)", *old.toTypedArray())
-        for ((symbol, source, tier, weight) in rows) {
+        val rows = db.query("SELECT symbol, source, tier FROM watchlist WHERE symbol IN ($marks)", *old.toTypedArray())
+        for ((symbol, source, tier) in rows) {
             val now = SymbolRenames.current(symbol!!)
             val there = db.query("SELECT tier FROM watchlist WHERE symbol = ? AND source = ?", now, source).firstOrNull()
             if (there == null) {
                 db.exec("UPDATE watchlist SET symbol = ? WHERE symbol = ? AND source = ?", now, symbol, source)
             } else {
+                // The weight is copied inside SQL: read as a string it loses digits.
                 db.exec(
-                    "UPDATE watchlist SET tier = ?, weight = COALESCE(weight, ?) WHERE symbol = ? AND source = ?",
-                    stronger(there[0]!!, tier!!), weight?.toDouble(), now, source,
+                    "UPDATE watchlist SET tier = ?, " +
+                        "weight = COALESCE(weight, (SELECT weight FROM watchlist WHERE symbol = ? AND source = ?)) " +
+                        "WHERE symbol = ? AND source = ?",
+                    stronger(there[0]!!, tier!!), symbol, source, now, source,
                 )
                 db.exec("DELETE FROM watchlist WHERE symbol = ? AND source = ?", symbol, source)
             }

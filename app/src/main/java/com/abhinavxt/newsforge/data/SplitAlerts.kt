@@ -5,7 +5,7 @@ import android.content.SharedPreferences
 
 /**
  * The price alerts set on a share before it was renamed and split up, whose levels the reader
- * should look at again. Kept here so that the database needs no new column.
+ * should look at again; they do not ring until then. Kept here so that the database needs no new column.
  */
 class SplitAlerts(private val prefs: SharedPreferences) {
 
@@ -17,6 +17,11 @@ class SplitAlerts(private val prefs: SharedPreferences) {
     fun add(ids: List<Long>) {
         val all = prefs.getStringSet(KEY, null).orEmpty() + ids.map(Long::toString)
         check(prefs.edit().putStringSet(KEY, all).commit()) { "Not written" }
+    }
+
+    fun remove(id: Long) {
+        val all = prefs.getStringSet(KEY, null) ?: return
+        if (id.toString() in all) prefs.edit().putStringSet(KEY, all - id.toString()).commit()
     }
 
     private companion object {

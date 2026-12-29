@@ -59,6 +59,10 @@ data class PriceAlertHit(
  */
 object PriceAlerts {
 
+    /** Why an alert set before a share split up does not ring. */
+    const val PAUSED = "Paused: set on TATAMOTORS, which has since split. Check this level."
+
+
     /**
      * Older than this and a quote describes a different moment. The exchange's figures
      * are delayed already; alerting off a lunchtime price at three would be misleading.
