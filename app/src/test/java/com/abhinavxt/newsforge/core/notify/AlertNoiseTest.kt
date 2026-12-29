@@ -5,6 +5,7 @@ import com.abhinavxt.newsforge.core.model.Category
 import com.abhinavxt.newsforge.core.model.SourceTier
 import com.abhinavxt.newsforge.core.news.NewsVersion
 import com.abhinavxt.newsforge.core.tag.SeedSymbols
+import com.abhinavxt.newsforge.core.news.MinorStories
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -134,6 +135,93 @@ class AlertNoiseTest {
         ).map { it.candidate.id }.sorted()
         assertEquals(listOf("2"), digest(emptyMap()))
         assertEquals(listOf("1", "2"), digest(mapOf("ACME" to CompanyAlertLevel.ALL)))
+    }
+
+    @Test
+    fun `news told at a routine occasion rings`() {
+        for (title in listOf(
+            "Infosys AGM: Q1 net profit rises 12%, dividend of Rs 20 declared",
+            "Infosys to pay special dividend of Rs 46; AGM on June 19",
+            "Infosys names new CEO; appoints two independent directors",
+            "Infosys independent director held by ED",
+            "Infosys annual report: Net profit falls 80% on write-offs",
+            "Infosys AGM: Chairman says revenue will double by 2030",
+            "Infosys postpones AGM",
+            "Infosys shareholders vote down pay plan at AGM",
+            "Infosys annual report flags $2 billion tax claim",
+            "Infosys company secretary arrested",
+            "Infosys raises ₹200 crore after CP redemption",
+            "Infosys to skip Q1 results at AGM",
+            "Infosys appoints Former SEBI Chief as Independent Director",
+            "Infosys appoints CEO A. Rao as Independent Director",
+            "Infosys closes trading window ahead of stake sale",
+            "Infosys closes Pune unit, says annual report",
+            "Infosys promoters pledge shares; earlier confirmed no encumbrance",
+            "Infosys IPO allotment status in doubt after SEBI order",
+        )) {
+            assertTrue(title, !noise(title))
+        }
+    }
+
+    @Test
+    fun `a notice in other words is still routine`() {
+        for (title in listOf(
+            "Infosys releases FY26 annual report ahead of 97th AGM on August 14, 2026",
+            "Infosys schedules 84th AGM for Sep 23 via VC",
+            "Infosys to close trading window ahead of Q3 results",
+            "Infosys AGM & EGM Schedule - Meeting Date, Time, Agenda, Location, Resolutions Passed",
+            "Infosys appoints Manoj C. Patade as Company Secretary and Compliance Officer",
+            "Infosys Appoints A. Rao and B. Sen As Independent Directors",
+            "Infosys shareholders approve director appointments via postal ballot",
+            "Infosys names two independent directors",
+            "Infosys shareholders approve Sanjiv Rao as Independent Director",
+            "Infosys appoints A. Rao as Independent Director for 3 years",
+            "Infosys closes trading window from June 30 till Q1FY26 results",
+            "Infosys announces relodgement window for physical share transfers",
+            "Cura Global confirms no encumbrances on Infosys shares in FY26",
+            "Infosys confirms interest payment on non-convertible debentures",
+            "Infosys certifies ₹200 crore CP redemption on due date",
+        )) {
+            assertTrue(title, noise(title))
+        }
+    }
+
+    @Test
+    fun `a short name is no news beside a notice`() {
+        val v = version("Reliance to hold AGM on August 29", tags = listOf("RELIANCE"))
+        assertEquals(setOf("RELIANCE"), AlertNoise.of(v, lexicon))
+    }
+
+    @Test
+    fun `what happens to every company named rings however many they are`() {
+        for (title in listOf(
+            "RBI imposes penalty on SBI, HDFC Bank, ICICI Bank, Axis Bank",
+            "Adani Enterprises, Ports, Power, Green face SEBI probe",
+            "Adani Enterprises, Adani Ports, Adani Power, Adani Green face SEBI probe",
+            "SEBI fines Infosys, Wipro, TCS, Cipla and others",
+            "Tax officers raid Infosys, Wipro, TCS and Cipla",
+            "Infosys, Wipro, TCS, Cipla to merge payroll arms",
+        )) {
+            val v = version(title, tags = lexicon.match(title))
+            assertTrue(title, v.tags.isNotEmpty())
+            assertEquals(title, emptySet<String>(), AlertNoise.of(v, lexicon))
+        }
+    }
+
+    @Test
+    fun `lists of many stay silent, and the News tab folds as before`() {
+        for (title in listOf(
+            "Stocks to watch: SBI, HDFC Bank, ICICI Bank, Axis Bank after RBI penalty",
+            "Infosys, Wipro, TCS, Cipla among 8 stocks with record dates",
+            "Infosys, Wipro, TCS, Cipla to announce Q3 results today",
+            "Infosys, Wipro lead Nifty gainers; TCS, Cipla among top losers",
+            "Buy, Sell or Hold: Infosys, Wipro, TCS, Cipla",
+        )) {
+            val v = version(title, tags = lexicon.match(title))
+            assertEquals(title, v.tags.toSet(), AlertNoise.of(v, lexicon))
+        }
+        val fined = version("RBI imposes penalty on SBI, HDFC Bank, ICICI Bank, Axis Bank", tags = listOf("SBIN"))
+        assertTrue(MinorStories.isMinor(fined, "SBIN", lexicon))
     }
 
     private companion object {
