@@ -46,6 +46,10 @@ class SymbolLexicon(entries: List<SymbolEntry>) {
     private val bulkTickers: Map<String, List<List<String>>> by lazy { tickerNames() }
 
     private val names = ArrayList<CompanyNames.Name>()
+    private val symbols: Set<String> = entries.mapTo(HashSet()) { it.symbol }
+    private val shortNames: Map<String, Set<String>> by lazy {
+        names.groupBy({ it.symbol }, { it.tokens[0] }).mapValues { (symbol, words) -> words.toSet() + symbol.lowercase(Locale.US) }
+    }
     private val generatedSymbols = HashSet<String>()
 
     init {
@@ -89,7 +93,6 @@ class SymbolLexicon(entries: List<SymbolEntry>) {
             if (entry.generated) generatedSymbols += entry.symbol
         }
         // Only where both halves are listed, so that a shared name is never invented.
-        val symbols = entries.mapTo(HashSet()) { it.symbol }
         if (TataMotors.PASSENGER in symbols && TataMotors.COMMERCIAL in symbols) {
             for (name in TataMotors.SHARED_NAMES) table[tokenize(name).joinToString(" ")] = SHARED
         }
@@ -110,6 +113,12 @@ class SymbolLexicon(entries: List<SymbolEntry>) {
         for (name in names) tickers[name.symbol.lowercase(Locale.US)]?.add(name.tokens)
         return tickers
     }
+
+    /** Whether [symbol] is a listed company's. */
+    fun knows(symbol: String): Boolean = symbol in symbols
+
+    /** What [symbol]'s company may be called for short: the first word of each of its names, and the ticker. */
+    internal fun shortNames(symbol: String): Set<String> = shortNames[symbol].orEmpty()
 
     /**
      * @return matched symbols in order of first appearance, without duplicates.

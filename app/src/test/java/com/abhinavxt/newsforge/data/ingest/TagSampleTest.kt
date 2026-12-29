@@ -11,6 +11,8 @@ import com.abhinavxt.newsforge.core.tag.Categorizer
 import com.abhinavxt.newsforge.core.tag.InstrumentCsv
 import com.abhinavxt.newsforge.core.tag.SeedSymbols
 import com.abhinavxt.newsforge.core.tag.SymbolLexicon
+import com.abhinavxt.newsforge.core.tag.SymbolRenames
+import com.abhinavxt.newsforge.core.tag.TataMotors
 import com.abhinavxt.newsforge.data.model.NewArticle
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -42,6 +44,16 @@ class TagSampleTest {
             val (symbol, value) = it.split("=")
             val code = value.substringBefore(':')
             symbol to Stock(code.substringAfter('>'), value.substringAfter(':', ""), code.substringBefore('>'))
+        }
+
+        /** The label of [symbol], which may be filed under the name NSE had before. */
+        fun label(symbol: String): Stock? = stocks[symbol] ?: stocks.entries.firstOrNull { symbol in names(it.key) }?.value
+
+        /** The symbols a label under [labelled] is met by. */
+        fun names(labelled: String): Set<String> = if (labelled == "TATAMOTORS") {
+            setOf(labelled, TataMotors.PASSENGER, TataMotors.COMMERCIAL)
+        } else {
+            setOf(labelled, SymbolRenames.current(labelled))
         }
     }
 
@@ -96,9 +108,10 @@ class TagSampleTest {
             var bad = false
             var unsure = false
             for (symbol in symbols) {
-                val label = s.stocks[symbol]
+                val label = s.label(symbol)
                 val code = label?.code ?: "new"
                 tags.add(code)
+                if (code == "new") println("$name NEW $symbol: ${s.title.take(90)}")
                 if (code == "S") rightBy.add(if (symbol in lexicon.match(s.title)) "stockFromTitle" else "stockNotFromTitle")
                 if (label?.byHeadline == "U") tags.add("unclearFromHeadline")
                 if (code == "U") unsure = true
@@ -116,9 +129,14 @@ class TagSampleTest {
             if (symbols.isNotEmpty()) {
                 storiesBy.add("tagged")
                 if (bad) storiesBy.add("withMentionedOrWrong") else if (unsure) storiesBy.add("unclear")
-                if (symbols.any { s.stocks[it]?.code == "W" }) storiesBy.add("withWrong")
+                if (symbols.any { s.label(it)?.code == "W" }) storiesBy.add("withWrong")
             }
-            s.stocks.forEach { (symbol, label) -> if (label.code == "S" && symbol !in symbols) tags.add("subjectLost") }
+            s.stocks.forEach { (symbol, label) ->
+                if (label.code == "S" && s.names(symbol).none { it in symbols }) {
+                    tags.add("subjectLost")
+                    println("$name LOST $symbol: ${s.title.take(90)}")
+                }
+            }
 
             if (s.fair.isEmpty()) {
                 kinds.add("unclear")
