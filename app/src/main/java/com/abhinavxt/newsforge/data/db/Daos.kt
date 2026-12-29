@@ -40,6 +40,23 @@ data class StoryRow(
     val lastPublishedAt: Long,
 )
 
+/** One article of a story, with its story's read and saved marks; see [ArticleDao.versionsForSymbol]. */
+data class VersionRow(
+    val id: String,
+    val clusterId: String,
+    val title: String,
+    val summary: String?,
+    val link: String,
+    val sourceName: String,
+    val category: String,
+    val tier: String,
+    val feedKind: String,
+    val publishedAt: Long,
+    val symbols: String,
+    val read: Boolean,
+    val saved: Boolean,
+)
+
 /** One outlet's version of a story. */
 /** One outlet's text for a story; see [ArticleDao.clusterTexts]. */
 data class ClusterTextRow(
@@ -70,6 +87,9 @@ data class CoverageRow(
  * everything above it, which retention already makes unlikely.
  */
 const val FEED_LIMIT = 400
+
+/** Most articles read for one stock's News tab, several to a story. */
+const val VERSION_LIMIT = 1500
 
 /**
  * Outlets named per story before the list is cut off.
@@ -311,6 +331,23 @@ interface ArticleDao {
         limit: Int = FEED_LIMIT,
         outlets: Int = OUTLET_LIMIT,
     ): Flow<List<StoryRow>>
+
+    /**
+     * Every article of the stories [storiesForSymbol] can return, not only the first of each.
+     * First articles come first, so the limit never drops a story, and the text is cut to keep
+     * clear of the cursor window.
+     */
+    @Query(
+        "SELECT a.id, a.clusterId, a.title, substr(a.summary, 1, 300) AS summary, a.link, a.sourceName, " +
+            "a.category, a.tier, a.feedKind, a.publishedAt, a.symbols, x.read AS read, x.saved AS saved " +
+            "FROM article a JOIN article x ON x.id = a.clusterId " +
+            "WHERE a.clusterId IN (" +
+            "  SELECT c.clusterId FROM article c " +
+            "  JOIN article_symbol s ON s.articleId = c.id WHERE s.symbol = :symbol" +
+            ") " +
+            "ORDER BY a.id = a.clusterId DESC, a.publishedAt DESC LIMIT :limit"
+    )
+    fun versionsForSymbol(symbol: String, limit: Int = VERSION_LIMIT): Flow<List<VersionRow>>
 
     @Query("SELECT COUNT(*) FROM article")
     suspend fun count(): Int

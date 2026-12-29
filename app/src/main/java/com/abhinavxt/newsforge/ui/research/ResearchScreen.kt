@@ -35,7 +35,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.abhinavxt.newsforge.R
 import com.abhinavxt.newsforge.core.research.ExtraReasons
@@ -44,7 +43,6 @@ import com.abhinavxt.newsforge.core.research.Fundamentals
 import com.abhinavxt.newsforge.core.research.Horizon
 import com.abhinavxt.newsforge.core.research.Technicals
 import com.abhinavxt.newsforge.core.research.Verdict
-import com.abhinavxt.newsforge.data.WebStory
 import com.abhinavxt.newsforge.ui.components.Eyebrow
 import com.abhinavxt.newsforge.ui.components.IconCircleButton
 import com.abhinavxt.newsforge.ui.components.KeyValue
@@ -159,13 +157,6 @@ internal fun LazyListScope.accountItems(report: StockReport, onAllAccounts: () -
             )
         }
     }
-}
-
-/** What the web says about the company, beyond the app's own feeds. */
-internal fun LazyListScope.webNewsItems(report: StockReport, onOpenLink: (String) -> Unit) {
-    if (report.webNews.isEmpty()) return
-    item("web-title") { SectionTitle("Across the web", count = report.webNews.size) }
-    items(report.webNews, key = { "web:" + it.link }) { story -> WebStoryRow(story, onOpenLink) }
 }
 
 @Composable
@@ -355,25 +346,6 @@ private fun BulletLine(text: String, color: Color, mark: String) {
     Row(Modifier.padding(vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(mark, color = color, style = MaterialTheme.typography.bodySmall)
         Text(text, style = MaterialTheme.typography.bodySmall)
-    }
-}
-
-@Composable
-private fun WebStoryRow(story: WebStory, onOpenLink: (String) -> Unit) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clickable { onOpenLink(story.link) }
-            .padding(horizontal = ScreenGutter + 2.dp, vertical = 10.dp),
-    ) {
-        Text(story.title, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
-        val meta = listOfNotNull(
-            story.source,
-            story.publishedAtMillis?.let { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it)) },
-        )
-        if (meta.isNotEmpty()) {
-            Text(meta.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = Chalk500, modifier = Modifier.padding(top = 2.dp))
-        }
     }
 }
 

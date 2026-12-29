@@ -51,7 +51,8 @@ object RelativeTime {
     /** Byline under a headline: "Mint · 12m" or "Mint +3 · 12m" when several carried it. */
     fun byline(source: String, otherSourceCount: Int, thenMillis: Long, nowMillis: Long): String {
         val outlet = if (otherSourceCount > 0) "$source +$otherSourceCount" else source
-        return "$outlet · " + format(thenMillis, nowMillis)
+        // A story with no date says only who told it.
+        return if (thenMillis <= 0) outlet else "$outlet · " + format(thenMillis, nowMillis)
     }
 
     /**

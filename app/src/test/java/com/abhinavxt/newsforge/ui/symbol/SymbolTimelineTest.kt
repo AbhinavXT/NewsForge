@@ -2,6 +2,10 @@ package com.abhinavxt.newsforge.ui.symbol
 
 import com.abhinavxt.newsforge.core.calendar.EventType
 import com.abhinavxt.newsforge.core.calendar.UpcomingEvent
+import com.abhinavxt.newsforge.core.feed.FeedKind
+import com.abhinavxt.newsforge.core.news.NewsEvent
+import com.abhinavxt.newsforge.core.news.NewsList
+import com.abhinavxt.newsforge.core.news.NewsVersion
 import com.abhinavxt.newsforge.core.model.Category
 import com.abhinavxt.newsforge.core.model.SourceTier
 import com.abhinavxt.newsforge.data.ingest.Retention
@@ -108,39 +112,46 @@ class SymbolTimelineTest {
         assertNull(SymbolTimeline.summarize("TATASTEEL", emptyList(), emptyList(), now).nextEvent)
     }
 
+    private fun entry(id: String, day: String?) = NewsVersion(
+        id = id,
+        clusterId = id,
+        title = id,
+        detail = null,
+        source = "Wire",
+        link = "https://example.com/$id",
+        at = day?.let { ist("${it}T09:00:00") },
+        category = Category.RESULTS,
+        tier = SourceTier.WIRE,
+        feedKind = FeedKind.RSS,
+        named = emptyList(),
+        tags = emptyList(),
+        read = false,
+        saved = false,
+    ).let { NewsList("TATASTEEL").ungrouped(listOf(it)).single() }
+
+    private fun labels(vararg events: NewsEvent) = SymbolTimeline.sections(events.toList(), now)
+
     @Test
     fun sectionsAreCoarseAndNewestFirst() {
-        val sections = SymbolTimeline.sections(
-            listOf(
-                story("old", Category.RESULTS, "2026-06-01"),
-                story("today", Category.RESULTS, "2026-09-09"),
-                story("week", Category.RESULTS, "2026-09-05"),
-                story("month", Category.RESULTS, "2026-08-25"),
-            ),
-            now,
-        )
+        val sections = labels(entry("old", "2026-06-01"), entry("today", "2026-09-09"), entry("week", "2026-09-05"), entry("month", "2026-08-25"))
         assertEquals(listOf("Today", "This week", "This month", "Earlier"), sections.map { it.label })
     }
 
     @Test
     fun emptySectionsAreDropped() {
-        val sections = SymbolTimeline.sections(
-            listOf(story("today", Category.RESULTS, "2026-09-09")),
-            now,
-        )
-        assertEquals(listOf("Today"), sections.map { it.label })
+        assertEquals(listOf("Today"), labels(entry("today", "2026-09-09")).map { it.label })
     }
 
     @Test
     fun withinASectionStoriesAreNewestFirst() {
-        val sections = SymbolTimeline.sections(
-            listOf(
-                story("older", Category.RESULTS, "2026-09-04"),
-                story("newer", Category.RESULTS, "2026-09-07"),
-            ),
-            now,
-        )
-        assertEquals(listOf("newer", "older"), sections.single().stories.map { it.article.id })
+        val sections = labels(entry("older", "2026-09-04"), entry("newer", "2026-09-07"))
+        assertEquals(listOf("newer", "older"), sections.single().events.map { it.key })
+    }
+
+    @Test
+    fun anUndatedStoryComesLast() {
+        val sections = labels(entry("undated", null), entry("old", "2026-06-01"))
+        assertEquals(listOf("old", "undated"), sections.single().events.map { it.key })
     }
 
     @Test
