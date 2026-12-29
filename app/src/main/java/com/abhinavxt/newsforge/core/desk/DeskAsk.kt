@@ -25,9 +25,11 @@ fun deskQuestion(line: String): String? {
     val parsed = DeskCommands.parse(line) as? DeskLine.Unknown ?: return null
     val text = typedText(line)
     // Asked for by name, so it goes however short, and whatever word it starts with.
-    if (parsed.typed.equals("ask", ignoreCase = true)) return text.removePrefix(parsed.typed).trim().ifEmpty { null }
-    val words = text.split(space).size
-    if (words < 2 || words == 2 && parsed.nearest != null) return null
+    if (parsed.typed.equals("ask", ignoreCase = true)) return text.removePrefix(parsed.typed).trim().takeIf { it.any(Char::isLetter) }
+    val words = text.split(space)
+    // A stock's name with a figure, or marks and pictures alone, ask nothing.
+    if (words.count { word -> word.any(Char::isLetter) } < 2) return null
+    if (words.size == 2 && parsed.nearest != null) return null
     return text
 }
 

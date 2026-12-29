@@ -399,7 +399,7 @@ private fun MessageRow(
             Text(ask.note, style = MaterialTheme.typography.labelSmall, color = Chalk500)
             deskCorrection(askable)?.let { line ->
                 val word = line.substringBefore(' ')
-                TextButton(onClick = { onAction(DeskAction.Again(line, false)) }) { Text("Use `$word`") }
+                TextButton(onClick = { onAction(DeskAction.Again(line, false)) }) { Text(monoCommands("Use `$word`")) }
             }
         }
         remember(message) { DeskActions.reminder(message) }?.let { line ->

@@ -48,6 +48,20 @@ class DeskAskTest {
     }
 
     @Test
+    fun `an order word with marks on it is still refused`() {
+        for (line in listOf("buy? 10 BEL", "Sell! BEL now", "(order) BEL please")) {
+            assertTrue(line, DeskCommands.parse(line) is DeskLine.Refused)
+            assertNull(line, deskQuestion(line))
+        }
+    }
+
+    @Test
+    fun `a question needs two words with letters`() {
+        for (line in listOf("BEL ?", "BEL 410", "?? !!", "\uD83D\uDE80 \uD83D\uDE80 \uD83D\uDE80", "ask ??")) assertNull(line, deskQuestion(line))
+        assertEquals("BEL kyon gira", deskQuestion("BEL kyon gira"))
+    }
+
+    @Test
     fun `only the answer to a typed line can be taken to Ask`() {
         fun row(id: String, title: String?) = DeskMessage(id, "Answer", title, "body", 1)
         assertEquals("why is BEL falling", askableLine(row(answerId("1"), "why is BEL falling")))

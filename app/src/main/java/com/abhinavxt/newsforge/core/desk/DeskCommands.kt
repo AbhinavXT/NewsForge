@@ -151,7 +151,8 @@ object DeskCommands {
         val typed = parts.first()
         val word = typed.lowercase(Locale.ROOT)
         byWord[word]?.let { return DeskLine.Run(it, parts.drop(1), text.removePrefix(typed).trim()) }
-        refused[word]?.let { return DeskLine.Refused(it) }
+        // "buy?" is still an order.
+        refused[word.trim { !it.isLetterOrDigit() }]?.let { return DeskLine.Refused(it) }
         return DeskLine.Unknown(typed, nearest(word))
     }
 
