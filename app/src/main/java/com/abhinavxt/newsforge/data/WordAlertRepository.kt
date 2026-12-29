@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.data
 
+import com.abhinavxt.newsforge.core.tag.SymbolRenames
 import android.content.Context
 import android.content.SharedPreferences
 import com.abhinavxt.newsforge.core.feed.FeedKind
@@ -225,7 +226,7 @@ class WordAlertRepository(
     private fun decodeMatch(line: String): WordMatch? = runCatching {
         val j = JSONObject(line)
         WordMatch(
-            j.getString("id"), j.getString("phrase"), j.getString("symbol"), j.getString("subject"),
+            j.getString("id"), j.getString("phrase"), SymbolRenames.current(j.getString("symbol")), j.getString("subject"),
             j.getString("sentence"), j.getString("link"), j.getLong("at"), j.getLong("found"), j.getBoolean("ring"),
         )
     }.getOrNull()

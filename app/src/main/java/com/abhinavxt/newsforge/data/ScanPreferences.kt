@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.data
 
+import com.abhinavxt.newsforge.core.tag.SymbolRenames
 import android.content.Context
 import android.content.SharedPreferences
 import com.abhinavxt.newsforge.core.scan.AlertList
@@ -186,7 +187,7 @@ class ScanPreferences(private val prefs: SharedPreferences, private val alertSta
     fun rang(alert: ScanAlert, session: LocalDate): List<String> {
         val raw = prefs.getString(rangKey(alert), null) ?: return emptyList()
         if (raw.substringBefore('|') != session.toEpochDay().toString()) return emptyList()
-        return raw.substringAfter('|').split(',')
+        return SymbolRenames.current(raw.substringAfter('|').split(','))
     }
 
     fun setRang(alert: ScanAlert, session: LocalDate, symbols: List<String>) =
@@ -198,7 +199,7 @@ class ScanPreferences(private val prefs: SharedPreferences, private val alertSta
     fun skipped(alert: ScanAlert, today: LocalDate): List<String> {
         val raw = prefs.getString(skippedKey(alert), null) ?: return emptyList()
         if (raw.substringBefore('|').toLong() < today.toEpochDay() - 7) return emptyList()
-        return raw.substringAfter('|').split(',')
+        return SymbolRenames.current(raw.substringAfter('|').split(','))
     }
 
     fun setSkipped(alert: ScanAlert, today: LocalDate, symbol: String) =

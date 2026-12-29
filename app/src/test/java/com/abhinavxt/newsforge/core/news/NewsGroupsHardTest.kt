@@ -44,8 +44,8 @@ class NewsGroupsHardTest {
         apart("Infosys Q2 results tomorrow", actual, "INFY")
         apart("Infosys Q2 net profit seen up 6%", actual, "INFY")
         one(actual, "Infosys Q2 profit up 6% at Rs 7,300 crore", "INFY")
-        apart("Tata Motors JLR Q2 profit rises", "Tata Motors Q2 profit rises", "TATAMOTORS")
-        one("Tata Motors Q2 net profit rises", "Tata Motors Q2 results: revenue up", "TATAMOTORS")
+        apart("Tata Motors JLR Q2 profit rises", "Tata Motors Q2 profit rises", "TMPV")
+        one("Tata Motors Q2 net profit rises", "Tata Motors Q2 results: revenue up", "TMPV")
         one("Infosys Q2 standalone net profit Rs 7,300 crore, up 6%", "Infosys Q2 consolidated net profit Rs 7,300 crore, up 6%", "INFY")
         apart("Infosys Q2 standalone net profit Rs 6,100 crore", "Infosys Q2 consolidated net profit Rs 7,300 crore", "INFY")
     }

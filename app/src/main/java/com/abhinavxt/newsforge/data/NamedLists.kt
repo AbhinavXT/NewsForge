@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.data
 
+import com.abhinavxt.newsforge.core.tag.SymbolRenames
 import android.content.Context
 import android.content.SharedPreferences
 import com.abhinavxt.newsforge.core.lists.NamedList
@@ -117,7 +118,7 @@ class NamedLists(
         NamedList(
             json.getString("i"),
             NamedListRules.cleanName(json.getString("n")),
-            (0 until symbols.length()).map { NamedListRules.symbol(symbols.getString(it)) }.filter { it.isNotEmpty() }.distinct().take(NamedListRules.MAX_STOCKS),
+            (0 until symbols.length()).map { SymbolRenames.current(NamedListRules.symbol(symbols.getString(it))) }.filter { it.isNotEmpty() }.distinct().take(NamedListRules.MAX_STOCKS),
         ).takeIf { it.id.isNotEmpty() && it.name.isNotEmpty() }
     }.getOrNull()
 

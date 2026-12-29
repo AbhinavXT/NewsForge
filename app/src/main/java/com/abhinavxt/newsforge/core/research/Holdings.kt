@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.core.research
 
+import com.abhinavxt.newsforge.core.tag.SymbolRenames
 import java.util.Locale
 
 /** A position the reader entered by hand. Quantity and cost are optional: a symbol alone still gets a score. */
@@ -93,11 +94,36 @@ object Holdings {
     fun decode(raw: String?): List<Holding> = raw.orEmpty().lineSequence().mapNotNull { line ->
         val f = line.split('|')
         val symbol = f.getOrNull(0)?.trim()?.uppercase(Locale.US)?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-        Holding(
-            symbol, f.getOrNull(1)?.toDoubleOrNull()?.takeIf { it > 0 }, f.getOrNull(2)?.toDoubleOrNull()?.takeIf { it > 0 },
+        SymbolRenames.isOld(symbol) to Holding(
+            SymbolRenames.current(symbol), f.getOrNull(1)?.toDoubleOrNull()?.takeIf { it > 0 }, f.getOrNull(2)?.toDoubleOrNull()?.takeIf { it > 0 },
             show(f.getOrNull(3).orEmpty()), show(f.getOrNull(4).orEmpty()),
         )
-    }.distinctBy { it.symbol }.toList()
+    }.toList().let(::oneEach)
+
+    /**
+     * One holding a stock. A share typed in under both its names keeps the new one's figures and both
+     * sets of words; figures of the old name's that differ are written into the reason, not dropped.
+     */
+    private fun oneEach(rows: List<Pair<Boolean, Holding>>): List<Holding> = rows.groupBy { it.second.symbol }.values.map { same ->
+        val (old, new) = same.partition { it.first }
+        val first = new.firstOrNull()?.second ?: return@map old.first().second
+        val other = old.firstOrNull() ?: return@map first
+        merged(first, other.second)
+    }
+
+    private fun merged(new: Holding, old: Holding): Holding {
+        val quantity = new.quantity ?: old.quantity
+        val average = new.averagePrice ?: old.averagePrice
+        val differs = old.quantity != null && old.quantity != quantity || old.averagePrice != null && old.averagePrice != average
+        val figures = if (!differs) "" else "Also entered under the old symbol: " + listOfNotNull(
+            old.quantity?.let { "quantity ${fmt(it)}" }, old.averagePrice?.let { "average ${fmt(it)}" },
+        ).joinToString()
+        return Holding(
+            new.symbol, quantity, average,
+            ResearchNotes.join(ResearchNotes.join(new.thesis, old.thesis), figures),
+            ResearchNotes.join(new.exitIf, old.exitIf),
+        )
+    }
 
     /** Adds or replaces [h] by symbol. */
     fun upsert(list: List<Holding>, h: Holding): List<Holding> {

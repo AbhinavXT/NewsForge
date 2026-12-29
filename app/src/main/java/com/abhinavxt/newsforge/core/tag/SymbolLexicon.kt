@@ -74,6 +74,15 @@ class SymbolLexicon(entries: List<SymbolEntry>) {
                 if (tokens.size > longest) longest = tokens.size
             }
         }
+        // Only where both halves are listed, so that a shared name is never invented.
+        val symbols = entries.mapTo(HashSet()) { it.symbol }
+        if (TataMotors.PASSENGER in symbols && TataMotors.COMMERCIAL in symbols) {
+            for (name in TataMotors.SHARED_NAMES) {
+                val tokens = tokenize(name)
+                table[tokens.joinToString(" ")] = SHARED
+                if (tokens.size > longest) longest = tokens.size
+            }
+        }
         phrases = table
         maxPhraseTokens = longest
     }
@@ -87,7 +96,8 @@ class SymbolLexicon(entries: List<SymbolEntry>) {
      * Every mention, with where it sits in [text].
      *
      * The same longest-phrase walk as [match] — which is built on this — so a company the
-     * reader can tap in an article body is exactly one the app would have tagged.
+     * reader can tap in an article body is exactly one the app would have tagged. A name two
+     * companies share gives a span for each, at the same place.
      */
     fun spans(text: String): List<SymbolSpan> {
         val tokens = tokenizeWithRanges(text)
@@ -119,7 +129,12 @@ class SymbolLexicon(entries: List<SymbolEntry>) {
                 i++
             }
         }
-        return found
+        if (found.none { it.symbol == SHARED }) return found
+        val named = found.map { it.symbol }.filter { it == TataMotors.PASSENGER || it == TataMotors.COMMERCIAL }.distinct()
+        val meant = TataMotors.meant(text, named)
+        return found.flatMap { span ->
+            if (span.symbol == SHARED) meant.map { span.copy(symbol = it) } else listOf(span)
+        }
     }
 
     companion object {
@@ -146,6 +161,9 @@ class SymbolLexicon(entries: List<SymbolEntry>) {
             // Part of several company names: "Mehta Hitech" is not Hi-Tech Pipes.
             "hitech",
         )
+
+        /** Stands in the table for a name two companies share; no symbol has this character. */
+        private const val SHARED = "~shared"
 
         private val TOKEN = Regex("[A-Za-z0-9&]+")
 

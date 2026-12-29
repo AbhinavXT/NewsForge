@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.core.plan
 
+import com.abhinavxt.newsforge.core.tag.SymbolRenames
 import java.util.Locale
 
 /** One trade, from the plan it was entered on to how it ended. */
@@ -94,7 +95,7 @@ object Journal {
         if (f.size < 11) return@mapNotNull null
         JournalEntry(
             id = f[0].toLongOrNull() ?: return@mapNotNull null,
-            symbol = f[1].uppercase(Locale.US),
+            symbol = SymbolRenames.current(f[1].uppercase(Locale.US)),
             setup = f[2],
             long = f[3] != "S",
             entry = f[4].toDoubleOrNull() ?: return@mapNotNull null,

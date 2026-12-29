@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.data
 
+import com.abhinavxt.newsforge.core.tag.SymbolRenames
 import android.content.Context
 import com.abhinavxt.newsforge.core.desk.DeskPayload
 import com.abhinavxt.newsforge.core.calendar.ResultHeadlines
@@ -252,7 +253,7 @@ class StrengthRepository(
         // The last session with a final bar: asked for from the page just after the close, today is not one yet.
         val session = MarketClock.lastFinal(now).first.toString()
         val members = guard { market.members(MARKET_INDEX) }.orEmpty()
-        val tried = prefs.getString(MARKET_TRIED, null)?.split(',')?.takeIf { it.first() == session }?.drop(1).orEmpty().toSet()
+        val tried = prefs.getString(MARKET_TRIED, null)?.split(',')?.takeIf { it.first() == session }?.drop(1).orEmpty().let(SymbolRenames::current).toSet()
         val slice = members.filter { it !in tried }.take(limit)
         if (slice.isEmpty()) return 0
         warm()
@@ -327,7 +328,7 @@ class StrengthRepository(
         prefs.edit().putString(RESTATED, (restatedSymbols() + symbol.uppercase()).joinToString(",")).apply()
     }
 
-    private fun restatedSymbols(): Set<String> = prefs.getString(RESTATED, null)?.split(',')?.filter { it.isNotEmpty() }.orEmpty().toSet()
+    private fun restatedSymbols(): Set<String> = prefs.getString(RESTATED, null)?.split(',')?.filter { it.isNotEmpty() }.orEmpty().let(SymbolRenames::current).toSet()
 
     /** The last swing score kept per stock, best first. */
     fun latest(): List<StrengthSnapshot> = latestSnapshots().values.sortedByDescending { it.score }

@@ -1,7 +1,9 @@
 package com.abhinavxt.newsforge.core.backup
 
+import com.abhinavxt.newsforge.core.tag.SymbolRenames
 import com.abhinavxt.newsforge.core.mute.MuteKind
 import com.abhinavxt.newsforge.core.mute.MuteRule
+import java.util.Locale
 
 /**
  * One mute as the reader set it, as it appears in a backup file.
@@ -43,7 +45,7 @@ object MuteBackup {
         val kind = fields[0].trim()
         val value = unescape(fields.getOrNull(1).orEmpty()).trim()
         if (kind.isEmpty() || value.isEmpty()) return@mapNotNull null
-        MuteRecord(kind, value, fields.getOrNull(2)?.trim()?.toLongOrNull() ?: 0L)
+        MuteRecord(kind, if (kind == MuteKind.SYMBOL.name) SymbolRenames.current(value.uppercase(Locale.US)).takeIf { SymbolRenames.isOld(value.uppercase(Locale.US)) } ?: value else value, fields.getOrNull(2)?.trim()?.toLongOrNull() ?: 0L)
     }
 
     /** The identity [record] has on a phone, or null for a kind this build does not know. */

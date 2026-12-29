@@ -37,6 +37,13 @@ class BrokerCallsTest {
     }
 
     @Test
+    fun `a name two companies share is the page's stock on both pages`() {
+        for (symbol in listOf("TMPV", "TMCV")) {
+            assertEquals(symbol, listOf("Citi/BUY/900"), read("Citi keeps Buy on Tata Motors, target price Rs 900", symbol))
+        }
+    }
+
+    @Test
     fun `reads broker, stance and target`() = expect(
         "Citi keeps Buy on SBI, target price Rs 1,300" to "Citi/BUY/1300",
         "SBI: MOFSL maintains Neutral with a target of ₹1,050" to "Motilal Oswal/HOLD/1050",

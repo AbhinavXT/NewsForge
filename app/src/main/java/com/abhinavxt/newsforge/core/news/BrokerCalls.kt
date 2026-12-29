@@ -329,7 +329,7 @@ object BrokerCalls {
                 var at = 0
                 while (at < title.length) {
                     val broker = brokers.firstOrNull { it.range.first == at }
-                    val span = spans.firstOrNull { it.start == at }
+                    val span = spans.firstOrNull { it.start == at && it.symbol == symbol } ?: spans.firstOrNull { it.start == at }
                     val house = own.firstOrNull { it.range.first == at }
                     val word = when {
                         // On its own page a broker's longer legal name is the stock too.

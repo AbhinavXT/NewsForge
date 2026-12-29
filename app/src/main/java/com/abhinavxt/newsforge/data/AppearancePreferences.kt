@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.data
 
+import com.abhinavxt.newsforge.core.tag.SymbolRenames
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -38,7 +39,7 @@ class AppearancePreferences(private val prefs: SharedPreferences) {
         get() = prefs.getString(KEY_RECENT_TOOLS, null)?.split(',').orEmpty()
         set(value) = prefs.edit().putString(KEY_RECENT_TOOLS, value.joinToString(",")).apply()
 
-    private val recentState = MutableStateFlow(prefs.getString(KEY_RECENT_STOCKS, null)?.split(',').orEmpty())
+    private val recentState = MutableStateFlow(SymbolRenames.current(prefs.getString(KEY_RECENT_STOCKS, null)?.split(',').orEmpty()))
     /** Symbols of the stock pages last opened, newest first. Not part of the backup file. */
     val recentStocks: StateFlow<List<String>> = recentState.asStateFlow()
 

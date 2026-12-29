@@ -223,7 +223,7 @@ class AskViewModel(private val app: AppContainer, private val clock: () -> Long 
 
         val alerts = buildList {
             guard { app.priceAlertRepository.all().first() }.orEmpty().filter { withHoldings || it.rule.symbol in followed }.forEach { a ->
-                add("${a.rule.symbol}: ${com.abhinavxt.newsforge.core.quote.PriceAlerts.describe(a.rule.kind, a.rule.threshold)}" + if (a.triggeredAt != null) " (fired)" else " (armed)")
+                add("${a.rule.symbol}: ${com.abhinavxt.newsforge.core.quote.PriceAlerts.describe(a.rule.kind, a.rule.threshold)}" + if (a.triggeredAt != null) " (fired)" else if (a.paused) " (paused: check the level)" else " (armed)")
             }
             app.indicatorAlertRepository.alerts.value.filter { withHoldings || it.symbol in followed }.forEach { a -> add("${a.symbol}: ${a.label} [${a.formula}, ${a.frame.label} bars]" + if (a.armed) " (armed)" else " (fired)") }
         }

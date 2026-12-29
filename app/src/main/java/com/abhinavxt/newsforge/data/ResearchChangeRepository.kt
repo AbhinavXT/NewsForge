@@ -101,7 +101,7 @@ class ResearchChangeRepository(private val folder: File, private val clock: () -
         return ChangeBook(
             startedAtMillis = head?.first ?: 0,
             checkedDay = head?.second.orEmpty(),
-            memory = lines.mapNotNull(ResearchChanges::memory).associateBy { it.symbol },
+            memory = ResearchChanges.memories(lines),
             changes = ResearchChanges.kept(lines.mapNotNull(ResearchChanges::change), clock()),
         )
     }

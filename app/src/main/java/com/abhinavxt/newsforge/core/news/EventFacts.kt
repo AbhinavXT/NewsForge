@@ -190,7 +190,8 @@ object EventFacts {
         val past = if (anyPercent) PAST_MOVE.findAll(text).map { it.range }.toList() else emptyList()
         val now = blank(text, past)
         val spans = lexicon.spans(text)
-        val names = spans.map { it.start until it.end }
+        // Once each: a name two companies share has a span for both.
+        val names = spans.map { it.start until it.end }.distinct()
         val marked = mark(now, names)
         val moveRanges = if (anyPercent) MOVE.findAll(marked).map { it.range }.toList() else emptyList()
         val percents = PERCENT.findAll(now).toList()
@@ -240,7 +241,7 @@ object EventFacts {
             stage = STAGES.filter { (name, regex) -> (name != "planned" || happening == Happening.FUNDS) && regex.containsMatchIn(text) }
                 .mapTo(HashSet()) { it.first },
             scope = SCOPE.findAll(text).mapTo(HashSet()) { it.value.lowercase(Locale.US) },
-            listed = spans.zipWithNext().any { (a, b) -> a.symbol != b.symbol && LIST_GAP.matches(text.substring(a.end, b.start)) },
+            listed = spans.zipWithNext().any { (a, b) -> a.start != b.start && a.symbol != b.symbol && LIST_GAP.matches(text.substring(a.end, b.start)) },
             others = OTHERS.containsMatchIn(text),
             changes = if (filing) emptyList() else PeopleAndDeals.changes(text, names),
             deal = if (filing) null else PeopleAndDeals.deal(text, spans, symbol),

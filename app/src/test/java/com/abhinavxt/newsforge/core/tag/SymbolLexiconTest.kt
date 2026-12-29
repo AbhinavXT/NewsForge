@@ -38,7 +38,7 @@ class SymbolLexiconTest {
     @Test
     fun matchesSeveralCompaniesInOrderOfAppearance() {
         assertEquals(
-            listOf("TATAMOTORS", "TATASTEEL"),
+            listOf("TMPV", "TMCV", "TATASTEEL"),
             lexicon.match("Tata Motors and Tata Steel lead the Nifty higher"),
         )
     }
@@ -87,5 +87,57 @@ class SymbolLexiconTest {
         val lexicon = SymbolLexicon(listOf(SymbolEntry("HITECH", "Hi-Tech Pipes Limited", generated = true)))
         assertEquals(emptyList<String>(), lexicon.match("Mehta Hitech September Profit Rises 31%"))
         assertEquals(listOf("HITECH"), lexicon.match("Hi-Tech Pipes Limited wins order"))
+    }
+
+    @Test
+    fun `renamed shares tag by old and new name`() {
+        for (text in listOf("Zomato shares fall", "Eternal Q2 profit rises", "ETERNAL — Financial Results")) {
+            assertEquals(text, listOf("ETERNAL"), lexicon.match(text))
+        }
+        for (text in listOf("LTIMindtree wins deal", "LTM — Financial Results")) {
+            assertEquals(text, listOf("LTM"), lexicon.match(text))
+        }
+    }
+
+    @Test
+    fun `Tata Motors goes by what the headline is about`() {
+        val passenger = listOf("TMPV")
+        val commercial = listOf("TMCV")
+        val both = listOf("TMPV", "TMCV")
+        for (word in listOf("passenger vehicle", "PV", "car", "EV", "JLR")) {
+            assertEquals(word, passenger, lexicon.match("Tata Motors $word sales rise"))
+        }
+        for (word in listOf("commercial vehicle", "CV", "truck", "bus")) {
+            assertEquals(word, commercial, lexicon.match("Tata Motors $word sales rise"))
+        }
+        assertEquals(both, lexicon.match("Tata Motors shares surge"))
+        assertEquals(both, lexicon.match("Tata Motors Ltd shares surge"))
+        assertEquals(both, lexicon.match("Tata Motors car and truck sales rise"))
+        assertEquals(both, lexicon.match("Tata Motors raises funds through commercial paper"))
+        assertEquals(both, lexicon.match("Tata Motors expands its business"))
+    }
+
+    @Test
+    fun `a company named outright settles which Tata Motors it is`() {
+        assertEquals(listOf("TMCV"), lexicon.match("TMCV — Update: Tata Motors Limited has informed the Exchange"))
+        assertEquals(
+            listOf("TMPV"),
+            lexicon.match("TMPV — Update: Tata Motors Passenger Vehicles Limited has informed the Exchange"),
+        )
+        assertEquals(listOf("TMPV"), lexicon.match("Tata Motors Passenger Vehicles shares surge"))
+    }
+
+    @Test
+    fun `a shared name gives a span for each company at the same place`() {
+        val spans = lexicon.spans("Tata Motors shares surge")
+        assertEquals(listOf("TMPV", "TMCV"), spans.map { it.symbol })
+        assertEquals(listOf(0 to 11, 0 to 11), spans.map { it.start to it.end })
+    }
+
+    @Test
+    fun `the exchange's own list does not take the shared name back`() {
+        val bulk = SymbolEntry("TMCV", "Tata Motors Limited", generated = true)
+        val withList = SymbolLexicon(SeedSymbols.ENTRIES + bulk)
+        assertEquals(listOf("TMPV", "TMCV"), withList.match("Tata Motors Limited shares surge"))
     }
 }

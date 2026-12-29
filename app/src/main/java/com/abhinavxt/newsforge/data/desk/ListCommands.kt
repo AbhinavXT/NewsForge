@@ -117,7 +117,7 @@ class ListCommands(private val app: AppContainer) {
         val repo = app.priceAlertRepository
         val now = System.currentTimeMillis()
         val quote = app.quoteRepository.quotes().value[symbol]
-        val held = repo.all().first().map { HeldPriceAlert(it.rule, it.triggeredAt == null) }
+        val held = repo.all().first().map { HeldPriceAlert(it.rule, it.armed) }
         val step = ListAnswers.priceStep(symbol, kind, threshold, held, quote, now, price?.last, price?.atMillis)
         val id = when (step) {
             is AlertStep.Refuse -> return@Change DeskAnswer(step.text, listOf(symbol))
@@ -181,7 +181,7 @@ class ListCommands(private val app: AppContainer) {
             val rung = item.triggeredAt?.let { at ->
                 "rang" + item.triggeredPrice?.let { " at ${PriceAlerts.rupees(it)}" }.orEmpty() + " on ${ListAnswers.time(at)}"
             }.orEmpty()
-            ListAnswers.listedPrice(item.rule, item.triggeredAt == null, rung)
+            ListAnswers.listedPrice(item.rule, item.armed, rung, item.paused)
         }
         val indicators = app.indicatorAlertRepository.alerts.value.map { a ->
             ListAnswers.listedIndicator(a, a.lastFiredMillis?.let { "rang on ${ListAnswers.time(it)}" }.orEmpty())
