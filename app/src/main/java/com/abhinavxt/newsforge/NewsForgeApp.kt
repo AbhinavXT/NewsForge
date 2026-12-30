@@ -1,6 +1,7 @@
 package com.abhinavxt.newsforge
 
 import android.app.Application
+import com.abhinavxt.newsforge.data.CrashLog
 import com.abhinavxt.newsforge.di.AppContainer
 import com.abhinavxt.newsforge.work.DeskScheduler
 import com.abhinavxt.newsforge.work.MarketWatchWorker
@@ -14,8 +15,12 @@ class NewsForgeApp : Application() {
     lateinit var container: AppContainer
         private set
 
+    val crashLog by lazy { CrashLog(this) }
+
     override fun onCreate() {
         super.onCreate()
+        // First, so that it also has what goes wrong below.
+        crashLog.install()
         container = AppContainer(this)
         // Left behind by the version that ran Python inside the app; nothing reads them now.
         thread(name = "old-files") {

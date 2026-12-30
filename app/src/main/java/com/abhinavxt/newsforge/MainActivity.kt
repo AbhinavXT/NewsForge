@@ -1,6 +1,7 @@
 package com.abhinavxt.newsforge
 
 import androidx.compose.runtime.CompositionLocalProvider
+import com.abhinavxt.newsforge.ui.crash.CrashNotice
 import com.abhinavxt.newsforge.ui.feed.LocalStoryBriefs
 import android.Manifest
 import android.content.pm.PackageManager
@@ -159,6 +160,7 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                     }
+                    CrashNotice((application as NewsForgeApp).crashLog)
                 }
             }
         }
