@@ -47,6 +47,8 @@ class CrashReportTest {
         assertEquals(line, CrashReport.clean(line))
         val frame = "\tat androidx.compose.ui.node.LayoutNodeSubcompositionsState2.a(r8-map-id-0123456789abcdef0123456789abcdef:12)"
         assertEquals(frame, CrashReport.clean(frame))
+        val native = "libandroid_runtime_12_long_name.so\n_ZN7android10uirenderE12prepareTreeERNS0_8TreeInfoE"
+        assertEquals(native, CrashReport.clean(native))
     }
 
     @Test fun `only code names are read from a native record`() {

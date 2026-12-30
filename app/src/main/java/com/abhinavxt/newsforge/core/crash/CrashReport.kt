@@ -62,7 +62,7 @@ object CrashReport {
 
     /** Without what follows a link's question mark, or anything that looks like a key. Code lines stay as they are. */
     fun clean(text: String): String = text.lineSequence().joinToString("\n") { line ->
-        if (line.trimStart().startsWith("at ")) {
+        if (line.trimStart().startsWith("at ") || NATIVE.matches(line)) {
             line
         } else {
             line.replace(QUERY, "$1?…").replace(NAMED_SECRET, "$1 …").replace(LONG_CODE, "…")
