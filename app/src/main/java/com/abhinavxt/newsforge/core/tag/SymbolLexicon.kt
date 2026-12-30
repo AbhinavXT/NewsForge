@@ -42,6 +42,16 @@ class SymbolLexicon(entries: List<SymbolEntry>) {
     private val phrases: Map<String, String>
     private val maxPhraseTokens: Int
 
+    /** The names of each company the bulk list added under its ticker, for [isPartOfAnotherName]. */
+    private val bulkTickers: Map<String, List<List<String>>> by lazy { tickerNames() }
+
+    private val names = ArrayList<CompanyNames.Name>()
+    private val symbols: Set<String> = entries.mapTo(HashSet()) { it.symbol }
+    private val shortNames: Map<String, Set<String>> by lazy {
+        names.groupBy({ it.symbol }, { it.tokens[0] }).mapValues { (symbol, words) -> words.toSet() + symbol.lowercase(Locale.US) }
+    }
+    private val generatedSymbols = HashSet<String>()
+
     init {
         val table = HashMap<String, String>()
         var longest = 1
@@ -51,9 +61,16 @@ class SymbolLexicon(entries: List<SymbolEntry>) {
                 add(entry.name)
                 addAll(entry.aliases)
             }
-            for (candidate in candidates) {
+            for ((index, candidate) in candidates.withIndex()) {
                 val tokens = tokenize(candidate)
                 if (tokens.isEmpty()) continue
+                // The first candidate is the ticker, which is no part of the name.
+                if (index > 0) {
+                    val named = if (tokens.last() == CORPORATE_FORM) tokens.dropLast(1) else tokens
+                    // The bulk list's alias is its name without the suffix: once is enough.
+                    val repeated = names.lastOrNull()?.let { it.symbol == entry.symbol && it.tokens == named } == true
+                    if (named.isNotEmpty() && !repeated) names += CompanyNames.Name(entry.symbol, named)
+                }
                 val key = tokens.joinToString(" ")
                 // Single short tokens ("IT", "GO") collide with ordinary English far too
                 // often to be worth the coverage they add.
@@ -73,24 +90,42 @@ class SymbolLexicon(entries: List<SymbolEntry>) {
                 table.putIfAbsent(key, entry.symbol)
                 if (tokens.size > longest) longest = tokens.size
             }
+            if (entry.generated) generatedSymbols += entry.symbol
         }
         // Only where both halves are listed, so that a shared name is never invented.
-        val symbols = entries.mapTo(HashSet()) { it.symbol }
         if (TataMotors.PASSENGER in symbols && TataMotors.COMMERCIAL in symbols) {
-            for (name in TataMotors.SHARED_NAMES) {
-                val tokens = tokenize(name)
-                table[tokens.joinToString(" ")] = SHARED
-                if (tokens.size > longest) longest = tokens.size
-            }
+            for (name in TataMotors.SHARED_NAMES) table[tokenize(name).joinToString(" ")] = SHARED
         }
+        table.putAll(CompanyNames.shortened(names, table))
+        if ("BANKINDIA" in symbols) table.putIfAbsent("boi", "BANKINDIA")
+        for (name in CompanyNames.NOBODYS) table.putIfAbsent(tokenize(name).joinToString(" "), NOBODY)
+        table.putAll(CompanyNames.starts(names, table) { it in WordTickers.CAPITALS_ONLY })
         phrases = table
-        maxPhraseTokens = longest
+        // Every other phrase added here is the start of a longer one, or short.
+        maxPhraseTokens = maxOf(longest, CompanyNames.NOBODYS.maxOf { tokenize(it).size })
     }
+
+    /** By ticker, the names of each bulk company that could be refused for the word beside it. */
+    private fun tickerNames(): Map<String, List<List<String>>> {
+        val tickers = HashMap<String, MutableList<List<String>>>()
+        for (symbol in generatedSymbols) tickers[symbol.lowercase(Locale.US)] = ArrayList()
+        // A company whose whole name is its ticker is not refused for the word that stands beside it.
+        for (name in names) if (name.tokens.size == 1) tickers.remove(name.tokens[0])
+        for (name in names) tickers[name.symbol.lowercase(Locale.US)]?.add(name.tokens)
+        return tickers
+    }
+
+    /** Whether [symbol] is a listed company's. */
+    fun knows(symbol: String): Boolean = symbol in symbols
+
+    /** What [symbol]'s company may be called for short: the first word of each of its names, and the ticker. */
+    internal fun shortNames(symbol: String): Set<String> = shortNames[symbol].orEmpty()
 
     /**
      * @return matched symbols in order of first appearance, without duplicates.
      */
-    fun match(text: String): List<String> = spans(text).map { it.symbol }.distinct()
+    fun match(text: String, inSummary: Boolean = false): List<String> =
+        spans(text, inSummary).map { it.symbol }.distinct()
 
     /**
      * Every mention, with where it sits in [text].
@@ -98,8 +133,28 @@ class SymbolLexicon(entries: List<SymbolEntry>) {
      * The same longest-phrase walk as [match] — which is built on this — so a company the
      * reader can tap in an article body is exactly one the app would have tagged. A name two
      * companies share gives a span for each, at the same place.
+     *
+     * A story's summary is loose text, full of names of things: [inSummary] also refuses a bulk-listed
+     * ticker that is part of a longer capitalised name ("Indian Premier League").
      */
-    fun spans(text: String): List<SymbolSpan> {
+    fun spans(text: String, inSummary: Boolean = false): List<SymbolSpan> {
+        val found = scan(text, inSummary).filter { it.symbol != NOBODY }
+        if (found.none { it.symbol == SHARED }) return found
+        val named = found.map { it.symbol }.filter { it == TataMotors.PASSENGER || it == TataMotors.COMMERCIAL }.distinct()
+        val meant = TataMotors.meant(text, named)
+        return found.flatMap { span ->
+            if (span.symbol == SHARED) meant.map { span.copy(symbol = it) } else listOf(span)
+        }
+    }
+
+    /** The listed company in each name of [text] that is nobody's: "SBI" in "SBI Securities". */
+    internal fun arms(text: String): List<SymbolSpan> =
+        scan(text, inSummary = false).filter { it.symbol == NOBODY }.mapNotNull { arm ->
+            val first = TOKEN.find(text, arm.start) ?: return@mapNotNull null
+            match(first.value).singleOrNull()?.let { SymbolSpan(arm.start, first.range.last + 1, it) }
+        }
+
+    private fun scan(text: String, inSummary: Boolean): List<SymbolSpan> {
         val tokens = tokenizeWithRanges(text)
         if (tokens.isEmpty()) return emptyList()
         val found = ArrayList<SymbolSpan>()
@@ -112,7 +167,7 @@ class SymbolLexicon(entries: List<SymbolEntry>) {
             for (length in maxWindow downTo 1) {
                 val key = tokens.subList(i, i + length).joinToString(" ") { it.word }
                 val symbol = phrases[key]
-                if (symbol != null) {
+                if (symbol != null && !(length == 1 && isOnlyAWord(text, tokens, i, symbol, inSummary))) {
                     matchedLength = length
                     matchedSymbol = symbol
                     break
@@ -129,12 +184,34 @@ class SymbolLexicon(entries: List<SymbolEntry>) {
                 i++
             }
         }
-        if (found.none { it.symbol == SHARED }) return found
-        val named = found.map { it.symbol }.filter { it == TataMotors.PASSENGER || it == TataMotors.COMMERCIAL }.distinct()
-        val meant = TataMotors.meant(text, named)
-        return found.flatMap { span ->
-            if (span.symbol == SHARED) meant.map { span.copy(symbol = it) } else listOf(span)
-        }
+        return found
+    }
+
+    /** Whether the lone token at [i], which the table gives to [symbol], is here no company at all. */
+    private fun isOnlyAWord(text: String, tokens: List<Token>, i: Int, symbol: String, inSummary: Boolean): Boolean {
+        val token = tokens[i]
+        val raw = text.substring(token.start, token.end)
+        // A newsroom capitalises a company's name; in lower case it is the word. Text with no capitals at all
+        // says nothing either way.
+        if (raw.none { it.isUpperCase() } && raw.any { it.isLetter() } && text.any { it.isUpperCase() }) return true
+        if (symbol == "LTM" && raw == "LTM") return WordTickers.isTwelveMonths(text, token.start, token.end)
+        if (symbol == "SBIN" && raw == "SBI" && JAPANS.containsMatchIn(text.substring(0, token.start))) return true
+        if (token.word == "supreme" && tokens.getOrNull(i + 1)?.word == "court") return true
+        if (symbol == "ITC" && raw == "ITC" && WordTickers.isTaxCredit(text, token.start, token.end)) return true
+        if (raw.none { it.isLowerCase() }) return false
+        return token.word in WordTickers.CAPITALS_ONLY || (inSummary && isPartOfAnotherName(text, tokens, i))
+    }
+
+    /** A bulk ticker with a capitalised word against it that no name of its company has there. */
+    private fun isPartOfAnotherName(text: String, tokens: List<Token>, i: Int): Boolean {
+        val own = bulkTickers[tokens[i].word] ?: return false
+        fun joins(left: Token, right: Token) = text.substring(left.end, right.start) == " " &&
+            own.none { name -> name.zipWithNext().any { it.first == left.word && it.second == right.word } }
+        fun capitalised(t: Token) = text[t.start].isUpperCase() && t.word != CORPORATE_FORM
+        val before = tokens.getOrNull(i - 1)
+        val after = tokens.getOrNull(i + 1)
+        return (before != null && capitalised(before) && joins(before, tokens[i])) ||
+            (after != null && capitalised(after) && joins(tokens[i], after))
     }
 
     companion object {
@@ -164,6 +241,11 @@ class SymbolLexicon(entries: List<SymbolEntry>) {
 
         /** Stands in the table for a name two companies share; no symbol has this character. */
         private const val SHARED = "~shared"
+
+        /** Stands in the table for a name that is no listed company's. */
+        private const val NOBODY = "~nobody"
+
+        private val JAPANS = Regex("\\bJapan['’]s\\s+$")
 
         private val TOKEN = Regex("[A-Za-z0-9&]+")
 

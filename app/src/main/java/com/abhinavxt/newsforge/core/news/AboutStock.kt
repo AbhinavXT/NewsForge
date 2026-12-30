@@ -1,6 +1,8 @@
 package com.abhinavxt.newsforge.core.news
 
+import com.abhinavxt.newsforge.core.tag.BrokerOrLender
 import com.abhinavxt.newsforge.core.tag.SymbolLexicon
+import com.abhinavxt.newsforge.core.tag.TataMotors
 import com.abhinavxt.newsforge.core.tag.SymbolSpan
 
 /**
@@ -22,9 +24,10 @@ internal object AboutStock {
 
     fun of(v: NewsVersion, symbol: String, lexicon: SymbolLexicon): About {
         if (v.feedKind.isNse) return if (symbol in v.tags) About.OWN else About.ANOTHERS
-        val spans = lexicon.spans(v.title)
+        // Here "SBI Securities" still names SBI: the arm's IPO is its news, and the arm's advice is not.
+        val spans = lexicon.spans(v.title) + lexicon.arms(v.title)
         return when {
-            spans.any { it.symbol == symbol && !isOnlyBrokerOrLender(v.title, it) } -> About.OWN
+            spans.any { it.symbol == symbol && !BrokerOrLender.isOnly(v.title, it) } -> About.OWN
             // "Reliance to buy a stake in …": a short name the app does not match, beside one it does.
             hasShortName(v.title, symbol, spans) -> About.UNNAMED
             spans.isNotEmpty() -> About.ANOTHERS
@@ -61,32 +64,15 @@ internal object AboutStock {
     }
 
     private fun begins(word: String, symbol: String) =
-        word.length >= 3 && word.lowercase() !in SHARED_WORDS && symbol.startsWith(word, ignoreCase = true)
+        word.length >= 3 && word.lowercase() !in SHARED_WORDS && house(symbol).startsWith(word, ignoreCase = true)
 
-    private fun isOnlyBrokerOrLender(title: String, span: SymbolSpan): Boolean {
-        val before = title.substring(0, span.start)
-        val after = title.substring(span.end)
-        val arm = BROKING_ARM.find(after)
-        if (arm != null && (ADVISES.containsMatchIn(after.substring(arm.range.last + 1)) || ATTRIBUTED.containsMatchIn(before))) return true
-        return RECOMMENDS.containsMatchIn(after) || LENDS.containsMatchIn(after) || BORROWED_FROM.containsMatchIn(before)
-    }
-
-    private fun regex(pattern: String) = Regex(pattern, RegexOption.IGNORE_CASE)
+    /** The two Tata Motors symbols no longer say whose house they are of, as TATAMOTORS did. */
+    private fun house(symbol: String) =
+        if (symbol == TataMotors.PASSENGER || symbol == TataMotors.COMMERCIAL) "TATAMOTORS" else symbol
 
     private val WORD = Regex("\\p{L}+")
 
-    private val BROKING_ARM = regex("^(?:['’]s)?[\\s-]+(?:securities|research|institutional equities)\\b")
-    private val ADVISES = regex(
-        "^[^:;|]{0,30}?\\b(?:recommends?|says|sees|suggests|expects|advises|initiates|maintains|retains|upgrades|downgrades|picks|bets|prefers)\\b",
-    )
-    private val ATTRIBUTED = regex("(?:\\b(?:says|by|according to)|:)\\s*$")
-    private val RECOMMENDS = regex(
-        "^\\s+(?:(?:recommends?|says|suggests|advises)\\s+(?:to\\s+)?(?:buy(?:ing)?|sell(?:ing)?|avoid(?:ing)?|subscrib\\w+|hold(?:ing)?|accumulat\\w+)\\b|initiates coverage\\b)",
-    )
-    private val LENDS = regex(
-        "^(?:['’]s)?\\s+(?:(?:(?:a|rs\\.?|inr|₹|\\$)\\s?)?(?:[\\d,.]+\\s?(?:crore|cr|lakh|billion|million|bn|mn)?\\s+)?loans? to|lends?\\b[^,;:]{0,30}?\\bto)\\s+(?-i:[A-Z][a-z])",
-    )
-    private val BORROWED_FROM = regex("(?<!\\b(?:home|car|auto|personal|education|gold) )\\b(?:loans?|funding|financing|credit line|debt)\\b[^,;:]{0,30}?\\bfrom\\s+(?:the\\s+)?$")
+    private fun regex(pattern: String) = Regex(pattern, RegexOption.IGNORE_CASE)
 
     private val NEW_ISSUE = regex("\\b(?:ipos?|gmp|grey market|lists at|listing (?:gains?|price|date|day)|(?:market|bourses?) debut)\\b")
     private val PART = regex("\\b(?:subsidiary|arm|unit)\\b")

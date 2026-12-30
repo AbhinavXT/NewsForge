@@ -75,6 +75,12 @@ object StrengthChanges {
 
     const val MIN_MOVE = 6
 
+    /**
+     * Raised when a change to the app can move scores with nothing new in the market, as new
+     * rules for sorting stories do. A score kept under an older number is not compared.
+     */
+    const val RULES = 2
+
     private val ORDER = listOf(Verdict.AVOID, Verdict.WEAK, Verdict.NEUTRAL, Verdict.FAVOURABLE, Verdict.STRONG)
 
     fun diff(

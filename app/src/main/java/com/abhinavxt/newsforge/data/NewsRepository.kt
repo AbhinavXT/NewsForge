@@ -27,13 +27,16 @@ import com.abhinavxt.newsforge.core.model.FeedSource
 import com.abhinavxt.newsforge.core.model.SourceTier
 import com.abhinavxt.newsforge.core.rank.MarketClock
 import com.abhinavxt.newsforge.core.notify.AlertCandidate
+import com.abhinavxt.newsforge.core.notify.AlertNoise
 import com.abhinavxt.newsforge.core.desk.PositionSnapshot
 import com.abhinavxt.newsforge.core.desk.ScreenResult
 import com.abhinavxt.newsforge.core.notify.CompanyAlertLevel
 import com.abhinavxt.newsforge.core.notify.WatchSource
 import com.abhinavxt.newsforge.core.notify.WatchTier
 import com.abhinavxt.newsforge.core.tag.SeedSymbols
+import com.abhinavxt.newsforge.core.tag.StoryStocks
 import com.abhinavxt.newsforge.core.tag.SymbolLexicon
+import com.abhinavxt.newsforge.core.tag.SymbolRenames
 import com.abhinavxt.newsforge.core.news.NewsVersion
 import com.abhinavxt.newsforge.data.db.VersionRow
 import com.abhinavxt.newsforge.data.db.ArticleDao
@@ -776,8 +779,10 @@ class NewsRepository(
      */
     suspend fun alertCandidates(publishedSince: Long, fetchedAfter: Long): List<AlertCandidate> =
         withContext(ioDispatcher) {
+            val tagger = lexicon()
             articleDao.alertCandidates(publishedSince, fetchedAfter)
                 .map { row ->
+                val version = row.toVersion(tagger.match(row.title))
                 AlertCandidate(
                     id = row.id,
                     clusterId = row.clusterId,
@@ -788,6 +793,8 @@ class NewsRepository(
                     tier = enumOrDefault(row.tier, SourceTier.AGGREGATOR),
                     publishedAt = row.publishedAt,
                     symbols = splitTokens(row.symbols).toList(),
+                    named = SymbolRenames.current(StoryStocks.inHeadline(row.title, row.summary.takeUnless { version.feedKind.isNse }, tagger)),
+                    noiseFor = AlertNoise.of(version, tagger),
                 )
             }
         }
@@ -1368,6 +1375,23 @@ private fun StoryRow.toSummary(): ArticleSummary {
         saved = article.saved,
     )
 }
+
+private fun ArticleEntity.toVersion(named: List<String>) = NewsVersion(
+    id = id,
+    clusterId = clusterId,
+    title = title,
+    detail = summary,
+    source = sourceName,
+    link = link,
+    at = publishedAt,
+    category = enumOrDefault(category, Category.OTHER),
+    tier = enumOrDefault(tier, SourceTier.AGGREGATOR),
+    feedKind = enumOrDefault(feedKind, FeedKind.RSS),
+    named = named,
+    tags = splitTokens(symbols).toList(),
+    read = read,
+    saved = saved,
+)
 
 private fun VersionRow.toVersion() = NewsVersion(
     id = id,

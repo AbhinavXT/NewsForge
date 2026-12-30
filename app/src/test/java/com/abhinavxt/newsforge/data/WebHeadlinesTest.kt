@@ -5,8 +5,12 @@ import com.abhinavxt.newsforge.core.news.BrokerShown
 import com.abhinavxt.newsforge.core.tag.SeedSymbols
 import com.abhinavxt.newsforge.data.net.FeedFetcher
 import com.abhinavxt.newsforge.data.tag.SymbolDirectory
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -22,6 +26,8 @@ import org.junit.rules.TemporaryFolder
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** Every request is answered here; none leaves the machine. Headlines are made up. */
 class WebHeadlinesTest {
@@ -32,11 +38,17 @@ class WebHeadlinesTest {
     /** What each search answers: headlines, or null for a refusal. */
     private var list: List<String>? = null
     private var targets: List<String>? = null
+    @Volatile
     private var asked = 0
+
+    /** Called once a request is on its way, before it is answered. */
+    @Volatile
+    private var onRequest: () -> Unit = {}
 
     private val repository: ResearchRepository by lazy {
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             asked++
+            onRequest()
             val answer = if ("target price" in chain.request().url.queryParameter("q").orEmpty()) targets else list
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
                 .code(if (answer == null) 429 else 200).message("x")
@@ -144,10 +156,27 @@ class WebHeadlinesTest {
             targets = answer
             list = answer
             asked = 0
-            listOf(async { repository.targetNews("SBIN", null) }, async { repository.targetNews("SBIN", null) }).awaitAll()
-            listOf(async { repository.webNews("SBIN", null) }, async { repository.webNews("SBIN", null) }).awaitAll()
+            atOnce { repository.targetNews("SBIN", null) }
+            assertEquals(1, asked)
+            atOnce { repository.webNews("SBIN", null) }
             assertEquals(2, asked)
         }
+    }
+
+    /** Runs [search] twice, the second while the first one's request is still unanswered. */
+    private suspend fun atOnce(search: suspend () -> Unit) = coroutineScope {
+        val sent = CompletableDeferred<Unit>()
+        val answer = CountDownLatch(1)
+        onRequest = {
+            sent.complete(Unit)
+            answer.await(10, TimeUnit.SECONDS)
+        }
+        val first = async(Dispatchers.IO) { search() }
+        sent.await()
+        // On the search's own dispatcher and undispatched, it has run up to its wait when this returns.
+        val second = async(Dispatchers.IO, CoroutineStart.UNDISPATCHED) { search() }
+        answer.countDown()
+        awaitAll(first, second)
     }
 }
 

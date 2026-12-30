@@ -7,6 +7,7 @@ import com.abhinavxt.newsforge.core.model.ParsedItem
 import com.abhinavxt.newsforge.core.tag.Categorizer
 import com.abhinavxt.newsforge.core.tag.SeedSymbols
 import com.abhinavxt.newsforge.core.tag.SectorMap
+import com.abhinavxt.newsforge.core.tag.StoryStocks
 import com.abhinavxt.newsforge.core.tag.SymbolLexicon
 import com.abhinavxt.newsforge.data.model.NewArticle
 import java.security.MessageDigest
@@ -48,7 +49,7 @@ object Ingest {
         val canonicalUrl = UrlCanonicalizer.canonicalize(item.link)
         val text = listOfNotNull(item.title, item.summary).joinToString(" ")
         val published = resolvePublishedAt(item.publishedAtMillis, fetchedAtMillis)
-        val symbols = lexicon.match(text)
+        val symbols = StoryStocks.of(item.title, item.summary, feed.kind, lexicon)
 
         return NewArticle(
             id = idFor(canonicalUrl),
@@ -74,7 +75,8 @@ object Ingest {
             // Both mechanisms, not either: a story can name a bank and still be about
             // rates, and a duty change names no company at all while being the most
             // important thing that happened to a whole basket.
-            sectors = sectors.sectorsFor(symbols, text).map { it.name },
+            // Sector filters read wider: every company named counts, subject or not.
+            sectors = sectors.sectorsFor((symbols + lexicon.match(text)).distinct(), text).map { it.name },
         )
     }
 
@@ -113,7 +115,7 @@ object Ingest {
      * truncates at 320 characters, so this keeps a margin for the sheet without keeping
      * the article. Anything longer is what Open is for.
      */
-    const val MAX_SUMMARY_CHARS = 600
+    const val MAX_SUMMARY_CHARS = StoryStocks.SUMMARY_CHARS
 
     fun idFor(canonicalUrl: String): String {
         val digest = MessageDigest.getInstance("SHA-256")
