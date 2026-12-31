@@ -145,6 +145,7 @@ interface ArticleDao {
     @Query("SELECT id FROM article WHERE id IN (:ids)")
     suspend fun existingIds(ids: List<String>): List<String>
 
+    @Transaction
     @Query(
         "SELECT id, clusterId, canonicalUrl, tokens, symbols, publishedAt FROM article " +
             "WHERE publishedAt >= :since"
@@ -162,6 +163,7 @@ interface ArticleDao {
      * `a.clusterId = a.id` selects the anchor. The correlated subqueries are cheap here
      * because clusterId is indexed and the window is a few days at most.
      */
+    @Transaction
     @Query(
         "SELECT a.*, " +
             "(SELECT COUNT(DISTINCT b.sourceName) FROM article b " +
@@ -191,6 +193,7 @@ interface ArticleDao {
     ): Flow<List<StoryRow>>
 
     /** As [stories], restricted to clusters that mention one of [symbols]. */
+    @Transaction
     @Query(
         "SELECT a.*, " +
             "(SELECT COUNT(DISTINCT b.sourceName) FROM article b " +
@@ -242,6 +245,7 @@ interface ArticleDao {
      * @param match built by `SearchQuery.toMatch`, never raw input — FTS has its own query
      *   syntax, and an unbalanced quote typed into the search box is a SQL error.
      */
+    @Transaction
     @Query(ArticleSearchSchema.SEARCH_TEXT)
     fun searchText(
         match: String,
@@ -252,6 +256,7 @@ interface ArticleDao {
     ): Flow<List<StoryRow>>
 
     /** By ticker alone, for input with no searchable words. See [ArticleSearchSchema]. */
+    @Transaction
     @Query(ArticleSearchSchema.SEARCH_SYMBOL)
     fun searchSymbol(
         symbol: String,
@@ -306,6 +311,7 @@ interface ArticleDao {
      * shape of result [FEED_LIMIT] exists to prevent, and it fails as a hard read error
      * partway down rather than as a slow screen.
      */
+    @Transaction
     @Query(
         "SELECT a.*, " +
             "(SELECT COUNT(DISTINCT b.sourceName) FROM article b " +
@@ -337,6 +343,7 @@ interface ArticleDao {
      * First articles come first, so the limit never drops a story, and the text is cut to keep
      * clear of the cursor window.
      */
+    @Transaction
     @Query(
         "SELECT a.id, a.clusterId, a.title, substr(a.summary, 1, 300) AS summary, a.link, a.sourceName, " +
             "a.category, a.tier, a.feedKind, a.publishedAt, a.symbols, x.read AS read, x.saved AS saved " +
@@ -406,6 +413,7 @@ interface ArticleDao {
      * Bounded on publishedAt first, which is indexed, so this reads a few hours of rows
      * rather than the store.
      */
+    @Transaction
     @Query(
         "SELECT * FROM article WHERE publishedAt >= :publishedSince " +
             "AND fetchedAt > :fetchedAfter AND read = 0"
@@ -413,6 +421,7 @@ interface ArticleDao {
     suspend fun alertCandidates(publishedSince: Long, fetchedAfter: Long): List<ArticleEntity>
 
     /** Results stories from the exchanges and regulators, read or not. */
+    @Transaction
     @Query("SELECT * FROM article WHERE publishedAt >= :publishedSince AND category = 'RESULTS' AND tier = 'OFFICIAL'")
     suspend fun officialResults(publishedSince: Long): List<ArticleEntity>
 }
@@ -653,6 +662,12 @@ interface PriceSampleDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAll(samples: List<PriceSampleEntity>)
 
+    /**
+     * In a transaction, as every read here long enough to need a second cursor window must be. Android runs
+     * the query again for each window, so samples pruned in between left the second one without the row being
+     * asked for, and that ended the app.
+     */
+    @Transaction
     @Query("SELECT * FROM price_sample WHERE atMillis >= :since ORDER BY atMillis")
     fun observeSince(since: Long): Flow<List<PriceSampleEntity>>
 
