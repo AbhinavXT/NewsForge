@@ -9,10 +9,12 @@ import com.abhinavxt.newsforge.data.db.PriceSampleDao
 import com.abhinavxt.newsforge.data.db.PriceSampleEntity
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.withContext
 
 /**
@@ -45,7 +47,17 @@ class PriceHistoryRepository(
         // to this once and holds it, so a bound taken at construction would keep serving
         // yesterday's two days a week later.
         ticks(WINDOW_TICK_MS, clock)
-            .flatMapLatest { now -> dao.observeSince(now - KEEP_MS) }
+            .flatMapLatest { now ->
+                // What a story did to a price is an extra on the screens that show it: a failed read leaves
+                // it out and is tried again, and never takes the app down.
+                dao.observeSince(now - KEEP_MS).retryWhen { error, _ ->
+                    if (error !is Exception) return@retryWhen false
+                    runCatching { Log.w(TAG, "could not read the price samples", error) }
+                    emit(emptyList())
+                    delay(RETRY_MS)
+                    true
+                }
+            }
             .map { rows ->
                 rows.groupBy({ it.symbol }) { PriceSample(it.symbol, it.atMillis, it.price) }
             }
@@ -98,6 +110,8 @@ class PriceHistoryRepository(
          * and not enough to accumulate.
          */
         const val KEEP_MS = 2L * 24 * 60 * 60 * 1000
+
+        private const val RETRY_MS = 60_000L
 
         private const val SKEW_TOLERANCE_MS = 5L * 60 * 1000
     }
