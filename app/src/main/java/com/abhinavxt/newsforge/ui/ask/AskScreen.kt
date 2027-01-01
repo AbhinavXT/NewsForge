@@ -481,6 +481,11 @@ fun AskScreen(
                     }
                 }
             }
+            state.error?.let { e ->
+                item(key = "error") {
+                    Text(e, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = ScreenGutter, vertical = 6.dp))
+                }
+            }
             val offered = AskField.offered(input, AskContext.suggestions(about, state.seesHoldings))
             if ((state.turns.isEmpty() || about != null && !state.thinking) && state.hasKey && offered.isNotEmpty()) {
                 item(key = "suggest") {
@@ -490,11 +495,6 @@ fun AskScreen(
                             for (s in offered) NfChip(s, selected = false, onClick = { input = AskField.suggestion(input, s) })
                         }
                     }
-                }
-            }
-            state.error?.let { e ->
-                item(key = "error") {
-                    Text(e, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = ScreenGutter, vertical = 6.dp))
                 }
             }
             item(key = "note") {
