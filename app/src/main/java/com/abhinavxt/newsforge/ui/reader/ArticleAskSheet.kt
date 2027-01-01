@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.abhinavxt.newsforge.R
 import com.abhinavxt.newsforge.core.assist.ArticleAsk
+import com.abhinavxt.newsforge.core.assist.RelatedReports
 import com.abhinavxt.newsforge.core.reader.ReaderArticle
 import com.abhinavxt.newsforge.data.AssistantService
 import com.abhinavxt.newsforge.ui.ask.Bubble
@@ -64,6 +65,7 @@ fun ArticleAskSheet(
     val short = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } < SHORT_WINDOW
     NfBottomSheet(onDismiss = onDismiss, containerColor = MaterialTheme.colorScheme.background) {
         val list = rememberLazyListState()
+        LaunchedEffect(state.hasKey) { if (state.hasKey) vm.gather(article) }
         // The first item is everything above the chat, so turn n is item n + 1.
         LaunchedEffect(state.turns.size, state.thinking, state.error) {
             val said = state.turns.size + (if (state.thinking) 1 else 0)
@@ -78,12 +80,13 @@ fun ArticleAskSheet(
                     Column(Modifier.padding(horizontal = ScreenGutter)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("Ask AI", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                            if (state.turns.isNotEmpty() && !state.thinking) IconCircleButton(R.drawable.ic_refresh, "New chat", onClick = vm::newChat)
+                            if (state.turns.isNotEmpty() && !state.thinking) IconCircleButton(R.drawable.ic_refresh, "New chat", onClick = { vm.newChat(article) })
                             IconCircleButton(R.drawable.ic_close, "Close", onClick = onDismiss, modifier = Modifier.padding(start = 8.dp))
                         }
                         Text(article.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
                         if (state.hasKey) {
                             Note("Answered by ${state.model.label}")
+                            state.alsoRead?.let { Note(it) }
                             Note(
                                 if (state.model.service == AssistantService.CLAUDE) "Each question is charged to your Claude key and sends this article to Anthropic."
                                 // Both Gemini models offered are on the free plan.
@@ -104,7 +107,7 @@ fun ArticleAskSheet(
                 if (state.thinking) {
                     item(key = "thinking") {
                         Column(Modifier.padding(horizontal = ScreenGutter, vertical = 8.dp)) {
-                            Note("Reading the article and thinking…")
+                            Note(if (state.gathering) "Reading other reports…" else "Reading the article and thinking…")
                             LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp))
                         }
                     }
@@ -121,7 +124,8 @@ fun ArticleAskSheet(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            for (s in ArticleAsk.SUGGESTIONS) NfChip(s, selected = false, onClick = { vm.ask(s, article, publishedAt) })
+                            val others = listOfNotNull(RelatedReports.SUGGESTION.takeIf { state.alsoRead != null })
+                            for (s in ArticleAsk.SUGGESTIONS + others) NfChip(s, selected = false, onClick = { vm.ask(s, article, publishedAt) })
                         }
                     }
                 }

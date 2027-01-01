@@ -10,13 +10,18 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.abhinavxt.newsforge.core.assist.ArticleAsk
 import com.abhinavxt.newsforge.core.assist.AskField
+import com.abhinavxt.newsforge.core.assist.RelatedReports
 import com.abhinavxt.newsforge.core.reader.ReaderArticle
+import com.abhinavxt.newsforge.data.ArticleSources
 import com.abhinavxt.newsforge.data.AssistantAnswer
 import com.abhinavxt.newsforge.data.AssistantModel
 import com.abhinavxt.newsforge.data.AssistantRepository
 import com.abhinavxt.newsforge.data.AssistantService
 import com.abhinavxt.newsforge.data.ChatTurn
 import com.abhinavxt.newsforge.di.AppContainer
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -30,13 +35,22 @@ data class ArticleAskUiState(
     val error: String? = null,
     val hasKey: Boolean = false,
     val model: AssistantModel = AssistantModel.OPUS,
+    /** What was read besides the article; null until gathered, and when there was nothing. */
+    val alsoRead: String? = null,
+    /** A question is waiting for the other reports. */
+    val gathering: Boolean = false,
 )
 
 /**
  * The questions about one article. Kept by the article's address, so closing the sheet or
  * turning the phone loses neither the chat nor a question on its way.
  */
-class ArticleAskViewModel(private val assistant: AssistantRepository) : ViewModel() {
+class ArticleAskViewModel(
+    private val assistant: AssistantRepository,
+    private val sources: RelatedReports.Sources,
+    /** The address the feed knows the article by. */
+    private val url: String,
+) : ViewModel() {
     private val state = MutableStateFlow(
         ArticleAskUiState(hasKey = assistant.apiKey.value.isNotBlank(), model = assistant.model.value),
     )
@@ -47,6 +61,9 @@ class ArticleAskViewModel(private val assistant: AssistantRepository) : ViewMode
 
     private var answeredBy: AssistantService? = null
 
+    /** The chat's other reports, gathered once, so every question of it reads the same. */
+    private var related: Deferred<RelatedReports.Sent>? = null
+
     init {
         viewModelScope.launch {
             combine(assistant.model, assistant.apiKey) { model, key -> model to key.isNotBlank() }.collect { (model, hasKey) ->
@@ -56,9 +73,32 @@ class ArticleAskViewModel(private val assistant: AssistantRepository) : ViewMode
         }
     }
 
-    fun newChat() {
+    fun newChat(article: ReaderArticle) {
         if (state.value.thinking) return
+        forget()
         state.update { it.copy(turns = emptyList(), error = null) }
+        gather(article)
+    }
+
+    /** Starts the gathering for this chat, unless it has started. */
+    fun gather(article: ReaderArticle): Deferred<RelatedReports.Sent> = related ?: viewModelScope.async {
+        val sent = try {
+            val found = RelatedReports.gather(sources, url, article.url)
+            RelatedReports.compose(found, article.title, System.currentTimeMillis())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // The question goes with the article alone.
+            RelatedReports.Sent()
+        }
+        state.update { it.copy(alsoRead = sent.alsoRead) }
+        sent
+    }.also { related = it }
+
+    private fun forget() {
+        related?.cancel()
+        related = null
+        state.update { it.copy(alsoRead = null) }
     }
 
     fun send(article: ReaderArticle, publishedAt: Long?) {
@@ -73,10 +113,14 @@ class ArticleAskViewModel(private val assistant: AssistantRepository) : ViewMode
         val service = assistant.model.value.service
         val before = state.value.turns
         val turns = ArticleAsk.carried(before, answeredBy, service) + ChatTurn(true, question)
-        state.update { it.copy(turns = turns, thinking = true, error = null) }
+        val gathered = gather(article)
+        state.update { it.copy(turns = turns, thinking = true, gathering = !gathered.isCompleted, error = null) }
         viewModelScope.launch {
-            // The article and the chat only: nothing of the reader's own goes with them.
-            val answer = assistant.ask(turns, ArticleAsk.data(article, publishedAt).text, instructions = ArticleAsk.INSTRUCTIONS)
+            val others = gathered.await().text
+            state.update { it.copy(gathering = false) }
+            // Public reports and the chat only: nothing of the reader's own goes with them.
+            val data = listOf(ArticleAsk.data(article, publishedAt).text, others).filter { it.isNotEmpty() }.joinToString("\n\n")
+            val answer = assistant.ask(turns, data, instructions = ArticleAsk.INSTRUCTIONS)
             when (answer) {
                 is AssistantAnswer.Ok -> {
                     answeredBy = service
@@ -84,6 +128,8 @@ class ArticleAskViewModel(private val assistant: AssistantRepository) : ViewMode
                 }
                 is AssistantAnswer.Failed -> {
                     field = AskField.failed(field, question)
+                    // A chat that never began and found nothing, as when offline, looks again next time.
+                    if (before.isEmpty() && others.isEmpty()) forget()
                     // The chat as it was, also when this question had started a new one.
                     state.update { it.copy(turns = before, thinking = false, error = answer.message) }
                 }
@@ -92,6 +138,9 @@ class ArticleAskViewModel(private val assistant: AssistantRepository) : ViewMode
     }
 
     companion object {
-        fun factory(app: AppContainer): ViewModelProvider.Factory = viewModelFactory { initializer { ArticleAskViewModel(app.assistantRepository) } }
+        fun factory(app: AppContainer, url: String): ViewModelProvider.Factory = viewModelFactory { initializer {
+            val sources = ArticleSources(app.repository, app.readerRepository, app.researchRepository, app.symbolDirectory)
+            ArticleAskViewModel(app.assistantRepository, sources, url)
+        } }
     }
 }
