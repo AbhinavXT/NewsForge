@@ -15,6 +15,15 @@ fun widthClass(widthDp: Int): WidthClass = when {
     else -> WidthClass.EXPANDED
 }
 
+/** An entry of the dock this wide holds its longest label at the dock's largest text. */
+private const val DOCK_ENTRY_DP = 48f
+
+/**
+ * The font scale the dock's labels stop growing at, [widthDp] being the window's width:
+ * [largest], or less where that many entries would not hold "Portfolio".
+ */
+fun dockFontCap(widthDp: Float, entries: Int, largest: Float): Float = minOf(largest, widthDp / entries / DOCK_ENTRY_DP)
+
 /** A side rail takes the place of the bottom dock on anything wider than a phone held upright. */
 fun usesRail(width: WidthClass): Boolean = width != WidthClass.COMPACT
 

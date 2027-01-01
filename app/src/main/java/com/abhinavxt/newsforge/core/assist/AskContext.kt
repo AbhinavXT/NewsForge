@@ -151,6 +151,23 @@ object AskContext {
         Regex("[A-Za-z][A-Za-z0-9&-]{1,19}").findAll(question).map { it.value.uppercase(Locale.US) }
             .filter { it in known }.distinct().take(3).toList()
 
+    /** The stocks whose detail goes with a question: the page's, then those it names, each once. */
+    fun asked(about: String?, named: List<String>): List<String> = (listOfNotNull(about) + named).distinct()
+
+    /** Said ahead of the detail, so "it" in a question means the page's stock and not an earlier one. */
+    fun aboutLine(symbol: String): String = "This question is asked about $symbol: \"it\" and \"this stock\" mean $symbol.\n"
+
+    /** What is offered to ask: about one stock when [about] is set, else about the day. */
+    fun suggestions(about: String?, seesHoldings: Boolean): List<String> = when {
+        about != null -> listOf(
+            "Explain the buy strength of $about",
+            "What changed at $about lately?",
+            "The case for and against holding $about for 3 years",
+        )
+        seesHoldings -> SUGGESTIONS
+        else -> WITHOUT_HOLDINGS
+    }
+
     /** The suggestions that need no holdings. */
     val WITHOUT_HOLDINGS: List<String> get() = SUGGESTIONS.filterNot { "holding" in it || "portfolio" in it }
 

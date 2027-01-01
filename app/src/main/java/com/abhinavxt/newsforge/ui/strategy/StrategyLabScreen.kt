@@ -25,6 +25,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -91,11 +92,12 @@ private fun plain(v: Double) = if (v % 1.0 == 0.0) v.toInt().toString() else v.t
 /** Test a trading rule on one stock's five years or across an index, and see whether to believe the answer. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun StrategyLabScreen(vm: StrategyLabViewModel, strategies: StrategyRepository, onOpenSymbol: (String) -> Unit, onBack: () -> Unit, startSymbol: String = "") {
+fun StrategyLabScreen(vm: StrategyLabViewModel, strategies: StrategyRepository, onOpenSymbol: (String) -> Unit, onBack: () -> Unit, startSymbol: String = "", onShowing: (String) -> Unit = {}) {
     val state by vm.uiState.collectAsStateWithLifecycle()
     val watchedList by strategies.watched.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableStateOf(0) }
     var symbol by rememberSaveable { mutableStateOf(startSymbol) }
+    LaunchedEffect(symbol) { onShowing(symbol) }
     var universe by rememberSaveable { mutableStateOf(ScanUniverse.NIFTY_50) }
     // Which of the many-stocks choices: an index or the followed, those held, or those typed.
     var source by rememberSaveable { mutableStateOf(0) }

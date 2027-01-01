@@ -106,4 +106,10 @@ class LayoutTest {
         assertEquals(listOf(Detail.WeeklyReview), back.stacks[Tab.CALENDAR])
         assertEquals(back.stacks, Nav.returnTo(NavState(), Tab.CALENDAR, Detail.WeeklyReview).stacks)
     }
+
+    @Test
+    fun theDocksTextStopsSoonerOnANarrowPhone() {
+        assertEquals(1.25f, dockFontCap(360f, 6, 1.25f), 0.001f)
+        assertEquals(1.11f, dockFontCap(320f, 6, 1.25f), 0.005f)
+    }
 }

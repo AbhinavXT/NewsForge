@@ -3,6 +3,14 @@
 package com.abhinavxt.newsforge.ui
 
 import androidx.compose.foundation.selection.selectable
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.runtime.mutableStateMapOf
+import com.abhinavxt.newsforge.ui.nav.ASK_LABEL
+import com.abhinavxt.newsforge.ui.nav.AskTarget
+import com.abhinavxt.newsforge.ui.nav.askTarget
+import com.abhinavxt.newsforge.ui.nav.dockFontCap
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.platform.LocalDensity
@@ -212,6 +220,10 @@ fun NewsForgeRoot(
     onScreenConsumed: () -> Unit = {},
 ) {
     var nav by rememberSaveable(stateSaver = NavSaver) { mutableStateOf(NavState()) }
+    // The article whose questions sheet is open: the bar, which opens it, is outside the reader.
+    var askingUrl by rememberSaveable { mutableStateOf<String?>(null) }
+    // The stock showing on a screen that lets another be picked than the one it opened on.
+    val shownSymbols = remember { mutableStateMapOf<Detail, String>() }
     // A question typed on the Desk tab, on its way to the Ask page's field.
     var askDraft by rememberSaveable { mutableStateOf<String?>(null) }
     // What each screen had saved (scroll, search text), kept while it is covered by another.
@@ -741,7 +753,6 @@ fun NewsForgeRoot(
                     val readerSettings by readerViewModel.settings.collectAsStateWithLifecycle()
                     val offline by readerViewModel.offline.collectAsStateWithLifecycle()
                     val ready = state as? FeedUiState.Ready
-                    var asking by rememberSaveable(detail.url) { mutableStateOf(false) }
                     val article = ((readerState as? ReaderUiState.Done)?.result as? ReaderResult.Ready)?.article
                     ReaderScreen(
                         url = detail.url,
@@ -768,18 +779,17 @@ fun NewsForgeRoot(
                         onRetry = readerViewModel::retry,
                         onListen = { article -> narrator.play(listOf(article.toListenItem())) },
                         onBack = { Nav.pop(nav)?.let { nav = it } },
-                        onAskAi = { asking = true },
                     )
-                    if (asking && article != null) {
+                    if (askingUrl == detail.url && article != null) {
                         ArticleAskSheet(
                             vm = viewModel(key = "article-ask-${detail.url}", factory = ArticleAskViewModel.factory(app)),
                             article = article,
                             publishedAt = readerContext.story?.publishedAt,
                             onSetUp = {
-                                asking = false
-                                open(Detail.Ask)
+                                askingUrl = null
+                                open(Detail.Ask())
                             },
-                            onDismiss = { asking = false },
+                            onDismiss = { askingUrl = null },
                         )
                     }
                 }
@@ -1128,7 +1138,7 @@ fun NewsForgeRoot(
                                 com.abhinavxt.newsforge.ui.tools.Tool.HOLDINGS -> Detail.Holdings
                                 com.abhinavxt.newsforge.ui.tools.Tool.LEARN -> Detail.Learn
                                 com.abhinavxt.newsforge.ui.tools.Tool.IPOS -> Detail.Ipos
-                                com.abhinavxt.newsforge.ui.tools.Tool.ASK -> Detail.Ask
+                                com.abhinavxt.newsforge.ui.tools.Tool.ASK -> Detail.Ask()
                                 com.abhinavxt.newsforge.ui.tools.Tool.STRATEGY -> Detail.StrategyLab()
                                 com.abhinavxt.newsforge.ui.tools.Tool.VALUE -> Detail.Value
                                 com.abhinavxt.newsforge.ui.tools.Tool.DELIVERY -> Detail.Delivery
@@ -1155,6 +1165,7 @@ fun NewsForgeRoot(
                         factory = com.abhinavxt.newsforge.ui.options.OptionsViewModel.factory(detail.symbol, marketDataRepository, app.ivRepository),
                     )
                     val options by optionsViewModel.uiState.collectAsStateWithLifecycle()
+                    LaunchedEffect(options.symbol) { shownSymbols[detail] = options.symbol }
                     com.abhinavxt.newsforge.ui.options.OptionsScreen(
                         state = options,
                         onSetSymbol = optionsViewModel::setSymbol,
@@ -1293,6 +1304,7 @@ fun NewsForgeRoot(
                     com.abhinavxt.newsforge.ui.ask.AskScreen(
                         state = askState,
                         vm = askViewModel,
+                        symbol = detail.symbol,
                         onBack = { Nav.pop(nav)?.let { nav = it } },
                         draft = askDraft,
                         onDraftTaken = { askDraft = null },
@@ -1402,6 +1414,7 @@ fun NewsForgeRoot(
                 is Detail.StrategyLab -> com.abhinavxt.newsforge.ui.strategy.StrategyLabScreen(
                     viewModel(key = "strategy-${detail.symbol}", factory = com.abhinavxt.newsforge.ui.strategy.StrategyLabViewModel.factory(app.strategyRepository, backtestRepository, app.factsRepository, com.abhinavxt.newsforge.data.desk.DeskLookup(app)::held)),
                     app.strategyRepository, onOpenSymbol = pushSymbol, onBack = { Nav.pop(nav)?.let { nav = it } }, startSymbol = detail.symbol,
+                    onShowing = { shownSymbols[detail] = it },
                 )
 
                 is Detail.Value -> com.abhinavxt.newsforge.ui.value.ValueScreen(app, onOpenSymbol = pushSymbol, onBack = { Nav.pop(nav)?.let { nav = it } })
@@ -1696,7 +1709,7 @@ fun NewsForgeRoot(
                         state = state,
                         banner = { com.abhinavxt.newsforge.ui.kite.ZerodhaLoginCard(app.kiteRepository, alertPreferences, logInToZerodha) },
                         impacts = filingImpacts,
-                        onOpenAsk = { open(Detail.Ask) },
+                        onOpenAsk = { open(Detail.Ask()) },
                         onOpenPortfolio = { open(Detail.Portfolio) },
                         symbolMatches = symbolMatches,
                         onOpenStory = openStory,
@@ -1806,7 +1819,7 @@ fun NewsForgeRoot(
                             onRemoveSchedule = deskViewModel::removeSchedule,
                             onAsk = {
                                 askDraft = it
-                                open(Detail.Ask)
+                                open(Detail.Ask())
                             },
                         )
                     }
@@ -1847,10 +1860,29 @@ fun NewsForgeRoot(
         pane(screen) { ScreenBody(it) }
     }
 
+    // The reader's own view model, so the bar knows whether there is an article to ask about.
+    val articleReady = (nav.current as? Detail.Reader)?.let { page ->
+        val reader: ReaderViewModel = viewModel(key = "reader-${page.url}", factory = ReaderViewModel.factory(readerDeps, page.url))
+        val loaded by reader.uiState.collectAsStateWithLifecycle()
+        (loaded as? ReaderUiState.Done)?.result is ReaderResult.Ready
+    } == true
+    val onAsk = {
+        when (val target = askTarget(nav.current, articleReady, nav.current?.let(shownSymbols::get))) {
+            AskTarget.Nothing -> Unit
+            is AskTarget.Article -> askingUrl = target.url
+            is AskTarget.Page -> nav = Nav.push(nav, Detail.Ask(target.symbol))
+        }
+    }
+
     val railShown = rail && nav.current !is Detail.Chart
     Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         if (railShown) {
-            NavRail(selected = nav.tab, onSelect = { tab -> nav = Nav.selectTab(nav, tab) })
+            NavRail(
+                selected = nav.tab,
+                onSelect = { tab -> nav = Nav.selectTab(nav, tab) },
+                asking = nav.current is Detail.Ask,
+                onAsk = onAsk,
+            )
         }
         Scaffold(
             // Not on the chart: with no rail there, it has to pad for that side itself.
@@ -1870,6 +1902,8 @@ fun NewsForgeRoot(
                         NavDock(
                             selected = nav.tab,
                             onSelect = { tab -> nav = Nav.selectTab(nav, tab) },
+                            asking = nav.current is Detail.Ask,
+                            onAsk = onAsk,
                         )
                     }
                 }
@@ -1970,16 +2004,17 @@ private fun screenTransition(from: Screen, to: Screen, beside: Boolean): Content
  * grows in, so a change of tab is visible out of the corner of an eye without reading.
  */
 @Composable
-private fun NavDock(selected: Tab, onSelect: (Tab) -> Unit) {
+private fun NavDock(selected: Tab, onSelect: (Tab) -> Unit, asking: Boolean, onAsk: () -> Unit) {
     val density = LocalDensity.current
-    // Five labels share one row: past this scale "Calendar" and "Portfolio" no longer fit.
-    CompositionLocalProvider(LocalDensity provides Density(density.density, minOf(density.fontScale, NAV_MAX_FONT_SCALE))) {
-        DockRow(selected, onSelect)
+    // Six labels share one row: past this scale "Calendar" and "Portfolio" no longer fit.
+    val cap = dockFontCap(LocalWindowInfo.current.containerSize.width / density.density, Tab.entries.size + 1, NAV_MAX_FONT_SCALE)
+    CompositionLocalProvider(LocalDensity provides Density(density.density, minOf(density.fontScale, cap))) {
+        DockRow(selected, onSelect, asking, onAsk)
     }
 }
 
 @Composable
-private fun DockRow(selected: Tab, onSelect: (Tab) -> Unit) {
+private fun DockRow(selected: Tab, onSelect: (Tab) -> Unit, asking: Boolean, onAsk: () -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
@@ -1995,53 +2030,71 @@ private fun DockRow(selected: Tab, onSelect: (Tab) -> Unit) {
         ) {
             for (tab in Tab.entries) {
                 val isSelected = tab == selected
-                val tint by animateColorAsState(
-                    if (isSelected) MaterialTheme.colorScheme.primary else Chalk500,
-                    label = "dock-tint",
+                DockItem(
+                    tab.label, tabIcon(tab), lit = isSelected, marked = isSelected,
+                    Modifier.selectable(
+                        selected = isSelected,
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        role = Role.Tab,
+                    ) { onSelect(tab) },
                 )
-                val barWidth by animateDpAsState(
-                    if (isSelected) 24.dp else 0.dp,
-                    animationSpec = spring(dampingRatio = 0.7f, stiffness = 600f),
-                    label = "dock-bar-width",
-                )
-                Column(
-                    Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .selectable(
-                            selected = isSelected,
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            role = Role.Tab,
-                        ) { onSelect(tab) },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Box(
-                        Modifier
-                            .width(barWidth)
-                            .height(2.dp)
-                            .clip(RoundedCornerShape(bottomStart = 2.dp, bottomEnd = 2.dp))
-                            .background(MaterialTheme.colorScheme.primary)
-                    )
-                    Spacer(Modifier.weight(1f))
-                    Icon(
-                        painter = painterResource(tabIcon(tab)),
-                        contentDescription = null,
-                        tint = tint,
-                        modifier = Modifier.size(21.dp),
-                    )
-                    Text(
-                        text = tab.label,
-                        maxLines = 1,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                        color = tint,
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
-                    Spacer(Modifier.weight(1f))
-                }
             }
+            DockItem(
+                ASK_LABEL, R.drawable.ic_ask, lit = asking, marked = false,
+                Modifier.clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onAsk,
+                ),
+            )
         }
+    }
+}
+
+/** @param marked whether the bar of the selected tab grows in above it. */
+@Composable
+private fun RowScope.DockItem(label: String, @DrawableRes icon: Int, lit: Boolean, marked: Boolean, action: Modifier) {
+    val tint by animateColorAsState(
+        if (lit) MaterialTheme.colorScheme.primary else Chalk500,
+        label = "dock-tint",
+    )
+    val barWidth by animateDpAsState(
+        if (marked) 24.dp else 0.dp,
+        animationSpec = spring(dampingRatio = 0.7f, stiffness = 600f),
+        label = "dock-bar-width",
+    )
+    Column(
+        Modifier
+            .weight(1f)
+            .fillMaxHeight()
+            .then(action),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier
+                .width(barWidth)
+                .height(2.dp)
+                .clip(RoundedCornerShape(bottomStart = 2.dp, bottomEnd = 2.dp))
+                .background(MaterialTheme.colorScheme.primary)
+        )
+        Spacer(Modifier.weight(1f))
+        Icon(
+            painter = painterResource(icon),
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(21.dp),
+        )
+        Text(
+            text = label,
+            maxLines = 1,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (lit) FontWeight.Bold else FontWeight.SemiBold,
+            color = tint,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+        Spacer(Modifier.weight(1f))
     }
 }
 
@@ -2098,7 +2151,7 @@ internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, St
                         is Detail.Holdings -> add("${tab.name}:HOLDINGS:")
                         is Detail.Feeds -> add("${tab.name}:FEEDS:")
                         is Detail.Settings -> add("${tab.name}:SETTINGS:")
-                        is Detail.Ask -> add("${tab.name}:ASK:")
+                        is Detail.Ask -> add("${tab.name}:ASK:${detail.symbol.orEmpty()}")
                         is Detail.StrategyLab -> add("${tab.name}:STRATEGY:${detail.symbol}")
                         is Detail.Value -> add("${tab.name}:VALUE:")
                         is Detail.Delivery -> add("${tab.name}:DELIVERY:")
@@ -2168,7 +2221,7 @@ internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, St
                 "HOLDINGS" -> Detail.Holdings
                 "FEEDS" -> Detail.Feeds
                 "SETTINGS" -> Detail.Settings
-                "ASK" -> Detail.Ask
+                "ASK" -> Detail.Ask(parts[2].ifEmpty { null })
                 "STRATEGY" -> Detail.StrategyLab(parts[2])
                 "VALUE" -> Detail.Value
                 "DELIVERY" -> Detail.Delivery

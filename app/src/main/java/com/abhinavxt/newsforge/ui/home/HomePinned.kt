@@ -68,7 +68,7 @@ private fun PinScreen.target(): PinTarget = when (this) {
     PinScreen.BOARD -> PinTarget.Open(Detail.Board)
     PinScreen.IPOS -> PinTarget.Open(Detail.Ipos)
     PinScreen.PAPER -> PinTarget.Open(Detail.Paper())
-    PinScreen.ASK -> PinTarget.Open(Detail.Ask)
+    PinScreen.ASK -> PinTarget.Open(Detail.Ask())
     PinScreen.TODAY -> PinTarget.Open(Detail.Today)
     PinScreen.RESEARCH -> PinTarget.Open(Detail.Research)
     PinScreen.LISTS -> PinTarget.Open(Detail.Lists())

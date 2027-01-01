@@ -146,8 +146,8 @@ sealed interface Detail {
     /** What the reader's funds hold and how they overlap. */
     data object FundXray : Detail
 
-    /** Ask NewsForge: Claude over the app's own data. */
-    data object Ask : Detail
+    /** Ask NewsForge over the app's own data. [symbol] is the stock it was opened from. */
+    data class Ask(val symbol: String? = null) : Detail
 
     /** The portfolio X-ray: returns against Nifty, concentration, risk and tax. */
     data object Portfolio : Detail
@@ -183,7 +183,7 @@ data class NavState(
 fun keepsFeedSearch(state: NavState): Boolean {
     if (state.tab != Tab.NEWS) return false
     return when (state.stacks[Tab.NEWS]?.firstOrNull()) {
-        null, is Detail.Symbol, is Detail.Reader, Detail.CatchUp -> true
+        null, is Detail.Symbol, is Detail.Reader, is Detail.Ask, Detail.CatchUp -> true
         else -> false
     }
 }

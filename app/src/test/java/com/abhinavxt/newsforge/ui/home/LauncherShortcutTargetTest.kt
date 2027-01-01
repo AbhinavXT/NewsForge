@@ -10,7 +10,7 @@ class LauncherShortcutTargetTest {
     @Test
     fun theOfferedScreensOpen() {
         assertEquals(
-            listOf(Detail.Scans(), Detail.Ipos, Detail.Ask, Detail.Paper()).map { PinTarget.Open(it) },
+            listOf(Detail.Scans(), Detail.Ipos, Detail.Ask(), Detail.Paper()).map { PinTarget.Open(it) },
             LauncherShortcuts.SCREENS.map { HomePin.Screen(it).target() },
         )
     }

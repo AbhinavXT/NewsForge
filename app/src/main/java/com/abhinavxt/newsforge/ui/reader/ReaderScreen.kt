@@ -30,7 +30,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -49,7 +48,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -61,7 +59,6 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
@@ -128,8 +125,6 @@ fun ReaderScreen(
     /** Reads the article aloud; null hides the button. */
     onListen: ((ReaderArticle) -> Unit)? = null,
     modifier: Modifier = Modifier,
-    /** Opens questions about the article; null hides the button. */
-    onAskAi: (() -> Unit)? = null,
 ) {
     val done = state as? ReaderUiState.Done
     val ready = done?.result as? ReaderResult.Ready
@@ -147,17 +142,6 @@ fun ReaderScreen(
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
-        floatingActionButton = {
-            if (article != null && onAskAi != null) {
-                ExtendedFloatingActionButton(
-                    onClick = onAskAi,
-                    modifier = Modifier.semantics { contentDescription = "Ask AI about this article" },
-                ) {
-                    // Said by the button's own description.
-                    Text("Ask AI", Modifier.clearAndSetSemantics {})
-                }
-            }
-        },
         topBar = {
             Column {
                 ScreenHeader(
@@ -236,7 +220,6 @@ fun ReaderScreen(
                         onOpenSymbol = onOpenSymbol,
                         onOpenCoverage = onOpenCoverage,
                         onPositionChange = onPositionChange,
-                        bottomSpace = if (onAskAi != null) ASK_BUTTON_SPACE else 0.dp,
                     )
                     // A file, not a page: the reader has no business showing it, so it
                     // goes to the browser and steps out of the way, leaving the feed
@@ -288,9 +271,6 @@ fun ReaderScreen(
     }
 }
 
-/** What the floating button takes up, so the article's last lines can be scrolled clear of it. */
-private val ASK_BUTTON_SPACE = 72.dp
-
 /**
  * The list's state, opened where the reader left off.
  *
@@ -327,7 +307,6 @@ private fun ArticleBody(
     onOpenSymbol: (String) -> Unit,
     onOpenCoverage: (String) -> Unit,
     onPositionChange: (ReadingPosition) -> Unit,
-    bottomSpace: Dp,
 ) {
     // Debounced, so a fling writes one row when it settles rather than one per frame.
     LaunchedEffect(listState) {
@@ -355,7 +334,7 @@ private fun ArticleBody(
             start = ScreenGutter + 4.dp,
             end = ScreenGutter + 4.dp,
             top = 8.dp,
-            bottom = 32.dp + bottomSpace,
+            bottom = 32.dp,
         ),
     ) {
         article.leadImage?.let { image ->

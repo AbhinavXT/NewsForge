@@ -30,4 +30,21 @@ class AskContextTest {
         assertEquals(listOf("INFY"), AskContext.mentionedSymbols("should I add infy here?", setOf("INFY", "TCS")))
         assertTrue(AskContext.mentionedSymbols("what about the market", setOf("INFY")).isEmpty())
     }
+
+    @Test
+    fun thePagesStockGoesFirstAndOnlyOnce() {
+        assertEquals(listOf("INFY", "TCS"), AskContext.asked("INFY", listOf("TCS", "INFY")))
+        assertEquals(listOf("TCS"), AskContext.asked(null, listOf("TCS")))
+        assertEquals(listOf("INFY"), AskContext.asked("INFY", emptyList()))
+    }
+
+    @Test
+    fun aStocksSuggestionsNameItWhetherOrNotHoldingsAreShared() {
+        val offered = AskContext.suggestions("INFY", seesHoldings = false)
+        assertEquals(3, offered.size)
+        assertTrue(offered.all { "INFY" in it })
+        assertEquals(offered, AskContext.suggestions("INFY", seesHoldings = true))
+        assertEquals(AskContext.SUGGESTIONS, AskContext.suggestions(null, seesHoldings = true))
+        assertEquals(AskContext.WITHOUT_HOLDINGS, AskContext.suggestions(null, seesHoldings = false))
+    }
 }
