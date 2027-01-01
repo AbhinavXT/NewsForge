@@ -169,6 +169,7 @@ import com.abhinavxt.newsforge.ui.filing.FilingAskViewModel
 import com.abhinavxt.newsforge.ui.filing.FilingScreen
 import com.abhinavxt.newsforge.ui.filing.FilingState
 import com.abhinavxt.newsforge.ui.filing.FilingViewModel
+import com.abhinavxt.newsforge.ui.nav.askingOn
 import com.abhinavxt.newsforge.ui.nav.opensBeside
 import com.abhinavxt.newsforge.ui.feed.StoryPresentation
 
@@ -230,7 +231,7 @@ fun NewsForgeRoot(
     onScreenConsumed: () -> Unit = {},
 ) {
     var nav by rememberSaveable(stateSaver = NavSaver) { mutableStateOf(NavState()) }
-    // The article whose questions sheet is open: the bar, which opens it, is outside the reader.
+    // The article or PDF whose questions sheet is open: the bar, which opens it, is outside both screens.
     var askingUrl by rememberSaveable { mutableStateOf<String?>(null) }
     // The stock showing on a screen that lets another be picked than the one it opened on.
     val shownSymbols = remember { mutableStateMapOf<Detail, String>() }
@@ -243,7 +244,7 @@ fun NewsForgeRoot(
     var knownScreens by remember { mutableStateOf(nav.screenKeys()) }
     LaunchedEffect(nav) {
         // Left by a notification, say: the sheet must not be open when the article is next read.
-        if ((nav.current as? Detail.Reader)?.url != askingUrl) askingUrl = null
+        askingUrl = askingOn(nav.current, askingUrl)
         val now = nav.screenKeys()
         // A screen still animating out is dropped by its own dispose, below.
         (knownScreens - now - composedScreens).forEach(screenStates::removeState)

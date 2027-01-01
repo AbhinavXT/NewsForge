@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.data
 
+import com.abhinavxt.newsforge.core.feed.NseSession
 import com.abhinavxt.newsforge.core.filing.FilingCache
 import com.abhinavxt.newsforge.data.net.FeedFetcher
 import com.abhinavxt.newsforge.data.net.FetchResult
@@ -32,6 +33,7 @@ class FilingFiles(private val extras: MarketExtrasRepository, private val folder
                 answer is FetchResult.Failure -> Got.Failed(
                     when {
                         answer.message == FeedFetcher.TOO_LARGE -> "This file is too large to show here."
+                        answer.status == NseSession.REJECTED_STATUS -> "The site sent a page, not a PDF."
                         answer.status > 0 -> "The site answered ${answer.status}."
                         else -> "Couldn't reach the site. Check the connection."
                     },

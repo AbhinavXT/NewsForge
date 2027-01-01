@@ -293,13 +293,33 @@ class MarketExtrasRepository(
         suspend fun once(referer: String?) =
             fetcher.fetch(url = url, validators = null, referer = referer, accept = "application/pdf,*/*", into = into, limit = limit)
         try {
-            if (FilingLinks.isNse(url)) primer.fetch { once(FeedFetcher.NSE_HOME) } else once(null)
+            when {
+                FilingLinks.isNse(url) -> primer.fetch {
+                    val answer = once(FeedFetcher.NSE_HOME)
+                    // The gate's block page comes as a 200 too.
+                    if (answer is FetchResult.Success && isPage(into)) {
+                        FetchResult.Failure(NseSession.REJECTED_STATUS, NseSession.REJECTED_MESSAGE, answer.contentType)
+                    } else {
+                        answer
+                    }
+                }
+                // BSE is sent what [document] sends every link.
+                FilingLinks.isBse(url) -> once(FeedFetcher.NSE_HOME)
+                else -> once(null)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             // An address that is no address.
             FetchResult.Failure(-1, e.javaClass.simpleName)
         }
+    }
+
+    /** Whether what was saved is a web page: it opens with a tag. */
+    private fun isPage(file: File): Boolean {
+        val head = ByteArray(512)
+        val read = file.inputStream().use { it.read(head) }
+        return read > 0 && String(head, 0, read, Charsets.UTF_8).trimStart('\uFEFF', ' ', '\t', '\r', '\n').startsWith("<")
     }
 
     /** This year's days without a cash-market session, or null when NSE will not answer. */

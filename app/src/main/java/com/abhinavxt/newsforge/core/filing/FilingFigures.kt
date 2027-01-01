@@ -9,7 +9,17 @@ import kotlin.math.abs
 
 /** What the app already holds about a filing that is a company's results. */
 object FilingFigures {
-    private val RESULTS = Regex("result|outcome.{0,5}(of.{0,5})?board|outcome", RegexOption.IGNORE_CASE)
+    /** A board meeting's outcome may be about anything, so it has to say results. */
+    private val RESULTS = Regex("financial.{0,3}result|\\bresults?\\b|integrated.{0,10}financial", RegexOption.IGNORE_CASE)
+
+    /** File names run their words together. */
+    private val RESULTS_FILE = Regex("result(?!ing|ed|ant)", RegexOption.IGNORE_CASE)
+
+    /** Filings that speak of results, or come with them, and report no quarter. */
+    private val NOT_RESULTS = Regex(
+        "voting|scrutini|postal.?ballot|general.?meeting|(?<![a-z])(?:poll|agm|egm)(?![a-z])|intimation|trading.?window|to consider",
+        RegexOption.IGNORE_CASE,
+    )
 
     /** NSE names an attachment SYMBOL_ddMMyyyyHHmmss_name.pdf. */
     private val FILED_ON = Regex("_(\\d{2})(\\d{2})(20\\d{2})(?=\\d{0,6}[_.])")
@@ -17,8 +27,13 @@ object FilingFigures {
     /** Days either side of the PDF within which the figures' own filing is taken to be the same results. */
     private const val DAYS_APART = 7L
 
-    fun isResult(url: String, title: String?): Boolean =
-        RESULTS.containsMatchIn(title.orEmpty()) || RESULTS.containsMatchIn(url.substringAfterLast('/'))
+    /** Whether the title or the file's name says this is financial results; when neither does, it is taken not to be. */
+    fun isResult(url: String, title: String?): Boolean {
+        val name = url.substringAfterLast('/')
+        val said = title.orEmpty()
+        if (NOT_RESULTS.containsMatchIn(said) || NOT_RESULTS.containsMatchIn(name)) return false
+        return RESULTS.containsMatchIn(said) || RESULTS_FILE.containsMatchIn(name)
+    }
 
     fun filedOn(url: String): LocalDate? {
         val (day, month, year) = FILED_ON.find(url.substringAfterLast('/'))?.destructured ?: return null

@@ -253,11 +253,30 @@ private fun Page(pdf: PdfPages, index: Int, width: Int, drawWidth: Int) {
     val density = LocalDensity.current
     // Held only while the page is on or near the screen.
     var image by remember(pdf, index) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
-    LaunchedEffect(pdf, index, drawWidth) { pdf.render(index, drawWidth)?.let { image = it.asImageBitmap() } }
+    var failed by remember(pdf, index) { mutableStateOf(false) }
+    var attempt by remember(pdf, index) { mutableIntStateOf(0) }
+    LaunchedEffect(pdf, index, drawWidth, attempt) {
+        val drawn = pdf.render(index, drawWidth)
+        if (drawn != null) image = drawn.asImageBitmap()
+        failed = drawn == null
+    }
     val size = with(density) { Modifier.width(width.toDp()).height((width * PageSize.aspect(w, h)).toDp()) }
     val said = "Page ${index + 1} of ${pdf.sizes.size}"
     Box(size.background(Color.White).semantics { contentDescription = said }) {
-        image?.let { androidx.compose.foundation.Image(it, contentDescription = null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+        val held = image
+        if (held != null) {
+            // Kept, stretched, when only drawing it again at another size failed.
+            androidx.compose.foundation.Image(held, contentDescription = null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+        } else if (failed) {
+            Column(
+                Modifier.align(Alignment.Center).padding(horizontal = ScreenGutter),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                // The page is white in either theme.
+                Text("This page could not be drawn.", style = MaterialTheme.typography.bodyMedium, color = Color.Black)
+                TonalButton("Try again", onClick = { failed = false; attempt++ }, icon = R.drawable.ic_refresh, modifier = Modifier.padding(top = 8.dp))
+            }
+        }
     }
 }
 

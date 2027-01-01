@@ -6,8 +6,8 @@ import java.util.Locale
 object FilingAsk {
     const val MAX_CHARS = 60_000
 
-    /** Under this many characters a page on average, the words are pictures. */
-    private const val SCAN_CHARS_A_PAGE = 200
+    /** A page with fewer characters than this is taken to be a picture. */
+    private const val PAGE_CHARS = 100
 
     const val MAX_FILE_BYTES = 15L * 1024 * 1024
     const val MAX_FILE_PAGES = 60
@@ -42,8 +42,11 @@ object FilingAsk {
 
     /** How a document goes with a question. */
     sealed interface Plan {
-        /** Its words go; [cut] when only the first part of them. */
-        data class Text(val text: String, val cut: Boolean) : Plan
+        /**
+         * Its words go; [cut] when only the first part of them. [unread] of the [read] pages looked at have none
+         * to speak of, and the file is too large to send in their place.
+         */
+        data class Text(val text: String, val cut: Boolean, val unread: Int = 0, val read: Int = 0) : Plan
 
         /** The whole file goes. */
         data class WholeFile(val pages: Int, val bytes: Long) : Plan
@@ -53,17 +56,27 @@ object FilingAsk {
     }
 
     /**
-     * @param text what could be read from the first [pagesRead] of the document's [pages]; empty where the phone
-     *   cannot read the words of a PDF.
+     * The whole file goes when two pages or more, or a fifth of them, are pictures: an average would let scanned
+     * tables hide among typed pages.
+     *
+     * @param read the text of each of the first pages of the document's [pages]; none where the phone cannot read
+     *   the words of a PDF.
      */
-    fun plan(text: String, pagesRead: Int, pages: Int, bytes: Long): Plan = when {
-        !isScan(text, pagesRead) -> Plan.Text(text.take(MAX_CHARS), cut = text.length > MAX_CHARS || pagesRead < pages)
-        bytes > MAX_FILE_BYTES || pages > MAX_FILE_PAGES -> Plan.TooLarge
-        else -> Plan.WholeFile(pages, bytes)
+    fun plan(read: List<String>, pages: Int, bytes: Long): Plan {
+        val unread = read.count(::isBlank)
+        val scanned = read.isEmpty() || unread >= 2 || unread * 5 >= read.size
+        val text = read.joinToString("")
+        val cut = text.length > MAX_CHARS || read.size < pages
+        return when {
+            !scanned -> Plan.Text(text.take(MAX_CHARS), cut)
+            bytes <= MAX_FILE_BYTES && pages <= MAX_FILE_PAGES -> Plan.WholeFile(pages, bytes)
+            unread == read.size -> Plan.TooLarge
+            else -> Plan.Text(text.take(MAX_CHARS), cut, unread, read.size)
+        }
     }
 
-    fun isScan(text: String, pagesRead: Int): Boolean =
-        text.count { !it.isWhitespace() } < SCAN_CHARS_A_PAGE.toLong() * pagesRead.coerceAtLeast(1)
+    /** Whether a page's [text] is too little for it to have been read. Space between is not words. */
+    fun isBlank(text: String): Boolean = text.count { !it.isWhitespace() } < PAGE_CHARS
 
     fun data(title: String?, symbol: String?, plan: Plan): String = buildString {
         append("# The document")
@@ -72,6 +85,10 @@ object FilingAsk {
         when (plan) {
             is Plan.Text -> {
                 append("\n\n").append(plan.text)
+                if (plan.unread > 0) {
+                    append("\n\n[").append(plan.unread).append(" of the ").append(plan.read)
+                    append(" pages had no readable text, likely pictures such as scanned tables, so what is on them is not given. Say so when the answer may be there.]")
+                }
                 if (plan.cut) append("\n\n[The document is longer than this. The rest was cut, so say so when the answer may be in the part not given.]")
             }
             else -> append("\n\nThe document is attached as a PDF file with the first question.")

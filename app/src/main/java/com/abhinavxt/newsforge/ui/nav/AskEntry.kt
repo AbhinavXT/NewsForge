@@ -15,6 +15,15 @@ sealed interface AskTarget {
     data class Page(val symbol: String?) : AskTarget
 }
 
+/** [asking], the link whose questions sheet is open, for as long as its article or PDF is the page; null once left. */
+fun askingOn(current: Detail?, asking: String?): String? = asking?.takeIf {
+    it == when (current) {
+        is Detail.Reader -> current.url
+        is Detail.Filing -> current.url
+        else -> null
+    }
+}
+
 /**
  * @param current the screen on top; null for a tab's root.
  * @param articleReady whether the article in the reader, or the PDF in the viewer, has loaded.

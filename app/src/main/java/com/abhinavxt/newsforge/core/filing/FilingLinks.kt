@@ -18,7 +18,7 @@ object FilingLinks {
     fun kind(url: String): LinkKind {
         val extension = path(url).substringAfterLast('/').substringAfterLast('.', "").lowercase()
         return when {
-            extension == "pdf" && isWeb(url) -> LinkKind.PDF
+            extension == "pdf" && isSecure(url) -> LinkKind.PDF
             extension in FILE_EXTENSIONS -> LinkKind.FILE
             else -> LinkKind.PAGE
         }
@@ -26,11 +26,16 @@ object FilingLinks {
 
     fun isWeb(url: String): Boolean = url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)
 
+    /** The app allows no cleartext, so only these can be fetched by it; http is the browser's. */
+    fun isSecure(url: String): Boolean = url.startsWith("https://", ignoreCase = true)
+
+    /** Whether BSE serves [url]. */
+    fun isBse(url: String): Boolean = under(url, "bseindia.com")
+
+    private fun under(url: String, domain: String): Boolean = host(url).let { it == domain || it.endsWith(".$domain") }
+
     /** Whether the exchange serves [url], which then wants its session. */
-    fun isNse(url: String): Boolean {
-        val host = host(url)
-        return NSE_DOMAINS.any { host == it || host.endsWith(".$it") }
-    }
+    fun isNse(url: String): Boolean = NSE_DOMAINS.any { under(url, it) }
 
     fun host(url: String): String =
         url.substringAfter("://", "").takeWhile { it !in "/?#\\" }.substringAfterLast('@').substringBefore(':').lowercase()

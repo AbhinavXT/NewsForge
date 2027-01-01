@@ -11,7 +11,7 @@ class FilingLinksTest {
     fun webPdfsAreShownInTheApp() {
         listOf(
             "https://nsearchives.nseindia.com/corporate/INFY_14102026_Outcome.pdf",
-            "http://example.com/a/b.PDF",
+            "HTTPS://example.com/a/b.PDF",
             "https://example.com/r.pdf?token=a|b:c#page=2",
         ).forEach { assertEquals(it, LinkKind.PDF, FilingLinks.kind(it)) }
     }
@@ -22,6 +22,18 @@ class FilingLinksTest {
             .forEach { assertEquals(it, LinkKind.FILE, FilingLinks.kind(it)) }
         listOf("https://x.com/story", "https://example.pdf", "https://x.com/view?file=a.pdf", "https://x.com/AnnPdfOpen.aspx?Pname=a.pdf", "")
             .forEach { assertEquals(it, LinkKind.PAGE, FilingLinks.kind(it)) }
+    }
+
+    @Test
+    fun aPdfWithoutTlsGoesToTheBrowser() {
+        assertEquals(LinkKind.FILE, FilingLinks.kind("http://example.com/a/b.PDF"))
+        assertEquals(LinkKind.PAGE, FilingLinks.kind("http://example.com/story"))
+    }
+
+    @Test
+    fun bseIsKnownByItsHost() {
+        assertTrue(FilingLinks.isBse("https://www.bseindia.com/a.pdf"))
+        assertFalse(FilingLinks.isBse("https://bseindia.com.evil.test/a.pdf"))
     }
 
     @Test

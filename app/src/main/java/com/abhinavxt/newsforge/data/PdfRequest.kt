@@ -8,6 +8,7 @@ import okhttp3.RequestBody
 import okio.BufferedSink
 import java.io.File
 import java.io.FilterOutputStream
+import java.io.OutputStream
 import java.util.Base64
 
 /** A request with a file's base64 between two halves, encoded as it is sent, so it is never whole in memory. */
@@ -32,6 +33,27 @@ internal class FileInJson(
         Base64.getEncoder().wrap(open).use { encoder -> file.inputStream().use { it.copyTo(encoder) } }
         sink.writeUtf8(after)
     }
+}
+
+/**
+ * [file] as base64, for the SDK, which takes a document only as a string. It is encoded as it is read, so that the
+ * encoded bytes and the string are the only two copies.
+ */
+internal fun base64Of(file: File): String {
+    val encoded = ByteArray(Math.toIntExact((file.length() + 2) / 3 * 4))
+    var at = 0
+    val into = object : OutputStream() {
+        override fun write(b: Int) {
+            encoded[at++] = b.toByte()
+        }
+
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            b.copyInto(encoded, at, off, off + len)
+            at += len
+        }
+    }
+    Base64.getEncoder().wrap(into).use { encoder -> file.inputStream().use { it.copyTo(encoder) } }
+    return String(encoded, 0, at, Charsets.ISO_8859_1)
 }
 
 /** The first question for Claude: the PDF, kept cached for the follow-ups, then the words. */

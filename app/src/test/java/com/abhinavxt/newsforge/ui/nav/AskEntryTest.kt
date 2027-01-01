@@ -71,4 +71,16 @@ class AskEntryTest {
         assertEquals(AskTarget.Document(page.url), askTarget(page, articleReady = true))
         assertEquals(AskTarget.Page("INFY"), askTarget(page, articleReady = false))
     }
+
+    @Test
+    fun theSheetStaysForThePageItWasOpenedOnAndGoesWhenThatIsLeft() {
+        val url = "https://example.com/a.pdf"
+        assertEquals(url, askingOn(Detail.Reader(url), url))
+        assertEquals(url, askingOn(Detail.Filing(url, "Outcome", "INFY"), url))
+        assertNull(askingOn(Detail.Filing("https://example.com/b.pdf"), url))
+        assertNull(askingOn(Detail.Reader("https://example.com/b"), url))
+        assertNull(askingOn(Detail.Ask(), url))
+        assertNull(askingOn(null, url))
+        assertNull(askingOn(Detail.Ask(), null))
+    }
 }

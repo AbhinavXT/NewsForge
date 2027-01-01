@@ -24,9 +24,16 @@ fun FilingAskSheet(
     val claude = state.model.service == AssistantService.CLAUDE
     val sent = when (val plan = state.plan) {
         null -> "Reading the document…"
-        is FilingAsk.Plan.Text -> if (plan.cut) "This document is long: only the text of its first part is sent." else "The document's text is sent with each question."
+        is FilingAsk.Plan.Text -> when {
+            plan.unread > 0 ->
+                "${plan.unread} of the ${plan.read} pages could not be read, and the file is too large to send whole " +
+                    "(the limit is ${FilingAsk.size(FilingAsk.MAX_FILE_BYTES)} and ${FilingAsk.MAX_FILE_PAGES} pages). " +
+                    "Only the text is sent" + if (plan.cut) ", and only its first part." else "."
+            plan.cut -> "This document is long: only the text of its first part is sent."
+            else -> "The document's text is sent with each question."
+        }
         is FilingAsk.Plan.WholeFile ->
-            "The app could read little or no text in this PDF, so the whole file (${plan.pages} pages, ${FilingAsk.size(plan.bytes)}) is sent with each question."
+            "Not all of this PDF can be read as text, so the whole file (${plan.pages} pages, ${FilingAsk.size(plan.bytes)}) is sent with each question."
         FilingAsk.Plan.TooLarge ->
             "The app could read little or no text in this PDF, and it is too large to send whole: the limit is " +
                 "${FilingAsk.size(FilingAsk.MAX_FILE_BYTES)} and ${FilingAsk.MAX_FILE_PAGES} pages."

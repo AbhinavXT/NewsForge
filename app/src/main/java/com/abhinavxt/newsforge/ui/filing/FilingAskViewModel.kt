@@ -67,10 +67,7 @@ class FilingAskViewModel(
     }
 
     fun read(file: File, pages: Int): Deferred<FilingAsk.Plan> = reading ?: viewModelScope.async {
-        val text = documents.textIn(file)
-        // Where nothing can be read, no page has been read.
-        val read = if (documents.supported) minOf(pages, FilingDocuments.WHOLE_PAGES) else pages
-        FilingAsk.plan(text, read, pages, file.length()).also { plan -> state.update { it.copy(plan = plan) } }
+        FilingAsk.plan(documents.textIn(file), pages, file.length()).also { plan -> state.update { it.copy(plan = plan) } }
     }.also { reading = it }
 
     fun newChat() {
@@ -87,13 +84,16 @@ class FilingAskViewModel(
 
     fun ask(question: String, file: File, pages: Int) {
         if (state.value.thinking) return
-        val service = assistant.model.value.service
         val before = state.value.turns
-        val turns = ArticleAsk.carried(before, answeredBy, service) + ChatTurn(true, question)
+        val asked = ChatTurn(true, question)
         val planned = read(file, pages)
-        state.update { it.copy(turns = turns, thinking = true, error = null) }
+        state.update { it.copy(turns = ArticleAsk.carried(before, answeredBy, it.model.service) + asked, thinking = true, error = null) }
         viewModelScope.launch {
             val plan = planned.await()
+            // Only now, as the service may have been changed during the wait.
+            val service = assistant.model.value.service
+            val turns = ArticleAsk.carried(before, answeredBy, service) + asked
+            state.update { it.copy(turns = turns) }
             val answer = if (plan == FilingAsk.Plan.TooLarge) {
                 AssistantAnswer.Failed("This PDF is too large to send.")
             } else {

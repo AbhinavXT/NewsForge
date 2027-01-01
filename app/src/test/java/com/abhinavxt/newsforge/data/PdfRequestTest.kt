@@ -32,6 +32,15 @@ class PdfRequestTest {
     }
 
     @Test
+    fun theStringForClaudeIsTheSameEncoding() {
+        for (size in listOf(0, 1, 2, 3, 100_000)) {
+            val bytes = ByteArray(size) { it.toByte() }
+            val file = folder.newFile("s$size.pdf").apply { writeBytes(bytes) }
+            assertEquals(Base64.getEncoder().encodeToString(bytes), base64Of(file))
+        }
+    }
+
+    @Test
     fun claudeGetsADocumentBlockThenTheQuestion() {
         val blocks = claudeDocumentQuestion("QUJD", "What is this?")
         assertEquals(2, blocks.size)

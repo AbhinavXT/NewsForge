@@ -30,8 +30,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
-import java.util.Base64
 import java.util.concurrent.TimeUnit
 
 /** One line of a conversation with the assistant. */
@@ -130,38 +130,38 @@ class AssistantRepository(context: Context) {
         val key = keyOf(using.service)
         if (key.isBlank()) return@withContext AssistantAnswer.Failed("Add your ${using.service.label} API key first.")
         if (holdings && !maySendHoldings(using)) return@withContext AssistantAnswer.Failed("Start a new chat: this one mentions your holdings, which ${using.service.label} may not see.")
-        if (attached != null && !attached.isFile) return@withContext AssistantAnswer.Failed("The file is no longer on the phone. Open it again.")
+        if (attached != null && !attached.isFile) return@withContext AssistantAnswer.Failed(FILE_GONE)
         if (using.service == AssistantService.GEMINI) return@withContext askGemini(using, key, history, data, lookup, instructions, attached)
-        val params = MessageCreateParams.builder()
-            .model(using.id)
-            .maxTokens(16000L)
-            .outputConfig(BetaOutputConfig.builder().effort(BetaOutputConfig.Effort.MEDIUM).build())
-            // On a refusal the API retries on a model chosen for the refusal's category.
-            .addBeta(AnthropicBeta.SERVER_SIDE_FALLBACK_2026_07_01)
-            .fallbacksDefault()
-            .systemOfBetaTextBlockParams(
-                listOf(
-                    BetaTextBlockParam.builder().text(if (lookup == null) instructions else instructions + LOOKUP_RULE).build(),
-                    BetaTextBlockParam.builder()
-                        .text(data)
-                        .cacheControl(BetaCacheControlEphemeral.builder().build())
-                        .build(),
-                ),
-            )
-            .apply {
-                if (lookup != null) addTool(STOCK_DATA)
-                val first = history.indexOfFirst { it.fromUser }
-                history.forEachIndexed { i, turn ->
-                    when {
-                        !turn.fromUser -> addAssistantMessage(turn.text)
-                        attached != null && i == first ->
-                            addUserMessageOfContentBlockParams(claudeDocumentQuestion(Base64.getEncoder().encodeToString(attached.readBytes()), turn.text))
-                        else -> addUserMessage(turn.text)
+        try {
+            val params = MessageCreateParams.builder()
+                .model(using.id)
+                .maxTokens(16000L)
+                .outputConfig(BetaOutputConfig.builder().effort(BetaOutputConfig.Effort.MEDIUM).build())
+                // On a refusal the API retries on a model chosen for the refusal's category.
+                .addBeta(AnthropicBeta.SERVER_SIDE_FALLBACK_2026_07_01)
+                .fallbacksDefault()
+                .systemOfBetaTextBlockParams(
+                    listOf(
+                        BetaTextBlockParam.builder().text(if (lookup == null) instructions else instructions + LOOKUP_RULE).build(),
+                        BetaTextBlockParam.builder()
+                            .text(data)
+                            .cacheControl(BetaCacheControlEphemeral.builder().build())
+                            .build(),
+                    ),
+                )
+                .apply {
+                    if (lookup != null) addTool(STOCK_DATA)
+                    val first = history.indexOfFirst { it.fromUser }
+                    history.forEachIndexed { i, turn ->
+                        when {
+                            !turn.fromUser -> addAssistantMessage(turn.text)
+                            attached != null && i == first ->
+                                addUserMessageOfContentBlockParams(claudeDocumentQuestion(base64Of(attached), turn.text))
+                            else -> addUserMessage(turn.text)
+                        }
                     }
                 }
-            }
-            .build()
-        try {
+                .build()
             var request = params
             var message = client(key).beta().messages().create(request)
             var rounds = 0
@@ -185,6 +185,10 @@ class AssistantRepository(context: Context) {
             if (text.isEmpty()) AssistantAnswer.Failed("The answer came back empty.") else AssistantAnswer.Ok(text)
         } catch (e: CancellationException) {
             throw e
+        } catch (e: FileNotFoundException) {
+            AssistantAnswer.Failed(FILE_GONE)
+        } catch (e: OutOfMemoryError) {
+            AssistantAnswer.Failed(NO_MEMORY)
         } catch (e: AnthropicServiceException) {
             AssistantAnswer.Failed(
                 when (e.statusCode()) {
@@ -241,6 +245,10 @@ class AssistantRepository(context: Context) {
             }
         } catch (e: CancellationException) {
             throw e
+        } catch (e: FileNotFoundException) {
+            return AssistantAnswer.Failed(FILE_GONE)
+        } catch (e: OutOfMemoryError) {
+            return AssistantAnswer.Failed(NO_MEMORY)
         } catch (e: IOException) {
             return AssistantAnswer.Failed("Couldn't reach Gemini. Check the connection.")
         } catch (e: Exception) {
@@ -267,6 +275,9 @@ class AssistantRepository(context: Context) {
     }
 
     companion object {
+        private const val FILE_GONE = "The file is no longer on the phone. Open it again."
+        private const val NO_MEMORY = "This phone ran out of memory sending that. Close other apps and try again."
+
         private const val MAX_LOOKUPS = 4
         private const val MAX_SYMBOLS = 5
 

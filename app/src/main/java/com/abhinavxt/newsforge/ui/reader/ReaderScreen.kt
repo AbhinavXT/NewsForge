@@ -6,6 +6,7 @@
 
 package com.abhinavxt.newsforge.ui.reader
 
+import com.abhinavxt.newsforge.core.filing.FilingLinks
 import com.abhinavxt.newsforge.ui.theme.EyebrowStyle
 import com.abhinavxt.newsforge.ui.theme.Mono
 import androidx.compose.foundation.background
@@ -229,7 +230,7 @@ fun ReaderScreen(
                     is ReaderResult.NotAPage -> {
                         ReaderSkeleton()
                         LaunchedEffect(result) {
-                            if (result.pdf) {
+                            if (result.pdf && FilingLinks.isSecure(result.url)) {
                                 onOpenPdf(result.url)
                             } else {
                                 onOpenInBrowser(result.url)
