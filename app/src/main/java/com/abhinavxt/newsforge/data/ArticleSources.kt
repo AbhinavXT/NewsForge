@@ -14,7 +14,7 @@ class ArticleSources(
 ) : RelatedReports.Sources {
 
     override suspend fun story(link: String): RelatedReports.Story? =
-        news.storyForLink(link)?.let { RelatedReports.Story(it.clusterId, it.symbols) }
+        news.storyForLink(link)?.let { RelatedReports.Story(it.clusterId, it.symbols, news.outletOf(link)) }
 
     override suspend fun versions(clusterId: String): List<RelatedReports.Version> {
         val summaries = news.clusterTexts(clusterId).associate { it.sourceName to it.summary }

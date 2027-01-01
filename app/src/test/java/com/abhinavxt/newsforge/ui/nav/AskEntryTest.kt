@@ -30,6 +30,7 @@ class AskEntryTest {
         assertEquals("TCS", subjectSymbol(Detail.StrategyLab("INFY"), shown = "TCS"))
         assertEquals("TCS", subjectSymbol(Detail.Options(), shown = "TCS"))
         assertNull(subjectSymbol(Detail.Options("INFY"), shown = "NIFTY"))
+        assertNull("half typed, or many stocks", subjectSymbol(Detail.StrategyLab("INFY"), shown = ""))
         assertEquals("INFY", subjectSymbol(Detail.Symbol("INFY"), shown = "TCS"))
     }
 

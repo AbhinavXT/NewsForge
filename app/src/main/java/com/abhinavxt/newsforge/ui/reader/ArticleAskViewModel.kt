@@ -110,14 +110,16 @@ class ArticleAskViewModel(
 
     fun ask(question: String, article: ReaderArticle, publishedAt: Long?) {
         if (state.value.thinking) return
-        val service = assistant.model.value.service
         val before = state.value.turns
-        val turns = ArticleAsk.carried(before, answeredBy, service) + ChatTurn(true, question)
+        val asked = ChatTurn(true, question)
         val gathered = gather(article)
-        state.update { it.copy(turns = turns, thinking = true, gathering = !gathered.isCompleted, error = null) }
+        state.update { it.copy(turns = ArticleAsk.carried(before, answeredBy, it.model.service) + asked, thinking = true, gathering = !gathered.isCompleted, error = null) }
         viewModelScope.launch {
             val others = gathered.await().text
-            state.update { it.copy(gathering = false) }
+            // Only now, as the service may have been changed during the wait.
+            val service = assistant.model.value.service
+            val turns = ArticleAsk.carried(before, answeredBy, service) + asked
+            state.update { it.copy(turns = turns, gathering = false) }
             // Public reports and the chat only: nothing of the reader's own goes with them.
             val data = listOf(ArticleAsk.data(article, publishedAt).text, others).filter { it.isNotEmpty() }.joinToString("\n\n")
             val answer = assistant.ask(turns, data, instructions = ArticleAsk.INSTRUCTIONS)
