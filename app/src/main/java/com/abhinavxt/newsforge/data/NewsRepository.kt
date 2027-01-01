@@ -42,6 +42,7 @@ import com.abhinavxt.newsforge.data.db.VersionRow
 import com.abhinavxt.newsforge.data.db.ArticleDao
 import com.abhinavxt.newsforge.data.db.ArticleEntity
 import com.abhinavxt.newsforge.data.db.ArticleSymbolEntity
+import com.abhinavxt.newsforge.data.db.ClusterTextRow
 import com.abhinavxt.newsforge.data.db.CoverageRow
 import com.abhinavxt.newsforge.core.feed.DefaultFeeds
 import com.abhinavxt.newsforge.core.calendar.UpcomingEvent
@@ -871,6 +872,13 @@ class NewsRepository(
             if (texts.size < 2) return@withContext null
             StoryBriefs.summarize(title, texts.map { OutletText(it.sourceName, it.title, it.summary) })
         }
+
+    /** The outlet whose article is at [link], when the feed carried it. */
+    suspend fun outletOf(link: String): String? = withContext(ioDispatcher) { articleDao.outletOf(link) }
+
+    /** Each outlet's headline and summary for one story. */
+    suspend fun clusterTexts(clusterId: String): List<ClusterTextRow> =
+        withContext(ioDispatcher) { articleDao.clusterTexts(clusterId) }
 
     /** The same story as each outlet carried it. */
     suspend fun coverage(clusterId: String): List<CoverageRow> =

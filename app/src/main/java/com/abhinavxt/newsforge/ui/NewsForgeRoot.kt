@@ -784,7 +784,7 @@ fun NewsForgeRoot(
                     )
                     if (askingUrl == detail.url && article != null) {
                         ArticleAskSheet(
-                            vm = viewModel(key = "article-ask-${detail.url}", factory = ArticleAskViewModel.factory(app)),
+                            vm = viewModel(key = "article-ask-${detail.url}", factory = ArticleAskViewModel.factory(app, detail.url)),
                             article = article,
                             publishedAt = readerContext.story?.publishedAt,
                             onSetUp = {
