@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.data
 
+import com.abhinavxt.newsforge.core.filing.FilingLinks
 import com.abhinavxt.newsforge.core.funds.FundPages
 import com.abhinavxt.newsforge.core.funds.FundFacts
 import android.util.Log
@@ -33,6 +34,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.net.URLEncoder
 import java.time.Instant
 import java.time.LocalDate
@@ -282,6 +284,23 @@ class MarketExtrasRepository(
 
     /** A filing's attached PDF, or null when it will not come. */
     suspend fun document(url: String): ByteArray? = withContext(Dispatchers.IO) { get(url, nse = true, accept = "application/pdf,*/*") }
+
+    /**
+     * A PDF written to [into] as it arrives: through the exchange's session for its own links, else as asked.
+     * For files too large to hold, up to [limit].
+     */
+    suspend fun documentTo(url: String, into: File, limit: Long): FetchResult = withContext(Dispatchers.IO) {
+        suspend fun once(referer: String?) =
+            fetcher.fetch(url = url, validators = null, referer = referer, accept = "application/pdf,*/*", into = into, limit = limit)
+        try {
+            if (FilingLinks.isNse(url)) primer.fetch { once(FeedFetcher.NSE_HOME) } else once(null)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // An address that is no address.
+            FetchResult.Failure(-1, e.javaClass.simpleName)
+        }
+    }
 
     /** This year's days without a cash-market session, or null when NSE will not answer. */
     suspend fun tradingHolidays(): Set<LocalDate>? = withContext(Dispatchers.IO) {

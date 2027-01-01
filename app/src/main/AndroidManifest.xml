@@ -67,6 +67,17 @@
             android:name=".notify.NotificationActionReceiver"
             android:exported="false" />
 
+        <!-- Shares a downloaded filing. Not exported: a receiver is granted the one file, when the reader shares it. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.filings"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/filing_paths" />
+        </provider>
+
         <!-- The home-screen market widget. Exported: the launcher is what binds it. -->
         <receiver
             android:name=".widget.MarketWidgetReceiver"

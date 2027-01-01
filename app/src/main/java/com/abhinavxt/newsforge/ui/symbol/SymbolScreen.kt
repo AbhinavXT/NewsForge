@@ -11,9 +11,7 @@ import androidx.compose.ui.semantics.semantics
 import com.abhinavxt.newsforge.core.news.BrokerShown
 import com.abhinavxt.newsforge.core.news.NewsVersion
 import com.abhinavxt.newsforge.ui.components.AlertHealthLine
-import com.abhinavxt.newsforge.ui.util.Links
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.clickable
 import kotlinx.coroutines.launch
@@ -717,7 +715,7 @@ private val NOTE_DAY = java.time.format.DateTimeFormatter.ofPattern("d MMM", jav
 @Composable
 private fun TargetStrip(consensus: TargetConsensus, brokers: BrokerShown) {
     val last = brokers.price
-    val context = LocalContext.current
+    val openFile = com.abhinavxt.newsforge.ui.util.LocalOpenFile.current
     var open by rememberSaveable { mutableStateOf(false) }
     val gap = last?.takeIf { it > 0 }?.let { (consensus.median - it) / it * 100.0 }
 
@@ -758,7 +756,7 @@ private fun TargetStrip(consensus: TargetConsensus, brokers: BrokerShown) {
         brokers.incompleteLine()?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Chalk500) }
         TextButton(onClick = { open = !open }) { Text(if (open) "Hide the targets" else "See the targets") }
         if (open) for (note in consensus.notes) {
-            Column(Modifier.fillMaxWidth().clickable(role = Role.Button, enabled = note.link.isNotEmpty()) { Links.open(context, note.link) }.padding(vertical = 8.dp)) {
+            Column(Modifier.fillMaxWidth().clickable(role = Role.Button, enabled = note.link.isNotEmpty()) { openFile(note.link, note.title, null) }.padding(vertical = 8.dp)) {
                 Text(
                     BrokerShown.money(note.price) + (last?.takeIf { it > 0 }?.let { String.format(java.util.Locale.US, " (%+.0f%% from now)", (note.price - it) / it * 100) } ?: "") +
                         " · ${NOTE_DAY.format(java.time.Instant.ofEpochMilli(note.publishedAt))} · ${note.source}",

@@ -45,6 +45,17 @@ class FilingDocuments(private val extras: MarketExtrasRepository, private val ca
         if (kept.exists()) kept.readText() else if (supported) read(link, kept, WHOLE_PAGES) else null
     }
 
+    /** The words of a PDF already on the phone, its first [WHOLE_PAGES] pages; empty where they cannot be read. */
+    suspend fun textIn(pdf: File): String = withContext(Dispatchers.IO) {
+        if (!supported) return@withContext ""
+        try {
+            ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY).use { textOf(it, WHOLE_PAGES) }
+        } catch (e: Exception) {
+            Log.w("FilingDocuments", "unreadable: ${pdf.name}", e)
+            ""
+        }
+    }
+
     private suspend fun read(link: String, keep: File, maxPages: Int): String? {
         val bytes = extras.document(link) ?: return null
         val pdf = File.createTempFile("filing", ".pdf", cacheDir)
@@ -75,12 +86,12 @@ class FilingDocuments(private val extras: MarketExtrasRepository, private val ca
 
     private fun file(link: String, suffix: String = "") = File(File(cacheDir, "filings"), link.substringAfterLast('/').replace(Regex("[^\\w.-]"), "_") + suffix + ".txt")
 
-    private companion object {
+    companion object {
         /** About a megabyte each, so a first visit costs some fifteen; the next visit reads the next ones. */
-        const val MAX_NEW = 12
-        const val MAX_PAGES = 6
+        private const val MAX_NEW = 12
+        private const val MAX_PAGES = 6
         /** Past any earnings call; a guard against a filing that is really an annual report. */
         const val WHOLE_PAGES = 80
-        const val PARALLEL = 3
+        private const val PARALLEL = 3
     }
 }

@@ -29,6 +29,7 @@ fun subjectSymbol(detail: Detail?, shown: String? = null): String? = when (detai
     is Detail.Chart -> detail.symbol
     is Detail.Accounts -> detail.symbol
     is Detail.Documents -> detail.symbol
+    is Detail.Filing -> detail.symbol
     is Detail.Note -> detail.symbol
     is Detail.Peers -> detail.symbol
     is Detail.Web -> detail.symbol

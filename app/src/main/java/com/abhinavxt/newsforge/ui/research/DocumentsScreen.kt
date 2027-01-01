@@ -29,7 +29,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -47,7 +46,7 @@ import com.abhinavxt.newsforge.ui.components.NfChip
 import com.abhinavxt.newsforge.ui.components.ScreenGutter
 import com.abhinavxt.newsforge.ui.components.ScreenHeader
 import com.abhinavxt.newsforge.ui.theme.Chalk500
-import com.abhinavxt.newsforge.ui.util.Links
+import com.abhinavxt.newsforge.ui.util.LocalOpenFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.Instant
@@ -118,7 +117,7 @@ fun DocumentsScreen(
                         )
                     }
                     if (kind == DocumentKind.ANNOUNCEMENT) {
-                        announcementItems(announced, query, { query = it }, { attempt++ })
+                        announcementItems(symbol, announced, query, { query = it }, { attempt++ })
                     } else {
                         val listed = page.documents.of(kind)
                         val readOn = READ_ON.format(Instant.ofEpochMilli(page.readAtMillis).atZone(MarketClock.ZONE))
@@ -126,7 +125,7 @@ fun DocumentsScreen(
                         when {
                             listed == null -> item { Note("This section is not on the page.") }
                             listed.isEmpty() -> item { Note("None listed on the page.") }
-                            else -> items(listed) { Entry(it) }
+                            else -> items(listed) { Entry(it, symbol) }
                         }
                     }
                 }
@@ -136,6 +135,7 @@ fun DocumentsScreen(
 }
 
 private fun LazyListScope.announcementItems(
+    symbol: String,
     announced: Result<List<Document>>?,
     query: String,
     onQuery: (String) -> Unit,
@@ -164,7 +164,7 @@ private fun LazyListScope.announcementItems(
     }
     val found = Documents.search(all, query)
     if (found.isEmpty()) item { Note(if (all.isEmpty()) "NSE lists none." else "No announcement has all those words.") }
-    items(found) { Entry(it) }
+    items(found) { Entry(it, symbol) }
 }
 
 @Composable
@@ -172,13 +172,13 @@ private fun Note(text: String) {
     Text(text, style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(horizontal = ScreenGutter, vertical = 8.dp))
 }
 
-/** One document, one TalkBack stop; a tap opens its link in the browser. */
+/** One document, one TalkBack stop; a tap opens a PDF in the app and anything else in the browser. */
 @Composable
-private fun Entry(document: Document) {
-    val context = LocalContext.current
+private fun Entry(document: Document, symbol: String) {
+    val openFile = LocalOpenFile.current
     val url = document.url
     val tap = if (url == null) Modifier.semantics(mergeDescendants = true) {}
-    else Modifier.clickable(onClickLabel = "open in browser") { Links.open(context, url) }
+    else Modifier.clickable(onClickLabel = "open") { openFile(url, "${document.title}, ${document.date.orEmpty()}".removeSuffix(", "), symbol) }
     Column(tap.fillMaxWidth()) {
         Column(
             Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = ScreenGutter, vertical = 8.dp),
