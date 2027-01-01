@@ -873,6 +873,9 @@ class NewsRepository(
             StoryBriefs.summarize(title, texts.map { OutletText(it.sourceName, it.title, it.summary) })
         }
 
+    /** The outlet whose article is at [link], when the feed carried it. */
+    suspend fun outletOf(link: String): String? = withContext(ioDispatcher) { articleDao.outletOf(link) }
+
     /** Each outlet's headline and summary for one story. */
     suspend fun clusterTexts(clusterId: String): List<ClusterTextRow> =
         withContext(ioDispatcher) { articleDao.clusterTexts(clusterId) }

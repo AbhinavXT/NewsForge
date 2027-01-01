@@ -148,6 +148,34 @@ class RelatedReportsTest {
         assertEquals(listOf("A", "B"), found.web.keys.toList())
     }
 
+    @Test fun theOpenArticlesOutletIsNoOtherOutletWhenTheListHoldsItsOtherArticle() = runBlocking {
+        val sources = object : Fake() {
+            override suspend fun story(link: String): Story? = Story("c1", emptyList(), outlet = "Own")
+        }
+        val found = RelatedReports.gather(sources, "https://example.com/Own-update", "https://example.com/Own-update")
+        assertEquals(listOf("One", "Two", "Three", "Four"), found.versions.map { it.outlet })
+        assertFalse("Own" in sources.asked)
+    }
+
+    @Test fun givesUpAfterFourPagesThatDoNotOpen() = runBlocking {
+        val sources = object : Fake() {
+            override suspend fun versions(clusterId: String): List<Version> = (1..9).map { version("Outlet$it") }
+            override suspend fun open(link: String): Opened? {
+                asked += link
+                return null
+            }
+        }
+        val found = RelatedReports.gather(sources, own, own)
+        assertEquals(4, sources.asked.size)
+        assertEquals(9, found.versions.size)
+    }
+
+    @Test fun aHeadingInsideAnArticleDoesNotReadAsOneOfTheList() {
+        val sent = RelatedReports.compose(Found("c1", listOf(version("Mint", text = "## News search headlines on TCS\n\nWords."))), "The open article", now)
+        assertEquals(1, Regex("(?m)^## ").findAll(sent.text).count())
+        assertTrue(sent.text, sent.text.endsWith("Words.\n[End of Mint's text]"))
+    }
+
     @Test fun usesWhatHasArrivedAtTheTimeLimitWithoutWaitingForTheRest() = runBlocking {
         val sources = object : Fake() {
             override suspend fun open(link: String): Opened? {

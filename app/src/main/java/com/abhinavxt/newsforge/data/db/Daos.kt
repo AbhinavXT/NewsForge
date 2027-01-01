@@ -385,6 +385,9 @@ interface ArticleDao {
     )
     suspend fun storyForLink(link: String, outlets: Int = OUTLET_LIMIT): StoryRow?
 
+    @Query("SELECT sourceName FROM article WHERE link = :link LIMIT 1")
+    suspend fun outletOf(link: String): String?
+
     /** Every article in one story, one per outlet, oldest first. */
     @Query(
         "SELECT id, title, sourceName, link, publishedAt FROM article " +
