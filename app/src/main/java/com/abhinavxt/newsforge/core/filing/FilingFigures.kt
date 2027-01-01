@@ -21,6 +21,18 @@ object FilingFigures {
         RegexOption.IGNORE_CASE,
     )
 
+    private val OUTCOME = Regex("outcome|board.?meeting", RegexOption.IGNORE_CASE)
+
+    /** How a letter to the exchange says the board passed a period's results. */
+    private val PASSED = Regex(
+        "(?:approv|adopt|on record|consider).{0,250}?financial (?:results?|statements?).{0,150}?\\bended\\b",
+        RegexOption.IGNORE_CASE,
+    )
+    private val SPACE = Regex("\\s+")
+
+    /** The pages a letter may run to before what it encloses. */
+    const val OPENING_PAGES = 3
+
     /** NSE names an attachment SYMBOL_ddMMyyyyHHmmss_name.pdf. */
     private val FILED_ON = Regex("_(\\d{2})(\\d{2})(20\\d{2})(?=\\d{0,6}[_.])")
 
@@ -35,6 +47,17 @@ object FilingFigures {
         return RESULTS.containsMatchIn(said) || RESULTS_FILE.containsMatchIn(name)
     }
 
+    /** Whether only the document can tell: results are often filed as no more than a board meeting's outcome. */
+    fun isUnclear(url: String, title: String?): Boolean {
+        val name = url.substringAfterLast('/')
+        val said = title.orEmpty()
+        if (isResult(url, title) || NOT_RESULTS.containsMatchIn(said) || NOT_RESULTS.containsMatchIn(name)) return false
+        return OUTCOME.containsMatchIn(said) || OUTCOME.containsMatchIn(name)
+    }
+
+    /** Whether the words of a filing's first pages say that it gives a period's results. */
+    fun saysResults(opening: List<String>): Boolean = PASSED.containsMatchIn(opening.joinToString(" ").replace(SPACE, " "))
+
     fun filedOn(url: String): LocalDate? {
         val (day, month, year) = FILED_ON.find(url.substringAfterLast('/'))?.destructured ?: return null
         return runCatching { LocalDate.of(year.toInt(), month.toInt(), day.toInt()) }.getOrNull()
@@ -43,9 +66,11 @@ object FilingFigures {
     /**
      * Sales and profit of the quarter this filing reports, from [quarters] of its company. Null unless the link says
      * when it was filed and figures were filed about then: another quarter's figures would mislead.
+     *
+     * @param results whether the filing is known to be results, where its own words were read for that.
      */
-    fun line(url: String, title: String?, quarters: List<QuarterFigures>): String? {
-        if (!isResult(url, title)) return null
+    fun line(url: String, title: String?, quarters: List<QuarterFigures>, results: Boolean = isResult(url, title)): String? {
+        if (!results) return null
         val on = filedOn(url) ?: return null
         val now = quarters
             .filter { abs(ChronoUnit.DAYS.between(on, it.filedAt.toLocalDate())) <= DAYS_APART }

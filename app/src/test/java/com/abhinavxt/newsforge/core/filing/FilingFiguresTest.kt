@@ -74,6 +74,29 @@ class FilingFiguresTest {
     }
 
     @Test
+    fun aBareOutcomeIsSettledByItsFirstPages() {
+        val outcome = "${named}SEOutcome.pdf"
+        assertTrue(FilingFigures.isUnclear(outcome, "Outcome of Board Meeting, 14 Oct 2026"))
+        assertFalse(FilingFigures.isUnclear(outcome, "Financial Results"))
+        assertFalse(FilingFigures.isUnclear(outcome, "INFY — Voting Results"))
+        assertFalse(FilingFigures.isUnclear("${named}Allotment.pdf", "Allotment of shares"))
+
+        listOf(
+            "the Board of Directors of the\nCompany at its meeting held today, i.e., Thursday, October 22, 2026, has approved the unaudited\nfinancial results (consolidated and standalone) for the quarter and half year ended September 30, 2026.",
+            "The Board has inter alia considered and approved:\n1. Audited Financial Results of the Company for the year ended March 31, 2026",
+            "The Board took on record the Un-audited Financial Results for the quarter ended 30th June, 2026",
+        ).forEach { assertTrue(it, FilingFigures.saysResults(listOf("To, BSE Limited", it))) }
+        listOf(
+            "The Board has approved raising of funds up to Rs 500 crore by a qualified institutions placement.",
+            "The Board approved the appointment of Ms A as Chief Financial Officer with effect from 1 November 2026.",
+            "The trading window stays closed until 48 hours after the financial results are declared.",
+        ).forEach { assertFalse(it, FilingFigures.saysResults(listOf(it))) }
+        assertFalse(FilingFigures.saysResults(emptyList()))
+
+        assertTrue(FilingFigures.line(outcome, "Outcome of Board Meeting", held, results = true)!!.startsWith("Q2 FY27, consolidated"))
+    }
+
+    @Test
     fun theDayIsReadFromTheExchangesName() {
         assertEquals(LocalDate.of(2026, 10, 14), FilingFigures.filedOn(url))
         assertEquals(LocalDate.of(2026, 10, 14), FilingFigures.filedOn("https://x.com/A_14102026_r.pdf"))

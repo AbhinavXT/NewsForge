@@ -825,12 +825,13 @@ fun NewsForgeRoot(
                 }
 
                 is Detail.Filing -> {
-                    val filingViewModel: FilingViewModel = viewModel(key = "filing-${detail.url}", factory = FilingViewModel.factory(app, detail.url))
+                    val filingViewModel: FilingViewModel = viewModel(key = "filing-${detail.url}", factory = FilingViewModel.factory(app, detail.url, detail.title))
+                    val results by filingViewModel.results.collectAsStateWithLifecycle()
                     var figures by remember(detail.url) { mutableStateOf<String?>(null) }
-                    LaunchedEffect(detail.url) {
-                        val symbol = detail.symbol ?: return@LaunchedEffect
+                    LaunchedEffect(detail.url, results) {
+                        val symbol = detail.symbol?.takeIf { results } ?: return@LaunchedEffect
                         runCatching { app.resultsRepository.load() }
-                        app.resultsRepository.book.collect { figures = FilingFigures.line(detail.url, detail.title, it[symbol.uppercase()].orEmpty()) }
+                        app.resultsRepository.book.collect { figures = FilingFigures.line(detail.url, detail.title, it[symbol.uppercase()].orEmpty(), results) }
                     }
                     FilingScreen(
                         vm = filingViewModel,
@@ -846,8 +847,8 @@ fun NewsForgeRoot(
                     if (askingUrl == detail.url && ready != null) {
                         FilingAskSheet(
                             vm = viewModel(key = "filing-ask-${detail.url}", factory = FilingAskViewModel.factory(app, detail.title, detail.symbol)),
-                            url = detail.url,
                             title = detail.title,
+                            results = results,
                             ready = ready,
                             onSetUp = {
                                 askingUrl = null
@@ -1931,7 +1932,7 @@ fun NewsForgeRoot(
         (loaded as? ReaderUiState.Done)?.result is ReaderResult.Ready
     } == true
     val documentReady = (nav.current as? Detail.Filing)?.let { page ->
-        val filing: FilingViewModel = viewModel(key = "filing-${page.url}", factory = FilingViewModel.factory(app, page.url))
+        val filing: FilingViewModel = viewModel(key = "filing-${page.url}", factory = FilingViewModel.factory(app, page.url, page.title))
         filing.uiState.collectAsStateWithLifecycle().value is FilingState.Ready
     } == true
     val onAsk = {

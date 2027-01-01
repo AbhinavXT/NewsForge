@@ -5,7 +5,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.abhinavxt.newsforge.core.assist.FilingAsk
-import com.abhinavxt.newsforge.core.filing.FilingFigures
 import com.abhinavxt.newsforge.data.AssistantService
 import com.abhinavxt.newsforge.ui.ask.AskSheet
 
@@ -13,8 +12,8 @@ import com.abhinavxt.newsforge.ui.ask.AskSheet
 @Composable
 fun FilingAskSheet(
     vm: FilingAskViewModel,
-    url: String,
     title: String?,
+    results: Boolean,
     ready: FilingState.Ready,
     onSetUp: () -> Unit,
     onDismiss: () -> Unit,
@@ -54,7 +53,7 @@ fun FilingAskSheet(
         error = state.error,
         hasKey = state.hasKey,
         canAsk = state.plan != FilingAsk.Plan.TooLarge,
-        suggestions = if (FilingFigures.isResult(url, title)) FilingAsk.RESULT_SUGGESTIONS else FilingAsk.SUGGESTIONS,
+        suggestions = if (results) FilingAsk.RESULT_SUGGESTIONS else FilingAsk.SUGGESTIONS,
         placeholder = "Ask about this document…",
         field = vm.field,
         onField = { vm.field = it },

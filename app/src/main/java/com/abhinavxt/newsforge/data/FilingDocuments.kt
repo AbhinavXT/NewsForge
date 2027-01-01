@@ -45,11 +45,11 @@ class FilingDocuments(private val extras: MarketExtrasRepository, private val ca
         if (kept.exists()) kept.readText() else if (supported) read(link, kept, WHOLE_PAGES) else null
     }
 
-    /** The words of each of the first [WHOLE_PAGES] pages of a PDF on the phone; none where they cannot be read. */
-    suspend fun textIn(pdf: File): List<String> = withContext(Dispatchers.IO) {
+    /** The words of each of the first [most] pages of a PDF on the phone; none where they cannot be read. */
+    suspend fun textIn(pdf: File, most: Int = WHOLE_PAGES): List<String> = withContext(Dispatchers.IO) {
         if (!supported) return@withContext emptyList()
         try {
-            ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY).use { textOf(it, WHOLE_PAGES) }
+            ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY).use { textOf(it, most) }
         } catch (e: Exception) {
             Log.w("FilingDocuments", "unreadable: ${pdf.name}", e)
             emptyList()
