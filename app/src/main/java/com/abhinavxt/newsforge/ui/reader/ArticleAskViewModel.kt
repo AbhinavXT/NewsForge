@@ -50,11 +50,8 @@ class ArticleAskViewModel(private val assistant: AssistantRepository) : ViewMode
     init {
         viewModelScope.launch {
             combine(assistant.model, assistant.apiKey) { model, key -> model to key.isNotBlank() }.collect { (model, hasKey) ->
-                state.update {
-                    // An error about the key or model before says nothing about these.
-                    val error = it.error.takeIf { _ -> model == it.model && hasKey == it.hasKey }
-                    it.copy(model = model, hasKey = hasKey, error = error)
-                }
+                // Runs only when one of them changes, and an error about the one before says nothing about the new one.
+                state.update { it.copy(model = model, hasKey = hasKey, error = null) }
             }
         }
     }
@@ -74,17 +71,21 @@ class ArticleAskViewModel(private val assistant: AssistantRepository) : ViewMode
     fun ask(question: String, article: ReaderArticle, publishedAt: Long?) {
         if (state.value.thinking) return
         val service = assistant.model.value.service
-        val turns = ArticleAsk.carried(state.value.turns, answeredBy, service) + ChatTurn(true, question)
-        answeredBy = service
+        val before = state.value.turns
+        val turns = ArticleAsk.carried(before, answeredBy, service) + ChatTurn(true, question)
         state.update { it.copy(turns = turns, thinking = true, error = null) }
         viewModelScope.launch {
             // The article and the chat only: nothing of the reader's own goes with them.
             val answer = assistant.ask(turns, ArticleAsk.data(article, publishedAt).text, instructions = ArticleAsk.INSTRUCTIONS)
             when (answer) {
-                is AssistantAnswer.Ok -> state.update { it.copy(turns = it.turns + ChatTurn(false, answer.text), thinking = false) }
+                is AssistantAnswer.Ok -> {
+                    answeredBy = service
+                    state.update { it.copy(turns = it.turns + ChatTurn(false, answer.text), thinking = false) }
+                }
                 is AssistantAnswer.Failed -> {
                     field = AskField.failed(field, question)
-                    state.update { it.copy(turns = it.turns.dropLast(1), thinking = false, error = answer.message) }
+                    // The chat as it was, also when this question had started a new one.
+                    state.update { it.copy(turns = before, thinking = false, error = answer.message) }
                 }
             }
         }
