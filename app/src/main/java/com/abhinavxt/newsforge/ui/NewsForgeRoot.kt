@@ -66,6 +66,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.abhinavxt.newsforge.ui.today.globalCueItems
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -831,7 +832,11 @@ fun NewsForgeRoot(
                     LaunchedEffect(detail.url, results) {
                         val symbol = detail.symbol?.takeIf { results } ?: return@LaunchedEffect
                         runCatching { app.resultsRepository.load() }
-                        app.resultsRepository.book.collect { figures = FilingFigures.line(detail.url, detail.title, it[symbol.uppercase()].orEmpty(), results) }
+                        val page = withContext(Dispatchers.IO) { researchRepository.cachedFundamentals(symbol, Long.MAX_VALUE) }
+                        app.resultsRepository.book.collect { book ->
+                            figures = FilingFigures.line(detail.url, detail.title, book[symbol.uppercase()].orEmpty(), results)
+                                ?: page?.let { FilingFigures.lineFromPage(detail.url, detail.title, it, results) }
+                        }
                     }
                     FilingScreen(
                         vm = filingViewModel,

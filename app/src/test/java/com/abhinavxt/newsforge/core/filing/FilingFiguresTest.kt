@@ -1,5 +1,7 @@
 package com.abhinavxt.newsforge.core.filing
 
+import com.abhinavxt.newsforge.core.research.Fundamentals
+import com.abhinavxt.newsforge.core.research.Quarter
 import com.abhinavxt.newsforge.core.research.QuarterFigures
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -77,6 +79,9 @@ class FilingFiguresTest {
     fun aBareOutcomeIsSettledByItsFirstPages() {
         val outcome = "${named}SEOutcome.pdf"
         assertTrue(FilingFigures.isUnclear(outcome, "Outcome of Board Meeting, 14 Oct 2026"))
+        // A real name: the letter is an intimation to the exchange, and encloses results.
+        assertTrue(FilingFigures.isUnclear("${named}SE_intimation_Financials_Signed.pdf", "Outcome of Board Meeting, 22 Oct 2026"))
+        assertFalse(FilingFigures.isUnclear(outcome, "INFY — Board Meeting Intimation"))
         assertFalse(FilingFigures.isUnclear(outcome, "Financial Results"))
         assertFalse(FilingFigures.isUnclear(outcome, "INFY — Voting Results"))
         assertFalse(FilingFigures.isUnclear("${named}Allotment.pdf", "Allotment of shares"))
@@ -89,11 +94,43 @@ class FilingFiguresTest {
         listOf(
             "The Board has approved raising of funds up to Rs 500 crore by a qualified institutions placement.",
             "The Board approved the appointment of Ms A as Chief Financial Officer with effect from 1 November 2026.",
+            "A meeting of the Board is scheduled on October 22, 2026 to consider and approve the unaudited financial results for the quarter ended September 30, 2026.",
             "The trading window stays closed until 48 hours after the financial results are declared.",
         ).forEach { assertFalse(it, FilingFigures.saysResults(listOf(it))) }
         assertFalse(FilingFigures.saysResults(emptyList()))
 
         assertTrue(FilingFigures.line(outcome, "Outcome of Board Meeting", held, results = true)!!.startsWith("Q2 FY27, consolidated"))
+    }
+
+    private fun page(vararg quarters: Quarter) =
+        Fundamentals(
+            symbol = "INFY", name = null, about = null, broadIndustry = null, industry = null, marketCapCrore = null,
+            price = null, yearHigh = null, yearLow = null, pe = null, bookValue = null, dividendYield = null, roce = null,
+            roe = null, promoterHolding = null, promoterChange = null, fiiHolding = null, diiHolding = null,
+            quarters = quarters.toList(), fetchedAtMillis = 0,
+        )
+
+    @Test
+    fun aQuarterNotReadFromTheExchangeComesFromTheSavedPage() {
+        val quarters = arrayOf(
+            Quarter("Sep 2025", 1000.0, 100.0), Quarter("Dec 2025", 1010.0, 90.0), Quarter("Mar 2026", 1020.0, 90.0),
+            Quarter("Jun 2026", 1030.0, 90.0), Quarter("Sep 2026", 1100.0, 90.0),
+        )
+        val said = FilingFigures.lineFromPage(url, "Financial Results", page(*quarters))
+        assertEquals(
+            "Q2 FY27, consolidated: Sales ₹1,100 crore (+10% on a year ago)  ·  Net profit ₹90.00 crore (-10% on a year ago)  ·  from Screener.in",
+            said,
+        )
+        // A page read before this quarter was on it.
+        assertNull(FilingFigures.lineFromPage(url, "Financial Results", page(*quarters.dropLast(1).toTypedArray())))
+        assertNull(FilingFigures.lineFromPage(url, "Outcome of Board Meeting", page(*quarters)))
+        // Half years are not quarters.
+        assertNull(
+            FilingFigures.lineFromPage(
+                url, "Financial Results",
+                page(Quarter("Sep 2025", 1.0, 1.0), Quarter("Mar 2026", 1.0, 1.0), Quarter("Sep 2026", 1.0, 1.0)),
+            ),
+        )
     }
 
     @Test

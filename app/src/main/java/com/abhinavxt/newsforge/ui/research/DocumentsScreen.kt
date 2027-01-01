@@ -80,7 +80,7 @@ fun DocumentsScreen(
     val announced by produceState<Result<List<Document>>?>(null, symbol, attempt, hasPage) {
         value = null
         if (!hasPage) return@produceState
-        value = extras.filings(symbol)?.let { Result.success(withContext(Dispatchers.Default) { Documents.announcements(it) }) }
+        value = extras.filings(symbol, HELD_MS)?.let { Result.success(withContext(Dispatchers.Default) { Documents.announcements(it) }) }
             ?: Result.failure(java.io.IOException())
     }
     var kind by rememberSaveable { mutableStateOf(start) }
@@ -106,6 +106,11 @@ fun DocumentsScreen(
                     val selected = it == kind
                     NfChip(it.label, selected, { kind = it }, Modifier.minimumInteractiveComponentSize().semantics { this.selected = selected })
                 }
+            }
+            // Not in the list: one this short would lose the place kept in it while a PDF was open.
+            if (kind == DocumentKind.ANNOUNCEMENT && announced == null) {
+                Note("Asking NSE…")
+                return@Column
             }
             key(kind) {
                 LazyColumn(Modifier.fillMaxSize(), state = rememberLazyListState(), contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -134,6 +139,9 @@ fun DocumentsScreen(
     }
 }
 
+/** So that coming back from a PDF does not ask NSE again. */
+private const val HELD_MS = 10L * 60 * 1000
+
 private fun LazyListScope.announcementItems(
     symbol: String,
     announced: Result<List<Document>>?,
@@ -143,8 +151,8 @@ private fun LazyListScope.announcementItems(
 ) {
     val all = announced?.getOrNull()
     if (all == null) {
-        item { Note(if (announced == null) "Asking NSE…" else "Announcements could not be read from NSE.") }
-        if (announced != null) item {
+        item { Note("Announcements could not be read from NSE.") }
+        item {
             TextButton(onRetry, Modifier.padding(horizontal = ScreenGutter).heightIn(min = 48.dp)) { Text("Try again") }
         }
         return

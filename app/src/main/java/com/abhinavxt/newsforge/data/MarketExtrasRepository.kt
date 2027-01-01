@@ -247,7 +247,8 @@ class MarketExtrasRepository(
     }
 
     /** Everything one company told NSE in the last two years, or null when NSE will not answer. */
-    suspend fun filings(symbol: String): List<Filing>? = withContext(Dispatchers.IO) {
+    suspend fun filings(symbol: String, maxAgeMillis: Long = 0): List<Filing>? = withContext(Dispatchers.IO) {
+        filingsHeld[symbol]?.let { (at, held) -> if (clock() - at in 0 until maxAgeMillis) return@withContext held }
         val today = Instant.ofEpochMilli(clock()).atZone(IST).toLocalDate()
         val url = "$NSE_API/corporate-announcements?index=equities&symbol=${enc(symbol)}" +
             "&from_date=${today.minusYears(2).format(DMY)}&to_date=${today.format(DMY)}"
@@ -259,8 +260,10 @@ class MarketExtrasRepository(
                 text = row["voiceSummary"]?.takeIf { it.isNotBlank() } ?: row["attchmntText"].orEmpty(),
                 link = row["attchmntFile"]?.takeIf { it.startsWith("http") },
             )
-        }
+        }?.also { filingsHeld[symbol] = clock() to it }
     }
+
+    private val filingsHeld = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<Filing>>>()
 
     private val shareEventsCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, com.abhinavxt.newsforge.core.portfolio.ShareEvents>>()
 
