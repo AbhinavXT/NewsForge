@@ -24,6 +24,8 @@ class NsePrimer(private val prime: suspend () -> Unit) {
         val seen = primes
         val first = ask()
         if (first is FetchResult.Success) return first
+        // A file refused for its size was served: asking again would only download it again.
+        if (first is FetchResult.Failure && first.message == FeedFetcher.TOO_LARGE) return first
         if (first.unanswered) {
             doubted = true
             return first

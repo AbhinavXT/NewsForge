@@ -12,6 +12,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -115,10 +116,17 @@ class FeedFetcher(private val client: OkHttpClient) {
         accept: String = ACCEPT,
         /** The type [body] is sent as, for the one caller that posts a form. */
         bodyType: String = TEXT_PLAIN_TYPE,
+        /** Where a download is written instead of being held: [FetchResult.Success] then carries no bytes. */
+        into: File? = null,
+        /** The most [into] may grow to, past which the answer is a [TOO_LARGE] failure. */
+        limit: Long = HttpCache.MAX_BODY_BYTES,
     ): FetchResult {
         if (prime) primeNse()
-        return request(url, validators, referer, body, accept, bodyType)
+        return request(url, validators, referer, body, accept, bodyType, into, limit)
     }
+
+    /** The same client, with longer for a file of some megabytes. */
+    private val downloads by lazy { client.newBuilder().callTimeout(3, TimeUnit.MINUTES).build() }
 
     private suspend fun request(
         url: String,
@@ -127,6 +135,8 @@ class FeedFetcher(private val client: OkHttpClient) {
         body: String? = null,
         accept: String = ACCEPT,
         bodyType: String = TEXT_PLAIN_TYPE,
+        into: File? = null,
+        limit: Long = HttpCache.MAX_BODY_BYTES,
     ): FetchResult =
         suspendCancellableCoroutine { continuation ->
             val builder = Request.Builder()
@@ -145,7 +155,7 @@ class FeedFetcher(private val client: OkHttpClient) {
 
             if (body != null) builder.post(body.toRequestBody(bodyType.toMediaType()))
 
-            val call = client.newCall(builder.build())
+            val call = (if (into == null) client else downloads).newCall(builder.build())
             continuation.invokeOnCancellation { call.cancel() }
 
             call.enqueue(object : Callback {
@@ -166,15 +176,37 @@ class FeedFetcher(private val client: OkHttpClient) {
                     // scope was cancelled, with no timeout to save it. A failed read is a
                     // failed poll, which the caller already knows how to record.
                     val result = try {
-                        readResponse(response, validators)
+                        if (into == null) readResponse(response, validators) else saveResponse(response, into, limit)
                     } catch (e: Exception) {
                         // The body is already closed: readResponse wraps everything in
                         // `response.use`, whose finally runs on the way out.
                         FetchResult.Failure(-1, e.message ?: e.javaClass.simpleName)
                     }
-                    if (continuation.isActive) continuation.resume(result)
+                    // Nobody is left to tidy up a file written for a cancelled call.
+                    if (continuation.isActive) continuation.resume(result) else into?.delete()
                 }
             })
+        }
+
+    private fun saveResponse(response: Response, into: File, limit: Long): FetchResult =
+        response.use {
+            if (!response.isSuccessful) return FetchResult.Failure(response.code, response.message.ifBlank { "HTTP error" })
+            val body = response.body
+            val type = body.contentType()?.let { "${it.type}/${it.subtype}" }
+            if (body.contentLength() > limit) return FetchResult.Failure(response.code, TOO_LARGE, type)
+            var total = 0L
+            into.outputStream().use { out ->
+                val from = body.byteStream()
+                val chunk = ByteArray(64 * 1024)
+                while (total <= limit) {
+                    val read = from.read(chunk)
+                    if (read < 0) break
+                    total += read
+                    if (total <= limit) out.write(chunk, 0, read)
+                }
+            }
+            if (total > limit) return FetchResult.Failure(response.code, TOO_LARGE, type)
+            FetchResult.Success(ByteArray(0), CacheValidators(), type)
         }
 
     private fun readResponse(response: Response, previous: CacheValidators?): FetchResult =
@@ -224,6 +256,9 @@ class FeedFetcher(private val client: OkHttpClient) {
             "application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.8, */*;q=0.5"
 
         const val NSE_HOME = NseSession.HOME
+
+        /** The message of a download refused for its size. */
+        const val TOO_LARGE = "Larger than the download limit"
 
         /** Cookie-jar key for the exchange, which groups www and the archives host. */
         const val NSE_SITE = "nseindia.com"

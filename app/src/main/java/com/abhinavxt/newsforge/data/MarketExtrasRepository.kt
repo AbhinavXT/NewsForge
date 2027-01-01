@@ -1,5 +1,6 @@
 package com.abhinavxt.newsforge.data
 
+import com.abhinavxt.newsforge.core.filing.FilingLinks
 import com.abhinavxt.newsforge.core.funds.FundPages
 import com.abhinavxt.newsforge.core.funds.FundFacts
 import android.util.Log
@@ -33,6 +34,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.net.URLEncoder
 import java.time.Instant
 import java.time.LocalDate
@@ -245,7 +247,8 @@ class MarketExtrasRepository(
     }
 
     /** Everything one company told NSE in the last two years, or null when NSE will not answer. */
-    suspend fun filings(symbol: String): List<Filing>? = withContext(Dispatchers.IO) {
+    suspend fun filings(symbol: String, maxAgeMillis: Long = 0): List<Filing>? = withContext(Dispatchers.IO) {
+        filingsHeld[symbol]?.let { (at, held) -> if (clock() - at in 0 until maxAgeMillis) return@withContext held }
         val today = Instant.ofEpochMilli(clock()).atZone(IST).toLocalDate()
         val url = "$NSE_API/corporate-announcements?index=equities&symbol=${enc(symbol)}" +
             "&from_date=${today.minusYears(2).format(DMY)}&to_date=${today.format(DMY)}"
@@ -257,8 +260,10 @@ class MarketExtrasRepository(
                 text = row["voiceSummary"]?.takeIf { it.isNotBlank() } ?: row["attchmntText"].orEmpty(),
                 link = row["attchmntFile"]?.takeIf { it.startsWith("http") },
             )
-        }
+        }?.also { filingsHeld[symbol] = clock() to it }
     }
+
+    private val filingsHeld = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<Filing>>>()
 
     private val shareEventsCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, com.abhinavxt.newsforge.core.portfolio.ShareEvents>>()
 
@@ -282,6 +287,43 @@ class MarketExtrasRepository(
 
     /** A filing's attached PDF, or null when it will not come. */
     suspend fun document(url: String): ByteArray? = withContext(Dispatchers.IO) { get(url, nse = true, accept = "application/pdf,*/*") }
+
+    /**
+     * A PDF written to [into] as it arrives: through the exchange's session for its own links, else as asked.
+     * For files too large to hold, up to [limit].
+     */
+    suspend fun documentTo(url: String, into: File, limit: Long): FetchResult = withContext(Dispatchers.IO) {
+        suspend fun once(referer: String?) =
+            fetcher.fetch(url = url, validators = null, referer = referer, accept = "application/pdf,*/*", into = into, limit = limit)
+        try {
+            when {
+                FilingLinks.isNse(url) -> primer.fetch {
+                    val answer = once(FeedFetcher.NSE_HOME)
+                    // The gate's block page comes as a 200 too.
+                    if (answer is FetchResult.Success && isPage(into)) {
+                        FetchResult.Failure(NseSession.REJECTED_STATUS, NseSession.REJECTED_MESSAGE, answer.contentType)
+                    } else {
+                        answer
+                    }
+                }
+                // BSE is sent what [document] sends every link.
+                FilingLinks.isBse(url) -> once(FeedFetcher.NSE_HOME)
+                else -> once(null)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // An address that is no address.
+            FetchResult.Failure(-1, e.javaClass.simpleName)
+        }
+    }
+
+    /** Whether what was saved is a web page: it opens with a tag. */
+    private fun isPage(file: File): Boolean {
+        val head = ByteArray(512)
+        val read = file.inputStream().use { it.read(head) }
+        return read > 0 && String(head, 0, read, Charsets.UTF_8).trimStart('\uFEFF', ' ', '\t', '\r', '\n').startsWith("<")
+    }
 
     /** This year's days without a cash-market session, or null when NSE will not answer. */
     suspend fun tradingHolidays(): Set<LocalDate>? = withContext(Dispatchers.IO) {

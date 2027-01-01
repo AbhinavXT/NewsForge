@@ -49,10 +49,10 @@ fun capsWidth(tab: Tab, detail: Detail?): Boolean = when (detail) {
     else -> true
 }
 
-/** A stock or an article: what can sit next to the list it was opened from. */
-internal fun opensBeside(detail: Detail): Boolean = detail is Detail.Symbol || detail is Detail.Reader
+/** A stock, an article or a PDF: what can sit next to the list it was opened from. */
+internal fun opensBeside(detail: Detail): Boolean = detail is Detail.Symbol || detail is Detail.Reader || detail is Detail.Filing
 
-/** Whether the top of [stack] is a stock or article with a list directly beneath it. */
+/** Whether the top of [stack] is a stock, article or PDF with a list directly beneath it. */
 internal fun detailOverList(tab: Tab, stack: List<Detail>): Boolean {
     val top = stack.lastOrNull() ?: return false
     if (!opensBeside(top)) return false

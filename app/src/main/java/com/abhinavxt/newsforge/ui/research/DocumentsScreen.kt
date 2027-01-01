@@ -29,7 +29,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -47,7 +46,7 @@ import com.abhinavxt.newsforge.ui.components.NfChip
 import com.abhinavxt.newsforge.ui.components.ScreenGutter
 import com.abhinavxt.newsforge.ui.components.ScreenHeader
 import com.abhinavxt.newsforge.ui.theme.Chalk500
-import com.abhinavxt.newsforge.ui.util.Links
+import com.abhinavxt.newsforge.ui.util.LocalOpenFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.Instant
@@ -81,7 +80,7 @@ fun DocumentsScreen(
     val announced by produceState<Result<List<Document>>?>(null, symbol, attempt, hasPage) {
         value = null
         if (!hasPage) return@produceState
-        value = extras.filings(symbol)?.let { Result.success(withContext(Dispatchers.Default) { Documents.announcements(it) }) }
+        value = extras.filings(symbol, HELD_MS)?.let { Result.success(withContext(Dispatchers.Default) { Documents.announcements(it) }) }
             ?: Result.failure(java.io.IOException())
     }
     var kind by rememberSaveable { mutableStateOf(start) }
@@ -108,6 +107,11 @@ fun DocumentsScreen(
                     NfChip(it.label, selected, { kind = it }, Modifier.minimumInteractiveComponentSize().semantics { this.selected = selected })
                 }
             }
+            // Not in the list: one this short would lose the place kept in it while a PDF was open.
+            if (kind == DocumentKind.ANNOUNCEMENT && announced == null) {
+                Note("Asking NSE…")
+                return@Column
+            }
             key(kind) {
                 LazyColumn(Modifier.fillMaxSize(), state = rememberLazyListState(), contentPadding = PaddingValues(bottom = 24.dp)) {
                     item {
@@ -118,7 +122,7 @@ fun DocumentsScreen(
                         )
                     }
                     if (kind == DocumentKind.ANNOUNCEMENT) {
-                        announcementItems(announced, query, { query = it }, { attempt++ })
+                        announcementItems(symbol, announced, query, { query = it }, { attempt++ })
                     } else {
                         val listed = page.documents.of(kind)
                         val readOn = READ_ON.format(Instant.ofEpochMilli(page.readAtMillis).atZone(MarketClock.ZONE))
@@ -126,7 +130,7 @@ fun DocumentsScreen(
                         when {
                             listed == null -> item { Note("This section is not on the page.") }
                             listed.isEmpty() -> item { Note("None listed on the page.") }
-                            else -> items(listed) { Entry(it) }
+                            else -> items(listed) { Entry(it, symbol) }
                         }
                     }
                 }
@@ -135,7 +139,11 @@ fun DocumentsScreen(
     }
 }
 
+/** So that coming back from a PDF does not ask NSE again. */
+private const val HELD_MS = 10L * 60 * 1000
+
 private fun LazyListScope.announcementItems(
+    symbol: String,
     announced: Result<List<Document>>?,
     query: String,
     onQuery: (String) -> Unit,
@@ -143,8 +151,8 @@ private fun LazyListScope.announcementItems(
 ) {
     val all = announced?.getOrNull()
     if (all == null) {
-        item { Note(if (announced == null) "Asking NSE…" else "Announcements could not be read from NSE.") }
-        if (announced != null) item {
+        item { Note("Announcements could not be read from NSE.") }
+        item {
             TextButton(onRetry, Modifier.padding(horizontal = ScreenGutter).heightIn(min = 48.dp)) { Text("Try again") }
         }
         return
@@ -164,7 +172,7 @@ private fun LazyListScope.announcementItems(
     }
     val found = Documents.search(all, query)
     if (found.isEmpty()) item { Note(if (all.isEmpty()) "NSE lists none." else "No announcement has all those words.") }
-    items(found) { Entry(it) }
+    items(found) { Entry(it, symbol) }
 }
 
 @Composable
@@ -172,13 +180,13 @@ private fun Note(text: String) {
     Text(text, style = MaterialTheme.typography.bodySmall, color = Chalk500, modifier = Modifier.padding(horizontal = ScreenGutter, vertical = 8.dp))
 }
 
-/** One document, one TalkBack stop; a tap opens its link in the browser. */
+/** One document, one TalkBack stop; a tap opens a PDF in the app and anything else in the browser. */
 @Composable
-private fun Entry(document: Document) {
-    val context = LocalContext.current
+private fun Entry(document: Document, symbol: String) {
+    val openFile = LocalOpenFile.current
     val url = document.url
     val tap = if (url == null) Modifier.semantics(mergeDescendants = true) {}
-    else Modifier.clickable(onClickLabel = "open in browser") { Links.open(context, url) }
+    else Modifier.clickable(onClickLabel = "open") { openFile(url, "${document.title}, ${document.date.orEmpty()}".removeSuffix(", "), symbol) }
     Column(tap.fillMaxWidth()) {
         Column(
             Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = ScreenGutter, vertical = 8.dp),

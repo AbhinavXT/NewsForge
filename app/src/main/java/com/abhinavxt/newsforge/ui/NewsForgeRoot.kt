@@ -66,6 +66,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.abhinavxt.newsforge.ui.today.globalCueItems
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -160,6 +161,17 @@ import com.abhinavxt.newsforge.ui.symbol.SymbolViewModel
 import com.abhinavxt.newsforge.ui.util.BackgroundStart
 import com.abhinavxt.newsforge.ui.util.Links
 import com.abhinavxt.newsforge.ui.util.Share
+import com.abhinavxt.newsforge.ui.util.LocalOpenFile
+import com.abhinavxt.newsforge.core.filing.FilingFigures
+import com.abhinavxt.newsforge.core.filing.FilingLinks
+import com.abhinavxt.newsforge.core.filing.LinkKind
+import com.abhinavxt.newsforge.ui.filing.FilingAskSheet
+import com.abhinavxt.newsforge.ui.filing.FilingAskViewModel
+import com.abhinavxt.newsforge.ui.filing.FilingScreen
+import com.abhinavxt.newsforge.ui.filing.FilingState
+import com.abhinavxt.newsforge.ui.filing.FilingViewModel
+import com.abhinavxt.newsforge.ui.nav.askingOn
+import com.abhinavxt.newsforge.ui.nav.opensBeside
 import com.abhinavxt.newsforge.ui.feed.StoryPresentation
 
 /**
@@ -220,7 +232,7 @@ fun NewsForgeRoot(
     onScreenConsumed: () -> Unit = {},
 ) {
     var nav by rememberSaveable(stateSaver = NavSaver) { mutableStateOf(NavState()) }
-    // The article whose questions sheet is open: the bar, which opens it, is outside the reader.
+    // The article or PDF whose questions sheet is open: the bar, which opens it, is outside both screens.
     var askingUrl by rememberSaveable { mutableStateOf<String?>(null) }
     // The stock showing on a screen that lets another be picked than the one it opened on.
     val shownSymbols = remember { mutableStateMapOf<Detail, String>() }
@@ -233,7 +245,7 @@ fun NewsForgeRoot(
     var knownScreens by remember { mutableStateOf(nav.screenKeys()) }
     LaunchedEffect(nav) {
         // Left by a notification, say: the sheet must not be open when the article is next read.
-        if ((nav.current as? Detail.Reader)?.url != askingUrl) askingUrl = null
+        askingUrl = askingOn(nav.current, askingUrl)
         val now = nav.screenKeys()
         // A screen still animating out is dropped by its own dispose, below.
         (knownScreens - now - composedScreens).forEach(screenStates::removeState)
@@ -412,8 +424,11 @@ fun NewsForgeRoot(
     // A tapped story alert opens the article in the reader, on top of the news tab.
     LaunchedEffect(openStoryLink) {
         openStoryLink?.let {
-            if (Links.isFile(it)) Links.open(context, it)
-            else nav = Nav.pushOn(nav, Tab.NEWS, Detail.Reader(it))
+            when (FilingLinks.kind(it)) {
+                LinkKind.PDF -> nav = Nav.pushOn(nav, Tab.NEWS, Detail.Filing(it))
+                LinkKind.FILE -> Links.open(context, it)
+                LinkKind.PAGE -> nav = Nav.pushOn(nav, Tab.NEWS, Detail.Reader(it))
+            }
             onStoryLinkConsumed()
         }
     }
@@ -489,7 +504,7 @@ fun NewsForgeRoot(
         fun open(detail: Detail) {
             nav = when {
                 !isList() -> Nav.push(nav, detail)
-                detail is Detail.Symbol || detail is Detail.Reader -> Nav.openBeside(nav, detail)
+                opensBeside(detail) -> Nav.openBeside(nav, detail)
                 else -> Nav.push(Nav.pop(nav) ?: nav, detail)
             }
         }
@@ -499,17 +514,28 @@ fun NewsForgeRoot(
             Nav.pop(closed)?.let { nav = it }
         }
         val pushSymbol: (String) -> Unit = { symbol -> open(Detail.Symbol(symbol)) }
-        // The reader only understands HTML articles; files go straight to the browser.
-        val openLink: (String) -> Unit = { link ->
-            if (Links.isFile(link)) Links.open(context, link)
-            else open(Detail.Reader(link))
+        // The one way a link is opened. The reader only understands HTML articles; a PDF has its own screen,
+        // and other files go to the browser.
+        fun openAny(link: String, title: String? = null, symbol: String? = null, page: () -> Unit) {
+            when (FilingLinks.kind(link)) {
+                LinkKind.PDF -> open(Detail.Filing(link, title, symbol))
+                LinkKind.FILE -> Links.open(context, link)
+                LinkKind.PAGE -> page()
+            }
+        }
+        val openLink: (String) -> Unit = { link -> openAny(link) { open(Detail.Reader(link)) } }
+        // For links that are not articles: a page among them stays in the browser.
+        val openFile: (String, String?, String?) -> Unit = { link, title, symbol -> openAny(link, title, symbol) { Links.open(context, link) } }
+        fun openStoryOf(scored: ScoredArticle) {
+            val link = scored.article.link
+            openAny(link, scored.article.title, scored.article.symbols.singleOrNull()) { open(Detail.Reader(link)) }
         }
         val openStory: (ScoredArticle) -> Unit = { scored ->
             feedViewModel.onStoryOpened(scored.article.clusterId)
-            openLink(scored.article.link)
+            openStoryOf(scored)
         }
         val logInToZerodha: () -> Unit = { open(zerodhaScreen()) }
-        Column(Modifier.fillMaxSize()) {
+        CompositionLocalProvider(LocalOpenFile provides openFile) { Column(Modifier.fillMaxSize()) {
             when (val detail = screen.detail) {
                 is Detail.Symbol -> {
                     // Once for this visit: coming back to the page is not opening it.
@@ -594,10 +620,9 @@ fun NewsForgeRoot(
                         onSetAlertLevel = symbolViewModel::setAlertLevel,
                         onOpenVersion = { version ->
                             val story = version.clusterId
-                            if (story == null) openStoryLink(version.link) else {
-                                feedViewModel.onStoryOpened(story)
-                                openLink(version.link)
-                            }
+                            story?.let(feedViewModel::onStoryOpened)
+                            if (story == null && version.link.contains("news.google.com")) Links.open(context, version.link)
+                            else openAny(version.link, version.title, detail.symbol) { open(Detail.Reader(version.link)) }
                         },
                         onSetSaved = feedViewModel::toggleSaved,
                         onOpenSymbol = pushSymbol,
@@ -678,7 +703,7 @@ fun NewsForgeRoot(
                                 (report?.name ?: symbolMeta?.companyName)?.let { com.abhinavxt.newsforge.core.funds.FundHoldings.holding(funds.keys, it) }.orEmpty(),
                                 marketExtrasRepository, detail.symbol,
                                 // Filings are HTML and zip files on NSE's archive: the browser handles both.
-                                onOpenLink = { Links.open(context, it) },
+                                onOpenLink = { openFile(it, null, detail.symbol) },
                             )
                         },
                         tradeItems = {
@@ -739,7 +764,7 @@ fun NewsForgeRoot(
                             item(key = "insights") { com.abhinavxt.newsforge.ui.research.StockInsights(detail.symbol, report?.fundamentals, app) }
                             item(key = "earnings-call") {
                                 val key by app.assistantRepository.apiKey.collectAsStateWithLifecycle()
-                                com.abhinavxt.newsforge.ui.symbol.EarningsCallCard(detail.symbol, app.earningsCallRepository, key.isNotBlank()) { Links.open(context, it) }
+                                com.abhinavxt.newsforge.ui.symbol.EarningsCallCard(detail.symbol, app.earningsCallRepository, key.isNotBlank()) { openFile(it, "${detail.symbol} earnings call", detail.symbol) }
                             }
                         },
                     )
@@ -765,6 +790,10 @@ fun NewsForgeRoot(
                         prices = ready?.prices ?: PriceBook(),
                         nowMillis = ready?.nowMillis ?: System.currentTimeMillis(),
                         onOpenInBrowser = { target -> Links.open(context, target) },
+                        onOpenPdf = { target ->
+                            val back = Nav.pop(nav) ?: nav
+                            nav = Nav.push(back, Detail.Filing(target, readerContext.story?.title))
+                        },
                         onShare = { article ->
                             val link = article?.url ?: detail.url
                             Share.text(
@@ -796,6 +825,45 @@ fun NewsForgeRoot(
                     }
                 }
 
+                is Detail.Filing -> {
+                    val filingViewModel: FilingViewModel = viewModel(key = "filing-${detail.url}", factory = FilingViewModel.factory(app, detail.url, detail.title))
+                    val results by filingViewModel.results.collectAsStateWithLifecycle()
+                    var figures by remember(detail.url) { mutableStateOf<String?>(null) }
+                    LaunchedEffect(detail.url, results) {
+                        val symbol = detail.symbol?.takeIf { results } ?: return@LaunchedEffect
+                        runCatching { app.resultsRepository.load() }
+                        val page = withContext(Dispatchers.IO) { researchRepository.cachedFundamentals(symbol, Long.MAX_VALUE) }
+                        app.resultsRepository.book.collect { book ->
+                            figures = FilingFigures.line(detail.url, detail.title, book[symbol.uppercase()].orEmpty(), results)
+                                ?: page?.let { FilingFigures.lineFromPage(detail.url, detail.title, it, results) }
+                        }
+                    }
+                    FilingScreen(
+                        vm = filingViewModel,
+                        title = detail.title,
+                        subtitle = listOfNotNull(detail.symbol, FilingLinks.host(detail.url).removePrefix("www.")).joinToString(" · "),
+                        figures = figures,
+                        closer = app.appScope,
+                        onBack = { Nav.pop(nav)?.let { nav = it } },
+                        onShare = { ready -> Share.pdf(context, ready.file, detail.title ?: detail.symbol ?: "document") },
+                        onOpenInBrowser = { Links.open(context, detail.url) },
+                    )
+                    val ready = filingViewModel.uiState.collectAsStateWithLifecycle().value as? FilingState.Ready
+                    if (askingUrl == detail.url && ready != null) {
+                        FilingAskSheet(
+                            vm = viewModel(key = "filing-ask-${detail.url}", factory = FilingAskViewModel.factory(app, detail.title, detail.symbol)),
+                            title = detail.title,
+                            results = results,
+                            ready = ready,
+                            onSetUp = {
+                                askingUrl = null
+                                open(Detail.Ask())
+                            },
+                            onDismiss = { askingUrl = null },
+                        )
+                    }
+                }
+
                 is Detail.CatchUp -> {
                     val ready = state as? FeedUiState.Ready
                     // Looked up live, so a save made on a card shows on it, but in the
@@ -811,7 +879,7 @@ fun NewsForgeRoot(
                         prices = ready?.prices ?: PriceBook(),
                         onRead = { scored ->
                             feedViewModel.onStoryOpened(scored.article.clusterId)
-                            openLink(scored.article.link)
+                            openStoryOf(scored)
                         },
                         onMarkRead = { scored ->
                             feedViewModel.onStoryOpened(scored.article.clusterId)
@@ -1084,7 +1152,7 @@ fun NewsForgeRoot(
                         onSetFilter = ipoBoardViewModel::setFilter,
                         onSetTab = ipoBoardViewModel::setTab,
                         onOpenIpo = { row -> open(Detail.Ipo(row.id, row.name)) },
-                        // Google News redirects and PDFs are for the browser, not the reader.
+                        // Google News redirects are for the browser, not the reader.
                         onOpenLink = { link ->
                             if (link.contains("news.google.com")) Links.open(context, link) else openLink(link)
                         },
@@ -1104,8 +1172,8 @@ fun NewsForgeRoot(
                         state = ipo,
                         onRefresh = ipoViewModel::refresh,
                         onOpenLink = { link ->
-                            val external = link.contains("news.google.com") || link.endsWith(".pdf", ignoreCase = true) ||
-                                link.contains("sebi.gov.in") || link.contains("investorgain.com")
+                            val external = link.contains("news.google.com") ||
+                                FilingLinks.kind(link) != LinkKind.PDF && (link.contains("sebi.gov.in") || link.contains("investorgain.com"))
                             if (external) Links.open(context, link) else openLink(link)
                         },
                         onOpenSymbol = pushSymbol,
@@ -1260,7 +1328,7 @@ fun NewsForgeRoot(
                         onRefresh = insidersViewModel::refresh,
                         onOpenSymbol = pushSymbol,
                         // Filings are HTML and zip files on NSE's archive: the browser handles both.
-                        onOpenLink = { Links.open(context, it) },
+                        onOpenLink = { openFile(it, null, null) },
                         onBack = { Nav.pop(nav)?.let { nav = it } },
                     )
                 }
@@ -1830,7 +1898,7 @@ fun NewsForgeRoot(
 
                 }
             }
-        }
+        } }
     }
 
     // Each screen is movable content of its own: going from the list pane to the only pane
@@ -1868,10 +1936,15 @@ fun NewsForgeRoot(
         val loaded by reader.uiState.collectAsStateWithLifecycle()
         (loaded as? ReaderUiState.Done)?.result is ReaderResult.Ready
     } == true
+    val documentReady = (nav.current as? Detail.Filing)?.let { page ->
+        val filing: FilingViewModel = viewModel(key = "filing-${page.url}", factory = FilingViewModel.factory(app, page.url, page.title))
+        filing.uiState.collectAsStateWithLifecycle().value is FilingState.Ready
+    } == true
     val onAsk = {
-        when (val target = askTarget(nav.current, articleReady, nav.current?.let(shownSymbols::get))) {
+        when (val target = askTarget(nav.current, articleReady || documentReady, nav.current?.let(shownSymbols::get))) {
             AskTarget.Nothing -> Unit
             is AskTarget.Article -> askingUrl = target.url
+            is AskTarget.Document -> askingUrl = target.url
             is AskTarget.Page -> nav = Nav.push(nav, Detail.Ask(target.symbol))
         }
     }
@@ -2138,6 +2211,8 @@ internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, St
                         is Detail.Ipo -> add("${tab.name}:IPO:${detail.id}|${detail.name}")
                         // The URL's own colons are safe: the split below stops at three parts.
                         is Detail.Reader -> add("${tab.name}:READER:${detail.url}")
+                        // A link holds no newline and a symbol none either; the title goes last.
+                        is Detail.Filing -> add("${tab.name}:FILING:${detail.symbol.orEmpty()}\n${detail.url}\n${detail.title.orEmpty()}")
                         is Detail.CatchUp -> add("${tab.name}:CATCHUP:")
                         is Detail.Tools -> add("${tab.name}:TOOLS:")
                         is Detail.Options -> add("${tab.name}:OPTIONS:${detail.symbol}")
@@ -2208,6 +2283,11 @@ internal val NavSaver = androidx.compose.runtime.saveable.listSaver<NavState, St
                 "IPO" -> parts[2].substringBefore('|').toIntOrNull()
                     ?.let { Detail.Ipo(it, parts[2].substringAfter('|', "")) } ?: continue
                 "READER" -> Detail.Reader(parts[2])
+                "FILING" -> {
+                    val fields = parts[2].split('\n', limit = 3)
+                    if (fields.size < 3) continue
+                    Detail.Filing(fields[1], fields[2].ifEmpty { null }, fields[0].ifEmpty { null })
+                }
                 "CATCHUP" -> Detail.CatchUp
                 "TOOLS" -> Detail.Tools
                 "OPTIONS" -> Detail.Options(parts[2].ifBlank { "NIFTY" })

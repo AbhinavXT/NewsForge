@@ -35,7 +35,7 @@ sealed interface ReaderResult {
      * The link is a file, not a page — a PDF or a deck behind a URL that did not say so.
      * Nothing to extract; the screen hands [url] to the browser.
      */
-    data class NotAPage(val url: String) : ReaderResult
+    data class NotAPage(val url: String, val pdf: Boolean = false) : ReaderResult
 
     data class Failed(val message: String) : ReaderResult
 }
@@ -80,7 +80,7 @@ class ReaderRepository(
         }
         // An undeclared type is given the benefit of the doubt: plenty of pages omit it.
         if (contentType != null && "html" !in contentType.lowercase()) {
-            return ReaderResult.NotAPage(target)
+            return ReaderResult.NotAPage(target, pdf = contentType.equals("application/pdf", ignoreCase = true))
         }
         val bytes = when (result) {
             is FetchResult.Success -> result.bytes

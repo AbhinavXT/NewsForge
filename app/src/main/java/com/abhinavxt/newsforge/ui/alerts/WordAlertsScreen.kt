@@ -48,7 +48,6 @@ import com.abhinavxt.newsforge.ui.components.NfChip
 import com.abhinavxt.newsforge.ui.components.ScreenGutter
 import com.abhinavxt.newsforge.ui.components.ScreenHeader
 import com.abhinavxt.newsforge.ui.theme.Chalk500
-import com.abhinavxt.newsforge.ui.util.Links
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -70,6 +69,7 @@ fun WordAlertsScreen(app: AppContainer, onBack: () -> Unit) {
     val words by repository.alerts.collectAsStateWithLifecycle()
     val matches by repository.matches.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val openFile = com.abhinavxt.newsforge.ui.util.LocalOpenFile.current
     var typed by rememberSaveable { mutableStateOf("") }
     var everyStock by rememberSaveable { mutableStateOf(false) }
     var problem by rememberSaveable { mutableStateOf<String?>(null) }
@@ -135,7 +135,7 @@ fun WordAlertsScreen(app: AppContainer, onBack: () -> Unit) {
             if (matches.isEmpty()) {
                 item(key = "no-matches") { Note("Nothing found yet. A filing shows here after the next sync that reads it.") }
             }
-            items(matches, key = { "match-${it.id}" }) { match -> MatchRow(match) { Links.open(context, match.link) } }
+            items(matches, key = { "match-${it.id}" }) { match -> MatchRow(match) { openFile(match.link, match.subject, match.symbol) } }
         }
     }
 }

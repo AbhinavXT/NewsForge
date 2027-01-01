@@ -277,8 +277,13 @@ class AppContainer(context: Context) {
         com.abhinavxt.newsforge.data.HoldingsRepository(appContext)
     }
 
-    private val filingDocuments: com.abhinavxt.newsforge.data.FilingDocuments by lazy {
+    val filingDocuments: com.abhinavxt.newsforge.data.FilingDocuments by lazy {
         com.abhinavxt.newsforge.data.FilingDocuments(marketExtrasRepository, appContext.cacheDir)
+    }
+
+    /** The PDFs opened in the app. */
+    val filingFiles: com.abhinavxt.newsforge.data.FilingFiles by lazy {
+        com.abhinavxt.newsforge.data.FilingFiles(marketExtrasRepository, java.io.File(appContext.cacheDir, "filings-pdf"))
     }
 
     /** Earnings-call transcripts from filings, summarised by Claude. */

@@ -6,6 +6,7 @@
 
 package com.abhinavxt.newsforge.ui.reader
 
+import com.abhinavxt.newsforge.core.filing.FilingLinks
 import com.abhinavxt.newsforge.ui.theme.EyebrowStyle
 import com.abhinavxt.newsforge.ui.theme.Mono
 import androidx.compose.foundation.background
@@ -114,6 +115,8 @@ fun ReaderScreen(
     prices: PriceBook,
     nowMillis: Long,
     onOpenInBrowser: (String) -> Unit,
+    /** Takes this page's place with the PDF viewer. */
+    onOpenPdf: (String) -> Unit,
     onShare: (ReaderArticle?) -> Unit,
     onToggleSave: () -> Unit,
     onOpenSymbol: (String) -> Unit,
@@ -227,8 +230,12 @@ fun ReaderScreen(
                     is ReaderResult.NotAPage -> {
                         ReaderSkeleton()
                         LaunchedEffect(result) {
-                            onOpenInBrowser(result.url)
-                            onBack()
+                            if (result.pdf && FilingLinks.isSecure(result.url)) {
+                                onOpenPdf(result.url)
+                            } else {
+                                onOpenInBrowser(result.url)
+                                onBack()
+                            }
                         }
                     }
                     is ReaderResult.NotReadable -> EmptyState(

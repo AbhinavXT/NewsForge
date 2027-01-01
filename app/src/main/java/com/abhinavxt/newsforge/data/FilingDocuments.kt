@@ -45,12 +45,23 @@ class FilingDocuments(private val extras: MarketExtrasRepository, private val ca
         if (kept.exists()) kept.readText() else if (supported) read(link, kept, WHOLE_PAGES) else null
     }
 
+    /** The words of each of the first [most] pages of a PDF on the phone; none where they cannot be read. */
+    suspend fun textIn(pdf: File, most: Int = WHOLE_PAGES): List<String> = withContext(Dispatchers.IO) {
+        if (!supported) return@withContext emptyList()
+        try {
+            ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY).use { textOf(it, most) }
+        } catch (e: Exception) {
+            Log.w("FilingDocuments", "unreadable: ${pdf.name}", e)
+            emptyList()
+        }
+    }
+
     private suspend fun read(link: String, keep: File, maxPages: Int): String? {
         val bytes = extras.document(link) ?: return null
         val pdf = File.createTempFile("filing", ".pdf", cacheDir)
         return try {
             pdf.writeBytes(bytes)
-            val text = ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY).use { textOf(it, maxPages) }
+            val text = ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY).use { textOf(it, maxPages) }.joinToString("")
             keep.apply { parentFile?.mkdirs() }.writeText(text)
             text
         } catch (e: Exception) {
@@ -61,26 +72,27 @@ class FilingDocuments(private val extras: MarketExtrasRepository, private val ca
         }
     }
 
-    private fun textOf(fd: ParcelFileDescriptor, maxPages: Int): String = buildString {
+    private fun textOf(fd: ParcelFileDescriptor, maxPages: Int): List<String> {
         if (Build.VERSION.SDK_INT >= 35) {
-            PdfRenderer(fd).use { pdf ->
-                for (i in 0 until minOf(pdf.pageCount, maxPages)) pdf.openPage(i).use { page -> page.textContents.forEach { append(it.text).append('\n') } }
+            return PdfRenderer(fd).use { pdf ->
+                List(minOf(pdf.pageCount, maxPages)) { i -> pdf.openPage(i).use { page -> page.textContents.joinToString("") { it.text + "\n" } } }
             }
         } else if (Build.VERSION.SDK_INT >= 31 && SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) >= 13) {
-            PdfRendererPreV(fd).use { pdf ->
-                for (i in 0 until minOf(pdf.pageCount, maxPages)) pdf.openPage(i).use { page -> page.textContents.forEach { append(it.text).append('\n') } }
+            return PdfRendererPreV(fd).use { pdf ->
+                List(minOf(pdf.pageCount, maxPages)) { i -> pdf.openPage(i).use { page -> page.textContents.joinToString("") { it.text + "\n" } } }
             }
         }
+        return emptyList()
     }
 
     private fun file(link: String, suffix: String = "") = File(File(cacheDir, "filings"), link.substringAfterLast('/').replace(Regex("[^\\w.-]"), "_") + suffix + ".txt")
 
-    private companion object {
+    companion object {
         /** About a megabyte each, so a first visit costs some fifteen; the next visit reads the next ones. */
-        const val MAX_NEW = 12
-        const val MAX_PAGES = 6
+        private const val MAX_NEW = 12
+        private const val MAX_PAGES = 6
         /** Past any earnings call; a guard against a filing that is really an annual report. */
         const val WHOLE_PAGES = 80
-        const val PARALLEL = 3
+        private const val PARALLEL = 3
     }
 }

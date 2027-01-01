@@ -64,4 +64,23 @@ class AskEntryTest {
     fun askingFromTheFeedKeepsItsSearch() {
         assertTrue(keepsFeedSearch(Nav.push(NavState(tab = Tab.NEWS), Detail.Ask())))
     }
+
+    @Test
+    fun aShownPdfOpensItsSheetAndOtherwiseThePageAboutItsStock() {
+        val page = Detail.Filing("https://example.com/a.pdf", "Outcome", "INFY")
+        assertEquals(AskTarget.Document(page.url), askTarget(page, articleReady = true))
+        assertEquals(AskTarget.Page("INFY"), askTarget(page, articleReady = false))
+    }
+
+    @Test
+    fun theSheetStaysForThePageItWasOpenedOnAndGoesWhenThatIsLeft() {
+        val url = "https://example.com/a.pdf"
+        assertEquals(url, askingOn(Detail.Reader(url), url))
+        assertEquals(url, askingOn(Detail.Filing(url, "Outcome", "INFY"), url))
+        assertNull(askingOn(Detail.Filing("https://example.com/b.pdf"), url))
+        assertNull(askingOn(Detail.Reader("https://example.com/b"), url))
+        assertNull(askingOn(Detail.Ask(), url))
+        assertNull(askingOn(null, url))
+        assertNull(askingOn(Detail.Ask(), null))
+    }
 }

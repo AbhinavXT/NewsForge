@@ -248,4 +248,16 @@ class NavTest {
         // Another tab's own stock page is not the feed's.
         assertFalse(keepsFeedSearch(Nav.push(Nav.selectTab(feed, Tab.CALENDAR), symbol)))
     }
+
+    @Test
+    fun aPdfSurvivesSaveAndRestore() {
+        for (filing in listOf(
+            Detail.Filing("https://x.com/a:b|c.pdf?d=1|2", "Results: Q2 | FY27", "M&M"),
+            Detail.Filing("https://x.com/a.pdf"),
+        )) {
+            val state = Nav.pushOn(NavState(), Tab.NEWS, filing)
+            val saved = with(NavSaver) { SaverScope { true }.save(state) }!!
+            assertEquals(state, NavSaver.restore(saved))
+        }
+    }
 }

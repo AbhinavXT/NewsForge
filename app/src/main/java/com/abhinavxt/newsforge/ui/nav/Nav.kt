@@ -67,6 +67,9 @@ sealed interface Detail {
     /** An article opened in the in-app reader. */
     data class Reader(val url: String) : Detail
 
+    /** A PDF drawn in the app. [symbol] is the company it was opened from or is about. */
+    data class Filing(val url: String, val title: String? = null, val symbol: String? = null) : Detail
+
     /** Unread stories one at a time. The queue itself is held by the shell. */
     data object CatchUp : Detail
 
@@ -183,7 +186,7 @@ data class NavState(
 fun keepsFeedSearch(state: NavState): Boolean {
     if (state.tab != Tab.NEWS) return false
     return when (state.stacks[Tab.NEWS]?.firstOrNull()) {
-        null, is Detail.Symbol, is Detail.Reader, is Detail.Ask, Detail.CatchUp -> true
+        null, is Detail.Symbol, is Detail.Reader, is Detail.Filing, is Detail.Ask, Detail.CatchUp -> true
         else -> false
     }
 }
