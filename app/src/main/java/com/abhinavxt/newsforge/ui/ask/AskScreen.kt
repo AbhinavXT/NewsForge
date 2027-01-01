@@ -40,6 +40,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -135,9 +137,13 @@ class AskViewModel(private val app: AppContainer, private val clock: () -> Long 
         state.update { it.copy(turns = emptyList(), error = null, unsent = null, dataSize = 0) }
     }
 
+    /** The stock of the page the next question is asked from. Send sets it each time, null for none. */
+    var about: String? = null
+
     fun ask(question: String) {
         val q = question.trim()
         if (q.isEmpty() || state.value.thinking) return
+        val stock = about
         val turns = state.value.turns + ChatTurn(true, q)
         state.update { it.copy(turns = turns, thinking = true, error = null, unsent = null) }
         viewModelScope.launch {
@@ -147,7 +153,7 @@ class AskViewModel(private val app: AppContainer, private val clock: () -> Long 
                     state.update { s -> s.copy(dataSize = it.length) }
                 }
                 // A stock named in the question gets its own detail, after the cached part.
-                val detail = stockDetail(q)
+                val detail = stockDetail(q, stock)
                 val history = if (detail.isEmpty()) turns else turns.dropLast(1) + ChatTurn(true, "$q\n\n$detail")
                 when (val answer = app.assistantRepository.ask(history, base, dataHasHoldings) { detailOf(it, fetch = true) }) {
                     is AssistantAnswer.Ok -> state.update { it.copy(turns = it.turns + ChatTurn(false, answer.text), thinking = false) }
@@ -261,8 +267,8 @@ class AskViewModel(private val app: AppContainer, private val clock: () -> Long 
         return AskContext.render(snap)
     }
 
-    /** Technicals, fundamentals and the score's reasons for stocks named in the question. */
-    private suspend fun stockDetail(question: String): String {
+    /** Technicals, fundamentals and the score's reasons for the page's stock and those named in the question. */
+    private suspend fun stockDetail(question: String, about: String?): String {
         val known = (app.holdingsRepository.symbols() + (guard { app.repository.watchlistSymbols() }?.keys.orEmpty()) +
             (guard { app.strengthRepository.latest() }.orEmpty().map { it.symbol })).toSet()
         val words = AskContext.mentionedSymbols(question, known).ifEmpty {
@@ -272,7 +278,8 @@ class AskViewModel(private val app: AppContainer, private val clock: () -> Long 
             for (w in candidates) if (guard { app.symbolDirectory.search(w, 3) }.orEmpty().any { it.symbol == w }) found += w
             found
         }
-        return if (words.isEmpty()) "" else detailOf(words, fetch = false)
+        val stocks = AskContext.asked(about, words)
+        return if (stocks.isEmpty()) "" else about?.let(AskContext::aboutLine).orEmpty() + detailOf(stocks, fetch = false)
     }
 
     /** What the app holds on [words]; with [fetch], also what it can download on a stock it does not follow. */
@@ -334,12 +341,16 @@ fun AskScreen(
     state: AskUiState,
     vm: AskViewModel,
     onBack: () -> Unit,
+    /** The stock of the page this was opened from. */
+    symbol: String? = null,
     modifier: Modifier = Modifier,
     /** A question to put in the field, not to send. */
     draft: String? = null,
     onDraftTaken: () -> Unit = {},
 ) {
     var input by rememberSaveable { mutableStateOf("") }
+    var cleared by rememberSaveable { mutableStateOf(false) }
+    val about = symbol?.takeUnless { cleared }
     LaunchedEffect(draft) {
         if (draft != null) {
             input = draft
@@ -368,7 +379,7 @@ fun AskScreen(
     LaunchedEffect(state.turns.size, state.thinking) {
         val said = state.turns.size + (if (state.thinking) 1 else 0)
         // The set-up item stands above them, and on a short window the line about the charge.
-        val above = if (charged && short) 2 else 1
+        val above = 1 + (if (charged && short) 1 else 0) + (if (about != null && short) 1 else 0)
         if (said > 0) list.animateScrollToItem(above + said - 1)
     }
     Scaffold(
@@ -393,6 +404,8 @@ fun AskScreen(
         bottomBar = {
             Column {
                 if (charged && !short) ChargeLine(Modifier.padding(top = 6.dp))
+                // Where height is short it scrolls with the page, as the line about the charge does.
+                if (about != null && !short) AboutChip(about, Modifier.padding(top = 6.dp)) { cleared = true }
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -410,6 +423,7 @@ fun AskScreen(
                         onClick = {
                             val sent = AskField.send(input)
                             input = sent.field
+                            vm.about = about
                             sent.question?.let(vm::ask)
                         },
                         enabled = state.hasKey && input.isNotBlank() && !state.thinking,
@@ -421,6 +435,7 @@ fun AskScreen(
     ) { padding ->
         LazyColumn(Modifier.padding(padding).fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 12.dp)) {
             if (charged && short) item(key = "charge") { ChargeLine(Modifier.padding(vertical = 4.dp)) }
+            if (about != null && short) item(key = "about") { AboutChip(about, Modifier.padding(vertical = 4.dp)) { cleared = true } }
             item(key = "setup") {
                 if (!state.hasKey || settings) {
                     NfCard(Modifier.padding(horizontal = ScreenGutter, vertical = 6.dp)) {
@@ -457,17 +472,6 @@ fun AskScreen(
                     }
                 }
             }
-            val offered = AskField.offered(input, if (state.seesHoldings) AskContext.SUGGESTIONS else AskContext.WITHOUT_HOLDINGS)
-            if (state.turns.isEmpty() && state.hasKey && offered.isNotEmpty()) {
-                item(key = "suggest") {
-                    Column(Modifier.padding(horizontal = ScreenGutter, vertical = 8.dp)) {
-                        Text("Try", style = MaterialTheme.typography.labelMedium, color = Chalk500)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
-                            for (s in offered) NfChip(s, selected = false, onClick = { input = AskField.suggestion(input, s) })
-                        }
-                    }
-                }
-            }
             itemsIndexed(state.turns, key = { i, _ -> "turn$i" }) { _, turn -> Bubble(turn) }
             if (state.thinking) {
                 item(key = "thinking") {
@@ -482,6 +486,17 @@ fun AskScreen(
                     Text(e, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = ScreenGutter, vertical = 6.dp))
                 }
             }
+            val offered = AskField.offered(input, AskContext.suggestions(about, state.seesHoldings))
+            if ((state.turns.isEmpty() || about != null && !state.thinking) && state.hasKey && offered.isNotEmpty()) {
+                item(key = "suggest") {
+                    Column(Modifier.padding(horizontal = ScreenGutter, vertical = 8.dp)) {
+                        Text("Try", style = MaterialTheme.typography.labelMedium, color = Chalk500)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
+                            for (s in offered) NfChip(s, selected = false, onClick = { input = AskField.suggestion(input, s) })
+                        }
+                    }
+                }
+            }
             item(key = "note") {
                 Text(
                     "Answers come from the app's data and can be wrong. They are not investment advice.",
@@ -492,6 +507,17 @@ fun AskScreen(
             }
         }
     }
+}
+
+/** Says which stock's detail goes with each question, and takes it off. */
+@Composable
+private fun AboutChip(symbol: String, modifier: Modifier, onClear: () -> Unit) {
+    NfChip(
+        "About $symbol  \u2715",
+        selected = true,
+        onClick = onClear,
+        modifier = modifier.padding(horizontal = ScreenGutter).semantics { contentDescription = "About $symbol. Clear" },
+    )
 }
 
 @Composable

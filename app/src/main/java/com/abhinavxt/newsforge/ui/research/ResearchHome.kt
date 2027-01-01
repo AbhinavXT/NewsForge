@@ -341,5 +341,5 @@ private val ROWS = listOf(
     Tool.COMPARE to Detail.Compare(),
     Tool.INVESTORS to Detail.Investors,
     Tool.VALUE to Detail.Value,
-    Tool.ASK to Detail.Ask,
+    Tool.ASK to Detail.Ask(),
 )
