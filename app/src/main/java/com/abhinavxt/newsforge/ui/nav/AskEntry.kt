@@ -8,18 +8,22 @@ sealed interface AskTarget {
     /** The questions sheet of the article in the reader. */
     data class Article(val url: String) : AskTarget
 
+    /** The questions sheet of the PDF in the viewer. */
+    data class Document(val url: String) : AskTarget
+
     /** The Ask page, about [symbol] when the page is about one stock. */
     data class Page(val symbol: String?) : AskTarget
 }
 
 /**
  * @param current the screen on top; null for a tab's root.
- * @param articleReady whether the article in the reader has loaded.
+ * @param articleReady whether the article in the reader, or the PDF in the viewer, has loaded.
  * @param shown the stock picked on a screen that lets another be chosen than it opened on.
  */
 fun askTarget(current: Detail?, articleReady: Boolean = false, shown: String? = null): AskTarget = when {
     current is Detail.Ask -> AskTarget.Nothing
     current is Detail.Reader && articleReady -> AskTarget.Article(current.url)
+    current is Detail.Filing && articleReady -> AskTarget.Document(current.url)
     else -> AskTarget.Page(subjectSymbol(current, shown))
 }
 

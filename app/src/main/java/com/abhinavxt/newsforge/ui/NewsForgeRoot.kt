@@ -164,6 +164,8 @@ import com.abhinavxt.newsforge.ui.util.LocalOpenFile
 import com.abhinavxt.newsforge.core.filing.FilingFigures
 import com.abhinavxt.newsforge.core.filing.FilingLinks
 import com.abhinavxt.newsforge.core.filing.LinkKind
+import com.abhinavxt.newsforge.ui.filing.FilingAskSheet
+import com.abhinavxt.newsforge.ui.filing.FilingAskViewModel
 import com.abhinavxt.newsforge.ui.filing.FilingScreen
 import com.abhinavxt.newsforge.ui.filing.FilingState
 import com.abhinavxt.newsforge.ui.filing.FilingViewModel
@@ -837,6 +839,20 @@ fun NewsForgeRoot(
                         onShare = { ready -> Share.pdf(context, ready.file, detail.title ?: detail.symbol ?: "document") },
                         onOpenInBrowser = { Links.open(context, detail.url) },
                     )
+                    val ready = filingViewModel.uiState.collectAsStateWithLifecycle().value as? FilingState.Ready
+                    if (askingUrl == detail.url && ready != null) {
+                        FilingAskSheet(
+                            vm = viewModel(key = "filing-ask-${detail.url}", factory = FilingAskViewModel.factory(app, detail.title, detail.symbol)),
+                            url = detail.url,
+                            title = detail.title,
+                            ready = ready,
+                            onSetUp = {
+                                askingUrl = null
+                                open(Detail.Ask())
+                            },
+                            onDismiss = { askingUrl = null },
+                        )
+                    }
                 }
 
                 is Detail.CatchUp -> {
@@ -1911,10 +1927,15 @@ fun NewsForgeRoot(
         val loaded by reader.uiState.collectAsStateWithLifecycle()
         (loaded as? ReaderUiState.Done)?.result is ReaderResult.Ready
     } == true
+    val documentReady = (nav.current as? Detail.Filing)?.let { page ->
+        val filing: FilingViewModel = viewModel(key = "filing-${page.url}", factory = FilingViewModel.factory(app, page.url))
+        filing.uiState.collectAsStateWithLifecycle().value is FilingState.Ready
+    } == true
     val onAsk = {
-        when (val target = askTarget(nav.current, articleReady, nav.current?.let(shownSymbols::get))) {
+        when (val target = askTarget(nav.current, articleReady || documentReady, nav.current?.let(shownSymbols::get))) {
             AskTarget.Nothing -> Unit
             is AskTarget.Article -> askingUrl = target.url
+            is AskTarget.Document -> askingUrl = target.url
             is AskTarget.Page -> nav = Nav.push(nav, Detail.Ask(target.symbol))
         }
     }

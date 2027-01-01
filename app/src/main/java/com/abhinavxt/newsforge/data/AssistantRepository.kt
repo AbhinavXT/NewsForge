@@ -29,7 +29,9 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.File
 import java.io.IOException
+import java.util.Base64
 import java.util.concurrent.TimeUnit
 
 /** One line of a conversation with the assistant. */
@@ -118,6 +120,8 @@ class AssistantRepository(context: Context) {
         holdings: Boolean = false,
         /** What the assistant is asked to be, ahead of [data]. */
         instructions: String = INSTRUCTIONS,
+        /** A PDF that goes with the first question of [history], and so again with every follow-up. */
+        attached: File? = null,
         /** Reads the app's data on the stocks named, for one the snapshot lacks; null to answer from [data] alone. */
         lookup: (suspend (List<String>) -> String)? = null,
     ): AssistantAnswer = withContext(Dispatchers.IO) {
@@ -126,7 +130,8 @@ class AssistantRepository(context: Context) {
         val key = keyOf(using.service)
         if (key.isBlank()) return@withContext AssistantAnswer.Failed("Add your ${using.service.label} API key first.")
         if (holdings && !maySendHoldings(using)) return@withContext AssistantAnswer.Failed("Start a new chat: this one mentions your holdings, which ${using.service.label} may not see.")
-        if (using.service == AssistantService.GEMINI) return@withContext askGemini(using, key, history, data, lookup, instructions)
+        if (attached != null && !attached.isFile) return@withContext AssistantAnswer.Failed("The file is no longer on the phone. Open it again.")
+        if (using.service == AssistantService.GEMINI) return@withContext askGemini(using, key, history, data, lookup, instructions, attached)
         val params = MessageCreateParams.builder()
             .model(using.id)
             .maxTokens(16000L)
@@ -145,7 +150,15 @@ class AssistantRepository(context: Context) {
             )
             .apply {
                 if (lookup != null) addTool(STOCK_DATA)
-                for (turn in history) if (turn.fromUser) addUserMessage(turn.text) else addAssistantMessage(turn.text)
+                val first = history.indexOfFirst { it.fromUser }
+                history.forEachIndexed { i, turn ->
+                    when {
+                        !turn.fromUser -> addAssistantMessage(turn.text)
+                        attached != null && i == first ->
+                            addUserMessageOfContentBlockParams(claudeDocumentQuestion(Base64.getEncoder().encodeToString(attached.readBytes()), turn.text))
+                        else -> addUserMessage(turn.text)
+                    }
+                }
             }
             .build()
         try {
@@ -193,15 +206,26 @@ class AssistantRepository(context: Context) {
 
     private suspend fun askGemini(
         model: AssistantModel, key: String, history: List<ChatTurn>, data: String, lookup: (suspend (List<String>) -> String)?, instructions: String,
+        attached: File?,
     ): AssistantAnswer {
         val system = (if (lookup == null) instructions else instructions + LOOKUP_RULE) + "\n\n" + data
-        val steps = history.mapTo(ArrayList()) { if (it.fromUser) Gemini.user(it.text) else Gemini.model(it.text) }
+        val first = history.indexOfFirst { it.fromUser }
+        val steps = history.indices.mapTo(ArrayList()) { i ->
+            val turn = history[i]
+            when {
+                !turn.fromUser -> Gemini.model(turn.text)
+                attached != null && i == first -> Gemini.userWithPdf(turn.text)
+                else -> Gemini.user(turn.text)
+            }
+        }
         val tool = (TOOL_NAME to TOOL_USE).takeIf { lookup != null }
         try {
             var rounds = 0
             while (true) {
                 val body = Gemini.request(model.id, system, steps, tool, mayCall = rounds < MAX_LOOKUPS)
-                val request = Request.Builder().url(Gemini.URL).header("x-goog-api-key", key).post(body.toRequestBody(JSON)).build()
+                val request = Request.Builder().url(Gemini.URL).header("x-goog-api-key", key)
+                    .post(if (attached == null) body.toRequestBody(JSON) else Gemini.aroundFile(body).let { FileInJson(it.first, attached, it.second, JSON) })
+                    .build()
                 val (status, answer) = runInterruptible { web.newCall(request).execute().use { it.code to it.body.string() } }
                 if (status !in 200..299) return AssistantAnswer.Failed(Gemini.problem(status, answer))
                 val reply = Gemini.parse(answer)

@@ -60,4 +60,22 @@ class GeminiTest {
         assertTrue("Not shared with you" in text)
         assertTrue(AskContext.WITHOUT_HOLDINGS.isNotEmpty() && AskContext.WITHOUT_HOLDINGS.none { "my holdings" in it })
     }
+
+    @Test
+    fun aPdfGoesBeforeTheQuestionInItsOwnStep() {
+        // Text that reads like the file's place must not be taken for it.
+        val rules = "\"data\":\"__nf_pdf_data__\""
+        val body = Gemini.request("m", rules, listOf(Gemini.userWithPdf("What is this?")), tool = null, mayCall = false)
+        val (before, after) = Gemini.aroundFile(body)
+        val sent = JSONObject(before + "QUJD" + after)
+        assertEquals(rules, sent.getString("system_instruction"))
+        val step = sent.getJSONArray("input").getJSONObject(0)
+        assertEquals("user_input", step.getString("type"))
+        val content = step.getJSONArray("content")
+        assertEquals("document", content.getJSONObject(0).getString("type"))
+        assertEquals("application/pdf", content.getJSONObject(0).getString("mime_type"))
+        assertEquals("QUJD", content.getJSONObject(0).getString("data"))
+        assertEquals("What is this?", content.getJSONObject(1).getString("text"))
+        assertFalse(sent.getBoolean("store"))
+    }
 }

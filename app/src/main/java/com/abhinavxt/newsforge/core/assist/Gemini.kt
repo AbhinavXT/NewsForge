@@ -15,6 +15,27 @@ object Gemini {
 
     fun user(text: String): JSONObject = JSONObject().put("type", "user_input").put("content", text)
 
+    /** Stands in a request for a file's base64, which is written only as the request is sent. */
+    private const val FILE = "__nf_pdf_data__"
+
+    /** A question with a PDF before it. The file itself is not here: see [aroundFile]. */
+    fun userWithPdf(text: String): JSONObject = JSONObject().put("type", "user_input").put(
+        "content",
+        JSONArray()
+            .put(JSONObject().put("type", "document").put("data", FILE).put("mime_type", "application/pdf"))
+            .put(JSONObject().put("type", "text").put("text", text)),
+    )
+
+    /** [body], which holds one [userWithPdf], as what goes before the file's base64 and what goes after it. */
+    fun aroundFile(body: String): Pair<String, String> {
+        // Quotes inside any text are escaped, so only the field itself can read like this.
+        val field = "\"data\":\"$FILE\""
+        val at = body.indexOf(field)
+        require(at >= 0) { "No file in the request" }
+        val start = at + field.length - FILE.length - 1
+        return body.substring(0, start) to body.substring(start + FILE.length)
+    }
+
     fun model(text: String): JSONObject =
         JSONObject().put("type", "model_output").put("content", JSONArray().put(JSONObject().put("type", "text").put("text", text)))
 
