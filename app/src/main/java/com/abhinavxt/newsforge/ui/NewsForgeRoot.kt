@@ -102,7 +102,11 @@ import com.abhinavxt.newsforge.data.PriceHistoryRepository
 import com.abhinavxt.newsforge.data.QuoteRepository
 import com.abhinavxt.newsforge.data.SavedArticles
 import com.abhinavxt.newsforge.data.PriceAlertRepository
+import com.abhinavxt.newsforge.data.ReaderResult
+import com.abhinavxt.newsforge.ui.reader.ArticleAskSheet
+import com.abhinavxt.newsforge.ui.reader.ArticleAskViewModel
 import com.abhinavxt.newsforge.ui.reader.ReaderDeps
+import com.abhinavxt.newsforge.ui.reader.ReaderUiState
 import com.abhinavxt.newsforge.data.model.ScoredArticle
 import com.abhinavxt.newsforge.ui.reader.ReaderScreen
 import com.abhinavxt.newsforge.ui.reader.ReaderViewModel
@@ -737,6 +741,8 @@ fun NewsForgeRoot(
                     val readerSettings by readerViewModel.settings.collectAsStateWithLifecycle()
                     val offline by readerViewModel.offline.collectAsStateWithLifecycle()
                     val ready = state as? FeedUiState.Ready
+                    var asking by rememberSaveable(detail.url) { mutableStateOf(false) }
+                    val article = ((readerState as? ReaderUiState.Done)?.result as? ReaderResult.Ready)?.article
                     ReaderScreen(
                         url = detail.url,
                         state = readerState,
@@ -762,7 +768,20 @@ fun NewsForgeRoot(
                         onRetry = readerViewModel::retry,
                         onListen = { article -> narrator.play(listOf(article.toListenItem())) },
                         onBack = { Nav.pop(nav)?.let { nav = it } },
+                        onAskAi = { asking = true },
                     )
+                    if (asking && article != null) {
+                        ArticleAskSheet(
+                            vm = viewModel(key = "article-ask-${detail.url}", factory = ArticleAskViewModel.factory(app)),
+                            article = article,
+                            publishedAt = readerContext.story?.publishedAt,
+                            onSetUp = {
+                                asking = false
+                                open(Detail.Ask)
+                            },
+                            onDismiss = { asking = false },
+                        )
+                    }
                 }
 
                 is Detail.CatchUp -> {

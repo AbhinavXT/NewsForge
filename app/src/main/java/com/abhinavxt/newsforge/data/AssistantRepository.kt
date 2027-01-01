@@ -116,6 +116,8 @@ class AssistantRepository(context: Context) {
         data: String,
         /** Whether [data] or [history] says what the reader holds. Such a request is refused, not sent, to a service not allowed it. */
         holdings: Boolean = false,
+        /** What the assistant is asked to be, ahead of [data]. */
+        instructions: String = INSTRUCTIONS,
         /** Reads the app's data on the stocks named, for one the snapshot lacks; null to answer from [data] alone. */
         lookup: (suspend (List<String>) -> String)? = null,
     ): AssistantAnswer = withContext(Dispatchers.IO) {
@@ -124,7 +126,7 @@ class AssistantRepository(context: Context) {
         val key = keyOf(using.service)
         if (key.isBlank()) return@withContext AssistantAnswer.Failed("Add your ${using.service.label} API key first.")
         if (holdings && !maySendHoldings(using)) return@withContext AssistantAnswer.Failed("Start a new chat: this one mentions your holdings, which ${using.service.label} may not see.")
-        if (using.service == AssistantService.GEMINI) return@withContext askGemini(using, key, history, data, lookup)
+        if (using.service == AssistantService.GEMINI) return@withContext askGemini(using, key, history, data, lookup, instructions)
         val params = MessageCreateParams.builder()
             .model(using.id)
             .maxTokens(16000L)
@@ -134,7 +136,7 @@ class AssistantRepository(context: Context) {
             .fallbacksDefault()
             .systemOfBetaTextBlockParams(
                 listOf(
-                    BetaTextBlockParam.builder().text(if (lookup == null) INSTRUCTIONS else INSTRUCTIONS + LOOKUP_RULE).build(),
+                    BetaTextBlockParam.builder().text(if (lookup == null) instructions else instructions + LOOKUP_RULE).build(),
                     BetaTextBlockParam.builder()
                         .text(data)
                         .cacheControl(BetaCacheControlEphemeral.builder().build())
@@ -190,15 +192,15 @@ class AssistantRepository(context: Context) {
     private val web by lazy { OkHttpClient.Builder().readTimeout(3, TimeUnit.MINUTES).build() }
 
     private suspend fun askGemini(
-        model: AssistantModel, key: String, history: List<ChatTurn>, data: String, lookup: (suspend (List<String>) -> String)?,
+        model: AssistantModel, key: String, history: List<ChatTurn>, data: String, lookup: (suspend (List<String>) -> String)?, instructions: String,
     ): AssistantAnswer {
-        val instructions = (if (lookup == null) INSTRUCTIONS else INSTRUCTIONS + LOOKUP_RULE) + "\n\n" + data
+        val system = (if (lookup == null) instructions else instructions + LOOKUP_RULE) + "\n\n" + data
         val steps = history.mapTo(ArrayList()) { if (it.fromUser) Gemini.user(it.text) else Gemini.model(it.text) }
         val tool = (TOOL_NAME to TOOL_USE).takeIf { lookup != null }
         try {
             var rounds = 0
             while (true) {
-                val body = Gemini.request(model.id, instructions, steps, tool, mayCall = rounds < MAX_LOOKUPS)
+                val body = Gemini.request(model.id, system, steps, tool, mayCall = rounds < MAX_LOOKUPS)
                 val request = Request.Builder().url(Gemini.URL).header("x-goog-api-key", key).post(body.toRequestBody(JSON)).build()
                 val (status, answer) = runInterruptible { web.newCall(request).execute().use { it.code to it.body.string() } }
                 if (status !in 200..299) return AssistantAnswer.Failed(Gemini.problem(status, answer))

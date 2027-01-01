@@ -508,10 +508,10 @@ private fun ChargeLine(modifier: Modifier = Modifier) {
 private const val OPENING_MILLIS = 600L
 
 /** Below this a window is a phone on its side; portrait is well over it. */
-private val SHORT_WINDOW = 480.dp
+internal val SHORT_WINDOW = 480.dp
 
 @Composable
-private fun Bubble(turn: ChatTurn) {
+internal fun Bubble(turn: ChatTurn) {
     Box(
         Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 4.dp),
         contentAlignment = if (turn.fromUser) Alignment.CenterEnd else Alignment.CenterStart,
