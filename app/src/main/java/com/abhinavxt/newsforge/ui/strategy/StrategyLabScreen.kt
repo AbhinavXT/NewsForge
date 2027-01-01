@@ -97,7 +97,10 @@ fun StrategyLabScreen(vm: StrategyLabViewModel, strategies: StrategyRepository, 
     val watchedList by strategies.watched.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableStateOf(0) }
     var symbol by rememberSaveable { mutableStateOf(startSymbol) }
-    LaunchedEffect(symbol) { onShowing(symbol) }
+    // What is half typed is no stock yet, and with many stocks there is no one stock.
+    var picked by rememberSaveable { mutableStateOf(startSymbol) }
+    val showing = if (tab == 0 && symbol == picked) picked else ""
+    LaunchedEffect(showing) { onShowing(showing) }
     var universe by rememberSaveable { mutableStateOf(ScanUniverse.NIFTY_50) }
     // Which of the many-stocks choices: an index or the followed, those held, or those typed.
     var source by rememberSaveable { mutableStateOf(0) }
@@ -137,7 +140,7 @@ fun StrategyLabScreen(vm: StrategyLabViewModel, strategies: StrategyRepository, 
         LazyColumn(Modifier.padding(padding).fillMaxSize().imePadding(), contentPadding = PaddingValues(bottom = 32.dp)) {
             item("tabs") { SegmentedControl(listOf("One stock", "Many stocks"), tab, { tab = it }, Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 6.dp)) }
             item("where") {
-                if (tab == 0) SymbolField(symbol, { symbol = it }, "Stock", Modifier.padding(horizontal = ScreenGutter))
+                if (tab == 0) SymbolField(symbol, { symbol = it }, "Stock", Modifier.padding(horizontal = ScreenGutter), onPick = { symbol = it; picked = it })
                 else Column {
                     ChipStrip {
                         ScanUniverse.QUICK.forEach { NfChip(it.label, source == 0 && it == universe, { universe = it; source = 0 }) }

@@ -232,6 +232,8 @@ fun NewsForgeRoot(
     val panesByKey = remember { HashMap<String, @Composable (Screen, @Composable (Screen) -> Unit) -> Unit>() }
     var knownScreens by remember { mutableStateOf(nav.screenKeys()) }
     LaunchedEffect(nav) {
+        // Left by a notification, say: the sheet must not be open when the article is next read.
+        if ((nav.current as? Detail.Reader)?.url != askingUrl) askingUrl = null
         val now = nav.screenKeys()
         // A screen still animating out is dropped by its own dispose, below.
         (knownScreens - now - composedScreens).forEach(screenStates::removeState)
